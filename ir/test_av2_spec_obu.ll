@@ -3,7 +3,9 @@
 ; parses AV2 OBU framing + AV2 Sequence Header in 100% pure LLVM IR.
 
 %BitReader = type { ptr, i64, i64 }
+%BitWriter = type { ptr, i64, i64, i64, i32 }
 %Av2SpecSeqHdr = type { i32, i32, i32, i32, i32, i32, i32, i32 }
+%Av2SpecFrameHdr = type { i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32 }
 
 declare ptr @fopen(ptr, ptr)
 declare i64 @fread(ptr, i64, i64, ptr)
@@ -14,6 +16,10 @@ declare i32 @av2_spec_read_obu_hdr(ptr, ptr, ptr, ptr)
 declare i32 @av2_spec_parse_seq_hdr(ptr, ptr)
 declare i32 @av2_spec_scan_obu_stream(ptr, i64, ptr)
 declare i32 @av2_spec_parse_frame_hdr_preamble(ptr, i32, i32, ptr)
+declare void @av2_bw_init(ptr, ptr, i64)
+declare i64 @av2_bw_bytes_written(ptr)
+declare void @av2_spec_write_frame_hdr_full(ptr, ptr)
+declare i32 @av2_spec_parse_frame_hdr_full(ptr, ptr)
 declare ptr @malloc(i64)
 declare void @free(ptr)
 
@@ -195,7 +201,47 @@ parse_kf:
   %ok_sc12 = and i1 %ok_sc1, %ok_sc2
   %ok_sc34 = and i1 %ok_sc3, %ok_sc4
   %ok_sc = and i1 %ok_sc12, %ok_sc34
-  br i1 %ok_sc, label %pass, label %fail_zero
+  br i1 %ok_sc, label %test_full_fh, label %fail_zero
+
+test_full_fh:
+  ; Verify full 23-field AV2 Frame Header serialization, coded_lossless derivation & tile byte alignment
+  %fh_w = alloca %Av2SpecFrameHdr, align 4
+  %fh_r = alloca %Av2SpecFrameHdr, align 4
+  %fh_bw = alloca %BitWriter, align 8
+  %fh_br = alloca %BitReader, align 8
+  %fh_buf = alloca [64 x i8], align 16
+  store %Av2SpecFrameHdr {
+    i32 0, i32 1, i32 0, i32 0, i32 42,
+    i32 96, i32 -4, i32 2, i32 -6, i32 0,
+    i32 1, i32 1, i32 1, i32 2,
+    i32 18, i32 20, i32 5, i32 2,
+    i32 1, i32 2, i32 2, i32 2, i32 0
+  }, ptr %fh_w, align 4
+  call void @av2_bw_init(ptr %fh_bw, ptr %fh_buf, i64 64)
+  call void @av2_spec_write_frame_hdr_full(ptr %fh_bw, ptr %fh_w)
+  %fh_len = call i64 @av2_bw_bytes_written(ptr %fh_bw)
+  call void @av2_br_init(ptr %fh_br, ptr %fh_buf, i64 %fh_len)
+  %_pfh = call i32 @av2_spec_parse_frame_hdr_full(ptr %fh_br, ptr %fh_r)
+  %p_rq = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh_r, i32 0, i32 5
+  %p_ryd = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh_r, i32 0, i32 6
+  %p_rll = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh_r, i32 0, i32 9
+  %p_rcd = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh_r, i32 0, i32 16
+  %p_rto = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh_r, i32 0, i32 22
+  %vrq = load i32, ptr %p_rq, align 4
+  %vryd = load i32, ptr %p_ryd, align 4
+  %vrll = load i32, ptr %p_rll, align 4
+  %vrcd = load i32, ptr %p_rcd, align 4
+  %vrto = load i32, ptr %p_rto, align 4
+  %fok1 = icmp eq i32 %vrq, 96
+  %fok2 = icmp eq i32 %vryd, -4
+  %fok3 = icmp eq i32 %vrll, 0
+  %fok4 = icmp eq i32 %vrcd, 5
+  %fok5 = icmp eq i32 %vrto, 9 ; 71 bits byte-aligned -> 9 bytes
+  %fa1 = and i1 %fok1, %fok2
+  %fa2 = and i1 %fok3, %fok4
+  %fa3 = and i1 %fa1, %fa2
+  %fa_all = and i1 %fa3, %fok5
+  br i1 %fa_all, label %pass, label %fail_zero
 
 fail_free:
   call void @free(ptr %fbuf)

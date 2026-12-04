@@ -57,6 +57,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M49**: AV2 Guided Deblocking Filter (`GDF`), 8-Tap Narrow Deblocking (`filter8`), Non-Separable PC-Wiener Loop Restoration, and Luma-Guided Chroma CDEF (`mlir/loop_filter.mlir`, `ir/test_loop_filter.ll`)
 - [x] **M50**: Full AV2 Level-Map `TXB` Entropy Coding (`txb_skip`, `eob_pt`, `base_eob`, `base`, `coeff_br`, Exp-Golomb, DC/AC signs) over AV2-Exact 15-bit MSAC (`ir/txb_msac.ll`, `ir/test_txb_msac.ll`)
 - [x] **M51**: AV2 Segmentation Map (`SEG_ID`, 8 segments × feature masks), Per-Superblock `delta_q`/`delta_lf`, and `OBU_METADATA` / `OBU_TILE_LIST` Framing (`ir/segmentation.ll`, `ir/test_segmentation.ll`)
+- [x] **M52**: Full 23-Field AV2 / AVM v15.0.0 Frame Header Codec (`%Av2SpecFrameHdr`, `coded_lossless` derivation, byte-aligned tile offset) in pure LLVM IR (`ir/av2_spec_obu.ll`, `ir/test_av2_spec_obu.ll`)
 
 ---
 
@@ -533,3 +534,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Implemented 8-segment AV2 feature table (`SEG_LVL_ALT_Q`, `ALT_LF`, `REF_FRAME`, `SKIP`, `GLOBALMV`), per-superblock `delta_q` and `delta_lf` shift-scaled accumulators, `OBU_METADATA` (`HDR_CLL`), and `OBU_TILE_LIST` OBU framing in pure LLVM 23 IR.
   - Verified natively via `ir/test_segmentation.ll`: `[PASS] test_segmentation: AV2 SEG_ID, Delta-Q/LF, Metadata & TileList OBU!` (21/21 native tests pass).
+
+### M52 — Full 23-Field AV2 / AVM v15.0.0 Frame Header Codec (Pure LLVM IR)
+- **Date**: 2026-12-04
+- **Status**: Complete
+- **Files**: `ir/av2_spec_obu.ll`, `ir/test_av2_spec_obu.ll`
+- **Summary**:
+  - Implemented `%Av2SpecFrameHdr`, `@av2_spec_write_frame_hdr_full`, and `@av2_spec_parse_frame_hdr_full` in `ir/av2_spec_obu.ll`, covering frame type, `show_immediate`/`show_implicit`, `frame_size_override`, `coded_frame_offset`, `base_q_idx`, signed 7-bit `ydc/udc/uac_delta`, derived `coded_lossless`, `seg_enabled`, `qm_enabled`, `delta_q`, `lf_level_v/h`, `cdef_damping/bits`, `lr_type[3]`, `tx_mode`, and exact byte-aligned MSAC tile offset.
+  - Verified natively via `ir/test_av2_spec_obu.ll` alongside real AVM v15.0.0 `.obu` sequence/frame parsing (21/21 native tests pass).

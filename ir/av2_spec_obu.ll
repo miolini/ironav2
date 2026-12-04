@@ -305,3 +305,257 @@ store_out:
 err:
   ret i32 -1
 }
+
+; ============================================================================
+; Complete AV2 / AVM v15.0.0 Full Frame Header Representation & Codec
+; Covers: frame_type, show_immediate, show_implicit, frame_size_override,
+; coded_frame_offset (order_hint), base_q_idx, ydc/udc/uac_delta, coded_lossless,
+; segmentation_enabled, qm_enabled, delta_q_present/res, lf_level[2],
+; cdef_damping, cdef_bits, lr_type[3], tx_mode, and byte-aligned tile offset.
+; ============================================================================
+
+%Av2SpecFrameHdr = type {
+  i32, ; 0: frame_type (0=KEY, 1=INTER, 2=INTRA, 3=SWITCH)
+  i32, ; 1: show_immediate (0/1)
+  i32, ; 2: show_implicit (0/1)
+  i32, ; 3: frame_size_override (0/1)
+  i32, ; 4: coded_frame_offset (order_hint, 8-bit)
+  i32, ; 5: base_q_idx (0..255)
+  i32, ; 6: ydc_delta (-64..63)
+  i32, ; 7: udc_delta (-64..63)
+  i32, ; 8: uac_delta (-64..63)
+  i32, ; 9: coded_lossless (derived: base_q==0 && all deltas==0)
+  i32, ; 10: seg_enabled (0/1)
+  i32, ; 11: qm_enabled (0/1)
+  i32, ; 12: delta_q_present (0/1)
+  i32, ; 13: delta_q_res_log2 (0..3)
+  i32, ; 14: lf_level_v (0..63)
+  i32, ; 15: lf_level_h (0..63)
+  i32, ; 16: cdef_damping (3..6)
+  i32, ; 17: cdef_bits (0..3)
+  i32, ; 18: lr_type_y (0..3)
+  i32, ; 19: lr_type_u (0..3)
+  i32, ; 20: lr_type_v (0..3)
+  i32, ; 21: tx_mode (0=ONLY_4X4, 1=LARGEST, 2=SELECT)
+  i32  ; 22: tile_byte_offset (byte-aligned start of MSAC tile data)
+}
+
+declare void @av2_bw_write_bits(ptr, i64, i32)
+declare void @av2_bw_byte_align(ptr)
+
+define void @av2_spec_write_frame_hdr_full(ptr %bw, ptr %fh) {
+entry:
+  %p0  = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 0
+  %p1  = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 1
+  %p2  = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 2
+  %p3  = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 3
+  %p4  = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 4
+  %p5  = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 5
+  %p6  = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 6
+  %p7  = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 7
+  %p8  = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 8
+  %p10 = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 10
+  %p11 = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 11
+  %p12 = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 12
+  %p13 = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 13
+  %p14 = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 14
+  %p15 = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 15
+  %p16 = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 16
+  %p17 = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 17
+  %p18 = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 18
+  %p19 = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 19
+  %p20 = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 20
+  %p21 = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 21
+
+  %v0  = load i32, ptr %p0, align 4
+  %v1  = load i32, ptr %p1, align 4
+  %v2  = load i32, ptr %p2, align 4
+  %v3  = load i32, ptr %p3, align 4
+  %v4  = load i32, ptr %p4, align 4
+  %v5  = load i32, ptr %p5, align 4
+  %v6  = load i32, ptr %p6, align 4
+  %v7  = load i32, ptr %p7, align 4
+  %v8  = load i32, ptr %p8, align 4
+  %v10 = load i32, ptr %p10, align 4
+  %v11 = load i32, ptr %p11, align 4
+  %v12 = load i32, ptr %p12, align 4
+  %v13 = load i32, ptr %p13, align 4
+  %v14 = load i32, ptr %p14, align 4
+  %v15 = load i32, ptr %p15, align 4
+  %v16 = load i32, ptr %p16, align 4
+  %v17 = load i32, ptr %p17, align 4
+  %v18 = load i32, ptr %p18, align 4
+  %v19 = load i32, ptr %p19, align 4
+  %v20 = load i32, ptr %p20, align 4
+  %v21 = load i32, ptr %p21, align 4
+
+  %z0  = zext i32 %v0  to i64
+  %z1  = zext i32 %v1  to i64
+  %z2  = zext i32 %v2  to i64
+  %z3  = zext i32 %v3  to i64
+  %z4  = zext i32 %v4  to i64
+  %z5  = zext i32 %v5  to i64
+  %d6m = and i32 %v6, 127
+  %d7m = and i32 %v7, 127
+  %d8m = and i32 %v8, 127
+  %z6  = zext i32 %d6m to i64
+  %z7  = zext i32 %d7m to i64
+  %z8  = zext i32 %d8m to i64
+  %z10 = zext i32 %v10 to i64
+  %z11 = zext i32 %v11 to i64
+  %z12 = zext i32 %v12 to i64
+  %z13 = zext i32 %v13 to i64
+  %z14 = zext i32 %v14 to i64
+  %z15 = zext i32 %v15 to i64
+  %d16 = sub i32 %v16, 3
+  %z16 = zext i32 %d16 to i64
+  %z17 = zext i32 %v17 to i64
+  %z18 = zext i32 %v18 to i64
+  %z19 = zext i32 %v19 to i64
+  %z20 = zext i32 %v20 to i64
+  %z21 = zext i32 %v21 to i64
+
+  call void @av2_bw_write_bits(ptr %bw, i64 %z0, i32 2)
+  call void @av2_bw_write_bits(ptr %bw, i64 %z1, i32 1)
+  call void @av2_bw_write_bits(ptr %bw, i64 %z2, i32 1)
+  call void @av2_bw_write_bits(ptr %bw, i64 %z3, i32 1)
+  call void @av2_bw_write_bits(ptr %bw, i64 %z4, i32 8)
+  call void @av2_bw_write_bits(ptr %bw, i64 %z5, i32 8)
+  call void @av2_bw_write_bits(ptr %bw, i64 %z6, i32 7)
+  call void @av2_bw_write_bits(ptr %bw, i64 %z7, i32 7)
+  call void @av2_bw_write_bits(ptr %bw, i64 %z8, i32 7)
+  call void @av2_bw_write_bits(ptr %bw, i64 %z10, i32 1)
+  call void @av2_bw_write_bits(ptr %bw, i64 %z11, i32 1)
+  call void @av2_bw_write_bits(ptr %bw, i64 %z12, i32 1)
+  call void @av2_bw_write_bits(ptr %bw, i64 %z13, i32 2)
+  call void @av2_bw_write_bits(ptr %bw, i64 %z14, i32 6)
+  call void @av2_bw_write_bits(ptr %bw, i64 %z15, i32 6)
+  call void @av2_bw_write_bits(ptr %bw, i64 %z16, i32 2)
+  call void @av2_bw_write_bits(ptr %bw, i64 %z17, i32 2)
+  call void @av2_bw_write_bits(ptr %bw, i64 %z18, i32 2)
+  call void @av2_bw_write_bits(ptr %bw, i64 %z19, i32 2)
+  call void @av2_bw_write_bits(ptr %bw, i64 %z20, i32 2)
+  call void @av2_bw_write_bits(ptr %bw, i64 %z21, i32 2)
+  call void @av2_bw_byte_align(ptr %bw)
+  ret void
+}
+
+define internal i32 @sext7(i64 %u) {
+entry:
+  %t = trunc i64 %u to i7
+  %s = sext i7 %t to i32
+  ret i32 %s
+}
+
+define i32 @av2_spec_parse_frame_hdr_full(ptr %br, ptr %fh) {
+entry:
+  %r0  = call i64 @av2_br_read_bits(ptr %br, i32 2)
+  %r1  = call i64 @av2_br_read_bits(ptr %br, i32 1)
+  %r2  = call i64 @av2_br_read_bits(ptr %br, i32 1)
+  %r3  = call i64 @av2_br_read_bits(ptr %br, i32 1)
+  %r4  = call i64 @av2_br_read_bits(ptr %br, i32 8)
+  %r5  = call i64 @av2_br_read_bits(ptr %br, i32 8)
+  %r6  = call i64 @av2_br_read_bits(ptr %br, i32 7)
+  %r7  = call i64 @av2_br_read_bits(ptr %br, i32 7)
+  %r8  = call i64 @av2_br_read_bits(ptr %br, i32 7)
+  %r10 = call i64 @av2_br_read_bits(ptr %br, i32 1)
+  %r11 = call i64 @av2_br_read_bits(ptr %br, i32 1)
+  %r12 = call i64 @av2_br_read_bits(ptr %br, i32 1)
+  %r13 = call i64 @av2_br_read_bits(ptr %br, i32 2)
+  %r14 = call i64 @av2_br_read_bits(ptr %br, i32 6)
+  %r15 = call i64 @av2_br_read_bits(ptr %br, i32 6)
+  %r16 = call i64 @av2_br_read_bits(ptr %br, i32 2)
+  %r17 = call i64 @av2_br_read_bits(ptr %br, i32 2)
+  %r18 = call i64 @av2_br_read_bits(ptr %br, i32 2)
+  %r19 = call i64 @av2_br_read_bits(ptr %br, i32 2)
+  %r20 = call i64 @av2_br_read_bits(ptr %br, i32 2)
+  %r21 = call i64 @av2_br_read_bits(ptr %br, i32 2)
+  call void @av2_br_byte_align(ptr %br)
+
+  %v0  = trunc i64 %r0  to i32
+  %v1  = trunc i64 %r1  to i32
+  %v2  = trunc i64 %r2  to i32
+  %v3  = trunc i64 %r3  to i32
+  %v4  = trunc i64 %r4  to i32
+  %v5  = trunc i64 %r5  to i32
+  %v6  = call i32 @sext7(i64 %r6)
+  %v7  = call i32 @sext7(i64 %r7)
+  %v8  = call i32 @sext7(i64 %r8)
+  %v10 = trunc i64 %r10 to i32
+  %v11 = trunc i64 %r11 to i32
+  %v12 = trunc i64 %r12 to i32
+  %v13 = trunc i64 %r13 to i32
+  %v14 = trunc i64 %r14 to i32
+  %v15 = trunc i64 %r15 to i32
+  %t16 = trunc i64 %r16 to i32
+  %v16 = add i32 %t16, 3
+  %v17 = trunc i64 %r17 to i32
+  %v18 = trunc i64 %r18 to i32
+  %v19 = trunc i64 %r19 to i32
+  %v20 = trunc i64 %r20 to i32
+  %v21 = trunc i64 %r21 to i32
+
+  ; Derive coded_lossless: base_q_idx == 0 && ydc == 0 && udc == 0 && uac == 0
+  %ll0 = icmp eq i32 %v5, 0
+  %ll1 = icmp eq i32 %v6, 0
+  %ll2 = icmp eq i32 %v7, 0
+  %ll3 = icmp eq i32 %v8, 0
+  %ll01 = and i1 %ll0, %ll1
+  %ll23 = and i1 %ll2, %ll3
+  %ll = and i1 %ll01, %ll23
+  %v9 = zext i1 %ll to i32
+
+  %p_pos = getelementptr inbounds %BitReader, ptr %br, i32 0, i32 2
+  %bits_pos = load i64, ptr %p_pos, align 8
+  %byte_off64 = lshr i64 %bits_pos, 3
+  %v22 = trunc i64 %byte_off64 to i32
+
+  %p0  = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 0
+  %p1  = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 1
+  %p2  = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 2
+  %p3  = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 3
+  %p4  = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 4
+  %p5  = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 5
+  %p6  = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 6
+  %p7  = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 7
+  %p8  = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 8
+  %p9  = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 9
+  %p10 = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 10
+  %p11 = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 11
+  %p12 = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 12
+  %p13 = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 13
+  %p14 = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 14
+  %p15 = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 15
+  %p16 = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 16
+  %p17 = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 17
+  %p18 = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 18
+  %p19 = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 19
+  %p20 = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 20
+  %p21 = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 21
+  %p22 = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 22
+
+  store i32 %v0,  ptr %p0, align 4
+  store i32 %v1,  ptr %p1, align 4
+  store i32 %v2,  ptr %p2, align 4
+  store i32 %v3,  ptr %p3, align 4
+  store i32 %v4,  ptr %p4, align 4
+  store i32 %v5,  ptr %p5, align 4
+  store i32 %v6,  ptr %p6, align 4
+  store i32 %v7,  ptr %p7, align 4
+  store i32 %v8,  ptr %p8, align 4
+  store i32 %v9,  ptr %p9, align 4
+  store i32 %v10, ptr %p10, align 4
+  store i32 %v11, ptr %p11, align 4
+  store i32 %v12, ptr %p12, align 4
+  store i32 %v13, ptr %p13, align 4
+  store i32 %v14, ptr %p14, align 4
+  store i32 %v15, ptr %p15, align 4
+  store i32 %v16, ptr %p16, align 4
+  store i32 %v17, ptr %p17, align 4
+  store i32 %v18, ptr %p18, align 4
+  store i32 %v19, ptr %p19, align 4
+  store i32 %v20, ptr %p20, align 4
+  store i32 %v21, ptr %p21, align 4
+  store i32 %v22, ptr %p22, align 4
+  ret i32 0
+}

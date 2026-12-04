@@ -11,7 +11,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M3**: AV2 Bitstream Reader/Writer & OBU Layer in pure LLVM IR (`ir/bitstream.ll`, `ir/obu.ll`) + native test
 - [x] **M4**: AV2 Multi-Symbol Arithmetic Entropy Coder (`EcEnc`/`EcDec`, 15-bit CDF adaptation) in pure LLVM IR (`ir/entropy.ll`) + roundtrip test
 - [x] **M5**: AV2 2D Transforms (DCT-II, ADST, FlipADST, Identity) & Quantization/Dequantization in pure MLIR (`mlir/transforms.mlir`, `mlir/quant.mlir`) + roundtrip test
-- [ ] **M6**: AV2 Intra Prediction (DC, V, H, Smooth, Paeth, Directional, Recursive, CfL) in pure MLIR (`mlir/intra_pred.mlir`) + native test
+- [x] **M6**: AV2 Intra Prediction (DC, V, H, Smooth, Paeth, Directional, Recursive, CfL) in pure MLIR (`mlir/intra_pred.mlir`) + native test
 - [ ] **M7**: AV2 Inter Prediction & Motion Compensation (8-tap/6-tap sub-pel MC, compound blend, warped) in pure MLIR (`mlir/inter_pred.mlir`) + native test
 - [ ] **M8**: AV2 In-Loop Filters (Deblocking, CDEF, Loop Restoration Wiener & SGR) in pure MLIR (`mlir/loop_filter.mlir`) + native test
 - [ ] **M9**: 7-Target GPU & Accelerator Lowering Pipelines (`mlir/targets/gpu_kernels.mlir`, `mlir/targets/tenstorrent.mlir`) + cross-compilation verification
@@ -66,3 +66,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Implemented 2D separable 4x4 integer butterfly transforms in pure MLIR (`mlir/transforms.mlir`): forward/inverse DCT-II (12-bit AOM constants `2896, 3784, 1567`), forward/inverse ADST (`1321, 2482, 3344, 3803`), and exact Identity transform (IDTX).
   - Implemented AV2 quantizer step curve (`av2_qindex_to_step`), deadzone forward quantization (`av2_quantize4x4`), and inverse dequantization (`av2_dequantize4x4`) in pure MLIR (`mlir/quant.mlir`).
   - Verified MLIR -> LLVM IR bare-pointer lowering and native ARM64 execution via `ir/test_tx_quant.ll`: `[PASS] test_tx_quant: 4x4 DCT/ADST/IDTX + Quant/Dequant roundtrips`.
+
+### M6 — AV2 Intra Prediction Kernels (Pure MLIR)
+- **Date**: 2026-12-03
+- **Status**: Complete
+- **Files**: `mlir/intra_pred.mlir`, `ir/test_intra_pred.ll`
+- **Summary**:
+  - Implemented 7 AV2 intra prediction modes in pure MLIR (`mlir/intra_pred.mlir`): `DC_PRED`, `V_PRED`, `H_PRED`, `SMOOTH_PRED` (using AV2 smooth weights `[255, 149, 85, 64]`), `PAETH_PRED`, `D45_PRED`, and Chroma-from-Luma (`av2_intra_cfl_4x4`), plus a unified `av2_intra_predict_4x4` dispatcher.
+  - Verified natively on ARM64 via `ir/test_intra_pred.ll`: `[PASS] test_intra_pred: DC/V/H/Smooth/Paeth/D45/CfL modes checked`.

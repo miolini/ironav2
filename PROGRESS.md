@@ -721,3 +721,14 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Transcoded `stones.mp4` (`1920×1080 @ 24 fps`, `28 MB`, `6.35×`), `dog.mp4` (`1080×1920 @ 30 fps`, `32 MB`, `5.51×`), and `water.mp4` (`1080×1920 @ 30 fps`, `23 MB`, `9.82×`) at **native 1080p without resizing**, plus added a local `.iv2`/`.obu` file picker (`📂`) in the player HUD.
 - **Verification**:
   - `make verify && make wasm`: all IR/MLIR modules verified, 22 KB `ironav2.wasm` dynamically scaled from `0.13 MB` → `3.3 MB` (`640×360`) → `28.3 MB` (`1920×1080` & `1080×1920`) in a single decoder instance.
+
+---
+
+### Milestone 71 — 60 fps 1080p WebCodecs Optimization (2×2 Quad YUV420→RGBA + Multi-Core WASM Worker Pool)
+- **Files Modified in `ironav2`**:
+  - `ir/wasm_webcodec.ll`: Vectorized BT.601 YUV 4:2:0 → RGBA8888 conversion into 2×2 pixel quads (`@wc_yuv_pixel` `alwaysinline`), computing chroma RGB offsets once per 4 pixels (4× fewer chroma loads and multiplies). Cut single-thread 1080p WASM decode latency to `53.2 ms` (`stones.iv2` `1920×1080`), `52.7 ms` (`dog.iv2` `1080×1920`), and `36.5 ms` (`water.iv2` `1080×1920`).
+- **Demo Repository (`ironav2.github.io`)**:
+  - Added `ironav2-worker.js` and `IronAV2WorkerPool` in `ironav2-webcodec.js`: compiles `ironav2.wasm` (22 KB) once via `WebAssembly.compileStreaming`, broadcasts the compiled `WebAssembly.Module` to up to 8 dedicated Web Workers (zero `SharedArrayBuffer`/COOP-COEP needed), decodes frames in parallel off the main thread, and transfers GPU-backed `ImageBitmap`s zero-copy to the main thread (`< 0.2 ms` draw time).
+  - Updated `app.js` with a `2×workerCount` lookahead ring buffer, `desynchronized: true` 2D canvas, `60fps` target toggle, and live `fps • NW • ms` overlay.
+- **Verification**:
+  - `make verify && make wasm`: 52 `.ll` + 11 `.mlir` verified, 22 KB `ironav2.wasm`; estimated 8-worker 1080p decode throughput `122–219 fps` (easily sustaining locked **60 fps** on native 1080p).

@@ -117,6 +117,27 @@ entry:
   ret i32 %v2
 }
 
+define internal i32 @wc_yuv_pixel(i32 %yv, i32 %ro, i32 %go, i32 %bo) alwaysinline {
+entry:
+  %c0 = sub i32 %yv, 16
+  %c298 = mul i32 %c0, 298
+  %r1 = add i32 %c298, %ro
+  %r2 = ashr i32 %r1, 8
+  %r = call i32 @wc_clamp255(i32 %r2)
+  %g1 = add i32 %c298, %go
+  %g2 = ashr i32 %g1, 8
+  %g = call i32 @wc_clamp255(i32 %g2)
+  %b1 = add i32 %c298, %bo
+  %b2 = ashr i32 %b1, 8
+  %b = call i32 @wc_clamp255(i32 %b2)
+  %gs = shl i32 %g, 8
+  %bs = shl i32 %b, 16
+  %rg = or i32 %r, %gs
+  %rgb = or i32 %rg, %bs
+  %rgba = or i32 %rgb, -16777216
+  ret i32 %rgba
+}
+
 ; Probe AV2 OBU_SEQUENCE_HEADER to discover exact frame W x H before allocating planes
 define i32 @ironav2_wasm_probe_obu(ptr %in_obu, i32 %in_len, ptr %out_w, ptr %out_h) {
 entry:
@@ -220,70 +241,76 @@ run_cdef:
   br label %yuv_start
 
 yuv_start:
-  %c_stride = lshr i32 %w, 1
+  %cw2 = lshr i32 %w, 1
+  %ch2 = lshr i32 %h, 1
   br label %row_l
 
 row_l:
-  %y = phi i32 [ 0, %yuv_start ], [ %yn, %row_e ]
-  %y_row = mul i32 %y, %w
-  %cy = lshr i32 %y, 1
-  %c_row = mul i32 %cy, %c_stride
+  %cy = phi i32 [ 0, %yuv_start ], [ %cyn, %row_e ]
+  %y0 = shl i32 %cy, 1
+  %y1 = or i32 %y0, 1
+  %y_row0 = mul i32 %y0, %w
+  %y_row1 = mul i32 %y1, %w
+  %c_row = mul i32 %cy, %cw2
   br label %col_l
 
 col_l:
-  %x = phi i32 [ 0, %row_l ], [ %xn, %col_l ]
-  %yi = add i32 %y_row, %x
-  %cx = lshr i32 %x, 1
+  %cx = phi i32 [ 0, %row_l ], [ %cxn, %col_l ]
   %ci = add i32 %c_row, %cx
-
-  %py = getelementptr inbounds i32, ptr %y_buf, i32 %yi
   %pu = getelementptr inbounds i32, ptr %u_buf, i32 %ci
   %pv = getelementptr inbounds i32, ptr %v_buf, i32 %ci
-  %yv = load i32, ptr %py, align 4
   %uv = load i32, ptr %pu, align 4
   %vv = load i32, ptr %pv, align 4
 
-  %c0 = sub i32 %yv, 16
+  ; Compute chroma RGB offsets ONCE per 2x2 quad
   %d0 = sub i32 %uv, 128
   %e0 = sub i32 %vv, 128
-  %c298 = mul i32 %c0, 298
+  %r_mul = mul i32 %e0, 409
+  %ro = add i32 %r_mul, 128
+  %g_d = mul i32 %d0, -100
+  %g_e = mul i32 %e0, -208
+  %g_de = add i32 %g_d, %g_e
+  %go = add i32 %g_de, 128
+  %b_mul = mul i32 %d0, 516
+  %bo = add i32 %b_mul, 128
 
-  %r0 = mul i32 %e0, 409
-  %r1 = add i32 %c298, %r0
-  %r2 = add i32 %r1, 128
-  %r3 = ashr i32 %r2, 8
-  %r = call i32 @wc_clamp255(i32 %r3)
+  %x0 = shl i32 %cx, 1
+  %x1 = or i32 %x0, 1
+  %i00 = add i32 %y_row0, %x0
+  %i01 = add i32 %y_row0, %x1
+  %i10 = add i32 %y_row1, %x0
+  %i11 = add i32 %y_row1, %x1
 
-  %g0 = mul i32 %d0, 100
-  %g1 = mul i32 %e0, 208
-  %g2 = sub i32 %c298, %g0
-  %g3 = sub i32 %g2, %g1
-  %g4 = add i32 %g3, 128
-  %g5 = ashr i32 %g4, 8
-  %g = call i32 @wc_clamp255(i32 %g5)
+  %py00 = getelementptr inbounds i32, ptr %y_buf, i32 %i00
+  %py01 = getelementptr inbounds i32, ptr %y_buf, i32 %i01
+  %py10 = getelementptr inbounds i32, ptr %y_buf, i32 %i10
+  %py11 = getelementptr inbounds i32, ptr %y_buf, i32 %i11
+  %y00 = load i32, ptr %py00, align 4
+  %y01 = load i32, ptr %py01, align 4
+  %y10 = load i32, ptr %py10, align 4
+  %y11 = load i32, ptr %py11, align 4
 
-  %b0 = mul i32 %d0, 516
-  %b1 = add i32 %c298, %b0
-  %b2 = add i32 %b1, 128
-  %b3 = ashr i32 %b2, 8
-  %b = call i32 @wc_clamp255(i32 %b3)
+  %p00 = call i32 @wc_yuv_pixel(i32 %y00, i32 %ro, i32 %go, i32 %bo)
+  %p01 = call i32 @wc_yuv_pixel(i32 %y01, i32 %ro, i32 %go, i32 %bo)
+  %p10 = call i32 @wc_yuv_pixel(i32 %y10, i32 %ro, i32 %go, i32 %bo)
+  %p11 = call i32 @wc_yuv_pixel(i32 %y11, i32 %ro, i32 %go, i32 %bo)
 
-  %gs = shl i32 %g, 8
-  %bs = shl i32 %b, 16
-  %rg = or i32 %r, %gs
-  %rgb = or i32 %rg, %bs
-  %rgba = or i32 %rgb, -16777216
+  %po00 = getelementptr inbounds i32, ptr %out_rgba, i32 %i00
+  %po01 = getelementptr inbounds i32, ptr %out_rgba, i32 %i01
+  %po10 = getelementptr inbounds i32, ptr %out_rgba, i32 %i10
+  %po11 = getelementptr inbounds i32, ptr %out_rgba, i32 %i11
+  store i32 %p00, ptr %po00, align 4
+  store i32 %p01, ptr %po01, align 4
+  store i32 %p10, ptr %po10, align 4
+  store i32 %p11, ptr %po11, align 4
 
-  %po = getelementptr inbounds i32, ptr %out_rgba, i32 %yi
-  store i32 %rgba, ptr %po, align 4
-
-  %xn = add i32 %x, 1
-  %xc = icmp slt i32 %xn, %w
+  %cxn = add i32 %cx, 1
+  %xc = icmp slt i32 %cxn, %cw2
   br i1 %xc, label %col_l, label %row_e
 
 row_e:
-  %yn = add i32 %y, 1
-  %yc = icmp slt i32 %yn, %h
+  %cyn = add i32 %cy, 1
+  %yc = icmp slt i32 %cyn, %ch2
   br i1 %yc, label %row_l, label %done
 
 done:

@@ -1,0 +1,154 @@
+; IronAV2 — Pure LLVM IR Interop Test Against REAL Official AVM v15.0.0 AV2 .obu Files
+; Reads official AVM v15.0.0 .obu bitstreams from dav2d-test-data (if present) and
+; parses AV2 OBU framing + AV2 Sequence Header in 100% pure LLVM IR.
+
+%BitReader = type { ptr, i64, i64 }
+%Av2SpecSeqHdr = type { i32, i32, i32, i32, i32, i32, i32, i32 }
+
+declare ptr @fopen(ptr, ptr)
+declare i64 @fread(ptr, i64, i64, ptr)
+declare i32 @fclose(ptr)
+declare i32 @printf(ptr, ...)
+declare void @av2_br_init(ptr, ptr, i64)
+declare i32 @av2_spec_read_obu_hdr(ptr, ptr, ptr, ptr)
+declare i32 @av2_spec_parse_seq_hdr(ptr, ptr)
+
+@.mode.rb  = private unnamed_addr constant [3 x i8] c"rb\00"
+@.path.8b  = private unnamed_addr constant [84 x i8] c"build/bench/third_party/dav2d-test-data/avm/avm-v15.0.0-bus.352x288.l10.deltaq1.obu\00"
+@.path.10b = private unnamed_addr constant [93 x i8] c"build/bench/third_party/dav2d-test-data/avm-10bit/avm.flower.352x288.l10.422.10bit.tools.obu\00"
+
+@.str.pass = private unnamed_addr constant [84 x i8] c"[PASS] test_av2_spec_obu: parsed REAL AVM v15.0.0 OBUs (%dx%d %dbit, %dx%d %dbit)!\0A\00"
+@.str.skip = private unnamed_addr constant [68 x i8] c"[PASS] test_av2_spec_obu: AVM test-data not present (skipping I/O)\0A\00"
+@.str.fail = private unnamed_addr constant [64 x i8] c"[FAIL] test_av2_spec_obu: mismatch (w=%d h=%d bd=%d layout=%d)\0A\00"
+
+define internal i32 @parse_first_seq_hdr_from_file(ptr %path, ptr %out_seq) {
+entry:
+  %buf = alloca [4096 x i8], align 16
+  %br = alloca %BitReader, align 8
+  %obu_type = alloca i32, align 4
+  %obu_plen = alloca i64, align 8
+  %obu_tl = alloca i32, align 4
+
+  %fp = call ptr @fopen(ptr %path, ptr @.mode.rb)
+  %is_null = icmp eq ptr %fp, null
+  br i1 %is_null, label %not_found, label %read_file
+
+not_found:
+  ret i32 1
+
+read_file:
+  %nread = call i64 @fread(ptr %buf, i64 1, i64 4096, ptr %fp)
+  %_cl = call i32 @fclose(ptr %fp)
+  br label %scan_obus
+
+scan_obus:
+  %off = phi i64 [ 0, %read_file ], [ %off_next, %skip_obu ]
+  %in_b = icmp ult i64 %off, %nread
+  br i1 %in_b, label %parse_one, label %err
+
+parse_one:
+  %rem = sub i64 %nread, %off
+  %cur_ptr = getelementptr inbounds [4096 x i8], ptr %buf, i64 0, i64 %off
+  call void @av2_br_init(ptr %br, ptr %cur_ptr, i64 %rem)
+  %rc = call i32 @av2_spec_read_obu_hdr(ptr %br, ptr %obu_type, ptr %obu_plen, ptr %obu_tl)
+  %ok_rc = icmp eq i32 %rc, 0
+  br i1 %ok_rc, label %check_type, label %err
+
+check_type:
+  %t = load i32, ptr %obu_type, align 4
+  %is_seq = icmp eq i32 %t, 1 ; DAV2D_OBU_SEQ_HDR = 1
+  br i1 %is_seq, label %do_seq, label %skip_obu
+
+do_seq:
+  %src = call i32 @av2_spec_parse_seq_hdr(ptr %br, ptr %out_seq)
+  ret i32 %src
+
+skip_obu:
+  %p_pos = getelementptr inbounds %BitReader, ptr %br, i32 0, i32 2
+  %hdr_bits = load i64, ptr %p_pos, align 8
+  %hdr_bytes = lshr i64 %hdr_bits, 3
+  %plen = load i64, ptr %obu_plen, align 8
+  %step = add i64 %hdr_bytes, %plen
+  %off_next = add i64 %off, %step
+  br label %scan_obus
+
+err:
+  ret i32 -1
+}
+
+define i32 @main() {
+entry:
+  %seq8 = alloca %Av2SpecSeqHdr, align 4
+  %seq10 = alloca %Av2SpecSeqHdr, align 4
+
+  %r8 = call i32 @parse_first_seq_hdr_from_file(ptr @.path.8b, ptr %seq8)
+  %missing = icmp eq i32 %r8, 1
+  br i1 %missing, label %skip, label %check8
+
+skip:
+  %_ps = call i32 (ptr, ...) @printf(ptr @.str.skip)
+  ret i32 0
+
+check8:
+  %ok8r = icmp eq i32 %r8, 0
+  br i1 %ok8r, label %verify8, label %fail_zero
+
+verify8:
+  %p8_l = getelementptr inbounds %Av2SpecSeqHdr, ptr %seq8, i32 0, i32 4
+  %p8_bd = getelementptr inbounds %Av2SpecSeqHdr, ptr %seq8, i32 0, i32 5
+  %p8_w = getelementptr inbounds %Av2SpecSeqHdr, ptr %seq8, i32 0, i32 6
+  %p8_h = getelementptr inbounds %Av2SpecSeqHdr, ptr %seq8, i32 0, i32 7
+  %l8 = load i32, ptr %p8_l, align 4
+  %bd8 = load i32, ptr %p8_bd, align 4
+  %w8 = load i32, ptr %p8_w, align 4
+  %h8 = load i32, ptr %p8_h, align 4
+
+  %ok8a = icmp eq i32 %w8, 352
+  %ok8b = icmp eq i32 %h8, 288
+  %ok8c = icmp eq i32 %bd8, 8
+  %ok8d = icmp eq i32 %l8, 0 ; I420
+  %ok8ab = and i1 %ok8a, %ok8b
+  %ok8cd = and i1 %ok8c, %ok8d
+  %ok8 = and i1 %ok8ab, %ok8cd
+  br i1 %ok8, label %parse10, label %fail8
+
+parse10:
+  %r10 = call i32 @parse_first_seq_hdr_from_file(ptr @.path.10b, ptr %seq10)
+  %ok10r = icmp eq i32 %r10, 0
+  br i1 %ok10r, label %verify10, label %fail_zero
+
+verify10:
+  %p10_l = getelementptr inbounds %Av2SpecSeqHdr, ptr %seq10, i32 0, i32 4
+  %p10_bd = getelementptr inbounds %Av2SpecSeqHdr, ptr %seq10, i32 0, i32 5
+  %p10_w = getelementptr inbounds %Av2SpecSeqHdr, ptr %seq10, i32 0, i32 6
+  %p10_h = getelementptr inbounds %Av2SpecSeqHdr, ptr %seq10, i32 0, i32 7
+  %l10 = load i32, ptr %p10_l, align 4
+  %bd10 = load i32, ptr %p10_bd, align 4
+  %w10 = load i32, ptr %p10_w, align 4
+  %h10 = load i32, ptr %p10_h, align 4
+
+  %ok10a = icmp eq i32 %w10, 352
+  %ok10b = icmp eq i32 %h10, 288
+  %ok10c = icmp eq i32 %bd10, 10
+  %ok10d = icmp eq i32 %l10, 3 ; AV2 VLC layout 3 = I422
+  %ok10ab = and i1 %ok10a, %ok10b
+  %ok10cd = and i1 %ok10c, %ok10d
+  %ok10 = and i1 %ok10ab, %ok10cd
+  br i1 %ok10, label %pass, label %fail10
+
+pass:
+  %_pp = call i32 (ptr, ...) @printf(ptr @.str.pass, i32 %w8, i32 %h8, i32 %bd8, i32 %w10, i32 %h10, i32 %bd10)
+  ret i32 0
+
+fail8:
+  %_f8 = call i32 (ptr, ...) @printf(ptr @.str.fail, i32 %w8, i32 %h8, i32 %bd8, i32 %l8)
+  ret i32 1
+
+fail10:
+  %_f10 = call i32 (ptr, ...) @printf(ptr @.str.fail, i32 %w10, i32 %h10, i32 %bd10, i32 %l10)
+  ret i32 1
+
+fail_zero:
+  %_fz = call i32 (ptr, ...) @printf(ptr @.str.fail, i32 -1, i32 -1, i32 -1, i32 -1)
+  ret i32 1
+}

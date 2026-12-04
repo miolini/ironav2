@@ -8,6 +8,8 @@ declare void @av2_intra_smooth_v_4x4(ptr, ptr, ptr)
 declare void @av2_intra_smooth_h_4x4(ptr, ptr, ptr)
 declare void @av2_intra_directional_4x4(ptr, i32, ptr)
 declare void @av2_intra_filter_recursive_4x4(ptr, ptr, i32, ptr)
+declare void @av2_intra_edge_smooth_4(ptr, i32, ptr)
+declare void @av2_intra_mrl_predict_4x4(ptr, ptr, i32, i32, i32, ptr)
 
 @.str.pass = private unnamed_addr constant [85 x i8] c"[PASS] test_intra_pred: DC/V/H/Smooth-VH/Paeth/56-Angle/FilterIntra/CfL all verified\00"
 @.str.fail = private unnamed_addr constant [41 x i8] c"[FAIL] test_intra_pred: prediction error\00"
@@ -99,7 +101,39 @@ t_rec:
   call void @av2_intra_filter_recursive_4x4(ptr %top, ptr %left, i32 90, ptr %pred)
   %rec0 = load i32, ptr %pred, align 4
   %ok_rec = icmp eq i32 %rec0, 99
-  br i1 %ok_rec, label %pass, label %fail
+  br i1 %ok_rec, label %t_mrl_edge, label %fail
+
+t_mrl_edge:
+  ; 11. AV2 Intra Edge Smooth: out[0]=100, out[3]=(120+390+2)>>2=128
+  %sm_out = alloca [4 x i32], align 16
+  call void @av2_intra_edge_smooth_4(ptr %top, i32 90, ptr %sm_out)
+  %se0 = load i32, ptr %sm_out, align 4
+  %pse3 = getelementptr inbounds [4 x i32], ptr %sm_out, i32 0, i32 3
+  %se3 = load i32, ptr %pse3, align 4
+  %ok_se0 = icmp eq i32 %se0, 100
+  %ok_se3 = icmp eq i32 %se3, 128
+  %ok_se = and i1 %ok_se0, %ok_se3
+  br i1 %ok_se, label %t_mrl, label %fail
+
+t_mrl:
+  ; 12. AV2 Multi-Reference Line (MRL): line_idx=2 holds [200,210,220,230], V mode -> pred[15]=230
+  %mrl_t = alloca [16 x i32], align 16
+  %mrl_l = alloca [16 x i32], align 16
+  %pm8 = getelementptr inbounds [16 x i32], ptr %mrl_t, i32 0, i32 8
+  store i32 200, ptr %pm8, align 4
+  %pm9 = getelementptr inbounds [16 x i32], ptr %mrl_t, i32 0, i32 9
+  store i32 210, ptr %pm9, align 4
+  %pm10 = getelementptr inbounds [16 x i32], ptr %mrl_t, i32 0, i32 10
+  store i32 220, ptr %pm10, align 4
+  %pm11 = getelementptr inbounds [16 x i32], ptr %mrl_t, i32 0, i32 11
+  store i32 230, ptr %pm11, align 4
+  call void @av2_intra_mrl_predict_4x4(ptr %mrl_t, ptr %mrl_l, i32 2, i32 1, i32 90, ptr %pred)
+  %pm_o0 = load i32, ptr %pred, align 4
+  %pm_o15 = load i32, ptr %p15, align 4
+  %ok_m0 = icmp eq i32 %pm_o0, 200
+  %ok_m15 = icmp eq i32 %pm_o15, 230
+  %ok_mrl = and i1 %ok_m0, %ok_m15
+  br i1 %ok_mrl, label %pass, label %fail
 
 pass:
   %_p = call i32 @puts(ptr @.str.pass)

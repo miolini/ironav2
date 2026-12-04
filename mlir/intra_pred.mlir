@@ -462,4 +462,92 @@ module {
     }
     return
   }
+
+  // =========================================================================
+  // AV2 Intra Reference Edge Smoothing Filter ([1, 2, 1] >> 2)
+  // Smooths a 4-sample top or left reference edge using causal prev_edge
+  // (top-left corner) at index 0 and boundary replication at index 3.
+  // =========================================================================
+  func.func @av2_intra_edge_smooth_4(
+      %ref_in: memref<4xi32>, %prev_edge: i32, %ref_out: memref<4xi32>) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c2 = arith.constant 2 : index
+    %c3 = arith.constant 3 : index
+    %c2_i32 = arith.constant 2 : i32
+    %c3_i32 = arith.constant 3 : i32
+
+    %v0 = memref.load %ref_in[%c0] : memref<4xi32>
+    %v1 = memref.load %ref_in[%c1] : memref<4xi32>
+    %v2 = memref.load %ref_in[%c2] : memref<4xi32>
+    %v3 = memref.load %ref_in[%c3] : memref<4xi32>
+
+    // out[0] = (prev + 2*v0 + v1 + 2) >> 2
+    %t0a = arith.muli %v0, %c2_i32 : i32
+    %t0b = arith.addi %prev_edge, %t0a : i32
+    %t0c = arith.addi %t0b, %v1 : i32
+    %t0d = arith.addi %t0c, %c2_i32 : i32
+    %o0 = arith.shrsi %t0d, %c2_i32 : i32
+    memref.store %o0, %ref_out[%c0] : memref<4xi32>
+
+    // out[1] = (v0 + 2*v1 + v2 + 2) >> 2
+    %t1a = arith.muli %v1, %c2_i32 : i32
+    %t1b = arith.addi %v0, %t1a : i32
+    %t1c = arith.addi %t1b, %v2 : i32
+    %t1d = arith.addi %t1c, %c2_i32 : i32
+    %o1 = arith.shrsi %t1d, %c2_i32 : i32
+    memref.store %o1, %ref_out[%c1] : memref<4xi32>
+
+    // out[2] = (v1 + 2*v2 + v3 + 2) >> 2
+    %t2a = arith.muli %v2, %c2_i32 : i32
+    %t2b = arith.addi %v1, %t2a : i32
+    %t2c = arith.addi %t2b, %v3 : i32
+    %t2d = arith.addi %t2c, %c2_i32 : i32
+    %o2 = arith.shrsi %t2d, %c2_i32 : i32
+    memref.store %o2, %ref_out[%c2] : memref<4xi32>
+
+    // out[3] = (v2 + 3*v3 + 2) >> 2
+    %t3a = arith.muli %v3, %c3_i32 : i32
+    %t3b = arith.addi %v2, %t3a : i32
+    %t3c = arith.addi %t3b, %c2_i32 : i32
+    %o3 = arith.shrsi %t3c, %c2_i32 : i32
+    memref.store %o3, %ref_out[%c3] : memref<4xi32>
+    return
+  }
+
+  // =========================================================================
+  // AV2 Multi-Reference Line (MRL) Intra Prediction for 4x4 Blocks
+  // Selects non-adjacent reference line k in [0..3] from ref_lines_top[4x4]
+  // and ref_lines_left[4x4], and dispatches AV2 intra prediction.
+  // =========================================================================
+  func.func @av2_intra_mrl_predict_4x4(
+      %ref_lines_top: memref<16xi32>, %ref_lines_left: memref<16xi32>,
+      %line_idx: i32, %mode: i32, %top_left: i32, %pred: memref<16xi32>) {
+    %top_sel = memref.alloca() : memref<4xi32>
+    %left_sel = memref.alloca() : memref<4xi32>
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c4 = arith.constant 4 : index
+    %c0_i32 = arith.constant 0 : i32
+    %c3_i32 = arith.constant 3 : i32
+
+    %lt0 = arith.cmpi slt, %line_idx, %c0_i32 : i32
+    %k0 = arith.select %lt0, %c0_i32, %line_idx : i32
+    %gt3 = arith.cmpi sgt, %k0, %c3_i32 : i32
+    %k = arith.select %gt3, %c3_i32, %k0 : i32
+    %k_idx = arith.index_cast %k : i32 to index
+    %base = arith.muli %k_idx, %c4 : index
+
+    scf.for %i = %c0 to %c4 step %c1 {
+      %src_i = arith.addi %base, %i : index
+      %vt = memref.load %ref_lines_top[%src_i] : memref<16xi32>
+      %vl = memref.load %ref_lines_left[%src_i] : memref<16xi32>
+      memref.store %vt, %top_sel[%i] : memref<4xi32>
+      memref.store %vl, %left_sel[%i] : memref<4xi32>
+    }
+
+    func.call @av2_intra_predict_4x4(%mode, %top_sel, %left_sel, %top_left, %pred)
+        : (i32, memref<4xi32>, memref<4xi32>, i32, memref<16xi32>) -> ()
+    return
+  }
 }

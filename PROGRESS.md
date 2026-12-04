@@ -48,6 +48,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M40**: AV2-Exact 15-bit MSAC Encoder (`av2_msac_enc_*`) paired bit-exact with `dav2d`-matching MSAC Decoder in pure LLVM IR (`ir/msac.ll`, `ir/test_msac.ll`)
 - [x] **M41**: 3-Frame Hierarchical B-Frame GOP (`I0 -> P2 -> B1`) with AV2 OPFL Optical Flow Refinement in pure LLVM IR + MLIR (`ir/codec_pipeline.ll`, `ir/test_e2e.ll`)
 - [x] **M42**: AV2 Directional Wedge Compound Masks (`WEDGE_COMP`, 8 orientations + sign inversion) in pure MLIR (`mlir/inter_pred.mlir`, `ir/test_inter_pred.ll`)
+- [x] **M43**: AV2 Multi-Reference Line Intra Prediction (`MRL`, lines 0..3) & Intra Edge Reference Smoothing (`[1,2,1]>>2`) in pure MLIR (`mlir/intra_pred.mlir`, `ir/test_intra_pred.ll`)
 
 ---
 
@@ -450,3 +451,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Implemented `@av2_inter_wedge_blend_4x4` in pure MLIR supporting 8 cardinal and oblique wedge orientations (`V`, `H`, `±45°`, `±63°`, `±27°`) plus sign inversion (`wedge_sign`) with smooth 6-bit anti-aliased masks `m ∈ [0, 64]` (`out = (m * p0 + (64 - m) * p1 + 32) >> 6`).
   - Verified natively via `ir/test_inter_pred.ll` (exact `55` for `wedge_sign = 0` and `49` for `wedge_sign = 1` on vertical wedge blending).
+
+### M43 — AV2 Multi-Reference Line Intra (`MRL`) & Intra Edge Smoothing (Pure MLIR)
+- **Date**: 2026-12-04
+- **Status**: Complete
+- **Files**: `mlir/intra_pred.mlir`, `ir/test_intra_pred.ll`
+- **Summary**:
+  - Implemented `@av2_intra_edge_smooth_4` (`[1, 2, 1] >> 2` rounded causal edge reference smoothing filter) and `@av2_intra_mrl_predict_4x4` (AV2 Multi-Reference Line selector across reference lines `0..3` dispatching intra prediction) in pure MLIR.
+  - Verified natively via `ir/test_intra_pred.ll` (exact `[100, ..., 128]` edge smoothing and exact `line_idx = 2` MRL vertical prediction `[200..230]`).

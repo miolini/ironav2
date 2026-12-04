@@ -312,3 +312,268 @@ upd_cnt:
 done:
   ret i32 %val
 }
+
+; ============================================================================
+; AV2-Exact 15-bit MSAC Encoder (Daala / AVM od_ec_enc paired bit-exact with
+; av2_msac_decode_symbol_adapt / dav2d_msac_decode_symbol_adapt_c)
+; %Av2MsacEnc = { low(i64), rng(i32), cnt(i32), buf(ptr), pos(i64), cap(i64), allow_upd(i32) }
+; ============================================================================
+
+%Av2MsacEnc = type { i64, i32, i32, ptr, i64, i64, i32 }
+
+define internal void @msac_enc_carry_byte(ptr %e, i32 %byte_with_carry) {
+entry:
+  %p_buf = getelementptr inbounds %Av2MsacEnc, ptr %e, i32 0, i32 3
+  %p_pos = getelementptr inbounds %Av2MsacEnc, ptr %e, i32 0, i32 4
+  %p_cap = getelementptr inbounds %Av2MsacEnc, ptr %e, i32 0, i32 5
+  %buf = load ptr, ptr %p_buf, align 8
+  %pos = load i64, ptr %p_pos, align 8
+  %cap = load i64, ptr %p_cap, align 8
+
+  %carry = icmp sge i32 %byte_with_carry, 256
+  br i1 %carry, label %prop_carry, label %store_b
+
+prop_carry:
+  ; Propagate carry backward through previous 0xFF bytes in buf[0..pos-1]
+  %has_prev = icmp ugt i64 %pos, 0
+  br i1 %has_prev, label %prop_loop, label %store_b
+
+prop_loop:
+  %idx = phi i64 [ %pos, %prop_carry ], [ %idx_m1, %prop_cont ]
+  %idx_m1 = sub i64 %idx, 1
+  %pp = getelementptr inbounds i8, ptr %buf, i64 %idx_m1
+  %pv = load i8, ptr %pp, align 1
+  %pv_inc = add i8 %pv, 1
+  store i8 %pv_inc, ptr %pp, align 1
+  %was_ff = icmp eq i8 %pv, -1
+  %can_more = icmp ugt i64 %idx_m1, 0
+  %keep = and i1 %was_ff, %can_more
+  br i1 %keep, label %prop_cont, label %store_b
+
+prop_cont:
+  br label %prop_loop
+
+store_b:
+  %ok = icmp ult i64 %pos, %cap
+  br i1 %ok, label %do_store, label %done
+
+do_store:
+  %b8 = trunc i32 %byte_with_carry to i8
+  %pd = getelementptr inbounds i8, ptr %buf, i64 %pos
+  store i8 %b8, ptr %pd, align 1
+  %pos_n = add i64 %pos, 1
+  store i64 %pos_n, ptr %p_pos, align 8
+  br label %done
+
+done:
+  ret void
+}
+
+define internal void @msac_enc_norm(ptr %e, i64 %low0, i32 %rng0) {
+entry:
+  %lz = call i32 @llvm.ctlz.i32(i32 %rng0, i1 true)
+  %x1 = xor i32 31, %lz
+  %d = xor i32 15, %x1
+  %p_low = getelementptr inbounds %Av2MsacEnc, ptr %e, i32 0, i32 0
+  %p_rng = getelementptr inbounds %Av2MsacEnc, ptr %e, i32 0, i32 1
+  %p_cnt = getelementptr inbounds %Av2MsacEnc, ptr %e, i32 0, i32 2
+  %cnt0 = load i32, ptr %p_cnt, align 4
+  %c0 = add i32 %cnt0, %d
+  %rng_new = shl i32 %rng0, %d
+  store i32 %rng_new, ptr %p_rng, align 4
+
+  %ge0 = icmp sge i32 %c0, 0
+  br i1 %ge0, label %emit_bytes, label %no_emit
+
+no_emit:
+  %d64 = zext i32 %d to i64
+  %low_sh = shl i64 %low0, %d64
+  store i64 %low_sh, ptr %p_low, align 8
+  store i32 %c0, ptr %p_cnt, align 4
+  ret void
+
+emit_bytes:
+  ; First byte sits at bit (16 - (d - c0)) = (16 + c0 - d), then shift remaining c0 bits
+  %s1 = sub i32 %d, %c0
+  %s1_64 = zext i32 %s1 to i64
+  %low1 = shl i64 %low0, %s1_64
+  %b1_64 = lshr i64 %low1, 16
+  %b1 = trunc i64 %b1_64 to i32
+  call void @msac_enc_carry_byte(ptr %e, i32 %b1)
+  %low1_m = and i64 %low1, 65535
+  %c1 = sub i32 %c0, 8
+  %ge8 = icmp sge i32 %c1, 0
+  br i1 %ge8, label %emit_second, label %finish_sh
+
+emit_second:
+  %low2 = shl i64 %low1_m, 8
+  %b2_64 = lshr i64 %low2, 16
+  %b2 = trunc i64 %b2_64 to i32
+  call void @msac_enc_carry_byte(ptr %e, i32 %b2)
+  %low2_m = and i64 %low2, 65535
+  %c2 = sub i32 %c1, 8
+  br label %finish_sh
+
+finish_sh:
+  %low_rem = phi i64 [ %low1_m, %emit_bytes ], [ %low2_m, %emit_second ]
+  %c_rem = phi i32 [ %c1, %emit_bytes ], [ %c2, %emit_second ]
+  %rem_sh = add i32 %c_rem, 8
+  %rem_sh64 = zext i32 %rem_sh to i64
+  %low_final = shl i64 %low_rem, %rem_sh64
+  store i64 %low_final, ptr %p_low, align 8
+  store i32 %c_rem, ptr %p_cnt, align 4
+  ret void
+}
+
+define void @av2_msac_enc_init(ptr %e, ptr %buf, i64 %cap, i32 %disable_cdf_update) {
+entry:
+  %p_low = getelementptr inbounds %Av2MsacEnc, ptr %e, i32 0, i32 0
+  %p_rng = getelementptr inbounds %Av2MsacEnc, ptr %e, i32 0, i32 1
+  %p_cnt = getelementptr inbounds %Av2MsacEnc, ptr %e, i32 0, i32 2
+  %p_buf = getelementptr inbounds %Av2MsacEnc, ptr %e, i32 0, i32 3
+  %p_pos = getelementptr inbounds %Av2MsacEnc, ptr %e, i32 0, i32 4
+  %p_cap = getelementptr inbounds %Av2MsacEnc, ptr %e, i32 0, i32 5
+  %p_upd = getelementptr inbounds %Av2MsacEnc, ptr %e, i32 0, i32 6
+
+  store i64 0, ptr %p_low, align 8
+  store i32 32768, ptr %p_rng, align 4
+  store i32 -9, ptr %p_cnt, align 4
+  store ptr %buf, ptr %p_buf, align 8
+  store i64 0, ptr %p_pos, align 8
+  store i64 %cap, ptr %p_cap, align 8
+  %allow = icmp eq i32 %disable_cdf_update, 0
+  %allow32 = zext i1 %allow to i32
+  store i32 %allow32, ptr %p_upd, align 4
+  ret void
+}
+
+define internal i32 @msac_calc_v(i32 %rng, ptr %cdf, i32 %n_symbols, i32 %idx) {
+entry:
+  %is_end = icmp uge i32 %idx, %n_symbols
+  br i1 %is_end, label %ret_zero, label %calc
+
+ret_zero:
+  ret i32 0
+
+calc:
+  %r = lshr i32 %rng, 8
+  %tbl_row = sub i32 %n_symbols, 1
+  %p_cdf = getelementptr inbounds i16, ptr %cdf, i32 %idx
+  %cdf16 = load i16, ptr %p_cdf, align 2
+  %cdf32 = zext i16 %cdf16 to i32
+  %p_mp = getelementptr inbounds [7 x [8 x i16]], ptr @av2_msac_min_prob, i32 0, i32 %tbl_row, i32 %idx
+  %mp16 = load i16, ptr %p_mp, align 2
+  %mp32 = zext i16 %mp16 to i32
+  %cdf_or = or i32 %cdf32, 127
+  %p_raw = sub i32 %cdf_or, %mp32
+  %p_pos = icmp sgt i32 %p_raw, 0
+  %p = select i1 %p_pos, i32 %p_raw, i32 0
+  %rp = mul i32 %r, %p
+  %rp10 = lshr i32 %rp, 10
+  %v = shl i32 %rp10, 3
+  ret i32 %v
+}
+
+define void @av2_msac_encode_symbol_adapt(ptr %e, i32 %val, ptr %cdf, i32 %n_symbols) {
+entry:
+  %p_low = getelementptr inbounds %Av2MsacEnc, ptr %e, i32 0, i32 0
+  %p_rng = getelementptr inbounds %Av2MsacEnc, ptr %e, i32 0, i32 1
+  %p_upd = getelementptr inbounds %Av2MsacEnc, ptr %e, i32 0, i32 6
+  %low = load i64, ptr %p_low, align 8
+  %rng = load i32, ptr %p_rng, align 4
+
+  %v = call i32 @msac_calc_v(i32 %rng, ptr %cdf, i32 %n_symbols, i32 %val)
+  %is_z = icmp eq i32 %val, 0
+  br i1 %is_z, label %u_is_rng, label %u_calc
+
+u_is_rng:
+  br label %have_u
+
+u_calc:
+  %vm1 = sub i32 %val, 1
+  %u_v = call i32 @msac_calc_v(i32 %rng, ptr %cdf, i32 %n_symbols, i32 %vm1)
+  br label %have_u
+
+have_u:
+  %u = phi i32 [ %rng, %u_is_rng ], [ %u_v, %u_calc ]
+  %delta = sub i32 %rng, %u
+  %delta64 = zext i32 %delta to i64
+  %low_new = add i64 %low, %delta64
+  %rng_new = sub i32 %u, %v
+  call void @msac_enc_norm(ptr %e, i64 %low_new, i32 %rng_new)
+
+  ; Identical AV2 3-stage CDF adaptation
+  %allow = load i32, ptr %p_upd, align 4
+  %do_upd = icmp ne i32 %allow, 0
+  br i1 %do_upd, label %adapt, label %done
+
+adapt:
+  %p_pc = getelementptr inbounds i16, ptr %cdf, i32 %n_symbols
+  %pc16 = load i16, ptr %p_pc, align 2
+  %pc = zext i16 %pc16 to i32
+  %count = and i32 %pc, 255
+  %base_rate = call i32 @msac_get_rate(i32 %pc, i32 %count)
+  %gt2 = icmp ugt i32 %n_symbols, 2
+  %bonus = zext i1 %gt2 to i32
+  %rate = add i32 %base_rate, %bonus
+  br label %upd_loop
+
+upd_loop:
+  %i = phi i32 [ 0, %adapt ], [ %i_next, %upd_loop ]
+  %pi = getelementptr inbounds i16, ptr %cdf, i32 %i
+  %cur16 = load i16, ptr %pi, align 2
+  %cur = zext i16 %cur16 to i32
+  %lt_val = icmp ult i32 %i, %val
+  %d_up = sub i32 32768, %cur
+  %s_up = lshr i32 %d_up, %rate
+  %v_up = add i32 %cur, %s_up
+  %s_dn = lshr i32 %cur, %rate
+  %v_dn = sub i32 %cur, %s_dn
+  %v_new = select i1 %lt_val, i32 %v_up, i32 %v_dn
+  %v_new16 = trunc i32 %v_new to i16
+  store i16 %v_new16, ptr %pi, align 2
+  %i_next = add i32 %i, 1
+  %ucont = icmp ult i32 %i_next, %n_symbols
+  br i1 %ucont, label %upd_loop, label %upd_cnt
+
+upd_cnt:
+  %lt32 = icmp ult i32 %count, 32
+  %inc = zext i1 %lt32 to i32
+  %pc_new = add i32 %pc, %inc
+  %pc_new16 = trunc i32 %pc_new to i16
+  store i16 %pc_new16, ptr %p_pc, align 2
+  br label %done
+
+done:
+  ret void
+}
+
+define i64 @av2_msac_enc_finish(ptr %e) {
+entry:
+  %p_low = getelementptr inbounds %Av2MsacEnc, ptr %e, i32 0, i32 0
+  %p_cnt = getelementptr inbounds %Av2MsacEnc, ptr %e, i32 0, i32 2
+  %p_pos = getelementptr inbounds %Av2MsacEnc, ptr %e, i32 0, i32 4
+
+  %low0 = load i64, ptr %p_low, align 8
+  %cnt0 = load i32, ptr %p_cnt, align 4
+  ; Shift out remaining bits (add 0x7FFF to place final value strictly inside [low, low+rng))
+  %low_r = add i64 %low0, 32767
+  %rem = sub i32 7, %cnt0
+  %rem64 = zext i32 %rem to i64
+  %low_sh = shl i64 %low_r, %rem64
+  ; Emit 3 bytes (bits 23..16, 15..8, 7..0)
+  %b0_64 = lshr i64 %low_sh, 24
+  %b0 = trunc i64 %b0_64 to i32
+  call void @msac_enc_carry_byte(ptr %e, i32 %b0)
+  %b1_64 = lshr i64 %low_sh, 16
+  %b1_m = and i64 %b1_64, 255
+  %b1 = trunc i64 %b1_m to i32
+  call void @msac_enc_carry_byte(ptr %e, i32 %b1)
+  %b2_64 = lshr i64 %low_sh, 8
+  %b2_m = and i64 %b2_64, 255
+  %b2 = trunc i64 %b2_m to i32
+  call void @msac_enc_carry_byte(ptr %e, i32 %b2)
+
+  %pos = load i64, ptr %p_pos, align 8
+  ret i64 %pos
+}

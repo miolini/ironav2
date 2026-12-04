@@ -45,6 +45,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M37**: AV2 Lagrangian RDO Engine (`J = SSE + lambda * R`) & 4-Way Transform-Type Selector (`DCT`, `ADST`, `FlipADST`, `IDTX`) in pure LLVM IR (`ir/rdo.ll`, `ir/test_rdo.ll`)
 - [x] **M38**: AV2 Exact Reversible 4x4 Walsh-Hadamard Transform (`WHT4x4`) for Lossless Mode in pure MLIR (`mlir/transforms.mlir`)
 - [x] **M39**: AV2 Decoder-Side Motion Vector Refinement (`REFINE_MV` / DMVR) in pure MLIR (`mlir/inter_pred.mlir`)
+- [x] **M40**: AV2-Exact 15-bit MSAC Encoder (`av2_msac_enc_*`) paired bit-exact with `dav2d`-matching MSAC Decoder in pure LLVM IR (`ir/msac.ll`, `ir/test_msac.ll`)
 
 ---
 
@@ -422,3 +423,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Implemented AV2 bilateral decoder-side MV refinement (`av2_inter_refine_mv_4x4`), searching symmetric opposite offsets `(dx, dy)` in `[-1, +1] x [-1, +1]` to minimize `SAD(ref0(+dx,+dy), ref1(-dx,-dy))`.
   - Verified natively via `ir/test_inter_pred.ll` (recovering exact `dx = +1` refinement on a 2-pixel displaced bilateral reference pair).
+
+### M40 — AV2-Exact 15-bit MSAC Encoder Paired with `dav2d` MSAC Decoder (Pure LLVM IR)
+- **Date**: 2026-12-04
+- **Status**: Complete
+- **Files**: `ir/msac.ll`, `ir/test_msac.ll`
+- **Summary**:
+  - Implemented the exact Daala / AVM / AV2 15-bit MSAC encoder (`av2_msac_enc_init`, `av2_msac_encode_symbol_adapt`, `av2_msac_enc_finish`) with carry-propagating byte emission, exact `av2_msac_min_prob[7][8]` interval splits, and identical 3-stage CDF adaptation.
+  - Verified 64-symbol adaptive 4-ary MSAC encode -> `dav2d`-exact MSAC decode roundtrip bit-for-bit via `ir/test_msac.ll`: `[PASS] test_msac: AV2-exact 15-bit MSAC Enc<->Dec (64 adaptive 4-ary syms) verified!`.

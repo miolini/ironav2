@@ -27,8 +27,9 @@ MLIR_TO_LLVM_PASSES := \
 	--reconcile-unrealized-casts
 
 # Source discovery (pure .ll and .mlir only)
-LIB_IR_SRCS := $(filter-out ir/test_%.ll, $(wildcard ir/*.ll))
+LIB_IR_SRCS := $(filter-out ir/test_%.ll ir/bench_%.ll, $(wildcard ir/*.ll))
 TEST_IR_SRCS := $(wildcard ir/test_*.ll)
+BENCH_IR_SRC := ir/bench_ironav2.ll
 MLIR_KERNEL_SRCS := $(wildcard mlir/*.mlir)
 MLIR_TARGET_SRCS := $(wildcard mlir/targets/*.mlir)
 
@@ -36,7 +37,7 @@ LIB_IR_OBJS := $(patsubst ir/%.ll, $(OBJ_DIR)/ir_%.o, $(LIB_IR_SRCS))
 MLIR_KERNEL_LLS := $(patsubst mlir/%.mlir, $(IR_GEN_DIR)/mlir_%.ll, $(MLIR_KERNEL_SRCS))
 MLIR_KERNEL_OBJS := $(patsubst mlir/%.mlir, $(OBJ_DIR)/mlir_%.o, $(MLIR_KERNEL_SRCS))
 
-.PHONY: all verify test targets clean dirs
+.PHONY: all verify test bench targets clean dirs
 
 all: verify test
 
@@ -93,6 +94,14 @@ test: dirs $(LIB_IR_OBJS) $(MLIR_KERNEL_OBJS)
 		$(BIN_DIR)/$$name || exit 1; \
 	done
 	@echo "=== All native tests passed ==="
+
+# Build and run pure LLVM IR + MLIR benchmark suite + reference comparison
+bench: dirs $(LIB_IR_OBJS) $(MLIR_KERNEL_OBJS)
+	@$(LLVM_AS) $(BENCH_IR_SRC) -o $(IR_GEN_DIR)/bench_ironav2.bc
+	@$(OPT) -passes='verify,default<O2>' $(IR_GEN_DIR)/bench_ironav2.bc -o $(IR_GEN_DIR)/bench_ironav2.opt.bc
+	@$(LLC) -O2 -filetype=obj $(IR_GEN_DIR)/bench_ironav2.opt.bc -o $(OBJ_DIR)/bench_ironav2.o
+	@$(CLANG) $(OBJ_DIR)/bench_ironav2.o $(LIB_IR_OBJS) $(MLIR_KERNEL_OBJS) -o $(BIN_DIR)/bench_ironav2
+	@bash scripts/benchmark.sh
 
 # Cross-compile and verify all 7 target backends
 targets: dirs $(MLIR_KERNEL_LLS)

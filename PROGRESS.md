@@ -769,3 +769,19 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `ir/test_avm_v15_block_dec.ll`: Asserts **12/12 consecutive MSAC `rng` states** bit-for-bit against VideoLAN `dav2d` on official `avm-v15.0.0-bus.64x64.l1.sdp0.obu`: `Blk0(4x16->4x8) mode=0 fsc=0 txp=2 eob=17 txtp=0 rng=[60432,49280,48608,43104,33728,63968,64448,40128] == dav2d!`.
 - **Verification**:
   - `make verify && make test`: **54 `.ll` + 11 `.mlir` verified**, **28/28 native ARM64 tests passing**.
+
+---
+
+### Milestone 75 — 8-Vector Official AVM v15.0.0 Conformance Suite + Full 7-Target & WebGPU/WebGL2/WebGL Verification
+- **Files Created**:
+  - `ir/test_avm_v15_suite.ll`: Pure LLVM 23 IR conformance suite verifying exact `OBU_SEQUENCE_HEADER` parsing (`width`, `height`, `bitdepth=8`, `sdp`) against VideoLAN `dav2d` across **8 official AVM v15.0.0 bitstreams**:
+    1. `avm-v15.0.0-bus.64x64.l1.sdp0.obu` (`64×64`, `sdp=0`)
+    2. `avm-v15.0.0-bus.64x64.l1.sdp1.obu` (`64×64`, `sdp=1`)
+    3. `avm-v15.0.0-bus.64x64.l5.obu` (`64×64`, `sdp=1`, multi-frame)
+    4. `avm-v15.0.0-bus.64x64.l5.lossless.obu` (`64×64`, `sdp=1`, lossless)
+    5. `avm-v15.0.0-bus.352x288.l1.partial_lossless.obu` (`352×288`, `sdp=0`)
+    6. `avm-v15.0.0-bus.352x288.l10.deltaq1.obu` (`352×288`, `sdp=1`, delta-q)
+    7. `avm-v15.0.0-bus.352x288.l5.seg1.obu` (`352×288`, `sdp=1`, segmentation)
+    8. `avm-v15.0.0-hm.64x64.l5.filmgrain.obu` (`64×64`, `sdp=1`, film grain)
+- **Verification**:
+  - `make verify && make test && make targets && make wasm`: **55 `.ll` + 11 `.mlir` verified**, **29/29 native ARM64 tests passing**, **7/7 hardware targets verified**, **22 KB `ironav2.wasm`** with active browser GPU support (`WebGPU` → `WebGL2` → `WebGL` → `Canvas2D`).

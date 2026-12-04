@@ -42,7 +42,7 @@ ALL_LLS=()
 for f in ir/*.ll; do
   [ -e "$f" ] || continue
   case "$(basename "$f")" in
-    test_*.ll) continue ;;
+    test_*.ll|wasm_*.ll) continue ;;
   esac
   ALL_LLS+=("$f")
 done

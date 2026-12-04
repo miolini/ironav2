@@ -917,3 +917,14 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - 75-frame 1920x1080 `dogs` (`--cpu-used=4 --sb-size=128 --enable-deblocking=1 --kf-max-dist=60`): `diffs=0/233,280,000 == avmdec`.
 - **Next**:
   - Complete strict-CBR max-PSNR encoding and bit-exact + visual verification of all 20 demo streams.
+
+### Milestone 87 - Pure LLVM 23 IR GStreamer 1.0 Plugin (`ironav2enc` / `ironav2dec`) (PASS)
+- **Files created**: `ir/gst_ironav2.ll`, `ir/test_gst_ironav2.ll`.
+- **Files modified**: `Makefile` (`gst` target building `build/gst/libgstironav2.dylib`/`.so`), `README.md`.
+- **Implementation**:
+  - Authored a 100% pure LLVM 23 IR GStreamer 1.0 plugin exporting `gst_plugin_desc`, `gst_plugin_ironav2_get_desc`, `gst_plugin_ironav2_register`, `gst_ironav2_enc_get_type`, and `gst_ironav2_dec_get_type` using runtime `g_type_query` parent offset discovery for GStreamer 1.20-1.26+ ABI compatibility.
+  - Registered `ironav2enc` (`GstVideoEncoder`, `GST_RANK_PRIMARY=256`) with all 28 AV2 spec GObject properties (`bitrate`, `end-usage`, `qp`, `min-q`, `max-q`, `cpu-used=4`, `drop-frame=0`, `superblock-size=128`, `keyframe-max-dist=60`, `keyframe-min-dist=60`, `bit-depth`, `tile-columns`, `tile-rows`, `threads`, `enable-deblocking`, `enable-cdef`, `enable-restoration`, `enable-ccso`, `enable-smooth-intra`, `enable-paeth-intra`, `enable-cfl`, `enable-superres`, `enable-film-grain`, `enable-scc`, `enable-sef`, `skip-threshold`, `overshoot-pct`, `undershoot-pct`) and `I420`/`I420_10LE`/`I420_12LE` -> `video/x-av2` caps.
+  - Registered `ironav2dec` (`GstVideoDecoder`, `GST_RANK_PRIMARY=256`) with all 10 AV2 spec GObject properties (`threads`, `apply-deblocking`, `apply-cdef`, `apply-restoration`, `apply-film-grain`, `operating-point`, `output-all-layers`, `strict-conformance`, `max-frame-delay`, `gpu-accel`) and auto-detection for both official AVM v15.0.0 OBU temporal units and IronAV2 QT/MSAC payloads.
+- **Verification**:
+  - `make gst`: built `build/gst/libgstironav2.dylib` (349 KB) with all GStreamer 1.0 plugin entrypoints exported.
+  - `make verify && make test`: 69 `.ll` + 11 `.mlir` verified, 35/35 native tests pass (`test_gst_ironav2`: 2 elements, 28+10 properties, I=71B P=17B, MSE=11.50).

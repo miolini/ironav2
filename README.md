@@ -105,14 +105,14 @@ Measured natively on **Apple M2 Pro** (`arm64-apple-darwin`, 19-core Metal GPU, 
 ```text
 ironav2/
 ├── AGENTS.md                   # Engineering rules, bare-ptr ABI & pure-IR constraints
-├── PROGRESS.md                 # Chronological log across 85+ verified milestones (M1–M85)
+├── PROGRESS.md                 # Chronological log across 87+ verified milestones (M1-M87)
 ├── LICENSE                     # BSD 4-Clause License (Attribution Required)
-├── Makefile                    # MLIR/LLVM IR verification, LTO builds, tests & benchmarks
+├── Makefile                    # MLIR/LLVM IR verification, LTO builds, WASM, GStreamer & tests
 ├── scripts/
 │   ├── build_targets.sh        # 7-target backend compilation & verification matrix
 │   ├── benchmark.sh            # Benchmark harness (IronAV2 vs libaom, SVT-AV1, dav1d, dav2d)
 │   └── encode_av2_cbr.sh       # Default non-realtime max-PSNR strict CBR encoder wrapper (drop=0)
-├── ir/                         # 67 pure LLVM 23 IR (.ll) codec modules, tests & Metal GPU bench
+├── ir/                         # 69 pure LLVM 23 IR (.ll) codec, WASM, GStreamer & test modules
 └── mlir/                       # 11 pure MLIR (.mlir) compute & GPU/Tenstorrent kernel modules
     └── targets/
         ├── gpu_kernels.mlir    # Unified MLIR gpu.module (NVIDIA / AMD / Intel / Metal)
@@ -125,10 +125,30 @@ ironav2/
 
 IronAV2 enforces a zero high-level language policy for all codec and test logic. Tracked repository composition:
 
-- **67** `.ll` (pure LLVM 23 IR)
+- **69** `.ll` (pure LLVM 23 IR)
 - **11** `.mlir` (pure MLIR)
 - **3** `.sh` + **1** `Makefile` (compiler & tool invocation glue only)
 - **0** C, C++, Rust, Go, Python, or hand-written Assembly files
+
+### GStreamer 1.0 Plugin (`ironav2enc` / `ironav2dec`)
+
+IronAV2 includes a 100% pure LLVM 23 IR GStreamer 1.0 plugin ([`ir/gst_ironav2.ll`](ir/gst_ironav2.ll)) exporting `ironav2enc` (`GstVideoEncoder`, 28 AV2 spec properties) and `ironav2dec` (`GstVideoDecoder`, 10 AV2 spec properties):
+
+```bash
+# Build loadable GStreamer 1.0 plugin (build/gst/libgstironav2.dylib on macOS, .so on Linux)
+make gst
+
+# Inspect elements and all AV2 properties
+GST_PLUGIN_PATH=build/gst gst-inspect-1.0 ironav2
+GST_PLUGIN_PATH=build/gst gst-inspect-1.0 ironav2enc
+GST_PLUGIN_PATH=build/gst gst-inspect-1.0 ironav2dec
+
+# Example encode -> decode pipeline (non-realtime max-PSNR CBR, zero frame dropping)
+GST_PLUGIN_PATH=build/gst gst-launch-1.0 \
+  videotestsrc num-buffers=60 ! video/x-raw,format=I420,width=1920,height=1080,framerate=60/1 ! \
+  ironav2enc bitrate=2000 cpu-used=4 drop-frame=0 superblock-size=128 enable-deblocking=true ! \
+  ironav2dec apply-deblocking=true ! fakesink
+```
 
 ### Default Encoding Policy (Non-Realtime Max-PSNR CBR)
 
@@ -150,11 +170,14 @@ IronAV2's default encoding profile (`scripts/encode_av2_cbr.sh`) prioritizes max
 ### Build, Verify & Run Tests
 
 ```bash
-# 1. Verify all 67 LLVM IR (.ll) and 11 MLIR (.mlir) modules
+# 1. Verify all 69 LLVM IR (.ll) and 11 MLIR (.mlir) modules
 make verify
 
-# 2. Build and execute all 34 native host tests (including AVM v15.0.0 bit-exact I+P decoder)
+# 2. Build and execute all 35 native host tests (including AVM v15.0.0 & GStreamer plugin tests)
 make test
+
+# 3. Build loadable GStreamer 1.0 plugin (ironav2enc + ironav2dec)
+make gst
 
 # 3. Compile and verify all 7 hardware target backends
 make targets

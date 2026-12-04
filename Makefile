@@ -29,7 +29,7 @@ MLIR_TO_LLVM_PASSES := \
 	--reconcile-unrealized-casts
 
 # Source discovery (pure .ll and .mlir only)
-LIB_IR_SRCS := $(filter-out ir/test_%.ll ir/bench_%.ll ir/wasm_%.ll ir/encode_%.ll ir/ivf_to_%.ll, $(wildcard ir/*.ll))
+LIB_IR_SRCS := $(filter-out ir/test_%.ll ir/bench_%.ll ir/wasm_%.ll ir/encode_%.ll ir/ivf_to_%.ll ir/gst_%.ll, $(wildcard ir/*.ll))
 TEST_IR_SRCS := $(wildcard ir/test_*.ll)
 BENCH_IR_SRC := ir/bench_ironav2.ll
 MLIR_KERNEL_SRCS := $(wildcard mlir/*.mlir)
@@ -41,7 +41,7 @@ MLIR_KERNEL_LLS := $(patsubst mlir/%.mlir, $(IR_GEN_DIR)/mlir_%.ll, $(MLIR_KERNE
 MLIR_KERNEL_BCS := $(patsubst mlir/%.mlir, $(IR_GEN_DIR)/mlir_%.bc, $(MLIR_KERNEL_SRCS))
 MLIR_KERNEL_OBJS := $(patsubst mlir/%.mlir, $(OBJ_DIR)/mlir_%.o, $(MLIR_KERNEL_SRCS))
 
-.PHONY: all verify test bench bench-gpu wasm encoder mp4mux targets clean dirs
+.PHONY: all verify test bench bench-gpu wasm gst encoder mp4mux targets clean dirs
 
 all: verify test
 
@@ -97,14 +97,16 @@ verify: dirs
 	@echo "=== All IR/MLIR verification checks passed ==="
 
 # Build and run every pure LLVM IR test binary (ir/test_*.ll)
-test: dirs $(LIB_IR_OBJS) $(MLIR_KERNEL_OBJS)
+test: dirs $(LIB_IR_OBJS) $(MLIR_KERNEL_OBJS) $(OBJ_DIR)/gst_ironav2.o
 	@echo "=== Running Pure LLVM IR + MLIR Native Tests ==="
 	@for tf in $(TEST_IR_SRCS); do \
 		name=$$(basename $$tf .ll); \
 		echo "  [build-test] $$name"; \
 		$(LLVM_AS) $$tf -o $(IR_GEN_DIR)/$$name.bc || exit 1; \
 		$(LLC) -O3 -mcpu=native -filetype=obj $(IR_GEN_DIR)/$$name.bc -o $(OBJ_DIR)/$$name.o || exit 1; \
-		$(CLANG) $(OBJ_DIR)/$$name.o $(LIB_IR_OBJS) $(MLIR_KERNEL_OBJS) -o $(BIN_DIR)/$$name || exit 1; \
+		extra=""; \
+		if [ "$$name" = "test_gst_ironav2" ]; then extra="$(OBJ_DIR)/gst_ironav2.o"; fi; \
+		$(CLANG) $(OBJ_DIR)/$$name.o $$extra $(LIB_IR_OBJS) $(MLIR_KERNEL_OBJS) -o $(BIN_DIR)/$$name || exit 1; \
 		echo "  [run-test] $$name"; \
 		$(BIN_DIR)/$$name || exit 1; \
 	done
@@ -176,6 +178,32 @@ wasm: dirs $(WASM_IR_BCS) $(WASM_MLIR_BCS)
 		--export=ironav2_wasm_av2_mp4_decode_tu \
 		$(BUILD_DIR)/wasm/ironav2.o -o $(BUILD_DIR)/wasm/ironav2.wasm
 	@ls -lh $(BUILD_DIR)/wasm/ironav2.wasm
+
+# Build loadable GStreamer 1.0 plugin shared library (ironav2enc + ironav2dec) in 100% pure LLVM IR + MLIR
+$(OBJ_DIR)/gst_ironav2.o: ir/gst_ironav2.ll | dirs
+	@$(LLVM_AS) ir/gst_ironav2.ll -o $(IR_GEN_DIR)/gst_ironav2.bc
+	@$(OPT) -passes='verify,default<O2>' $(IR_GEN_DIR)/gst_ironav2.bc -o $(IR_GEN_DIR)/gst_ironav2.opt.bc
+	@$(LLC) -O2 -mcpu=native -relocation-model=pic -filetype=obj $(IR_GEN_DIR)/gst_ironav2.opt.bc -o $@
+
+gst: dirs $(OBJ_DIR)/gst_ironav2.o $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS)
+	@mkdir -p $(BUILD_DIR)/gst
+	@UNAME_S=$$(uname -s); \
+	if [ "$$UNAME_S" = "Darwin" ]; then \
+		GST_EXT="dylib"; \
+		GST_FLAGS="-dynamiclib"; \
+		if pkg-config --exists gstreamer-1.0 gstreamer-video-1.0 2>/dev/null; then \
+			GST_LIBS="$$(pkg-config --libs gstreamer-1.0 gstreamer-video-1.0 gobject-2.0 glib-2.0)"; \
+		else \
+			GST_LIBS="-undefined dynamic_lookup"; \
+		fi; \
+	else \
+		GST_EXT="so"; \
+		GST_FLAGS="-shared"; \
+		GST_LIBS="$$(pkg-config --libs gstreamer-1.0 gstreamer-video-1.0 gobject-2.0 glib-2.0 2>/dev/null || true)"; \
+	fi; \
+	echo "[GST-PLUGIN] Linking pure LLVM IR + MLIR -> $(BUILD_DIR)/gst/libgstironav2.$$GST_EXT"; \
+	$(CLANG) $$GST_FLAGS $(OBJ_DIR)/gst_ironav2.o $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS) $$GST_LIBS -o $(BUILD_DIR)/gst/libgstironav2.$$GST_EXT; \
+	ls -lh $(BUILD_DIR)/gst/libgstironav2.$$GST_EXT
 
 clean:
 	@rm -rf $(BUILD_DIR)

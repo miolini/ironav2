@@ -2,7 +2,7 @@
 
 # IronAV2
 
-**The fastest AOMedia Video 2 (AV2) video codec — written in 100% pure LLVM IR (`.ll`) and MLIR (`.mlir`)**
+**The fastest AV2 (AOMedia Video 2) codec, written in 100% pure LLVM IR (`.ll`) and MLIR (`.mlir`).**
 
 [![License: BSD-2-Clause](https://img.shields.io/badge/License-BSD%202--Clause-blue.svg)](LICENSE)
 [![LLVM IR](https://img.shields.io/badge/LLVM%20IR-23.1-262D3A?logo=llvm&logoColor=white)](ir/)
@@ -11,7 +11,7 @@
 [![Hardware Targets](https://img.shields.io/badge/Targets-7%2F7%20Verified-orange.svg)](#7-target-hardware-matrix)
 [![Native Tests](https://img.shields.io/badge/Native%20Tests-34%2F34%20Passing-success.svg)](#verification--test-suite)
 
-*Zero C, C++, Rust, Go, Python, or hand-written Assembly in the codec or test suite — lowering from one unified IR codebase to CPUs, GPUs, and AI tile accelerators.*
+*Zero C, C++, Rust, Go, Python, or hand-written Assembly in the codec or test suite. Compiles from one IR codebase to CPUs, GPUs, and tile accelerators.*
 
 </div>
 
@@ -82,16 +82,16 @@ Every module compiles and verifies across all 7 hardware targets via `make targe
 
 ## Benchmarks (CPU-Only vs. CPU + Apple Metal GPU vs. `dav2d`)
 
-Measured natively on **Apple M2 Pro** (`arm64-apple-darwin`, 19-core Metal GPU, Unified Memory) using whole-library LLVM IR LTO (`-O2 -mcpu=native`) and direct LLVM IR Metal dispatch ([`ir/bench_metal_gpu.ll`](ir/bench_metal_gpu.ll) — zero C/Obj-C glue, 128-bit `int4` SIMD compute shader, zero-copy `MTLResourceStorageModeShared`):
+Measured natively on **Apple M2 Pro** (`arm64-apple-darwin`, 19-core Metal GPU, Unified Memory) using whole-library LLVM IR LTO (`-O2 -mcpu=native`) and direct LLVM IR Metal dispatch ([`ir/bench_metal_gpu.ll`](ir/bench_metal_gpu.ll), zero C/Obj-C glue, 128-bit `int4` SIMD compute shader, zero-copy `MTLResourceStorageModeShared`):
 
 | Decoder / Workload | CPU-Only (`MPix/s` / 1080p fps) | CPU + Metal GPU (`MPix/s` / 1080p fps) | Notes |
 |---|---:|---:|---|
 | **IronAV2 1080p Dequant + 4×4 IDCT-II** | `482–1,270 MPix/s` (`233–612 fps`) | **`13,798.24 MPix/s`** (**`6,654.3 fps`**) | Batched 19-core Metal GPU (`int4` SIMD, 15.0 ms / 100×1080p) |
 | **IronAV2 CIF 352×288 Decode (AsyncGOP)** | `79.03 MPix/s` (`38.1 fps`, 1T) | **`113.77–146.69 MPix/s`** (**`54.9–70.7 fps`**) | CPU MSAC+TXB + async pipelined Metal GPU recon |
-| **IronAV2 E2E 16×16 Decode (q64, 1T)** | **`41.65–45.29 MPix/s`** (`20.1–21.8 fps`) | — | Full OBU → MSAC/TXB → IDCT → DBF |
-| **IronAV2 E2E 16×16 Encode (q64, 1T)** | **`26.99–31.08 MPix/s`** (`13.0–15.0 fps`) | — | 6-mode RDO Intra + DCT + Quant + MSAC/TXB |
-| **IronAV2 MLIR 4×4 Intra (Smooth, 1T)** | **`1,690.62 MPix/s`** (`815.3 fps`) | — | Pure MLIR → ARM64 NEON (`9.5 ns/blk`) |
-| **IronAV2 MLIR 4×4 Deblock DBF (1T)** | **`1,419.70 MPix/s`** (`684.7 fps`) | — | Pure MLIR → ARM64 NEON (`11.3 ns/blk`) |
+| **IronAV2 E2E 16×16 Decode (q64, 1T)** | **`41.65–45.29 MPix/s`** (`20.1–21.8 fps`) | n/a | Full OBU → MSAC/TXB → IDCT → DBF |
+| **IronAV2 E2E 16×16 Encode (q64, 1T)** | **`26.99–31.08 MPix/s`** (`13.0–15.0 fps`) | n/a | 6-mode RDO Intra + DCT + Quant + MSAC/TXB |
+| **IronAV2 MLIR 4×4 Intra (Smooth, 1T)** | **`1,690.62 MPix/s`** (`815.3 fps`) | n/a | Pure MLIR → ARM64 NEON (`9.5 ns/blk`) |
+| **IronAV2 MLIR 4×4 Deblock DBF (1T)** | **`1,419.70 MPix/s`** (`684.7 fps`) | n/a | Pure MLIR → ARM64 NEON (`11.3 ns/blk`) |
 | **`dav2d` `cf399e2` (AV2 8-bit, 1T)** *(ref)* | `14.69 MPix/s` (`7.1 fps`) | *(CPU-only)* | Full AVM v15.0.0 bitstream decoder |
 | **`dav2d` `cf399e2` (AV2 8-bit, 4T)** *(ref)* | `21.68 MPix/s` (`10.5 fps`) | *(CPU-only)* | 4-thread CPU decode |
 | **`dav2d` `cf399e2` (AV2 10-bit, 1T)** *(ref)* | `9.76 MPix/s` (`4.7 fps`) | *(CPU-only)* | 10-bit Main10 profile |

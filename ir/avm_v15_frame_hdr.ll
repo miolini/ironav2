@@ -266,8 +266,25 @@ r_seg_grp:
   br i1 %nred, label %r_inter_full, label %r_inter_red
 
 r_inter_red:
-  ; single_picture_header_flag == 1: exact 7 bits matching dav2d 8/8 vectors
-  %_r7 = call i64 @av2_br_read_bits(ptr %br, i32 7)
+  ; single_picture_header_flag == 1: exact AVM v15.0.0 inter + scc reads
+  %_rmvb_r = call i32 @av2_br_read_bit(ptr %br) ; enable_refmvbank
+  %drl_dr = call i32 @av2_br_read_bit(ptr %br)
+  %is_drl_er = icmp eq i32 %drl_dr, 0
+  br i1 %is_drl_er, label %r_drl2_r, label %r_bvp_r
+r_drl2_r:
+  %_drl2_r = call i32 @av2_br_read_bit(ptr %br)
+  br label %r_bvp_r
+r_bvp_r:
+  ; def_max_bvp_drl_bits: quniform(3) -> 1 bit, if 1 read 1 more bit
+  %q2_r = call i32 @av2_br_read_bit(ptr %br)
+  %q2_ge1r = icmp ne i32 %q2_r, 0
+  br i1 %q2_ge1r, label %r_q2xr, label %r_bawp_r
+r_q2xr:
+  %_q2xr = call i32 @av2_br_read_bit(ptr %br)
+  br label %r_bawp_r
+r_bawp_r:
+  %_afbvp_r = call i32 @av2_br_read_bit(ptr %br) ; allow_frame_max_bvp_drl_bits
+  %_bawp_r  = call i32 @av2_br_read_bit(ptr %br) ; enable_bawp
   br label %r_tx_grp
 
 r_inter_full:
@@ -329,9 +346,9 @@ r_q1x:
   br label %r_drl_f
 r_drl_f:
   %_afmd = call i32 @av2_br_read_bit(ptr %br)
-  ; def_max_bvp_drl_bits (quniform(7)) + allow_frame_max_bvp_drl_bits(1)
-  %q2 = call i64 @av2_br_read_bits(ptr %br, i32 2)
-  %q2_ge1 = icmp uge i64 %q2, 1
+  ; def_max_bvp_drl_bits (quniform(3): 1 or 2 bits) + allow_frame_max_bvp_drl_bits(1)
+  %q2 = call i32 @av2_br_read_bit(ptr %br)
+  %q2_ge1 = icmp ne i32 %q2, 0
   br i1 %q2_ge1, label %r_q2x, label %r_bvp_f
 r_q2x:
   %_q2x = call i32 @av2_br_read_bit(ptr %br)
@@ -360,7 +377,10 @@ r_mvtraj:
   %_fmvr = call i32 @av2_br_read_bit(ptr %br) ; flex_mvres
   %_gm = call i32 @av2_br_read_bit(ptr %br) ; global_motion
   %_srff = call i32 @av2_br_read_bit(ptr %br) ; short_refresh_frame_flags
-  ; read_sequence_scc_group_tool_flags
+  br label %r_scc_common
+
+r_scc_common:
+  ; read_sequence_scc_group_tool_flags (only when !single_picture_header_flag)
   %sct_sel = call i32 @av2_br_read_bit(ptr %br)
   %is_sct_adp = icmp ne i32 %sct_sel, 0
   br i1 %is_sct_adp, label %r_imv_chk, label %r_sct_fix
@@ -368,7 +388,7 @@ r_sct_fix:
   %sct_f = call i32 @av2_br_read_bit(ptr %br)
   br label %r_imv_chk
 r_imv_chk:
-  %sct_val = phi i32 [ 2, %r_mvtraj ], [ %sct_f, %r_sct_fix ]
+  %sct_val = phi i32 [ 2, %r_scc_common ], [ %sct_f, %r_sct_fix ]
   %sct_gt0 = icmp sgt i32 %sct_val, 0
   br i1 %sct_gt0, label %r_imv, label %r_tx_grp
 r_imv:
@@ -380,32 +400,83 @@ r_imv_f:
   br label %r_tx_grp
 
 r_tx_grp:
-  %seq_oh_nb = phi i32 [ 0, %r_inter_red ], [ %oh_nb, %r_imv_chk ], [ %oh_nb, %r_imv ], [ %oh_nb, %r_imv_f ]
-  %seq_sct = phi i32 [ 2, %r_inter_red ], [ %sct_val, %r_imv_chk ], [ %sct_val, %r_imv ], [ %sct_val, %r_imv_f ]
-  %seq_imv = phi i32 [ 0, %r_inter_red ], [ 0, %r_imv_chk ], [ 2, %r_imv ], [ %_imvf, %r_imv_f ]
-  ; txgrptools (off 60..66 = 6 bits for reduced_still_picture_header=1)
-  %_tx6 = call i64 @av2_br_read_bits(ptr %br, i32 6)
+  %seq_oh_nb = phi i32 [ 0, %r_bawp_r ], [ %oh_nb, %r_imv_chk ], [ %oh_nb, %r_imv ], [ %oh_nb, %r_imv_f ]
+  %seq_sct = phi i32 [ 2, %r_bawp_r ], [ %sct_val, %r_imv_chk ], [ %sct_val, %r_imv ], [ %sct_val, %r_imv_f ]
+  %seq_imv = phi i32 [ 2, %r_bawp_r ], [ 0, %r_imv_chk ], [ 2, %r_imv ], [ %_imvf, %r_imv_f ]
+  ; Exact read_sequence_transform_quant_entropy_group_tool_flags (decodeframe.c:6297)
+  %fsc = call i32 @av2_br_read_bit(ptr %br)
+  %no_fsc = icmp eq i32 %fsc, 0
+  br i1 %no_fsc, label %r_idtx_i, label %r_tx_rest
+r_idtx_i:
+  %_idtxi = call i32 @av2_br_read_bit(ptr %br)
+  br label %r_tx_rest
+r_tx_rest:
+  %_ist2 = call i64 @av2_br_read_bits(ptr %br, i32 2) ; enable_ist, enable_inter_ist
+  %_cdct = call i32 @av2_br_read_bit(ptr %br)         ; enable_chroma_dctonly
+  br i1 %nred, label %r_iddt, label %r_tx_tail
+r_iddt:
+  %_iddt = call i32 @av2_br_read_bit(ptr %br)         ; enable_inter_ddt
+  br label %r_tx_tail
+r_tx_tail:
+  %_rtps = call i32 @av2_br_read_bit(ptr %br)         ; reduced_tx_part_set
+  %_cctx = call i32 @av2_br_read_bit(ptr %br)         ; enable_cctx
+  %tcq0 = call i32 @av2_br_read_bit(ptr %br)          ; enable_tcq
+  %tcq_nz = icmp ne i32 %tcq0, 0
+  %tcq_ex = and i1 %tcq_nz, %nred
+  br i1 %tcq_ex, label %r_tcq2, label %r_ph_chk
+r_tcq2:
+  %tcq_b2 = call i32 @av2_br_read_bit(ptr %br)
+  %tcq_v2 = add i32 %tcq0, %tcq_b2
+  br label %r_ph_chk
+r_ph_chk:
+  %tcq = phi i32 [ %tcq0, %r_tx_tail ], [ %tcq_v2, %r_tcq2 ]
+  %ph_c0 = icmp eq i32 %tcq, 0
+  %ph_c2 = icmp sge i32 %tcq, 2
+  %has_ph = or i1 %ph_c0, %ph_c2
+  br i1 %has_ph, label %r_ph, label %r_avgcdf_chk
+r_ph:
+  %_ph = call i32 @av2_br_read_bit(ptr %br)           ; enable_parity_hiding
+  br label %r_avgcdf_chk
+r_avgcdf_chk:
+  br i1 %nred, label %r_avgcdf, label %r_quant_grp
+r_avgcdf:
+  %acdf = call i32 @av2_br_read_bit(ptr %br)          ; enable_avg_cdf
+  %has_acdf = icmp ne i32 %acdf, 0
+  br i1 %has_acdf, label %r_acdf_t, label %r_quant_grp
+r_acdf_t:
+  %_acdft = call i32 @av2_br_read_bit(ptr %br)        ; avg_cdf_type
+  br label %r_quant_grp
+r_quant_grp:
 
-  ; coef: tcq (1 bit for reduced_still_picture_header: off 66..67)
-  %tcq = call i32 @av2_br_read_bit(ptr %br)
-
-  ; quantflags (off 67..75 = 8 bits: sepuvdq, aceqdc, ydcdq, fydcdq, uvdcdq, fuvdcdq, uvacdq, fuvacdq)
+  ; Exact AVM v15.0.0 quantflags (decodeframe.c:6344-6367)
   %sepuv = call i32 @av2_br_read_bit(ptr %br)
   %aceqdc = call i32 @av2_br_read_bit(ptr %br)
-  %ydcdq = call i32 @av2_br_read_bit(ptr %br)
-  %_fydc = call i32 @av2_br_read_bit(ptr %br)
-  %uvdcdq = call i32 @av2_br_read_bit(ptr %br)
-  %_fuvdc = call i32 @av2_br_read_bit(ptr %br)
+  %neq_dc = icmp eq i32 %aceqdc, 0
+  br i1 %neq_dc, label %r_q_neq, label %r_q_uvac
+r_q_neq:
+  %_bydc = call i64 @av2_br_read_bits(ptr %br, i32 5)
+  %ydcdq_n = call i32 @av2_br_read_bit(ptr %br)
+  %_buvdc = call i64 @av2_br_read_bits(ptr %br, i32 5)
+  %uvdcdq_n = call i32 @av2_br_read_bit(ptr %br)
+  br label %r_q_uvac
+r_q_uvac:
+  %ydcdq  = phi i32 [ 0, %r_quant_grp ], [ %ydcdq_n,  %r_q_neq ]
+  %uvdcdq = phi i32 [ 0, %r_quant_grp ], [ %uvdcdq_n, %r_q_neq ]
+  %_buvac = call i64 @av2_br_read_bits(ptr %br, i32 5)
   %uvacdq = call i32 @av2_br_read_bit(ptr %br)
-  %_fuvac = call i32 @av2_br_read_bit(ptr %br)
 
-  ; inloopfilters (off 75..85 = 10 bits):
-  ; disable_lf_across_tiles(1), cdef(1), gdf(1), rst(1),
-  ; if rst { lr_disable_y(2), lr_disable_uv(2) -> or 3 bits }, cccso(1), df_par_bits_minus3(1)
-  ; Exact bit breakdown matching dav2d off 75->85:
+  ; Exact AVM v15.0.0 read_sequence_filter_group_tool_flags (decodeframe.c:6248)
   %_dlf = call i32 @av2_br_read_bit(ptr %br)
   %cdef = call i32 @av2_br_read_bit(ptr %br)
   %gdf = call i32 @av2_br_read_bit(ptr %br)
+  %gdf_nz = icmp ne i32 %gdf, 0
+  %sb_is64 = icmp eq i32 %sbsz, 64
+  %need_gdf_u = and i1 %gdf_nz, %sb_is64
+  br i1 %need_gdf_u, label %r_gdf_u, label %r_rst_chk
+r_gdf_u:
+  %_gdfu = call i32 @av2_br_read_bit(ptr %br)
+  br label %r_rst_chk
+r_rst_chk:
   %rst = call i32 @av2_br_read_bit(ptr %br)
   %has_rst = icmp ne i32 %rst, 0
   br i1 %has_rst, label %r_rstm, label %r_ccso
@@ -430,9 +501,24 @@ r_rstuv_def:
   br label %r_ccso
 
 r_ccso:
-  %rst_my = phi i32 [ 3, %r_tx_grp ], [ %lry, %r_rstuv ], [ %lry, %r_rstuv_def ]
-  %rst_muv = phi i32 [ 3, %r_tx_grp ], [ %lruv_o, %r_rstuv ], [ %lruv_d, %r_rstuv_def ]
+  %rst_my = phi i32 [ 3, %r_rst_chk ], [ %lry, %r_rstuv ], [ %lry, %r_rstuv_def ]
+  %rst_muv = phi i32 [ 3, %r_rst_chk ], [ %lruv_o, %r_rstuv ], [ %lruv_d, %r_rstuv_def ]
   %ccso = call i32 @av2_br_read_bit(ptr %br)
+  %has_ccso = icmp ne i32 %ccso, 0
+  br i1 %has_ccso, label %r_ccso_u, label %r_cdef_sk_chk
+r_ccso_u:
+  %_ccsou = call i32 @av2_br_read_bit(ptr %br)
+  br label %r_cdef_sk_chk
+r_cdef_sk_chk:
+  br i1 %nred, label %r_cdef_sk, label %r_df_bits
+r_cdef_sk:
+  %csk0 = call i32 @av2_br_read_bit(ptr %br)
+  %csk_is0 = icmp eq i32 %csk0, 0
+  br i1 %csk_is0, label %r_cdef_sk2, label %r_df_bits
+r_cdef_sk2:
+  %_csk1 = call i32 @av2_br_read_bit(ptr %br)
+  br label %r_df_bits
+r_df_bits:
   %df_b64 = call i64 @av2_br_read_bits(ptr %br, i32 2)
   %df_b32 = trunc i64 %df_b64 to i32
   %df_bits = add i32 2, %df_b32
@@ -603,8 +689,29 @@ ibc_done:
   ; 3. disable_cdf_update -> off=6
   %dis_cdf = call i32 @av2_br_read_bit(ptr %br)
 
-  ; 4. tile_info (for 1x1 superblock frame: uniform_tile_spacing=1 -> 1 bit, off=7)
+  ; 4. tile_info (uniform tile spacing + log2_cols / log2_rows for any resolution)
   %_t_unif = call i32 @av2_br_read_bit(ptr %br)
+  %p_sbsz = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 10
+  %sbsz_fh = load i32, ptr %p_sbsz, align 4
+  %sbsz_m1 = sub i32 %sbsz_fh, 1
+  %w_p = add i32 %mw, %sbsz_m1
+  %sb_cols = sdiv i32 %w_p, %sbsz_fh
+  %h_p = add i32 %mh, %sbsz_m1
+  %sb_rows = sdiv i32 %h_p, %sbsz_fh
+  %multi_c = icmp sgt i32 %sb_cols, 1
+  br i1 %multi_c, label %t_col_loop, label %t_row_chk
+t_col_loop:
+  %tc_b = call i32 @av2_br_read_bit(ptr %br)
+  %tc_more = icmp ne i32 %tc_b, 0
+  br i1 %tc_more, label %t_col_loop, label %t_row_chk
+t_row_chk:
+  %multi_r = icmp sgt i32 %sb_rows, 1
+  br i1 %multi_r, label %t_row_loop, label %t_done
+t_row_loop:
+  %tr_b = call i32 @av2_br_read_bit(ptr %br)
+  %tr_more = icmp ne i32 %tr_b, 0
+  br i1 %tr_more, label %t_row_loop, label %t_done
+t_done:
 
   ; 5. quant: yac (8 + !!hbd bits) -> off=15
   %has_hbd = icmp ne i32 %hbd, 0
@@ -629,7 +736,7 @@ r_dqres:
   br label %dq_done
 
 dq_done:
-  %dq_present = phi i32 [ 0, %ibc_done ], [ 0, %r_dq ], [ 1, %r_dqres ]
+  %dq_present = phi i32 [ 0, %t_done ], [ 0, %r_dq ], [ 1, %r_dqres ]
 
   ; 7. deblock (for !all_lossless): level_y[0..1], level_u/v, delta_q_y[0..1], u, v -> off=30
   %dby0 = call i32 @av2_br_read_bit(ptr %br)

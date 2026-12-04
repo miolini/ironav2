@@ -55,6 +55,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M47**: AV2 256×256 Superblock Partitioning (`HORZ_4`/`VERT_4`), 4-Tap Cubic Intra Edge Filter, and Cross-Component Prediction (`CCP`) in pure LLVM IR + MLIR (`ir/partition.ll`, `mlir/intra_pred.mlir`)
 - [x] **M48**: AV2 Local Warped Motion LSQ 4-Param Fit, 6-Tap Chroma Sub-Pel MC, AV2 TIP Temporal Interpolated Prediction, and Sub-Block 2×2 MFMV (`mlir/inter_pred.mlir`, `ir/mv_pred.ll`)
 - [x] **M49**: AV2 Guided Deblocking Filter (`GDF`), 8-Tap Narrow Deblocking (`filter8`), Non-Separable PC-Wiener Loop Restoration, and Luma-Guided Chroma CDEF (`mlir/loop_filter.mlir`, `ir/test_loop_filter.ll`)
+- [x] **M50**: Full AV2 Level-Map `TXB` Entropy Coding (`txb_skip`, `eob_pt`, `base_eob`, `base`, `coeff_br`, Exp-Golomb, DC/AC signs) over AV2-Exact 15-bit MSAC (`ir/txb_msac.ll`, `ir/test_txb_msac.ll`)
 
 ---
 
@@ -515,3 +516,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Implemented `@av2_deblock_8tap` (AV2 `filter8` 8-sample narrow flat deblocking), `@av2_gdf_filter_4x4` (AV2 Guided Deblocking Filter using 3×3 local cross-covariance/variance), `@av2_lr_pc_wiener_4x4` (3×3 non-separable PC-Wiener loop restoration in Q7), and `@av2_cdef_chroma_4x4` (luma-guided chroma CDEF) in pure MLIR.
   - Verified natively via `ir/test_loop_filter.ll` (`filter8 = 106`, `GDF < 108`, `PC-Wiener = 102`, `Chroma CDEF < 108`; 19/19 tests pass).
+
+### M50 — Full AV2 Level-Map `TXB` Entropy Coding over AV2-Exact 15-bit MSAC (Pure LLVM IR)
+- **Date**: 2026-12-04
+- **Status**: Complete
+- **Files**: `ir/txb_msac.ll`, `ir/test_txb_msac.ll`
+- **Summary**:
+  - Implemented AV2 Spec Section 5.11.39 level-map `TXB` coefficient entropy coding (`@av2_txb_msac_encode_4x4`, `@av2_txb_msac_decode_4x4`, `@av2_txb_cdfs_init`) directly on top of the `dav2d`-exact 15-bit MSAC engine: `txb_skip`, `eob_pt` + `eob_extra`, `coeff_base_eob`, reverse-scan `coeff_base`, 4-round `coeff_br` (`3..14`), Exp-Golomb (`>= 15`), adaptive DC sign, and equiprobable AC signs.
+  - Verified bit-exact roundtrip on skip and rich coefficient blocks (`-42, +19, -9, +5, -3, -2, +1`) via `ir/test_txb_msac.ll` (20/20 native tests pass).

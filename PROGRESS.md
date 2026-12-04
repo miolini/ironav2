@@ -44,6 +44,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M36**: AV2 6-Parameter Global Motion Projection (`av2_global_motion_project_4x4`) in pure MLIR (`mlir/inter_pred.mlir`)
 - [x] **M37**: AV2 Lagrangian RDO Engine (`J = SSE + lambda * R`) & 4-Way Transform-Type Selector (`DCT`, `ADST`, `FlipADST`, `IDTX`) in pure LLVM IR (`ir/rdo.ll`, `ir/test_rdo.ll`)
 - [x] **M38**: AV2 Exact Reversible 4x4 Walsh-Hadamard Transform (`WHT4x4`) for Lossless Mode in pure MLIR (`mlir/transforms.mlir`)
+- [x] **M39**: AV2 Decoder-Side Motion Vector Refinement (`REFINE_MV` / DMVR) in pure MLIR (`mlir/inter_pred.mlir`)
 
 ---
 
@@ -413,3 +414,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Added AV2's exact reversible integer lifting 4x4 Walsh-Hadamard Transform (`av2_fwht4x4`, `av2_iwht4x4`) used when `coded_lossless == 1` (`base_q_idx == 0`).
   - Verified bit-exact 0-error roundtrip across all 16 samples via `ir/test_tx_quant.ll`.
+
+### M39 — AV2 Decoder-Side Motion Vector Refinement (`REFINE_MV` / DMVR) (Pure MLIR)
+- **Date**: 2026-12-04
+- **Status**: Complete
+- **Files**: `mlir/inter_pred.mlir`, `ir/test_inter_pred.ll`
+- **Summary**:
+  - Implemented AV2 bilateral decoder-side MV refinement (`av2_inter_refine_mv_4x4`), searching symmetric opposite offsets `(dx, dy)` in `[-1, +1] x [-1, +1]` to minimize `SAD(ref0(+dx,+dy), ref1(-dx,-dy))`.
+  - Verified natively via `ir/test_inter_pred.ll` (recovering exact `dx = +1` refinement on a 2-pixel displaced bilateral reference pair).

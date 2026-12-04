@@ -11,6 +11,7 @@ declare void @av2_inter_opfl_refine_4x4(ptr, ptr, ptr)
 declare void @av2_interintra_blend_4x4(ptr, ptr, ptr, ptr)
 declare void @av2_inter_diffwtd_blend_4x4(ptr, ptr, ptr)
 declare void @av2_global_motion_project_4x4(ptr, ptr, ptr)
+declare void @av2_inter_refine_mv_4x4(ptr, ptr, ptr, ptr)
 
 @.str.pass = private unnamed_addr constant [91 x i8] c"[PASS] test_inter_pred: 8-tap MC, compound, OBMC, Warp, OPFL, InterIntra, DiffWtd, SAD OK!\00"
 @.str.fail = private unnamed_addr constant [43 x i8] c"[FAIL] test_inter_pred: verification error\00"
@@ -121,7 +122,30 @@ test_gm:
   call void @av2_global_motion_project_4x4(ptr %ref, ptr %gm, ptr %out)
   %vgm = load i32, ptr %out, align 4
   %ok10 = icmp eq i32 %vgm, 64
-  br i1 %ok10, label %pass, label %fail
+  br i1 %ok10, label %test_refinemv, label %fail
+
+test_refinemv:
+  ; 11. AV2 REFINE_MV: ref0 = ref(c*16), ref1 = shifted by +2 cols -> (c+2)*16
+  ; Opposite offset dx=+1 makes ref0(c+1) = (c+1)*16 == ref1(c-1) = (c+1)*16 (SAD=0!)
+  %ref1 = alloca [144 x i32], align 16
+  %rdx = alloca i32, align 4
+  %rdy = alloca i32, align 4
+  br label %rmv_i
+rmv_i:
+  %ri = phi i32 [ 0, %test_refinemv ], [ %ri_n, %rmv_i ]
+  %rc = urem i32 %ri, 12
+  %rc2 = add i32 %rc, 2
+  %rv = mul i32 %rc2, 16
+  %pr1 = getelementptr inbounds [144 x i32], ptr %ref1, i32 0, i32 %ri
+  store i32 %rv, ptr %pr1, align 4
+  %ri_n = add i32 %ri, 1
+  %rmc = icmp slt i32 %ri_n, 144
+  br i1 %rmc, label %rmv_i, label %rmv_run
+rmv_run:
+  call void @av2_inter_refine_mv_4x4(ptr %ref, ptr %ref1, ptr %rdx, ptr %rdy)
+  %gdx = load i32, ptr %rdx, align 4
+  %ok11 = icmp eq i32 %gdx, 1
+  br i1 %ok11, label %pass, label %fail
 
 pass:
   %_p = call i32 @puts(ptr @.str.pass)

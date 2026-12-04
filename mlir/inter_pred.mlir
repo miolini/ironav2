@@ -621,4 +621,81 @@ module {
     }
     return
   }
+
+  // =========================================================================
+  // AV2 Decoder-Side Motion Vector Refinement (REFINE_MV / DMVR)
+  // Searches symmetric opposite offsets (dx, dy) in [-1, +1] x [-1, +1]
+  // minimizing bilateral SAD(ref0(+dx,+dy), ref1(-dx,-dy)) around origin (3,3).
+  // =========================================================================
+  func.func @av2_inter_refine_mv_4x4(
+      %ref0_win: memref<144xi32>, %ref1_win: memref<144xi32>,
+      %out_dx: memref<1xi32>, %out_dy: memref<1xi32>) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c3 = arith.constant 3 : index
+    %c4 = arith.constant 4 : index
+    %c12 = arith.constant 12 : index
+    %c0_i32 = arith.constant 0 : i32
+    %c1_i32 = arith.constant 1 : i32
+    %c3_i32 = arith.constant 3 : i32
+    %cinf = arith.constant 2147483647 : i32
+
+    %best_dx, %best_dy, %_best_sad = scf.for %dy_u = %c0 to %c3 step %c1
+        iter_args(%bdx = %c0_i32, %bdy = %c0_i32, %bsad = %cinf)
+        -> (i32, i32, i32) {
+      %dy_u32 = arith.index_cast %dy_u : index to i32
+      %dy = arith.subi %dy_u32, %c1_i32 : i32
+      %ry0_base = arith.addi %c3_i32, %dy : i32
+      %ry1_base = arith.subi %c3_i32, %dy : i32
+
+      %idx_r, %idy_r, %isad_r = scf.for %dx_u = %c0 to %c3 step %c1
+          iter_args(%cdx = %bdx, %cdy = %bdy, %csad = %bsad)
+          -> (i32, i32, i32) {
+        %dx_u32 = arith.index_cast %dx_u : index to i32
+        %dx = arith.subi %dx_u32, %c1_i32 : i32
+        %rx0_base = arith.addi %c3_i32, %dx : i32
+        %rx1_base = arith.subi %c3_i32, %dx : i32
+
+        %sad = scf.for %r = %c0 to %c4 step %c1 iter_args(%acc_r = %c0_i32) -> (i32) {
+          %r_i32 = arith.index_cast %r : index to i32
+          %y0_i = arith.addi %ry0_base, %r_i32 : i32
+          %y1_i = arith.addi %ry1_base, %r_i32 : i32
+          %y0 = arith.index_cast %y0_i : i32 to index
+          %y1 = arith.index_cast %y1_i : i32 to index
+          %row0 = arith.muli %y0, %c12 : index
+          %row1 = arith.muli %y1, %c12 : index
+
+          %row_sad = scf.for %c = %c0 to %c4 step %c1 iter_args(%acc_c = %acc_r) -> (i32) {
+            %c_i32 = arith.index_cast %c : index to i32
+            %x0_i = arith.addi %rx0_base, %c_i32 : i32
+            %x1_i = arith.addi %rx1_base, %c_i32 : i32
+            %x0 = arith.index_cast %x0_i : i32 to index
+            %x1 = arith.index_cast %x1_i : i32 to index
+            %p0_idx = arith.addi %row0, %x0 : index
+            %p1_idx = arith.addi %row1, %x1 : index
+            %v0 = memref.load %ref0_win[%p0_idx] : memref<144xi32>
+            %v1 = memref.load %ref1_win[%p1_idx] : memref<144xi32>
+            %d = arith.subi %v0, %v1 : i32
+            %neg = arith.cmpi slt, %d, %c0_i32 : i32
+            %nd = arith.subi %c0_i32, %d : i32
+            %ad = arith.select %neg, %nd, %d : i32
+            %na = arith.addi %acc_c, %ad : i32
+            scf.yield %na : i32
+          }
+          scf.yield %row_sad : i32
+        }
+
+        %better = arith.cmpi slt, %sad, %csad : i32
+        %ndx = arith.select %better, %dx, %cdx : i32
+        %ndy = arith.select %better, %dy, %cdy : i32
+        %nsad = arith.select %better, %sad, %csad : i32
+        scf.yield %ndx, %ndy, %nsad : i32, i32, i32
+      }
+      scf.yield %idx_r, %idy_r, %isad_r : i32, i32, i32
+    }
+
+    memref.store %best_dx, %out_dx[%c0] : memref<1xi32>
+    memref.store %best_dy, %out_dy[%c0] : memref<1xi32>
+    return
+  }
 }

@@ -7,7 +7,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 ## Milestone Checklist
 
 - [x] **M1**: Repository initialization, `AGENTS.md`, `README.md`, `PROGRESS.md`, `.gitignore`
-- [ ] **M2**: Multi-target build & verification harness (`Makefile`, `scripts/build_targets.sh`)
+- [x] **M2**: Multi-target build & verification harness (`Makefile`, `scripts/build_targets.sh`)
 - [ ] **M3**: AV2 Bitstream Reader/Writer & OBU Layer in pure LLVM IR (`ir/bitstream.ll`, `ir/obu.ll`) + native test
 - [ ] **M4**: AV2 Multi-Symbol Arithmetic Entropy Coder (`EcEnc`/`EcDec`, 15-bit CDF adaptation) in pure LLVM IR (`ir/entropy.ll`) + roundtrip test
 - [ ] **M5**: AV2 2D Transforms (DCT-II, ADST, FlipADST, Identity) & Quantization/Dequantization in pure MLIR (`mlir/transforms.mlir`, `mlir/quant.mlir`) + roundtrip test
@@ -30,3 +30,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Documented strict 100% pure LLVM IR + MLIR rules, bare-pointer ABI between LLVM IR and MLIR, directory layout, and all 7 target lowering paths in `AGENTS.md`.
   - Authored `README.md` with architecture diagram and build/test targets.
   - Verified host toolchain: Homebrew LLVM 23.1.4 (`mlir-opt`, `mlir-translate`, `llvm-as`, `opt`, `llc`, `clang-23`), `spirv-val`, `xcrun metal`, running on `arm64-apple-darwin` (Apple M2).
+
+### M2 — Multi-Target Build & Verification Harness
+- **Date**: 2026-12-03
+- **Status**: Complete
+- **Files**: `Makefile`, `scripts/build_targets.sh`
+- **Summary**:
+  - Built `Makefile` automating MLIR->LLVM IR lowering (`--convert-scf-to-cf`, `--convert-cf-to-llvm`, `--convert-arith-to-llvm`, `--convert-math-to-llvm`, `--convert-index-to-llvm`, `--finalize-memref-to-llvm`, `--convert-func-to-llvm=use-bare-ptr-memref-call-conv=1`, `--reconcile-unrealized-casts`), pure LLVM IR verification (`llvm-as` + `opt -passes=verify`), and native test compilation/execution.
+  - Built `scripts/build_targets.sh` orchestrating lowering and code generation for all 7 targets: `arm64`, `x86_64` (+avx2/+fma), `nvidia` (NVVM + `nvptx64` sm_80), `amd` (ROCDL + `amdgcn` gfx1100), `intel` (MLIR SPIR-V + `spirv64`), `metal` (Metal SPIR-V + `spirv32`), and `tenstorrent` (32x32 Tensix tiled MLIR + `riscv32` Baby-RISC).
+  - Verified `make verify && make targets` exit cleanly with status 0.

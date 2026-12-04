@@ -831,3 +831,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Verification**:
   - `make verify && make test && make mp4mux`: **59 `.ll` + 11 `.mlir` verified**, **31/31 native tests passing** (`test_mp4_av2` passed).
   - End-to-end `avmenc` (AVM v15.0.0) -> `build/bin/ivf_to_mp4_av2` -> `ffprobe`: recognized as valid `mov,mp4` with `codec_tag_string=av02`, exact dimensions & frame count; `avmdec --md5` verified.
+
+### Milestone 80 — Multi-Frame AVM v15.0.0 Sequence & Frame Header Parser (`!single_picture_header_flag`) in Pure LLVM 23 IR
+- **Completed**:
+  - Extended [ir/avm_v15_frame_hdr.ll](file:///Users/mio/work/ironav2/ir/avm_v15_frame_hdr.ll) (`@avm_v15_parse_seq_hdr_exact` & `@avm_v15_parse_frame_hdr_exact`) to parse full multi-frame (`!single_picture_header_flag`) official AVM v15.0.0 sequence headers (`seq_lcr_id`, `still_picture`, `max_tlayer_id`, `max_mlayer_id`, `monotonic_output_order_flag`, display/decoder model flags, `read_sequence_inter_group_tool_flags`, `read_sequence_scc_group_tool_flags`, `force_integer_mv`, `order_hint_bits_minus_1`) and keyframe headers (`immediate_output_picture`, `frame_size_override_flag`, `order_hint`, `allow_screen_content_tools`, `cur_frame_force_integer_mv`, `allow_intrabc`, `disable_cdf_update`, `tile_info`, `base_qindex`, `deblock`, `tx_mode`, `reduced_tx_set_used`).
+  - Added [ir/test_avm_mp4_probe.ll](file:///Users/mio/work/ironav2/ir/test_avm_mp4_probe.ll): demuxes real `avmenc` -> `av02` ISOBMFF MP4, parses AVM v15.0.0 OBUs, and verifies exact `64x64 sbsz=64 oh=1 sct=2 q=110 bits=32 tile_off=4`.
+- **Verification**:
+  - `make verify && make test`: **60 `.ll` + 11 `.mlir` verified**, **32/32 native tests passing** (0 regressions on all 8/8 `dav2d` vectors and `test_avm_v15_block_dec`!).
+- **Next**:
+  - Implement complete bit-exact AVM v15.0.0 Core Intra Keyframe decoder (`ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_intra.ll`) and verify `MD5 == avmdec` (`ea577aac816bdcf4f7e4dd7bd08e9e26`).

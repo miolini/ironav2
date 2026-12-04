@@ -132,6 +132,30 @@ r_lay:
   %hbd2 = shl i32 %hbd, 1
   %bd = add i32 8, %hbd2
 
+  ; Non-single-picture header fields (AVM v15.0.0 obu.c lines 572-596)
+  br i1 %nred, label %r_non_single, label %r_dims
+
+r_non_single:
+  %_lcr = call i64 @av2_br_read_bits(ptr %br, i32 3) ; seq_lcr_id
+  %_sp  = call i32 @av2_br_read_bit(ptr %br)          ; still_picture
+  %_tl  = call i64 @av2_br_read_bits(ptr %br, i32 2) ; max_tlayer_id (TLAYER_BITS=2)
+  %ml64 = call i64 @av2_br_read_bits(ptr %br, i32 3) ; max_mlayer_id (MLAYER_BITS=3)
+  %ml32 = trunc i64 %ml64 to i32
+  %has_ml = icmp sgt i32 %ml32, 0
+  br i1 %has_ml, label %r_ml_cnt, label %r_mono
+
+r_ml_cnt:
+  %mlp1 = add i32 %ml32, 1
+  %ml_lz = call i32 @llvm.ctlz.i32(i32 %mlp1, i1 true)
+  %ml_nb = sub i32 32, %ml_lz
+  %_mlc = call i64 @av2_br_read_bits(ptr %br, i32 %ml_nb)
+  br label %r_mono
+
+r_mono:
+  %_mono = call i32 @av2_br_read_bit(ptr %br)         ; monotonic_output_order_flag
+  br label %r_dims
+
+r_dims:
   ; max_width / max_height
   %wb64 = call i64 @av2_br_read_bits(ptr %br, i32 4)
   %hb64 = call i64 @av2_br_read_bits(ptr %br, i32 4)
@@ -150,13 +174,38 @@ r_lay:
   ; crop_window_present
   %crop = call i32 @av2_br_read_bit(ptr %br)
   %has_crop = icmp ne i32 %crop, 0
-  br i1 %has_crop, label %r_crop, label %r_sb
+  br i1 %has_crop, label %r_crop, label %r_disp_chk
 
 r_crop:
   %_cl = call i32 @av2_br_read_uvlc(ptr %br)
   %_cr = call i32 @av2_br_read_uvlc(ptr %br)
   %_ct = call i32 @av2_br_read_uvlc(ptr %br)
   %_cb = call i32 @av2_br_read_uvlc(ptr %br)
+  br label %r_disp_chk
+
+r_disp_chk:
+  br i1 %nred, label %r_disp, label %r_sb
+
+r_disp:
+  %dm_p = call i32 @av2_br_read_bit(ptr %br)
+  %has_dm = icmp ne i32 %dm_p, 0
+  br i1 %has_dm, label %r_dm4, label %r_dec_m
+r_dm4:
+  %_dm4 = call i64 @av2_br_read_bits(ptr %br, i32 4)
+  br label %r_dec_m
+r_dec_m:
+  %dcm_p = call i32 @av2_br_read_bit(ptr %br)
+  %has_dcm = icmp ne i32 %dcm_p, 0
+  br i1 %has_dcm, label %r_dcm_body, label %r_sb
+r_dcm_body:
+  %_d32 = call i64 @av2_br_read_bits(ptr %br, i32 32)
+  %dcm_m = call i32 @av2_br_read_bit(ptr %br)
+  %has_dcmm = icmp ne i32 %dcm_m, 0
+  br i1 %has_dcmm, label %r_dcm_u, label %r_sb
+r_dcm_u:
+  %_u1 = call i32 @av2_br_read_uvlc(ptr %br)
+  %_u2 = call i32 @av2_br_read_uvlc(ptr %br)
+  %_u3 = call i32 @av2_br_read_bit(ptr %br)
   br label %r_sb
 
 r_sb:
@@ -195,23 +244,145 @@ r_u4:
 
 r_asp:
   %uneven4 = phi i32 [ 0, %r_extp ], [ %u4, %r_u4 ]
+  %asp_f = call i32 @av2_br_read_bit(ptr %br)
+  %has_asp = icmp ne i32 %asp_f, 0
+  br i1 %has_asp, label %r_asp2, label %r_seg_grp
+
+r_asp2:
   %asp_b = call i32 @av2_br_read_bit(ptr %br)
-  %asp_log2 = add i32 2, %asp_b
+  br label %r_seg_grp
+
+r_seg_grp:
+  %asp_log2 = phi i32 [ 2, %r_asp ], [ %asp_b, %r_asp2 ]
 
   ; segmentation (2 bits: ext_seg, seg_info_present)
   %_extseg = call i32 @av2_br_read_bit(ptr %br)
   %_seginfo = call i32 @av2_br_read_bit(ptr %br)
 
-  ; intra tools (8 bits when layout != I400):
-  ; dip(1), edgefilter(1), mrl(1), cfl(1), if cfl { cflds(1) }, mhccp(1), ibp(1), sct_adaptive(1)?
-  ; Note: off 45..53 = 8 bits for I420: dip(1)+edge(1)+mrl(1)+cfl(1)+cflds(1)+mhccp(1)+ibp(1)+1?
-  ; Let's match dav2d exact bit counts: 53 - 45 = 8 bits (7 intra flags + 1 screen_content_tools)
+  ; intra tools (8 bits for I420: dip(1), edge(1), mrl(1), cfl(1), cfl_ds(2), mhccp(1), ibp(1))
   %_i8 = call i64 @av2_br_read_bits(ptr %br, i32 8)
 
-  ; refs + intertools1 + intertools2 (off 53..60 = 7 bits when reduced_still_picture_header=1):
-  ; bvp_drl_bits + fbvp + bawp
-  %_r7 = call i64 @av2_br_read_bits(ptr %br, i32 7)
+  ; inter + scc tools: branch on single_picture_header_flag (%red)
+  br i1 %nred, label %r_inter_full, label %r_inter_red
 
+r_inter_red:
+  ; single_picture_header_flag == 1: exact 7 bits matching dav2d 8/8 vectors
+  %_r7 = call i64 @av2_br_read_bits(ptr %br, i32 7)
+  br label %r_tx_grp
+
+r_inter_full:
+  ; single_picture_header_flag == 0: exact AVM v15.0.0 read_sequence_inter_group_tool_flags
+  %mm0 = call i32 @av2_br_read_bit(ptr %br) ; INTERINTRA
+  %mm1 = call i32 @av2_br_read_bit(ptr %br) ; WARP_CAUSAL
+  %mm2 = call i32 @av2_br_read_bit(ptr %br) ; WARP_DELTA
+  %mm3 = call i32 @av2_br_read_bit(ptr %br) ; WARP_EXTEND
+  %mm01 = or i32 %mm0, %mm1
+  %mm23 = or i32 %mm2, %mm3
+  %mm_any = or i32 %mm01, %mm23
+  %has_mm = icmp ne i32 %mm_any, 0
+  br i1 %has_mm, label %r_mm_p, label %chk_wd
+r_mm_p:
+  %_mmp = call i32 @av2_br_read_bit(ptr %br)
+  br label %chk_wd
+chk_wd:
+  %has_wd = icmp ne i32 %mm2, 0
+  br i1 %has_wd, label %r_6p, label %r_mc
+r_6p:
+  %_6p = call i32 @av2_br_read_bit(ptr %br)
+  br label %r_mc
+r_mc:
+  %_mc = call i32 @av2_br_read_bit(ptr %br) ; enable_masked_compound
+  %rfmv = call i32 @av2_br_read_bit(ptr %br) ; enable_ref_frame_mvs
+  %has_rfmv = icmp ne i32 %rfmv, 0
+  br i1 %has_rfmv, label %r_rrfmv, label %r_ohb
+r_rrfmv:
+  %_rrfmv = call i32 @av2_br_read_bit(ptr %br)
+  br label %r_ohb
+r_ohb:
+  %ohb64 = call i64 @av2_br_read_bits(ptr %br, i32 4)
+  %ohb32 = trunc i64 %ohb64 to i32
+  %oh_nb = add i32 %ohb32, 1
+  %_rmvb = call i32 @av2_br_read_bit(ptr %br) ; enable_refmvbank
+  %drl_d = call i32 @av2_br_read_bit(ptr %br)
+  %is_drl_e = icmp eq i32 %drl_d, 0
+  br i1 %is_drl_e, label %r_drl2, label %r_exp_ref
+r_drl2:
+  %_drl2 = call i32 @av2_br_read_bit(ptr %br)
+  br label %r_exp_ref
+r_exp_ref:
+  %_erf = call i32 @av2_br_read_bit(ptr %br) ; enable_explicit_ref_frame_map
+  %exp_dpb = call i32 @av2_br_read_bit(ptr %br)
+  %has_dpb = icmp ne i32 %exp_dpb, 0
+  br i1 %has_dpb, label %r_dpb4, label %r_lt
+r_dpb4:
+  %_dpb4 = call i64 @av2_br_read_bits(ptr %br, i32 4)
+  br label %r_lt
+r_lt:
+  %lt64 = call i64 @av2_br_read_bits(ptr %br, i32 3) ; number_of_bits_for_lt_frame_id
+  %lt_nb = trunc i64 %lt64 to i32
+  ; def_max_drl_bits (quniform(7): 2 or 3 bits) + allow_frame_max_drl_bits(1)
+  %q1 = call i64 @av2_br_read_bits(ptr %br, i32 2)
+  %q1_ge1 = icmp uge i64 %q1, 1
+  br i1 %q1_ge1, label %r_q1x, label %r_drl_f
+r_q1x:
+  %_q1x = call i32 @av2_br_read_bit(ptr %br)
+  br label %r_drl_f
+r_drl_f:
+  %_afmd = call i32 @av2_br_read_bit(ptr %br)
+  ; def_max_bvp_drl_bits (quniform(7)) + allow_frame_max_bvp_drl_bits(1)
+  %q2 = call i64 @av2_br_read_bits(ptr %br, i32 2)
+  %q2_ge1 = icmp uge i64 %q2, 1
+  br i1 %q2_ge1, label %r_q2x, label %r_bvp_f
+r_q2x:
+  %_q2x = call i32 @av2_br_read_bit(ptr %br)
+  br label %r_bvp_f
+r_bvp_f:
+  %_afbvp = call i32 @av2_br_read_bit(ptr %br)
+  %_nsrc = call i64 @av2_br_read_bits(ptr %br, i32 2) ; num_same_ref_compound
+  %tip0 = call i32 @av2_br_read_bit(ptr %br)
+  %has_tip = icmp ne i32 %tip0, 0
+  br i1 %has_tip, label %r_tip2, label %r_mvtraj
+r_tip2:
+  %_t2 = call i32 @av2_br_read_bit(ptr %br)
+  %_thf = call i32 @av2_br_read_bit(ptr %br)
+  br label %r_mvtraj
+r_mvtraj:
+  %_mvt = call i32 @av2_br_read_bit(ptr %br) ; mv_traj
+  %_bawp = call i32 @av2_br_read_bit(ptr %br) ; bawp
+  %_cwp = call i32 @av2_br_read_bit(ptr %br) ; cwp
+  %_imb = call i32 @av2_br_read_bit(ptr %br) ; imp_msk_bld
+  %lfs = call i32 @av2_br_read_bit(ptr %br) ; lf_sub_pu
+  %opfl = call i64 @av2_br_read_bits(ptr %br, i32 2) ; opfl_refine
+  %rmv = call i32 @av2_br_read_bit(ptr %br) ; refinemv
+  %_bru = call i32 @av2_br_read_bit(ptr %br) ; bru
+  %_amvd = call i32 @av2_br_read_bit(ptr %br) ; adaptive_mvd
+  %_msd = call i32 @av2_br_read_bit(ptr %br) ; mvd_sign_derive
+  %_fmvr = call i32 @av2_br_read_bit(ptr %br) ; flex_mvres
+  %_gm = call i32 @av2_br_read_bit(ptr %br) ; global_motion
+  %_srff = call i32 @av2_br_read_bit(ptr %br) ; short_refresh_frame_flags
+  ; read_sequence_scc_group_tool_flags
+  %sct_sel = call i32 @av2_br_read_bit(ptr %br)
+  %is_sct_adp = icmp ne i32 %sct_sel, 0
+  br i1 %is_sct_adp, label %r_imv_chk, label %r_sct_fix
+r_sct_fix:
+  %sct_f = call i32 @av2_br_read_bit(ptr %br)
+  br label %r_imv_chk
+r_imv_chk:
+  %sct_val = phi i32 [ 2, %r_mvtraj ], [ %sct_f, %r_sct_fix ]
+  %sct_gt0 = icmp sgt i32 %sct_val, 0
+  br i1 %sct_gt0, label %r_imv, label %r_tx_grp
+r_imv:
+  %imv_sel = call i32 @av2_br_read_bit(ptr %br)
+  %is_imv_fix = icmp eq i32 %imv_sel, 0
+  br i1 %is_imv_fix, label %r_imv_f, label %r_tx_grp
+r_imv_f:
+  %_imvf = call i32 @av2_br_read_bit(ptr %br)
+  br label %r_tx_grp
+
+r_tx_grp:
+  %seq_oh_nb = phi i32 [ 0, %r_inter_red ], [ %oh_nb, %r_imv_chk ], [ %oh_nb, %r_imv ], [ %oh_nb, %r_imv_f ]
+  %seq_sct = phi i32 [ 2, %r_inter_red ], [ %sct_val, %r_imv_chk ], [ %sct_val, %r_imv ], [ %sct_val, %r_imv_f ]
+  %seq_imv = phi i32 [ 0, %r_inter_red ], [ 0, %r_imv_chk ], [ 2, %r_imv ], [ %_imvf, %r_imv_f ]
   ; txgrptools (off 60..66 = 6 bits for reduced_still_picture_header=1)
   %_tx6 = call i64 @av2_br_read_bits(ptr %br, i32 6)
 
@@ -259,8 +430,8 @@ r_rstuv_def:
   br label %r_ccso
 
 r_ccso:
-  %rst_my = phi i32 [ 3, %r_asp ], [ %lry, %r_rstuv ], [ %lry, %r_rstuv_def ]
-  %rst_muv = phi i32 [ 3, %r_asp ], [ %lruv_o, %r_rstuv ], [ %lruv_d, %r_rstuv_def ]
+  %rst_my = phi i32 [ 3, %r_tx_grp ], [ %lry, %r_rstuv ], [ %lry, %r_rstuv_def ]
+  %rst_muv = phi i32 [ 3, %r_tx_grp ], [ %lruv_o, %r_rstuv ], [ %lruv_d, %r_rstuv_def ]
   %ccso = call i32 @av2_br_read_bit(ptr %br)
   %df_b64 = call i64 @av2_br_read_bits(ptr %br, i32 2)
   %df_b32 = trunc i64 %df_b64 to i32
@@ -323,7 +494,9 @@ r_ccso:
   store i32 %extp, ptr %p12, align 4
   store i32 %uneven4, ptr %p13, align 4
   store i32 %asp_log2, ptr %p14, align 4
-  store i32 2, ptr %p15, align 4 ; screen_content_tools = ADAPTIVE (2)
+  store i32 %seq_sct, ptr %p15, align 4
+  %p16 = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 16
+  store i32 %seq_imv, ptr %p16, align 4
   store i32 %tcq, ptr %p17, align 4
   store i32 %sepuv, ptr %p19, align 4
   store i32 %aceqdc, ptr %p20, align 4
@@ -338,6 +511,8 @@ r_ccso:
   store i32 %rst_muv, ptr %p29, align 4
   store i32 %ccso, ptr %p30, align 4
   store i32 3, ptr %p31, align 4 ; df_par_bits = 3
+  %p32 = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 32
+  store i32 %seq_oh_nb, ptr %p32, align 4
   store i32 %db, ptr %p34, align 4
   ret i32 0
 }
@@ -357,6 +532,7 @@ entry:
   %p_mw   = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 7
   %p_mh   = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 8
   %p_sct  = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 15
+  %p_imv  = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 16
   %p_tcq  = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 17
   %p_cdef = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 24
   %p_cskp = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 25
@@ -364,6 +540,7 @@ entry:
   %p_rmy  = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 28
   %p_rmuv = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 29
   %p_dfp  = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 31
+  %p_ohnb = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 32
 
   %red  = load i32, ptr %p_red, align 4
   %lay  = load i32, ptr %p_lay, align 4
@@ -371,6 +548,7 @@ entry:
   %mw   = load i32, ptr %p_mw, align 4
   %mh   = load i32, ptr %p_mh, align 4
   %sct  = load i32, ptr %p_sct, align 4
+  %simv = load i32, ptr %p_imv, align 4
   %stcq = load i32, ptr %p_tcq, align 4
   %scdf = load i32, ptr %p_cdef, align 4
   %cskp = load i32, ptr %p_cskp, align 4
@@ -378,13 +556,28 @@ entry:
   %rmy  = load i32, ptr %p_rmy, align 4
   %rmuv = load i32, ptr %p_rmuv, align 4
   %dfp  = load i32, ptr %p_dfp, align 4
+  %ohnb = load i32, ptr %p_ohnb, align 4
 
   ; 1. first_tile(1), multi_frame_hdr_id(uvlc), seq_hdr_id(uvlc) -> off=3
   %first_tile = call i32 @av2_br_read_bit(ptr %br)
   %mfh_id = call i32 @av2_br_read_uvlc(ptr %br)
   %sh_id = call i32 @av2_br_read_uvlc(ptr %br)
 
-  ; 2. screen_content_tools & intrabc -> off=4, 5
+  ; 1b. Non-single-picture header fields (AVM v15.0.0 decodeframe.c lines 8155-8240)
+  %is_nred = icmp eq i32 %red, 0
+  br i1 %is_nred, label %r_fh_nred, label %r_sct_chk
+
+r_fh_nred:
+  %_imm = call i32 @av2_br_read_bit(ptr %br)          ; immediate_output_picture
+  %_fso = call i32 @av2_br_read_bit(ptr %br)          ; frame_size_override_flag
+  %has_oh = icmp sgt i32 %ohnb, 0
+  br i1 %has_oh, label %r_oh_bits, label %r_sct_chk
+r_oh_bits:
+  %_oh  = call i64 @av2_br_read_bits(ptr %br, i32 %ohnb)
+  br label %r_sct_chk
+
+r_sct_chk:
+  ; 2. screen_content_tools & intrabc
   %sct_adp = icmp eq i32 %sct, 2
   br i1 %sct_adp, label %r_sct, label %sct_done
 
@@ -393,8 +586,19 @@ r_sct:
   br label %sct_done
 
 sct_done:
-  %allow_sct = phi i32 [ %sct, %entry ], [ %sct_b, %r_sct ]
+  %allow_sct = phi i32 [ %sct, %r_sct_chk ], [ %sct_b, %r_sct ]
+  %can_fimv = icmp ne i32 %allow_sct, 0
+  br i1 %can_fimv, label %r_fimv_chk, label %r_ibc
+r_fimv_chk:
+  %imv_adp = icmp eq i32 %simv, 2
+  br i1 %imv_adp, label %r_fimv, label %r_ibc
+r_fimv:
+  %_fimv = call i32 @av2_br_read_bit(ptr %br)
+  br label %r_ibc
+r_ibc:
   %allow_ibc = call i32 @av2_br_read_bit(ptr %br)
+  br label %ibc_done
+ibc_done:
 
   ; 3. disable_cdf_update -> off=6
   %dis_cdf = call i32 @av2_br_read_bit(ptr %br)
@@ -425,7 +629,7 @@ r_dqres:
   br label %dq_done
 
 dq_done:
-  %dq_present = phi i32 [ 0, %sct_done ], [ 0, %r_dq ], [ 1, %r_dqres ]
+  %dq_present = phi i32 [ 0, %ibc_done ], [ 0, %r_dq ], [ 1, %r_dqres ]
 
   ; 7. deblock (for !all_lossless): level_y[0..1], level_u/v, delta_q_y[0..1], u, v -> off=30
   %dby0 = call i32 @av2_br_read_bit(ptr %br)

@@ -20,6 +20,7 @@ declare i32 @printf(ptr, ...)
 declare i64 @av2_encode_yuv420_wx_h_msac(ptr, ptr, ptr, i32, i32, i32, ptr, i64)
 declare i32 @av2_decode_yuv420_wx_h_msac(ptr, ptr, ptr, ptr, ptr, ptr)
 declare i64 @av2_encode_yuv420_p_frame(ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, i32, i32, ptr, i64)
+declare i64 @av2_qt_encode_yuv420_frame(ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, i32, i32, i32, i32, ptr, i64)
 
 @.str.rb   = private unnamed_addr constant [3 x i8] c"rb\00"
 @.str.wb   = private unnamed_addr constant [3 x i8] c"wb\00"
@@ -28,6 +29,7 @@ declare i64 @av2_encode_yuv420_p_frame(ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, i
 @.str.done = private unnamed_addr constant [78 x i8] c"[IronAV2] Encoded %u frames (%ux%u @ %ufps, q=%u): %llu B (%.2fx vs raw YUV)\0A\00"
 @.magic1   = private unnamed_addr constant [4 x i8] c"IV2\01"
 @.magic2   = private unnamed_addr constant [4 x i8] c"IV2\02"
+@.magic3   = private unnamed_addr constant [4 x i8] c"IV2\03"
 
 define internal void @u8_to_i32(ptr %src, ptr %dst, i64 %n) {
 entry:
@@ -75,7 +77,20 @@ parse:
   %fps = call i32 @atoi(ptr %s_f)
   %q   = call i32 @atoi(ptr %s_q)
 
-  %is_v2 = icmp sge i32 %argc, 8
+  %is_v3 = icmp sge i32 %argc, 9
+  %is_v2 = icmp eq i32 %argc, 8
+  br i1 %is_v3, label %parse_v3, label %chk_v2
+
+parse_v3:
+  %p7v3 = getelementptr inbounds ptr, ptr %argv, i64 7
+  %p8v3 = getelementptr inbounds ptr, ptr %argv, i64 8
+  %s_sp = load ptr, ptr %p7v3, align 8
+  %s_sk3 = load ptr, ptr %p8v3, align 8
+  %sp_val = call i32 @atoi(ptr %s_sp)
+  %sk3_val = call i32 @atoi(ptr %s_sk3)
+  br label %open_files
+
+chk_v2:
   br i1 %is_v2, label %parse_sk, label %open_files
 
 parse_sk:
@@ -85,7 +100,8 @@ parse_sk:
   br label %open_files
 
 open_files:
-  %skip_th = phi i32 [ -1, %parse ], [ %sk_val, %parse_sk ]
+  %split_th = phi i32 [ 0, %chk_v2 ], [ 0, %parse_sk ], [ %sp_val, %parse_v3 ]
+  %skip_th = phi i32 [ -1, %chk_v2 ], [ %sk_val, %parse_sk ], [ %sk3_val, %parse_v3 ]
   %fin  = call ptr @fopen(ptr %in_path, ptr @.str.rb)
   %fout = call ptr @fopen(ptr %out_path, ptr @.str.wb)
   %ok_in  = icmp ne ptr %fin, null
@@ -108,6 +124,9 @@ setup:
   %y8 = call ptr @malloc(i64 %yn)
   %u8 = call ptr @malloc(i64 %cn)
   %v8 = call ptr @malloc(i64 %cn)
+  %ry8 = call ptr @malloc(i64 %yn)
+  %ru8 = call ptr @malloc(i64 %cn)
+  %rv8 = call ptr @malloc(i64 %cn)
   %y32_sz = shl i64 %yn, 2
   %c32_sz = shl i64 %cn, 2
   %y32 = call ptr @malloc(i64 %y32_sz)
@@ -129,7 +148,8 @@ setup:
   store i32 %h, ptr %ph1, align 4
   store i32 %fps, ptr %ph2, align 4
   store i32 0, ptr %ph3, align 4
-  %magic_ptr = select i1 %is_v2, ptr @.magic2, ptr @.magic1
+  %m12 = select i1 %is_v2, ptr @.magic2, ptr @.magic1
+  %magic_ptr = select i1 %is_v3, ptr @.magic3, ptr %m12
   %_wm = call i64 @fwrite(ptr %magic_ptr, i64 1, i64 4, ptr %fout)
   %_wh = call i64 @fwrite(ptr %hdr, i64 4, i64 4, ptr %fout)
 
@@ -153,6 +173,20 @@ frame_l:
   br i1 %ok_all, label %frame_enc, label %finish
 
 frame_enc:
+  br i1 %is_v3, label %enc_v3, label %enc_v12
+
+enc_v3:
+  %v3_is_p = icmp ne i32 %nframes, 0
+  %v3_inter = zext i1 %v3_is_p to i32
+  %nb3 = call i64 @av2_qt_encode_yuv420_frame(ptr %y8, ptr %u8, ptr %v8, ptr %ry8, ptr %ru8, ptr %rv8, i32 %w, i32 %h, i32 %v3_inter, i32 %q, i32 %split_th, i32 %skip_th, ptr %obu, i64 %cap)
+  %nb3_32 = trunc i64 %nb3 to i32
+  store i32 %nb3_32, ptr %flen_box, align 4
+  %_wl3 = call i64 @fwrite(ptr %flen_box, i64 4, i64 1, ptr %fout)
+  %_wb3 = call i64 @fwrite(ptr %obu, i64 1, i64 %nb3, ptr %fout)
+  %add_v3 = add i64 %nb3, 4
+  br label %frame_next
+
+enc_v12:
   call void @u8_to_i32(ptr %y8, ptr %y32, i64 %yn)
   call void @u8_to_i32(ptr %u8, ptr %u32, i64 %cn)
   call void @u8_to_i32(ptr %v8, ptr %v32, i64 %cn)
@@ -197,7 +231,7 @@ enc_v2_p:
   br label %frame_next
 
 frame_next:
-  %add_b = phi i64 [ %add_v1, %enc_v1 ], [ %add_v2i, %enc_v2_i ], [ %add_v2p, %enc_v2_p ]
+  %add_b = phi i64 [ %add_v1, %enc_v1 ], [ %add_v2i, %enc_v2_i ], [ %add_v2p, %enc_v2_p ], [ %add_v3, %enc_v3 ]
   %nf_n = add i32 %nframes, 1
   %tot_n = add i64 %tot_out, %add_b
   br label %frame_l
@@ -220,6 +254,9 @@ finish:
   call void @free(ptr %y8)
   call void @free(ptr %u8)
   call void @free(ptr %v8)
+  call void @free(ptr %ry8)
+  call void @free(ptr %ru8)
+  call void @free(ptr %rv8)
   call void @free(ptr %y32)
   call void @free(ptr %u32)
   call void @free(ptr %v32)

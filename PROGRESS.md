@@ -798,3 +798,18 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Verification**:
   - `make verify && make test && make targets && make wasm`: 55 `.ll` + 11 `.mlir` verified, 29/29 native ARM64 tests passing, 7/7 hardware targets verified, 25 KB `ironav2.wasm`.
   - Node.js `ironav2.wasm` decode audit: **20/20 streams (1,389 frames) decoded cleanly with 0 errors**.
+
+### Milestone 77 — Native-Resolution AV2 Superblock Quadtree (`256×256`..`4×4`) Codec (`IV2\x03`) — Zero Resizing Across 5k..5000k
+- **Completed**:
+  - Authored [ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll) (100% pure LLVM 23 IR): recursive AV2 superblock quadtree (`256×256` → `128×128` → `64×64` → `32×32` → `16×16` → `8×8` → `4×4` for Y; `128×128`..`4×4` for U/V) with 15-bit adaptive MSAC split/skip/leaf coding, calibrated DC quantization (`dc_q = max(1, qstep >> 3)`), 4×4 DCT/TXB leaf residuals, and in-place tight `u8` reference plane reconstruction (zero drift, zero `i32`->`u8` packing).
+  - Extended [ir/encode_iv2_video.ll](file:///Users/mio/work/ironav2/ir/encode_iv2_video.ll) (`IV2\x03` mode via `[split_th] [skip_th]`), [ir/wasm_webcodec.ll](file:///Users/mio/work/ironav2/ir/wasm_webcodec.ll) (`@ironav2_wasm_decode_qt_frame_planes`), and [Makefile](file:///Users/mio/work/ironav2/Makefile) (**30 KB** standalone `wasm32+simd128` `ironav2.wasm`).
+  - Re-transcoded all 5 original videos at **100% original native resolution and original fps** (zero resizing) across all 4 overall bitrates (`5 kbit/s`, `50 kbit/s`, `500 kbit/s`, `5000 kbit/s` — 20 streams, `2,688` frames):
+    - `street` (`1920×1080 @ 60fps`): `4.9`, `52.9`, `514.2`, `4,502.4 kbit/s`
+    - `dogs` (`1920×1080 @ 50fps`): `4.7`, `46.0`, `405.4`, `5,670.0 kbit/s`
+    - `horse` (`3840×2160 @ 60fps` 4K): `5.0`, `63.4`, `496.9`, `2,931.1 kbit/s`
+    - `stones` (`1920×1080 @ 24fps`): `4.6`, `50.0`, `479.4`, `4,583.5 kbit/s`
+    - `water` (`1080×1920 @ 30fps` portrait): `5.6`, `52.0`, `371.7`, `4,606.1 kbit/s`
+  - Updated `ironav2.github.io` WebCodecs + active GPU (`WebGPU → WebGL2 → WebGL → Canvas2D`) player for `IV2\x03` native-resolution playback.
+- **Verification**:
+  - `make verify && make test && make targets && make wasm`: 56 `.ll` + 11 `.mlir` verified, 29/29 native ARM64 tests passing, 7/7 hardware targets verified, 30 KB `ironav2.wasm`.
+  - Node.js `ironav2.wasm` decode audit: **20/20 native-resolution streams (`2,688` frames) decoded cleanly with 0 errors** (10,634–306,775 fps 1T).

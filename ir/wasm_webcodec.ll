@@ -26,6 +26,7 @@ declare i32 @av2_read_seq_header_payload(ptr, ptr)
 declare i32 @av2_decode_frame_wx_h_msac(ptr, i64, ptr, ptr, ptr)
 declare i32 @av2_decode_yuv420_wx_h_msac(ptr, ptr, ptr, ptr, ptr, ptr)
 declare i32 @av2_decode_yuv420_p_frame(ptr, ptr, ptr, ptr, ptr, ptr)
+declare i32 @av2_qt_decode_yuv420_frame(ptr, i64, ptr, ptr, ptr, i32, i32)
 declare void @av2_inloop_cdef_lr_frame(ptr, i32, i32, i32)
 
 define internal i32 @wasm_ensure_init() alwaysinline {
@@ -515,6 +516,17 @@ pack_ref:
 
 fail:
   ret i32 -1
+}
+
+; Native-resolution AV2 Superblock Quadtree (IV2 v3) decoder -> tight u8 Y, U, V in-place
+define i32 @ironav2_wasm_decode_qt_frame_planes(
+    ptr %in_buf, i32 %in_len, i32 %w, i32 %h,
+    ptr %ry_u8, ptr %ru_u8, ptr %rv_u8) {
+entry:
+  call void @wasm_reset_scratch()
+  %len64 = zext i32 %in_len to i64
+  %rc = call i32 @av2_qt_decode_yuv420_frame(ptr %in_buf, i64 %len64, ptr %ry_u8, ptr %ru_u8, ptr %rv_u8, i32 %w, i32 %h)
+  ret i32 %rc
 }
 
 ; Universal single-plane raw AV2 .obu frame decoder -> RGBA8888 (arbitrary W x H)

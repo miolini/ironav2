@@ -138,7 +138,7 @@ targets: dirs $(MLIR_KERNEL_LLS)
 	@LLVM_BIN=$(LLVM_BIN) bash scripts/build_targets.sh
 
 # Build standalone WebAssembly (wasm32 + simd128) WebCodecs decoder from 100% pure LLVM IR + MLIR
-WASM_IR_SRCS := ir/bitstream.ll ir/obu.ll ir/av2_spec_obu.ll ir/cdf_tables.ll ir/msac.ll ir/txb_msac.ll ir/frame_codec.ll ir/wasm_webcodec.ll
+WASM_IR_SRCS := ir/bitstream.ll ir/obu.ll ir/av2_spec_obu.ll ir/cdf_tables.ll ir/msac.ll ir/txb_msac.ll ir/frame_codec.ll ir/quadtree_codec.ll ir/wasm_webcodec.ll
 WASM_MLIR_SRCS := mlir/transforms.mlir mlir/quant.mlir mlir/intra_pred.mlir mlir/inter_pred.mlir mlir/loop_filter.mlir
 WASM_IR_BCS := $(patsubst ir/%.ll, $(IR_GEN_DIR)/wasm_ir_%.bc, $(WASM_IR_SRCS))
 WASM_MLIR_BCS := $(patsubst mlir/%.mlir, $(IR_GEN_DIR)/wasm_mlir_%.bc, $(WASM_MLIR_SRCS))
@@ -162,6 +162,7 @@ wasm: dirs $(WASM_IR_BCS) $(WASM_MLIR_BCS)
 		--export=ironav2_wasm_decode_yuv420_rgba \
 		--export=ironav2_wasm_decode_yuv420_planes \
 		--export=ironav2_wasm_decode_iv2_frame_planes \
+		--export=ironav2_wasm_decode_qt_frame_planes \
 		--export=ironav2_wasm_decode_obu_rgba \
 		$(BUILD_DIR)/wasm/ironav2.o -o $(BUILD_DIR)/wasm/ironav2.wasm
 	@ls -lh $(BUILD_DIR)/wasm/ironav2.wasm

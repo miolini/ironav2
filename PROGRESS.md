@@ -26,6 +26,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M18**: AV2-Exact 15-bit MSAC Decoder (`ir/msac.ll`, matching AVM / `dav2d/src/msac.c` bit-for-bit) in pure LLVM IR
 - [x] **M19**: Real AV2 / AVM v15.0.0 Section-5 OBU & Sequence Header Parser (`ir/av2_spec_obu.ll`) verified on official AVM v15.0.0 `.obu` bitstreams
 - [x] **M20**: AV2 Recursive Superblock Partition Tree (`NONE`, `HORZ`, `VERT`, `SPLIT`, `HORZ_3`, `VERT_3`) in pure LLVM IR (`ir/partition.ll`)
+- [x] **M21**: Multi-Plane 10-bit YUV 4:2:0 AV2 Codec Pipeline (`ir/yuv420_10bit.ll`, `ir/test_yuv420_10bit.ll`) in pure LLVM IR + MLIR
 
 ---
 
@@ -235,3 +236,14 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Implemented recursive AV2 superblock partitioning (`av2_partition_encode_tree`, `av2_partition_decode_tree`) supporting `PARTITION_NONE`, `PARTITION_HORZ`, `PARTITION_VERT`, `PARTITION_SPLIT`, and AV2 3-way splits (`PARTITION_HORZ_3`, `PARTITION_VERT_3`) with adaptive 6-symbol partition CDF coding.
   - Verified natively via `ir/test_partition.ll` on a 128x128 superblock: `[PASS] test_partition: 128x128 AV2 recursive tree (13 leaves, area=16384) OK!`.
+
+### M21 — Multi-Plane 10-bit YUV 4:2:0 AV2 Codec Pipeline (Pure LLVM IR + MLIR)
+- **Date**: 2026-12-03
+- **Status**: Complete
+- **Files**: `ir/yuv420_10bit.ll`, `ir/test_yuv420_10bit.ll`
+- **Summary**:
+  - Implemented 3-plane 10-bit YUV 4:2:0 encoder (`av2_encode_yuv420_10bit`) and decoder (`av2_decode_yuv420_10bit`) operating on 10-bit samples `[0, 1023]` across Y (16x16), U (8x8), and V (8x8) with MLIR 2D DCT-II, quantization, AV2 EOB/zigzag `TXB4x4` entropy coding, and 10-bit `OBU_SEQUENCE_HEADER` + `OBU_FRAME` framing.
+  - Full verification (`make verify && make test && make targets`) passed:
+    - 20 `.ll` + 7 `.mlir` modules verified cleanly.
+    - 11/11 native ARM64 tests passed, including `[PASS] test_yuv420_10bit: 10-bit YUV 4:2:0 OK! (207 B / 768 B, SSE Y=7 U=4 V=6)`.
+    - All 7 hardware targets (`arm64`, `x86_64`, `nvidia`, `amd`, `intel`, `metal`, `tenstorrent`) compiled cleanly.

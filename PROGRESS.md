@@ -854,3 +854,18 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - **1920×1080 Full-HD real `street.mp4` `av02` MP4 keyframe**: **`Y=0/2,073,600, U=0/518,400, V=0/518,400` (`0/3,110,400` diffs!)**, **`MD5 = 20c07699498305fb4586df443dfe95e7 == avmdec`**, decoded in **35.07 ms** (28.5 fps 1T pure LLVM IR on ARM64)!
 - **Next**:
   - Implement bit-exact AVM v15.0.0 Core Inter P-Frame decoder (`ir/avm_v15_core_inter.ll`) + wire full `av02` MP4 decoder into `ironav2.wasm` and encode all 5 demo videos across `5k/50k/500k/5000k` at 100% original resolution.
+
+### Milestone 82 — 100% Bit-Exact AVM v15.0.0 Multi-Frame Inter P-Frame Decoder (`0/93,312,000` diffs across 30 Full-HD 1920×1080 frames == `avmdec`!) in Pure LLVM 23 IR
+- **Completed**:
+  - Extended [ir/avm_v15_cdf_core.ll](file:///Users/mio/work/ironav2/ir/avm_v15_cdf_core.ll) with exact AVM v15.0.0 inter CDFs (`@avm_cdf_intra_inter`, `@avm_cdf_skip_txfm`, `@avm_cdf_single_ref`, `@avm_cdf_inter_single_mode`, `@avm_cdf_drl`, `@avm_cdf_switchable_interp`, `@avm_cdf_nmvc`, `@avm_cdf_inter_ext_tx_dct_idtx`) and 8/4-tap sub-pel MC filters (`@avm_mc_filter_8`, `@avm_mc_filter_4`).
+  - Extended [ir/avm_v15_recon_txfm.ll](file:///Users/mio/work/ironav2/ir/avm_v15_recon_txfm.ll) with bit-exact `@avm_v15_mc_8bit` (copy, 1D-X with exact `ROUND_POWER_OF_TWO(ROUND_POWER_OF_TWO(res, 3), 4)` double-rounding, 1D-Y, 2D separable `round_0=3, round_1=11`, edge-clamped) and `@avm_v15_idtx2d_add_8bit` (4x4..32x32 2D identity transform).
+  - Extended [ir/avm_v15_frame_hdr.ll](file:///Users/mio/work/ironav2/ir/avm_v15_frame_hdr.ll) with exact `SEQ_LEVEL_4_0 = 4`, 1-bit `opfl_refine`, `OBU_REGULAR_FRAME` (`ot=7`), `signal_primary_ref_frame`, `reference_mode`, and `skip_mode_flag`.
+  - Extended [ir/avm_v15_core_intra.ll](file:///Users/mio/work/ironav2/ir/avm_v15_core_intra.ll) with `@avm_v15_decode_txb_ex` (`EXT_TX_SET_DCT_IDTX` + `is_idtx`), `@avm_v15_clear_txb_ent`, `@avm_v15_reset_core_cdf_counts` (`(cnt * 3) >> 2` decay including `palette_y_mode_cdf`), `@avm_v15_get_pal_cdf`, `@avm_v15_set_sct`, and SB row/partition helpers.
+  - Authored [ir/avm_v15_core_inter.ll](file:///Users/mio/work/ironav2/ir/avm_v15_core_inter.ll) (pure LLVM 23 IR, zero malloc, native + `wasm32`): full streaming multi-frame KEY + INTER decoder (`@avm_v15_dec_init`, `@avm_v15_dec_frame`) with 8-slot DPB, exact `av2_get_ref_frames` + `get_unmapped_ref` when `nr > 7`, `choose_primary_secondary_ref_frame`, 7/8 + 1/8 cross-frame CDF blending across all core + inter + ext_tx + palette CDFs, exact `neighbors_line_buffer` (`[BL, AR, L, A]`) vs `xd->neighbors` (SB top boundary exclusion for `switchable_interp`), CWG-E021 spatial MV stack (`get_row_smvp_states` 8x8 SB-boundary alignment, `MVREF_COLS=2`, `MAX_PR_NUM=16`, `MAX_DR_PR_NUM=2`, `MAX_DR_STACK_SIZE=4`, `GLOBALMV`, and 64×64 composite `(i_y, j_x)` extended DRL candidates), AV2 shell MVD + signs, 8/4-tap MC, and inter TXB + IDCT/IDTX.
+  - Added [ir/test_avm_v15_core_inter.ll](file:///Users/mio/work/ironav2/ir/test_avm_v15_core_inter.ll).
+- **Verification**:
+  - `make verify && make test`: **67 `.ll` + 11 `.mlir` verified**, **34/34 native tests passing**.
+  - **64×64 4-frame I+P `av02` MP4**: `diffs=0/24576 == avmdec`.
+  - **1920×1080 30-frame Full-HD `street` I+P `av02` MP4**: **`30/30 frames diffs=0/93,312,000 == avmdec` (100.000% bit-exact!)**.
+- **Next**:
+  - Wire full AVM v15.0.0 `av02` MP4 decoder into `ironav2.wasm` (`wasm32+simd128`) and demo site (`WebGPU → WebGL2 → WebGL → Canvas2D`), then encode all 5 videos across `5k/50k/500k/5000k` at 100% original resolution and visually verify.

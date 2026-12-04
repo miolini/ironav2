@@ -68,6 +68,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M60**: Real AVM v15.0.0 Trained Static Q15 Default CDF Tables (`skip_txfm`, `intra_y_set`, `intra_y_idx0/1`, `dc_sign`, `br_y_tok_hf/lf`) ported from `dav2d/src/cdf.c` (`ir/avm_cdf_v15.ll`, `ir/test_avm_cdf_v15.ll`)
 - [x] **M61**: AV2 Causal Left/Above Neighbor-Context Tile Symbol Encoder/Decoder (`skip_ctx`, `intra_ctx`, `dc_sign_ctx`, `br_ctx`) over AVM v15.0.0 Q15 CDFs & MSAC (`ir/avm_tile_dec.ll`, `ir/test_avm_tile_dec.ll`)
 - [x] **M62**: Final 7-Target Backend Compilation Matrix (28 modules), 25/25 Native Test Suite & Zero-High-Level-Language Audit (`44 .ll` + `11 .mlir`)
+- [x] **M63**: Full Real AVM v15.0.0 Sequence Header Tool-Flag Parser (`sbsz=128`, `sdp`, `ext_part`, `MRL`, `CfL`, `masked_comp`, `MFMV`, `order_hint_n_bits`, `ref_frames=8`) (`ir/avm_v15_seq_fh.ll`, `ir/test_avm_v15_conformance.ll`)
 
 ---
 
@@ -632,3 +633,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Verified `make verify && make test && make targets`: all **44 `.ll` + 11 `.mlir`** modules verified cleanly, **25/25 native ARM64 tests passed**, and **7/7 hardware targets** (28 modules lowered across `arm64`, `x86_64`, `nvidia`, `amd`, `intel`, `metal`, `tenstorrent`) succeeded.
   - Tracked file audit (`git ls-files`): `44 .ll`, `11 .mlir`, `3 .md`, `2 .sh`, `1 Makefile`, `1 .gitignore` — **0** C/C++/Rust/Go/Python/ASM codec files.
+
+### M63 — Full Real AVM v15.0.0 Sequence Header Tool-Flag Parser (Pure LLVM IR)
+- **Date**: 2026-12-04
+- **Status**: Complete
+- **Files**: `ir/avm_v15_seq_fh.ll`, `ir/test_avm_v15_conformance.ll`
+- **Summary**:
+  - Implemented `@avm_v15_parse_seq_hdr_full` matching `dav2d/src/obu.c` `parse_seq_hdr()` bit-for-bit through profile/level/tier, layout/bitdepth, layers/monotonic, max dimensions/crop, decoder model, layer dependencies, superblock size (`64`/`128`/`256`), partition/SDP, segmentation, intra tools (`DIP`/`edge`/`MRL`/`CfL`/`MHCCP`/`IBP`), inter tools (`motion_modes`/`masked_comp`/`MFMV`/`order_hint_n_bits`), and reference bank/DRL/ref_frames.
+  - Verified on official `avm-v15.0.0-bus.352x288.l10.deltaq1.obu`: `[PASS] test_avm_v15_conformance: AVM v15.0.0 SeqHdr (352x288 8bit SB=128 oh=1b refs=8 bits=94) OK!` (26/26 native tests pass).

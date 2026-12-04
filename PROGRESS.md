@@ -42,6 +42,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M34**: Real AV2 / AVM v15.0.0 Frame Header Preamble Parser (`av2_spec_parse_frame_hdr_preamble`) verified on live AVM v15.0.0 keyframes
 - [x] **M35**: AV2 8/10/12-bit High-Bit-Depth (HBD) Reconstruction, Scaled Deblocking & HBD CfL in pure MLIR (`mlir/hbd.mlir`, `ir/test_hbd.ll`)
 - [x] **M36**: AV2 6-Parameter Global Motion Projection (`av2_global_motion_project_4x4`) in pure MLIR (`mlir/inter_pred.mlir`)
+- [x] **M37**: AV2 Lagrangian RDO Engine (`J = SSE + lambda * R`) & 4-Way Transform-Type Selector (`DCT`, `ADST`, `FlipADST`, `IDTX`) in pure LLVM IR (`ir/rdo.ll`, `ir/test_rdo.ll`)
 
 ---
 
@@ -392,3 +393,14 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Added frame-level 6-parameter Global Motion projection (`av2_global_motion_project_4x4`) accepting Q6 `[tx, ty, alpha, beta, gamma, delta]` matrices (`IDENTITY`, `TRANSLATION`, `ROTZOOM`, `AFFINE`) with 12-bit sub-pixel bilinear resampling.
   - Verified natively via `ir/test_inter_pred.ll` (exact +1.0px global translation on horizontal ramp).
+
+### M37 — AV2 Lagrangian RDO Engine & Transform-Type Selector (Pure LLVM IR)
+- **Date**: 2026-12-04
+- **Status**: Complete
+- **Files**: `ir/rdo.ll`, `ir/test_rdo.ll`
+- **Summary**:
+  - Implemented AV2 quadratic Lagrangian multiplier (`av2_rdo_lambda`), transform block bit-cost estimator (`av2_rdo_estimate_txb_bits`), and 4-way RDO transform-type selector (`av2_rdo_select_tx_type_4x4` evaluating `DCT_DCT`, `ADST_ADST`, `FLIPADST`, and `IDTX` by exact reconstructed SSE + rate cost).
+  - Full verification (`make verify && make test && make targets`) passed:
+    - 32/32 `.ll` + 11/11 `.mlir` modules verified cleanly.
+    - 19/19 native ARM64 tests passed, including `[PASS] test_rdo: AV2 Lagrangian RDO picked DCT(0) for flat, IDTX(3) imp!`.
+    - All 7 target backends (`arm64`, `x86_64`, `nvidia`, `amd`, `intel`, `metal`, `tenstorrent`) compiled cleanly across all 22 lowered modules.

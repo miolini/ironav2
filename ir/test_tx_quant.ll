@@ -24,8 +24,10 @@ declare void @av2_quantize8x8(ptr, ptr, i32, i32)
 declare void @av2_dequantize8x8(ptr, ptr, i32, i32)
 declare void @av2_quantize16x16(ptr, ptr, i32, i32)
 declare void @av2_dequantize16x16(ptr, ptr, i32, i32)
+declare void @av2_quantize4x4_qm(ptr, ptr, i32, i32, ptr)
+declare void @av2_dequantize4x4_qm(ptr, ptr, i32, i32, ptr)
 
-@.str.pass = private unnamed_addr constant [91 x i8] c"[PASS] test_tx_quant: 4x4/8x8/16x16 DCT, ADST, FlipADST, IDTX, IST + Quant/Dequant checked\00"
+@.str.pass = private unnamed_addr constant [95 x i8] c"[PASS] test_tx_quant: 4x4/8x8/16x16 DCT, ADST, FlipADST, IDTX, IST + QM/DeltaQ Quant verified!\00"
 @.str.fail = private unnamed_addr constant [43 x i8] c"[FAIL] test_tx_quant: error exceeded bound\00"
 
 define internal i32 @abs_i32(i32 %x) {
@@ -248,7 +250,23 @@ check16:
 check16_ok:
   %z_n = add i32 %z, 1
   %zc = icmp slt i32 %z_n, 256
-  br i1 %zc, label %check16, label %pass
+  br i1 %zc, label %check16, label %test_qm
+
+test_qm:
+  ; 8. AV2 Quantization Matrix (OBU_QM) + Segment Delta-Q roundtrip
+  %qm = alloca [16 x i32], align 16
+  store [16 x i32] [i32 24, i32 28, i32 32, i32 36, i32 28, i32 32, i32 36, i32 40,
+                    i32 32, i32 36, i32 44, i32 48, i32 36, i32 40, i32 48, i32 64], ptr %qm, align 16
+  call void @av2_fdct4x4(ptr %src, ptr %coeff)
+  call void @av2_quantize4x4_qm(ptr %coeff, ptr %qcoeff, i32 20, i32 4, ptr %qm)
+  call void @av2_dequantize4x4_qm(ptr %qcoeff, ptr %dqcoeff, i32 20, i32 4, ptr %qm)
+  call void @av2_idct4x4(ptr %dqcoeff, ptr %rec)
+  %qm_s = load i32, ptr %src, align 4
+  %qm_r = load i32, ptr %rec, align 4
+  %qm_d = sub i32 %qm_s, %qm_r
+  %qm_ad = call i32 @abs_i32(i32 %qm_d)
+  %ok_qm = icmp sle i32 %qm_ad, 4
+  br i1 %ok_qm, label %pass, label %fail
 
 pass:
   %_p = call i32 @puts(ptr @.str.pass)

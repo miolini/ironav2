@@ -32,6 +32,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M24**: AV2 Film Grain Synthesis (`OBU_FGM`: LFSR PRNG, 2D AR grain filter, intensity LUT) in pure MLIR (`mlir/film_grain.mlir`)
 - [x] **M25**: AV2 Screen Content Coding (IntraBC & 8-Color Palette Mode) in pure MLIR (`mlir/scc.mlir`, `ir/test_scc.ll`)
 - [x] **M26**: AV2 In-Loop Super-Resolution (Superres) Horizontal Upscaler in pure MLIR (`mlir/superres.mlir`, `ir/test_superres.ll`)
+- [x] **M27**: AV2 Perceptual Quantization Matrices (`OBU_QM`) & Segment Delta-Q in pure MLIR (`mlir/quant.mlir`)
 
 ---
 
@@ -296,3 +297,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Implemented AV2 horizontal Super-Resolution upscaling (`av2_superres_upscale_row`) using Q4 fractional phase stepping and 128-normalized 4-tap Lanczos/Catmull-Rom filter kernels with 7-bit rounded normalization and 8-bit clamping.
   - Verified natively via `ir/test_superres.ll` on 2:1 (16 -> 32 pixel) upscaling: `[PASS] test_superres: AV2 2:1 Super-Resolution upscaler checked`.
+
+### M27 — AV2 Quantization Matrices (`OBU_QM`) & Segment Delta-Q (Pure MLIR)
+- **Date**: 2026-12-03
+- **Status**: Complete
+- **Files**: `mlir/quant.mlir`, `ir/test_tx_quant.ll`
+- **Summary**:
+  - Added perceptual frequency-weighted quantization and dequantization (`av2_quantize4x4_qm`, `av2_dequantize4x4_qm`) supporting Q5 quantization matrices (`32 = 1.0x`) and per-segment `delta_q` offsets.
+  - Verified natively via `ir/test_tx_quant.ll`: `[PASS] test_tx_quant: 4x4/8x8/16x16 DCT, ADST, FlipADST, IDTX, IST + QM/DeltaQ Quant verified!`.

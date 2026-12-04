@@ -173,4 +173,67 @@ module {
     }
     return
   }
+
+  // AV2 Perceptual Quantization Matrix (OBU_QM) + Segment Delta-Q (4x4)
+  // qm_weights[0..15] are Q5 frequency weights (32 = 1.0x)
+  func.func @av2_quantize4x4_qm(
+      %coeff: memref<16xi32>, %qcoeff: memref<16xi32>,
+      %base_q_idx: i32, %delta_q: i32, %qm_weights: memref<16xi32>) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c16 = arith.constant 16 : index
+    %c0_i32 = arith.constant 0 : i32
+    %c1_i32 = arith.constant 1 : i32
+    %c5_i32 = arith.constant 5 : i32
+    %c16_i32 = arith.constant 16 : i32
+
+    %q_eff = arith.addi %base_q_idx, %delta_q : i32
+    %base_step = func.call @av2_qindex_to_step(%q_eff) : (i32) -> i32
+
+    scf.for %i = %c0 to %c16 step %c1 {
+      %w = memref.load %qm_weights[%i] : memref<16xi32>
+      %sw = arith.muli %base_step, %w : i32
+      %swr = arith.addi %sw, %c16_i32 : i32
+      %q_raw = arith.shrsi %swr, %c5_i32 : i32
+      %q = arith.maxsi %q_raw, %c1_i32 : i32
+      %round = arith.shrsi %q, %c1_i32 : i32
+
+      %v = memref.load %coeff[%i] : memref<16xi32>
+      %is_neg = arith.cmpi slt, %v, %c0_i32 : i32
+      %neg_v = arith.subi %c0_i32, %v : i32
+      %abs_v = arith.select %is_neg, %neg_v, %v : i32
+      %num = arith.addi %abs_v, %round : i32
+      %mag = arith.divsi %num, %q : i32
+      %neg_mag = arith.subi %c0_i32, %mag : i32
+      %res = arith.select %is_neg, %neg_mag, %mag : i32
+      memref.store %res, %qcoeff[%i] : memref<16xi32>
+    }
+    return
+  }
+
+  func.func @av2_dequantize4x4_qm(
+      %qcoeff: memref<16xi32>, %dqcoeff: memref<16xi32>,
+      %base_q_idx: i32, %delta_q: i32, %qm_weights: memref<16xi32>) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c16 = arith.constant 16 : index
+    %c1_i32 = arith.constant 1 : i32
+    %c5_i32 = arith.constant 5 : i32
+    %c16_i32 = arith.constant 16 : i32
+
+    %q_eff = arith.addi %base_q_idx, %delta_q : i32
+    %base_step = func.call @av2_qindex_to_step(%q_eff) : (i32) -> i32
+
+    scf.for %i = %c0 to %c16 step %c1 {
+      %w = memref.load %qm_weights[%i] : memref<16xi32>
+      %sw = arith.muli %base_step, %w : i32
+      %swr = arith.addi %sw, %c16_i32 : i32
+      %q_raw = arith.shrsi %swr, %c5_i32 : i32
+      %q = arith.maxsi %q_raw, %c1_i32 : i32
+      %v = memref.load %qcoeff[%i] : memref<16xi32>
+      %res = arith.muli %v, %q : i32
+      memref.store %res, %dqcoeff[%i] : memref<16xi32>
+    }
+    return
+  }
 }

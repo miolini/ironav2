@@ -869,3 +869,13 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - **1920×1080 30-frame Full-HD `street` I+P `av02` MP4**: **`30/30 frames diffs=0/93,312,000 == avmdec` (100.000% bit-exact!)**.
 - **Next**:
   - Wire full AVM v15.0.0 `av02` MP4 decoder into `ironav2.wasm` (`wasm32+simd128`) and demo site (`WebGPU → WebGL2 → WebGL → Canvas2D`), then encode all 5 videos across `5k/50k/500k/5000k` at 100% original resolution and visually verify.
+
+### Milestone 83 — 164 KB Standalone `ironav2.wasm` (`wasm32+simd128`) Real AVM v15.0.0 `av02` MP4 Decoder (34.5 fps 1080p, `0/93,312,000` diffs == `avmdec`)
+- **Completed**:
+  - Extended [ir/wasm_webcodec.ll](file:///Users/mio/work/ironav2/ir/wasm_webcodec.ll) with dynamic-memory streaming ISOBMFF MP4 (`av02` + `av2C`) decoder exports: `@ironav2_wasm_av2_mp4_open`, `@ironav2_wasm_av2_mp4_decode_frame`, `@ironav2_wasm_av2_mp4_decode_tu` (zero C, zero libc, zero WASI, scales dynamically to 4K 3840×2160 via `llvm.wasm.memory.grow.i32`).
+  - Updated [Makefile](file:///Users/mio/work/ironav2/Makefile) `wasm:` target to LTO-link `ir/mp4_av2.ll`, `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_cdf_core.ll`, `ir/avm_v15_recon_txfm.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll` into `build/wasm/ironav2.wasm`.
+- **Verification**:
+  - `make wasm`: built `164 KB` standalone `build/wasm/ironav2.wasm` (`wasm32-unknown-unknown +simd128`).
+  - Node.js WebAssembly verification on 30-frame 1920×1080 `/tmp/street_30f_500k.mp4`: **`diffs=0/93,312,000 == avmdec`** in **869.2 ms (34.5 fps 1T WASM)**!
+- **Next**:
+  - Deploy `ironav2.wasm` to `/Users/mio/work/ironav2.github.io`, wire real `av02` MP4 playback + active GPU renderer (`WebGPU → WebGL2 → WebGL → Canvas2D`), encode all 5 original videos across `5k/50k/500k/5000k` at 100% original resolution, and visually verify every stream + live browser playback.

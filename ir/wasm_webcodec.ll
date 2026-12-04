@@ -8,6 +8,7 @@
 
 %BitReader = type { ptr, i64, i64 }
 %Av2SeqHeader = type { i32, i32, i32, i32, i32, i32 }
+%Mp4Av2Info = type { i32, i32, i32, i32, i64, i64, i32, i32 }
 
 @__heap_base = external global i8
 @wasm_heap_pos = internal global i32 0, align 4
@@ -16,6 +17,20 @@
 @wasm_ref_u = internal global ptr null, align 4
 @wasm_ref_v = internal global ptr null, align 4
 @wasm_ref_cap = internal global i32 0, align 4
+
+; Real AVM v15.0.0 av02 MP4 decoder state (allocated dynamically in WASM linear memory)
+@wasm_av2_mp4_buf  = internal global ptr null, align 4
+@wasm_av2_offs     = internal global ptr null, align 4
+@wasm_av2_szs      = internal global ptr null, align 4
+@wasm_av2_ictx     = internal global ptr null, align 4
+@wasm_av2_w        = internal global i32 0, align 4
+@wasm_av2_h        = internal global i32 0, align 4
+@wasm_av2_nframes  = internal global i32 0, align 4
+
+declare i32 @av2_mp4_demux(ptr, i64, ptr)
+declare i32 @av2_mp4_get_samples(ptr, ptr, ptr, ptr, i32)
+declare void @avm_v15_dec_init(ptr, ptr, ptr, ptr, i64, i64)
+declare i32 @avm_v15_dec_frame(ptr, ptr, i64, ptr, ptr, ptr, i32, i32, ptr, ptr)
 
 declare i32 @llvm.wasm.memory.size.i32(i32)
 declare i32 @llvm.wasm.memory.grow.i32(i32, i32)
@@ -103,6 +118,13 @@ entry:
   store ptr null, ptr @wasm_ref_u, align 4
   store ptr null, ptr @wasm_ref_v, align 4
   store i32 0, ptr @wasm_ref_cap, align 4
+  store ptr null, ptr @wasm_av2_mp4_buf, align 4
+  store ptr null, ptr @wasm_av2_offs, align 4
+  store ptr null, ptr @wasm_av2_szs, align 4
+  store ptr null, ptr @wasm_av2_ictx, align 4
+  store i32 0, ptr @wasm_av2_w, align 4
+  store i32 0, ptr @wasm_av2_h, align 4
+  store i32 0, ptr @wasm_av2_nframes, align 4
   ret void
 }
 
@@ -586,6 +608,166 @@ gl:
 done:
   ret i32 0
 
+fail:
+  ret i32 -1
+}
+
+; ============================================================================
+; Real AOMedia AVM v15.0.0 ISOBMFF MP4 (av02 + av2C) Streaming WASM Decoder
+; ============================================================================
+; ironav2_wasm_av2_mp4_open(mp4_buf, mp4_len, info_out[5 x i32]) -> num_frames (<0 on err)
+; Writes { width, height, fps_num, fps_den, num_frames } to info_out.
+define i32 @ironav2_wasm_av2_mp4_open(ptr %mp4_buf, i32 %mp4_len, ptr %info_out) {
+entry:
+  %info = alloca %Mp4Av2Info, align 8
+  %len64 = zext i32 %mp4_len to i64
+  %rc = call i32 @av2_mp4_demux(ptr %mp4_buf, i64 %len64, ptr %info)
+  %ok_d = icmp eq i32 %rc, 0
+  br i1 %ok_d, label %alloc_smp, label %err_demux
+
+alloc_smp:
+  %p_w   = getelementptr inbounds %Mp4Av2Info, ptr %info, i32 0, i32 0
+  %p_h   = getelementptr inbounds %Mp4Av2Info, ptr %info, i32 0, i32 1
+  %p_fn  = getelementptr inbounds %Mp4Av2Info, ptr %info, i32 0, i32 2
+  %p_fd  = getelementptr inbounds %Mp4Av2Info, ptr %info, i32 0, i32 3
+  %w     = load i32, ptr %p_w, align 4
+  %h     = load i32, ptr %p_h, align 4
+  %fnum  = load i32, ptr %p_fn, align 4
+  %fden  = load i32, ptr %p_fd, align 4
+
+  ; Allocate sample offset/size tables (up to 4096 frames)
+  %offs = call ptr @ironav2_wasm_alloc(i32 32768)
+  %szs  = call ptr @ironav2_wasm_alloc(i32 16384)
+  %ok_o = icmp ne ptr %offs, null
+  %ok_s = icmp ne ptr %szs, null
+  %ok_os = and i1 %ok_o, %ok_s
+  br i1 %ok_os, label %get_smp, label %err_oom
+
+get_smp:
+  %nf = call i32 @av2_mp4_get_samples(ptr %mp4_buf, ptr %info, ptr %offs, ptr %szs, i32 4096)
+  %has_f = icmp sgt i32 %nf, 0
+  br i1 %has_f, label %alloc_dec, label %err_smp
+
+alloc_dec:
+  ; Allocate AvmInterCtx (200 KB) + AvmCoreCtx (400 KB) + mi_grid + 8-slot DPB slab
+  %ictx = call ptr @ironav2_wasm_alloc(i32 200000)
+  %core = call ptr @ironav2_wasm_alloc(i32 400000)
+  %w3   = add i32 %w, 3
+  %mic  = ashr i32 %w3, 2
+  %h3   = add i32 %h, 3
+  %mir  = ashr i32 %h3, 2
+  %mi_n = mul i32 %mic, %mir
+  %mi_b = shl i32 %mi_n, 4
+  %mig  = call ptr @ironav2_wasm_alloc(i32 %mi_b)
+
+  %uv_w0 = add i32 %w, 1
+  %uv_w  = ashr i32 %uv_w0, 1
+  %uv_h0 = add i32 %h, 1
+  %uv_h  = ashr i32 %uv_h0, 1
+  %y_sz32 = mul i32 %w, %h
+  %uv_sz32 = mul i32 %uv_w, %uv_h
+  %uv2 = shl i32 %uv_sz32, 1
+  %frm_sz = add i32 %y_sz32, %uv2
+  %dpb_sz = shl i32 %frm_sz, 3
+  %dpb  = call ptr @ironav2_wasm_alloc(i32 %dpb_sz)
+
+  %ok1 = icmp ne ptr %ictx, null
+  %ok2 = icmp ne ptr %core, null
+  %ok3 = icmp ne ptr %mig, null
+  %ok4 = icmp ne ptr %dpb, null
+  %ok12 = and i1 %ok1, %ok2
+  %ok34 = and i1 %ok3, %ok4
+  %ok_all = and i1 %ok12, %ok34
+  br i1 %ok_all, label %init_dec, label %err_oom
+
+init_dec:
+  %y_sz64  = zext i32 %y_sz32 to i64
+  %uv_sz64 = zext i32 %uv_sz32 to i64
+  call void @avm_v15_dec_init(ptr %ictx, ptr %core, ptr %mig, ptr %dpb, i64 %y_sz64, i64 %uv_sz64)
+
+  store ptr %mp4_buf, ptr @wasm_av2_mp4_buf, align 4
+  store ptr %offs,    ptr @wasm_av2_offs, align 4
+  store ptr %szs,     ptr @wasm_av2_szs, align 4
+  store ptr %ictx,    ptr @wasm_av2_ictx, align 4
+  store i32 %w,       ptr @wasm_av2_w, align 4
+  store i32 %h,       ptr @wasm_av2_h, align 4
+  store i32 %nf,      ptr @wasm_av2_nframes, align 4
+
+  %has_io = icmp ne ptr %info_out, null
+  br i1 %has_io, label %wr_info, label %ret_nf
+
+wr_info:
+  %pi0 = getelementptr inbounds i32, ptr %info_out, i32 0
+  %pi1 = getelementptr inbounds i32, ptr %info_out, i32 1
+  %pi2 = getelementptr inbounds i32, ptr %info_out, i32 2
+  %pi3 = getelementptr inbounds i32, ptr %info_out, i32 3
+  %pi4 = getelementptr inbounds i32, ptr %info_out, i32 4
+  store i32 %w,    ptr %pi0, align 4
+  store i32 %h,    ptr %pi1, align 4
+  store i32 %fnum, ptr %pi2, align 4
+  store i32 %fden, ptr %pi3, align 4
+  store i32 %nf,   ptr %pi4, align 4
+  br label %ret_nf
+
+ret_nf:
+  ret i32 %nf
+
+err_demux:
+  ret i32 -1
+err_oom:
+  ret i32 -2
+err_smp:
+  ret i32 -3
+}
+
+; Decode frame `frame_idx` of the opened av02 MP4 directly into caller's Y, U, V 8-bit planes
+define i32 @ironav2_wasm_av2_mp4_decode_frame(i32 %frame_idx, ptr %y_out, ptr %u_out, ptr %v_out) {
+entry:
+  %ictx = load ptr, ptr @wasm_av2_ictx, align 4
+  %mp4  = load ptr, ptr @wasm_av2_mp4_buf, align 4
+  %offs = load ptr, ptr @wasm_av2_offs, align 4
+  %szs  = load ptr, ptr @wasm_av2_szs, align 4
+  %nf   = load i32, ptr @wasm_av2_nframes, align 4
+  %w    = load i32, ptr @wasm_av2_w, align 4
+  %ok_i = icmp ne ptr %ictx, null
+  %ok_l = icmp sge i32 %frame_idx, 0
+  %ok_h = icmp slt i32 %frame_idx, %nf
+  %ok0  = and i1 %ok_i, %ok_l
+  %ok   = and i1 %ok0, %ok_h
+  br i1 %ok, label %dec, label %fail
+
+dec:
+  %fi64 = zext i32 %frame_idx to i64
+  %poff = getelementptr inbounds i64, ptr %offs, i64 %fi64
+  %psz  = getelementptr inbounds i32, ptr %szs, i64 %fi64
+  %off  = load i64, ptr %poff, align 8
+  %sz32 = load i32, ptr %psz, align 4
+  %off32 = trunc i64 %off to i32
+  %tu   = getelementptr inbounds i8, ptr %mp4, i32 %off32
+  %sz64 = zext i32 %sz32 to i64
+  %uw0  = add i32 %w, 1
+  %uv_w = ashr i32 %uw0, 1
+  %dw_p = alloca i32, align 4
+  %dh_p = alloca i32, align 4
+  %rc   = call i32 @avm_v15_dec_frame(ptr %ictx, ptr %tu, i64 %sz64, ptr %y_out, ptr %u_out, ptr %v_out, i32 %w, i32 %uv_w, ptr %dw_p, ptr %dh_p)
+  ret i32 %rc
+
+fail:
+  ret i32 -1
+}
+
+; Direct temporal-unit decode for WebCodecs EncodedVideoChunk
+define i32 @ironav2_wasm_av2_mp4_decode_tu(ptr %tu, i32 %tu_len, ptr %y_out, ptr %u_out, ptr %v_out, i32 %y_stride, i32 %uv_stride) {
+entry:
+  %ictx = load ptr, ptr @wasm_av2_ictx, align 4
+  %ok_i = icmp ne ptr %ictx, null
+  br i1 %ok_i, label %dec, label %fail
+dec:
+  %sz64 = zext i32 %tu_len to i64
+  %dw_p = alloca i32, align 4
+  %dh_p = alloca i32, align 4
+  %rc   = call i32 @avm_v15_dec_frame(ptr %ictx, ptr %tu, i64 %sz64, ptr %y_out, ptr %u_out, ptr %v_out, i32 %y_stride, i32 %uv_stride, ptr %dw_p, ptr %dh_p)
+  ret i32 %rc
 fail:
   ret i32 -1
 }

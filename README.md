@@ -4,7 +4,7 @@
 
 **The fastest AV2 (AOMedia Video 2) codec, written in 100% pure LLVM IR (`.ll`) and MLIR (`.mlir`).**
 
-[![License: BSD-2-Clause](https://img.shields.io/badge/License-BSD%202--Clause-blue.svg)](LICENSE)
+[![License: BSD-4-Clause](https://img.shields.io/badge/License-BSD%204--Clause%20(Attribution)-blue.svg)](LICENSE)
 [![LLVM IR](https://img.shields.io/badge/LLVM%20IR-23.1-262D3A?logo=llvm&logoColor=white)](ir/)
 [![MLIR](https://img.shields.io/badge/MLIR-23.1-4B32C3?logo=llvm&logoColor=white)](mlir/)
 [![Zero High-Level Code](https://img.shields.io/badge/C%2FC%2B%2B%2FRust%2FPython-0%25-brightgreen.svg)](#strict-pure-ir-architecture)
@@ -169,4 +169,4 @@ See [`PROGRESS.md`](PROGRESS.md) for the complete milestone-by-milestone enginee
 
 ## License
 
-IronAV2 is licensed under the **BSD 2-Clause License**. See [`LICENSE`](LICENSE) for details.
+IronAV2 is licensed under the **BSD 4-Clause License (Attribution Required)**. Any use or distribution must credit the author: *"This product includes IronAV2 software developed by Artem Andreenko (miolini)."* See [`LICENSE`](LICENSE) for full terms.

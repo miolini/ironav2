@@ -1,27 +1,73 @@
-; IronAV2 — Pure LLVM 23 IR WebAssembly (wasm32) WebCodecs Decoder Runtime
-; Zero C, zero libc, zero WASI: exports linear-memory allocator and full
-; 3-plane YUV 4:2:0 AV2 MSAC + Level-Map TXB + Intra + IDCT + DBF + CDEF/LR
-; decoder with integrated BT.601 YUV420 -> RGBA8888 conversion for W3C VideoFrame.
+; IronAV2 — Universal Pure LLVM 23 IR WebAssembly (wasm32+simd128) WebCodecs Runtime
+; Zero C, zero libc, zero WASI, zero hardcoded resolution caps:
+;   - Dynamic WebAssembly linear memory allocator via llvm.wasm.memory.size / grow
+;   - Automatic AV2 OBU_SEQUENCE_HEADER resolution probing (supports 64x64 .. 4K+)
+;   - Universal decoders for both 3-plane YUV 4:2:0 AV2 OBU streams and raw AV2 .obu
+;   - Integrated BT.601 YUV420 -> RGBA8888 conversion for W3C WebCodecs VideoFrame
 ; 100% pure LLVM 23 IR.
 
-@wasm_io_heap  = internal global [8388608 x i8] zeroinitializer, align 16
-@wasm_io_pos   = internal global i32 0, align 4
-@wasm_tmp_heap = internal global [8388608 x i8] zeroinitializer, align 16
-@wasm_tmp_pos  = internal global i32 0, align 4
+%BitReader = type { ptr, i64, i64 }
+%Av2SeqHeader = type { i32, i32, i32, i32, i32, i32 }
 
+@__heap_base = external global i8
+@wasm_heap_pos = internal global i32 0, align 4
+@wasm_scratch_base = internal global i32 0, align 4
+
+declare i32 @llvm.wasm.memory.size.i32(i32)
+declare i32 @llvm.wasm.memory.grow.i32(i32, i32)
+
+declare void @av2_br_init(ptr, ptr, i64)
+declare i32 @av2_obu_read_header(ptr, ptr, ptr)
+declare i32 @av2_read_seq_header_payload(ptr, ptr)
 declare i32 @av2_decode_frame_wx_h_msac(ptr, i64, ptr, ptr, ptr)
 declare void @av2_inloop_cdef_lr_frame(ptr, i32, i32, i32)
 
-; Bump allocator for internal codec scratch buffers (satisfies @malloc/@free in wasm32)
+define internal i32 @wasm_ensure_init() alwaysinline {
+entry:
+  %cur = load i32, ptr @wasm_heap_pos, align 4
+  %is_zero = icmp eq i32 %cur, 0
+  br i1 %is_zero, label %init, label %done
+init:
+  %base = ptrtoint ptr @__heap_base to i32
+  %b_a = add i32 %base, 15
+  %b_al = and i32 %b_a, -16
+  store i32 %b_al, ptr @wasm_heap_pos, align 4
+  store i32 %b_al, ptr @wasm_scratch_base, align 4
+  ret i32 %b_al
+done:
+  ret i32 %cur
+}
+
+define internal ptr @wasm_bump_alloc(i32 %sz) {
+entry:
+  %pos = call i32 @wasm_ensure_init()
+  %sz_a = add i32 %sz, 15
+  %sz_al = and i32 %sz_a, -16
+  %end = add i32 %pos, %sz_al
+  %pages = call i32 @llvm.wasm.memory.size.i32(i32 0)
+  %cap = shl i32 %pages, 16
+  %need_grow = icmp ugt i32 %end, %cap
+  br i1 %need_grow, label %grow, label %ok
+grow:
+  %deficit = sub i32 %end, %cap
+  %def_p = add i32 %deficit, 65535
+  %add_pages = lshr i32 %def_p, 16
+  %prev = call i32 @llvm.wasm.memory.grow.i32(i32 0, i32 %add_pages)
+  %failed = icmp eq i32 %prev, -1
+  br i1 %failed, label %oom, label %ok
+oom:
+  ret ptr null
+ok:
+  store i32 %end, ptr @wasm_heap_pos, align 4
+  %p = inttoptr i32 %pos to ptr
+  ret ptr %p
+}
+
+; Dynamic scratch allocator (satisfies @malloc/@free for arbitrary resolutions)
 define ptr @malloc(i64 %sz) {
 entry:
   %sz32 = trunc i64 %sz to i32
-  %sz_a = add i32 %sz32, 15
-  %sz_al = and i32 %sz_a, -16
-  %pos = load i32, ptr @wasm_tmp_pos, align 4
-  %next = add i32 %pos, %sz_al
-  store i32 %next, ptr @wasm_tmp_pos, align 4
-  %p = getelementptr inbounds [8388608 x i8], ptr @wasm_tmp_heap, i32 0, i32 %pos
+  %p = call ptr @wasm_bump_alloc(i32 %sz32)
   ret ptr %p
 }
 
@@ -33,18 +79,32 @@ entry:
 ; Exported persistent I/O buffer allocator for WebCodecs JS host
 define ptr @ironav2_wasm_alloc(i32 %sz) {
 entry:
-  %sz_a = add i32 %sz, 15
-  %sz_al = and i32 %sz_a, -16
-  %pos = load i32, ptr @wasm_io_pos, align 4
-  %next = add i32 %pos, %sz_al
-  store i32 %next, ptr @wasm_io_pos, align 4
-  %p = getelementptr inbounds [8388608 x i8], ptr @wasm_io_heap, i32 0, i32 %pos
+  %p = call ptr @wasm_bump_alloc(i32 %sz)
+  %new_pos = load i32, ptr @wasm_heap_pos, align 4
+  store i32 %new_pos, ptr @wasm_scratch_base, align 4
   ret ptr %p
 }
 
 define void @ironav2_wasm_reset_io() {
 entry:
-  store i32 0, ptr @wasm_io_pos, align 4
+  %base = ptrtoint ptr @__heap_base to i32
+  %b_a = add i32 %base, 15
+  %b_al = and i32 %b_a, -16
+  store i32 %b_al, ptr @wasm_heap_pos, align 4
+  store i32 %b_al, ptr @wasm_scratch_base, align 4
+  ret void
+}
+
+define internal void @wasm_reset_scratch() alwaysinline {
+entry:
+  %sb = load i32, ptr @wasm_scratch_base, align 4
+  %is_z = icmp eq i32 %sb, 0
+  br i1 %is_z, label %do_init, label %do_rst
+do_init:
+  %_ = call i32 @wasm_ensure_init()
+  ret void
+do_rst:
+  store i32 %sb, ptr @wasm_heap_pos, align 4
   ret void
 }
 
@@ -57,13 +117,48 @@ entry:
   ret i32 %v2
 }
 
-; Decode 3-plane YUV 4:2:0 IronAV2 OBU frame -> packed RGBA8888 (for W3C VideoFrame)
-; in_buf layout: [i64 ly][i64 lu][i64 lv][Y OBU][U OBU][V OBU]
+; Probe AV2 OBU_SEQUENCE_HEADER to discover exact frame W x H before allocating planes
+define i32 @ironav2_wasm_probe_obu(ptr %in_obu, i32 %in_len, ptr %out_w, ptr %out_h) {
+entry:
+  %br = alloca %BitReader, align 8
+  %seq = alloca %Av2SeqHeader, align 4
+  %ot = alloca i32, align 4
+  %os = alloca i64, align 8
+  %len64 = zext i32 %in_len to i64
+  call void @av2_br_init(ptr %br, ptr %in_obu, i64 %len64)
+  %s1 = call i32 @av2_obu_read_header(ptr %br, ptr %ot, ptr %os)
+  %ok1 = icmp eq i32 %s1, 0
+  br i1 %ok1, label %chk_t1, label %fail
+chk_t1:
+  %t1 = load i32, ptr %ot, align 4
+  %is_seq1 = icmp eq i32 %t1, 1
+  br i1 %is_seq1, label %parse_seq, label %read_second
+read_second:
+  %s2 = call i32 @av2_obu_read_header(ptr %br, ptr %ot, ptr %os)
+  %ok2 = icmp eq i32 %s2, 0
+  br i1 %ok2, label %parse_seq, label %fail
+parse_seq:
+  %_rs = call i32 @av2_read_seq_header_payload(ptr %br, ptr %seq)
+  %pw = getelementptr inbounds %Av2SeqHeader, ptr %seq, i32 0, i32 1
+  %ph = getelementptr inbounds %Av2SeqHeader, ptr %seq, i32 0, i32 2
+  %w = load i32, ptr %pw, align 4
+  %h = load i32, ptr %ph, align 4
+  store i32 %w, ptr %out_w, align 4
+  store i32 %h, ptr %out_h, align 4
+  %valid_w = icmp sgt i32 %w, 0
+  %valid_h = icmp sgt i32 %h, 0
+  %valid = and i1 %valid_w, %valid_h
+  %rc = select i1 %valid, i32 0, i32 -1
+  ret i32 %rc
+fail:
+  ret i32 -1
+}
+
+; Universal 3-plane YUV 4:2:0 AV2 OBU decoder -> RGBA8888 (arbitrary W x H, 64x64 .. 4K+)
 define i32 @ironav2_wasm_decode_yuv420_rgba(
     ptr %in_buf, ptr %out_rgba, ptr %out_w, ptr %out_h, i32 %apply_cdef_lr) {
 entry:
-  ; Reset per-frame scratch allocator
-  store i32 0, ptr @wasm_tmp_pos, align 4
+  call void @wasm_reset_scratch()
 
   %h0 = getelementptr inbounds i64, ptr %in_buf, i64 0
   %h1 = getelementptr inbounds i64, ptr %in_buf, i64 1
@@ -72,14 +167,35 @@ entry:
   %lu = load i64, ptr %h1, align 8
   %lv = load i64, ptr %h2, align 8
 
-  ; Allocate scratch Y, U, V planes (supports up to 960x540 = 518,400 px -> 2.07 MB Y + 0.52 MB U + 0.52 MB V)
-  %y_buf = call ptr @malloc(i64 2097152)
-  %u_buf = call ptr @malloc(i64 524288)
-  %v_buf = call ptr @malloc(i64 524288)
+  %p_y = getelementptr inbounds i8, ptr %in_buf, i64 24
+  %ly32 = trunc i64 %ly to i32
+  %prc = call i32 @ironav2_wasm_probe_obu(ptr %p_y, i32 %ly32, ptr %out_w, ptr %out_h)
+  %pok = icmp eq i32 %prc, 0
+  br i1 %pok, label %alloc_planes, label %fail
+
+alloc_planes:
+  %pw = load i32, ptr %out_w, align 4
+  %ph = load i32, ptr %out_h, align 4
+  %w64 = zext i32 %pw to i64
+  %h64 = zext i32 %ph to i64
+  %npix = mul i64 %w64, %h64
+  %y_bytes = shl i64 %npix, 2
+  %c_bytes = lshr i64 %y_bytes, 2
+
+  %y_buf = call ptr @malloc(i64 %y_bytes)
+  %u_buf = call ptr @malloc(i64 %c_bytes)
+  %v_buf = call ptr @malloc(i64 %c_bytes)
+  %ok_y = icmp ne ptr %y_buf, null
+  %ok_u = icmp ne ptr %u_buf, null
+  %ok_v = icmp ne ptr %v_buf, null
+  %ok_yu = and i1 %ok_y, %ok_u
+  %ok_all = and i1 %ok_yu, %ok_v
+  br i1 %ok_all, label %decode_planes, label %fail
+
+decode_planes:
   %cw = alloca i32, align 4
   %ch = alloca i32, align 4
 
-  %p_y = getelementptr inbounds i8, ptr %in_buf, i64 24
   %rc_y = call i32 @av2_decode_frame_wx_h_msac(ptr %p_y, i64 %ly, ptr %y_buf, ptr %out_w, ptr %out_h)
   %off_u = add i64 24, %ly
   %p_u = getelementptr inbounds i8, ptr %in_buf, i64 %off_u
@@ -127,7 +243,6 @@ col_l:
   %uv = load i32, ptr %pu, align 4
   %vv = load i32, ptr %pv, align 4
 
-  ; BT.601 studio-swing YUV -> RGB
   %c0 = sub i32 %yv, 16
   %d0 = sub i32 %uv, 128
   %e0 = sub i32 %vv, 128
@@ -153,7 +268,6 @@ col_l:
   %b3 = ashr i32 %b2, 8
   %b = call i32 @wc_clamp255(i32 %b3)
 
-  ; Pack little-endian RGBA8888: R | (G<<8) | (B<<16) | (255<<24)
   %gs = shl i32 %g, 8
   %bs = shl i32 %b, 16
   %rg = or i32 %r, %gs
@@ -171,6 +285,67 @@ row_e:
   %yn = add i32 %y, 1
   %yc = icmp slt i32 %yn, %h
   br i1 %yc, label %row_l, label %done
+
+done:
+  ret i32 0
+
+fail:
+  ret i32 -1
+}
+
+; Universal single-plane raw AV2 .obu frame decoder -> RGBA8888 (arbitrary W x H)
+define i32 @ironav2_wasm_decode_obu_rgba(
+    ptr %in_obu, i32 %in_len, ptr %out_rgba, ptr %out_w, ptr %out_h, i32 %apply_cdef_lr) {
+entry:
+  call void @wasm_reset_scratch()
+  %prc = call i32 @ironav2_wasm_probe_obu(ptr %in_obu, i32 %in_len, ptr %out_w, ptr %out_h)
+  %pok = icmp eq i32 %prc, 0
+  br i1 %pok, label %alloc_y, label %fail
+
+alloc_y:
+  %pw = load i32, ptr %out_w, align 4
+  %ph = load i32, ptr %out_h, align 4
+  %w64 = zext i32 %pw to i64
+  %h64 = zext i32 %ph to i64
+  %npix = mul i64 %w64, %h64
+  %y_bytes = shl i64 %npix, 2
+  %y_buf = call ptr @malloc(i64 %y_bytes)
+  %ok_y = icmp ne ptr %y_buf, null
+  br i1 %ok_y, label %dec_y, label %fail
+
+dec_y:
+  %len64 = zext i32 %in_len to i64
+  %rc = call i32 @av2_decode_frame_wx_h_msac(ptr %in_obu, i64 %len64, ptr %y_buf, ptr %out_w, ptr %out_h)
+  %ok = icmp eq i32 %rc, 0
+  br i1 %ok, label %post, label %fail
+
+post:
+  %do_cdef = icmp ne i32 %apply_cdef_lr, 0
+  br i1 %do_cdef, label %run_cdef, label %gray_start
+
+run_cdef:
+  call void @av2_inloop_cdef_lr_frame(ptr %y_buf, i32 %pw, i32 %ph, i32 8)
+  br label %gray_start
+
+gray_start:
+  %npix32 = trunc i64 %npix to i32
+  br label %gl
+
+gl:
+  %i = phi i32 [ 0, %gray_start ], [ %in, %gl ]
+  %py = getelementptr inbounds i32, ptr %y_buf, i32 %i
+  %yv = load i32, ptr %py, align 4
+  %y = call i32 @wc_clamp255(i32 %yv)
+  %gs = shl i32 %y, 8
+  %bs = shl i32 %y, 16
+  %rg = or i32 %y, %gs
+  %rgb = or i32 %rg, %bs
+  %rgba = or i32 %rgb, -16777216
+  %po = getelementptr inbounds i32, ptr %out_rgba, i32 %i
+  store i32 %rgba, ptr %po, align 4
+  %in = add i32 %i, 1
+  %c = icmp slt i32 %in, %npix32
+  br i1 %c, label %gl, label %done
 
 done:
   ret i32 0

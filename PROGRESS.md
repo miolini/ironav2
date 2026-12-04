@@ -709,3 +709,15 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Verification**:
   - End-to-end WebAssembly verification decoded 10 frames of `demo.iv2` in `40.72 ms` (`4.07 ms/frame` = **`245.6 fps` in WASM**), producing `82,944/82,944` valid RGBA pixels.
   - `make verify && make test && make wasm`: **49 `.ll` + 11 `.mlir` verified**, **26/26 native ARM64 tests passing**, **20 KB `ironav2.wasm`** built cleanly.
+
+---
+
+### Milestone 70 — Universal Resolution-Agnostic AV2 WebCodecs Decoder (`wasm32+simd128`) & Native 1080p Demo Streams
+- **Files Modified in `ironav2`**:
+  - `ir/wasm_webcodec.ll`: Replaced static heap arrays with a dynamic `llvm.wasm.memory.size` / `llvm.wasm.memory.grow` allocator starting at `0.13 MB` (2 pages) and scaling automatically for any AV2 video resolution (`64×64` up to `4K+`); added `@ironav2_wasm_probe_obu` (automatic `OBU_SEQUENCE_HEADER` `W×H` probing before plane allocation) and `@ironav2_wasm_decode_obu_rgba` (raw single-plane AV2 `.obu` support alongside 3-plane YUV 4:2:0).
+  - `Makefile`: Exported `ironav2_wasm_probe_obu` and `ironav2_wasm_decode_obu_rgba`; removed hardcoded `--initial-memory` (`build/wasm/ironav2.wasm` = **22 KB**).
+- **Demo Repository (`ironav2.github.io`)**:
+  - Updated `ironav2-webcodec.js` to be 100% generic/universal (auto-probing `W×H`, dynamic buffer growth, auto-detecting 3-plane YUV 4:2:0 vs. raw `.obu`, supporting `av02.*` / `av2` / `ironav2`, and emitting native W3C `VideoFrame`s).
+  - Transcoded `stones.mp4` (`1920×1080 @ 24 fps`, `28 MB`, `6.35×`), `dog.mp4` (`1080×1920 @ 30 fps`, `32 MB`, `5.51×`), and `water.mp4` (`1080×1920 @ 30 fps`, `23 MB`, `9.82×`) at **native 1080p without resizing**, plus added a local `.iv2`/`.obu` file picker (`📂`) in the player HUD.
+- **Verification**:
+  - `make verify && make wasm`: all IR/MLIR modules verified, 22 KB `ironav2.wasm` dynamically scaled from `0.13 MB` → `3.3 MB` (`640×360`) → `28.3 MB` (`1920×1080` & `1080×1920`) in a single decoder instance.

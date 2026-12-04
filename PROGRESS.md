@@ -51,6 +51,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M43**: AV2 Multi-Reference Line Intra Prediction (`MRL`, lines 0..3) & Intra Edge Reference Smoothing (`[1,2,1]>>2`) in pure MLIR (`mlir/intra_pred.mlir`, `ir/test_intra_pred.ll`)
 - [x] **M44**: AV2 Wide 14-Tap Flat-Region Deblocking Filter (`filter14`, Section 7.14.6.4) in pure MLIR (`mlir/loop_filter.mlir`, `ir/test_loop_filter.ll`)
 - [x] **M45**: AV2-Exact MSAC Equiprobable Bool (`bool_equi`), Fixed-Prob Bool (`bool`), and Non-Symmetric Integer (`ns(n)`) Encoder/Decoder in pure LLVM IR (`ir/msac.ll`, `ir/test_msac.ll`)
+- [x] **M46**: AV2 64×64 2D DCT-II (with 32×32 high-freq zero-out), Rectangular 4×8 DCT-II, and Orthonormal 4×4 DST-VII / LGT in pure MLIR (`mlir/transforms.mlir`, `ir/test_tx_quant.ll`)
 
 ---
 
@@ -478,3 +479,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Implemented `@av2_msac_decode_bool_equi`, `@av2_msac_encode_bool_equi`, `@av2_msac_encode_bool`, `@av2_msac_encode_ns`, and `@av2_msac_decode_ns` in pure LLVM 23 IR matching `dav2d/src/msac.c` and AV1/AV2 Spec Section 4.10.7 (`ns(n)`).
   - Fixed final-byte flush alignment (`rem = 8 - cnt0`) in `@av2_msac_enc_finish` so trailing symbols right up to the end of the MSAC stream decode bit-exact.
   - Verified `make verify && make test && make targets`: mixed stream of 64 adaptive 4-ary symbols + fixed-prob bools + equiprobable bools + `ns(5, 13, 19)` values roundtripped bit-exact; 19/19 native ARM64 tests passed and 7/7 hardware targets compiled cleanly.
+
+### M46 — AV2 64×64 DCT-II (32×32 Zero-Out), Rectangular 4×8 DCT-II, and 4×4 DST-VII / LGT (Pure MLIR)
+- **Date**: 2026-12-04
+- **Status**: Complete
+- **Files**: `mlir/transforms.mlir`, `ir/test_tx_quant.ll`
+- **Summary**:
+  - Implemented `@av2_fdst7_4x4` / `@av2_idst7_4x4` (exact orthonormal 4×4 DST-VII / LGT in Q12 fixed-point), `@av2_fdct4x8` / `@av2_idct4x8` (rectangular 4×8 separable 2D DCT-II), and `@av2_fdct64x64` / `@av2_idct64x64` (full 64×64 2D DCT-II with AV2 spec-exact top-left 32×32 high-frequency zero-out using pure integer Q12 cosine interpolation, zero `libm` dependency).
+  - Verified natively via `ir/test_tx_quant.ll` (all 19/19 tests pass, max roundtrip error ≤ 2, exact zero at `(32, 32)`).

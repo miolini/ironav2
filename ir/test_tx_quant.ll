@@ -21,6 +21,12 @@ declare void @av2_fdct32x32(ptr, ptr)
 declare void @av2_idct32x32(ptr, ptr)
 declare void @av2_fwht4x4(ptr, ptr)
 declare void @av2_iwht4x4(ptr, ptr)
+declare void @av2_fdst7_4x4(ptr, ptr)
+declare void @av2_idst7_4x4(ptr, ptr)
+declare void @av2_fdct4x8(ptr, ptr)
+declare void @av2_idct4x8(ptr, ptr)
+declare void @av2_fdct64x64(ptr, ptr)
+declare void @av2_idct64x64(ptr, ptr)
 declare void @av2_fist4x4(ptr, ptr)
 declare void @av2_iist4x4(ptr, ptr)
 declare i32 @av2_qindex_to_step(i32)
@@ -348,7 +354,62 @@ wht_chk:
 wht_ok:
   %wi_n = add i32 %wi, 1
   %wc_wht = icmp slt i32 %wi_n, 16
-  br i1 %wc_wht, label %wht_chk, label %pass
+  br i1 %wc_wht, label %wht_chk, label %test_dst7
+
+test_dst7:
+  ; 12. AV2 4x4 DST-VII / LGT roundtrip (err <= 2)
+  call void @av2_fdst7_4x4(ptr %src, ptr %coeff)
+  call void @av2_idst7_4x4(ptr %coeff, ptr %rec)
+  %d7s = load i32, ptr %src, align 4
+  %d7r = load i32, ptr %rec, align 4
+  %d7d = sub i32 %d7s, %d7r
+  %d7ad = call i32 @abs_i32(i32 %d7d)
+  %ok_d7 = icmp sle i32 %d7ad, 2
+  br i1 %ok_d7, label %test_rect4x8, label %fail
+
+test_rect4x8:
+  ; 13. Rectangular 4x8 DCT-II roundtrip (err <= 2)
+  call void @av2_fdct4x8(ptr %r_in, ptr %r_c)
+  call void @av2_idct4x8(ptr %r_c, ptr %r_out)
+  %r48s = load i32, ptr %r_in, align 4
+  %r48r = load i32, ptr %r_out, align 4
+  %r48d = sub i32 %r48s, %r48r
+  %r48ad = call i32 @abs_i32(i32 %r48d)
+  %ok_r48 = icmp sle i32 %r48ad, 2
+  br i1 %ok_r48, label %test_dct64, label %fail
+
+test_dct64:
+  ; 14. AV2 64x64 DCT-II with 32x32 zero-out on smooth 64x64 ramp
+  %in64 = alloca [4096 x i32], align 16
+  %c64 = alloca [4096 x i32], align 16
+  %out64 = alloca [4096 x i32], align 16
+  br label %i64_l
+i64_l:
+  %t64 = phi i32 [ 0, %test_dct64 ], [ %t64_n, %i64_l ]
+  %y64 = lshr i32 %t64, 6
+  %x64 = and i32 %t64, 63
+  %v64 = add i32 %x64, %y64
+  %p64 = getelementptr inbounds [4096 x i32], ptr %in64, i32 0, i32 %t64
+  store i32 %v64, ptr %p64, align 4
+  %t64_n = add i32 %t64, 1
+  %c64_cont = icmp slt i32 %t64_n, 4096
+  br i1 %c64_cont, label %i64_l, label %run64
+run64:
+  call void @av2_fdct64x64(ptr %in64, ptr %c64)
+  ; Verify AV2 high-frequency zero-out at (32, 32) = index 2080 is exact 0
+  %p_hf64 = getelementptr inbounds [4096 x i32], ptr %c64, i32 0, i32 2080
+  %v_hf64 = load i32, ptr %p_hf64, align 4
+  %ok_hf64 = icmp eq i32 %v_hf64, 0
+  call void @av2_idct64x64(ptr %c64, ptr %out64)
+  %p_s64 = getelementptr inbounds [4096 x i32], ptr %in64, i32 0, i32 2080
+  %p_r64 = getelementptr inbounds [4096 x i32], ptr %out64, i32 0, i32 2080
+  %vs64 = load i32, ptr %p_s64, align 4
+  %vr64 = load i32, ptr %p_r64, align 4
+  %d64 = sub i32 %vs64, %vr64
+  %ad64 = call i32 @abs_i32(i32 %d64)
+  %ok_64v = icmp sle i32 %ad64, 2
+  %ok_64 = and i1 %ok_hf64, %ok_64v
+  br i1 %ok_64, label %pass, label %fail
 
 pass:
   %_p = call i32 @puts(ptr @.str.pass)

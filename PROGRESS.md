@@ -40,6 +40,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M32**: AV2 Dynamic Reference List (DRL) MV Prediction & Temporal MFMV Projection in pure LLVM IR (`ir/mv_pred.ll`, `ir/test_mv_pred.ll`)
 - [x] **M33**: AV2 Uniform Tile Grid Calculator & Multi-Tile `OBU_TILE_GROUP` Framing in pure LLVM IR (`ir/tile.ll`, `ir/test_tile.ll`)
 - [x] **M34**: Real AV2 / AVM v15.0.0 Frame Header Preamble Parser (`av2_spec_parse_frame_hdr_preamble`) verified on live AVM v15.0.0 keyframes
+- [x] **M35**: AV2 8/10/12-bit High-Bit-Depth (HBD) Reconstruction, Scaled Deblocking & HBD CfL in pure MLIR (`mlir/hbd.mlir`, `ir/test_hbd.ll`)
 
 ---
 
@@ -374,3 +375,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Added `av2_spec_parse_frame_hdr_preamble` in 100% pure LLVM 23 IR matching `dav2d/src/obu.c` (`multi_frame_hdr_id`, `seq_hdr_id` validation, `show_existing_frame`, and keyframe classification).
   - Verified directly on the live `OBU_CLOSED_LOOP_KF` inside `avm-v15.0.0-bus.352x288.l10.deltaq1.obu` via `ir/test_av2_spec_obu.ll`.
+
+### M35 — AV2 8/10/12-bit High-Bit-Depth (HBD) Kernels (Pure MLIR)
+- **Date**: 2026-12-04
+- **Status**: Complete
+- **Files**: `mlir/hbd.mlir`, `ir/test_hbd.ll`
+- **Summary**:
+  - Implemented bitdepth-parameterized (`bd in {8, 10, 12}`) reconstruction (`av2_hbd_reconstruct_4x4`), HBD-scaled 4-tap deblocking (`av2_hbd_deblock_4x4` scaling `limit`/`blimit`/`f` by `1 << (bd - 8)`), and HBD Chroma-from-Luma (`av2_hbd_cfl_4x4`) in pure MLIR.
+  - Verified natively at 12-bit (`[0..4095]`) via `ir/test_hbd.ll`: `[PASS] test_hbd: AV2 12-bit HBD recon, deblock & CfL verified OK!`.

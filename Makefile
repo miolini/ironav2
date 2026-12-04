@@ -58,16 +58,16 @@ $(OBJ_DIR)/mlir_%.o: $(IR_GEN_DIR)/mlir_%.ll | dirs
 $(OBJ_DIR)/ir_%.o: ir/%.ll | dirs
 	@echo "[LLVM-AS+LLC] $< -> $@"
 	@$(LLVM_AS) $< -o $(IR_GEN_DIR)/ir_$*.bc
-	@$(OPT) -passes=verify -O2 $(IR_GEN_DIR)/ir_$*.bc -o $(IR_GEN_DIR)/ir_$*.opt.bc
+	@$(OPT) -passes='verify,default<O2>' $(IR_GEN_DIR)/ir_$*.bc -o $(IR_GEN_DIR)/ir_$*.opt.bc
 	@$(LLC) -O2 -filetype=obj $(IR_GEN_DIR)/ir_$*.opt.bc -o $@
 
 # Verify all .ll and .mlir modules parse and pass IR verification
 verify: dirs
 	@echo "=== Verifying Pure LLVM IR (.ll) modules ==="
-	@for f in $(wildcard ir/*.ll); do \
+	@bash -c 'set -o pipefail; for f in $(wildcard ir/*.ll); do \
 		echo "  [verify-ll] $$f"; \
 		$(LLVM_AS) $$f -o - | $(OPT) -passes=verify -disable-output || exit 1; \
-	done
+	done'
 	@echo "=== Verifying Pure MLIR (.mlir) kernel modules ==="
 	@for f in $(MLIR_KERNEL_SRCS); do \
 		echo "  [verify-mlir] $$f"; \

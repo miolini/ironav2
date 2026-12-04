@@ -8,7 +8,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 
 - [x] **M1**: Repository initialization, `AGENTS.md`, `README.md`, `PROGRESS.md`, `.gitignore`
 - [x] **M2**: Multi-target build & verification harness (`Makefile`, `scripts/build_targets.sh`)
-- [ ] **M3**: AV2 Bitstream Reader/Writer & OBU Layer in pure LLVM IR (`ir/bitstream.ll`, `ir/obu.ll`) + native test
+- [x] **M3**: AV2 Bitstream Reader/Writer & OBU Layer in pure LLVM IR (`ir/bitstream.ll`, `ir/obu.ll`) + native test
 - [ ] **M4**: AV2 Multi-Symbol Arithmetic Entropy Coder (`EcEnc`/`EcDec`, 15-bit CDF adaptation) in pure LLVM IR (`ir/entropy.ll`) + roundtrip test
 - [ ] **M5**: AV2 2D Transforms (DCT-II, ADST, FlipADST, Identity) & Quantization/Dequantization in pure MLIR (`mlir/transforms.mlir`, `mlir/quant.mlir`) + roundtrip test
 - [ ] **M6**: AV2 Intra Prediction (DC, V, H, Smooth, Paeth, Directional, Recursive, CfL) in pure MLIR (`mlir/intra_pred.mlir`) + native test
@@ -39,3 +39,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Built `Makefile` automating MLIR->LLVM IR lowering (`--convert-scf-to-cf`, `--convert-cf-to-llvm`, `--convert-arith-to-llvm`, `--convert-math-to-llvm`, `--convert-index-to-llvm`, `--finalize-memref-to-llvm`, `--convert-func-to-llvm=use-bare-ptr-memref-call-conv=1`, `--reconcile-unrealized-casts`), pure LLVM IR verification (`llvm-as` + `opt -passes=verify`), and native test compilation/execution.
   - Built `scripts/build_targets.sh` orchestrating lowering and code generation for all 7 targets: `arm64`, `x86_64` (+avx2/+fma), `nvidia` (NVVM + `nvptx64` sm_80), `amd` (ROCDL + `amdgcn` gfx1100), `intel` (MLIR SPIR-V + `spirv64`), `metal` (Metal SPIR-V + `spirv32`), and `tenstorrent` (32x32 Tensix tiled MLIR + `riscv32` Baby-RISC).
   - Verified `make verify && make targets` exit cleanly with status 0.
+
+### M3 — AV2 Bitstream Reader/Writer & OBU Layer (Pure LLVM IR)
+- **Date**: 2026-12-03
+- **Status**: Complete
+- **Files**: `ir/bitstream.ll`, `ir/obu.ll`, `ir/test_bitstream.ll`, `Makefile`
+- **Summary**:
+  - Implemented `BitWriter` and `BitReader` in 100% pure LLVM 23 IR (`ir/bitstream.ll`): MSB-first `f(n)` bit read/write, LEB128 unsigned varints, AV2 UVLC variable-length codes, and byte alignment.
+  - Implemented AV2 Open Bitstream Unit (OBU) framing (`ir/obu.ll`): OBU header encoding/decoding with LEB128 payload sizes, `OBU_TEMPORAL_DELIMITER`, `OBU_SEQUENCE_HEADER` (including 8/10/12-bit depth and 64/128/256 superblock sizes), and AV2 Frame Header (frame type, `base_q_idx`, tile grid, CDEF damping, loop restoration type).
+  - Verified natively on ARM64 via `ir/test_bitstream.ll`: `[PASS] test_bitstream: bits/LEB128/UVLC/OBU verified`.

@@ -246,3 +246,62 @@ done:
 err:
   ret i32 -1
 }
+
+; ============================================================================
+; AV2 / AVM v15.0.0 Frame Header Preamble Parser
+; Parses multi_frame_hdr_id (uvlc), seq_hdr_id (uvlc, verified against
+; expected_seq_id), show_existing_frame, and keyframe classification.
+; out_info[0] = multi_frame_hdr_id, [1] = seq_hdr_id, [2] = is_keyframe, [3] = show_existing
+; ============================================================================
+
+define i32 @av2_spec_parse_frame_hdr_preamble(
+    ptr %br, i32 %obu_type, i32 %expected_seq_id, ptr %out_info) {
+entry:
+  %is_bridge = icmp eq i32 %obu_type, 19
+  br i1 %is_bridge, label %mfh_zero, label %read_mfh
+
+mfh_zero:
+  br label %after_mfh
+
+read_mfh:
+  %mfh_v = call i32 @av2_br_read_uvlc(ptr %br)
+  br label %after_mfh
+
+after_mfh:
+  %mfh_id = phi i32 [ 0, %mfh_zero ], [ %mfh_v, %read_mfh ]
+  %need_seq = icmp eq i32 %mfh_id, 0
+  br i1 %need_seq, label %read_seq_id, label %skip_seq_id
+
+read_seq_id:
+  %sid_v = call i32 @av2_br_read_uvlc(ptr %br)
+  %match = icmp eq i32 %sid_v, %expected_seq_id
+  br i1 %match, label %store_out, label %err
+
+skip_seq_id:
+  br label %store_out
+
+store_out:
+  %seq_id = phi i32 [ %sid_v, %read_seq_id ], [ %expected_seq_id, %skip_seq_id ]
+  %is_cl_kf = icmp eq i32 %obu_type, 4
+  %is_ol_kf = icmp eq i32 %obu_type, 5
+  %is_kf_b = or i1 %is_cl_kf, %is_ol_kf
+  %is_kf = zext i1 %is_kf_b to i32
+
+  %is_lsef = icmp eq i32 %obu_type, 11
+  %is_sef = icmp eq i32 %obu_type, 12
+  %is_se_b = or i1 %is_lsef, %is_sef
+  %is_se = zext i1 %is_se_b to i32
+
+  %p0 = getelementptr inbounds i32, ptr %out_info, i32 0
+  %p1 = getelementptr inbounds i32, ptr %out_info, i32 1
+  %p2 = getelementptr inbounds i32, ptr %out_info, i32 2
+  %p3 = getelementptr inbounds i32, ptr %out_info, i32 3
+  store i32 %mfh_id, ptr %p0, align 4
+  store i32 %seq_id, ptr %p1, align 4
+  store i32 %is_kf, ptr %p2, align 4
+  store i32 %is_se, ptr %p3, align 4
+  ret i32 0
+
+err:
+  ret i32 -1
+}

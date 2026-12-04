@@ -39,6 +39,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M31**: AV2 32x32 2D Separable DCT-II (with AV2 Top-Left 16x16 High-Freq Zero-Out) in pure MLIR (`mlir/transforms.mlir`)
 - [x] **M32**: AV2 Dynamic Reference List (DRL) MV Prediction & Temporal MFMV Projection in pure LLVM IR (`ir/mv_pred.ll`, `ir/test_mv_pred.ll`)
 - [x] **M33**: AV2 Uniform Tile Grid Calculator & Multi-Tile `OBU_TILE_GROUP` Framing in pure LLVM IR (`ir/tile.ll`, `ir/test_tile.ll`)
+- [x] **M34**: Real AV2 / AVM v15.0.0 Frame Header Preamble Parser (`av2_spec_parse_frame_hdr_preamble`) verified on live AVM v15.0.0 keyframes
 
 ---
 
@@ -365,3 +366,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
     - 29/29 `.ll` + 10/10 `.mlir` modules verified cleanly.
     - 17/17 native ARM64 tests passed, including `[PASS] test_tile: AV2 uniform tile grid & 4-tile OBU_TILE_GROUP OK`.
     - All 7 target backends (`arm64`, `x86_64`, `nvidia`, `amd`, `intel`, `metal`, `tenstorrent`) compiled cleanly across all 20 lowered modules.
+
+### M34 — Real AVM v15.0.0 Frame Header Preamble Parser (Pure LLVM IR)
+- **Date**: 2026-12-04
+- **Status**: Complete
+- **Files**: `ir/av2_spec_obu.ll`, `ir/test_av2_spec_obu.ll`
+- **Summary**:
+  - Added `av2_spec_parse_frame_hdr_preamble` in 100% pure LLVM 23 IR matching `dav2d/src/obu.c` (`multi_frame_hdr_id`, `seq_hdr_id` validation, `show_existing_frame`, and keyframe classification).
+  - Verified directly on the live `OBU_CLOSED_LOOP_KF` inside `avm-v15.0.0-bus.352x288.l10.deltaq1.obu` via `ir/test_av2_spec_obu.ll`.

@@ -13,6 +13,7 @@ declare void @av2_br_init(ptr, ptr, i64)
 declare i32 @av2_spec_read_obu_hdr(ptr, ptr, ptr, ptr)
 declare i32 @av2_spec_parse_seq_hdr(ptr, ptr)
 declare i32 @av2_spec_scan_obu_stream(ptr, i64, ptr)
+declare i32 @av2_spec_parse_frame_hdr_preamble(ptr, i32, i32, ptr)
 declare ptr @malloc(i64)
 declare void @free(ptr)
 
@@ -147,14 +148,58 @@ scan_full:
   %flen = call i64 @fread(ptr %fbuf, i64 1, i64 524288, ptr %fp2)
   %_cl2 = call i32 @fclose(ptr %fp2)
   %scan_rc = call i32 @av2_spec_scan_obu_stream(ptr %fbuf, i64 %flen, ptr %counts)
+
+  ; Also locate first keyframe OBU (type 4 or 5) and validate AV2 Frame Header preamble
+  %fbr = alloca %BitReader, align 8
+  %ft = alloca i32, align 4
+  %fpl = alloca i64, align 8
+  %ftl = alloca i32, align 4
+  %fh_info = alloca [4 x i32], align 16
+  %seq8_id = load i32, ptr %seq8, align 4
+  br label %find_kf
+
+find_kf:
+  %foff = phi i64 [ 0, %scan_full ], [ %foff_n, %kf_skip ]
+  %frem = sub i64 %flen, %foff
+  %fptr = getelementptr inbounds i8, ptr %fbuf, i64 %foff
+  call void @av2_br_init(ptr %fbr, ptr %fptr, i64 %frem)
+  %_frc = call i32 @av2_spec_read_obu_hdr(ptr %fbr, ptr %ft, ptr %fpl, ptr %ftl)
+  %ftv = load i32, ptr %ft, align 4
+  %is_k4 = icmp eq i32 %ftv, 4
+  %is_k5 = icmp eq i32 %ftv, 5
+  %is_kf = or i1 %is_k4, %is_k5
+  br i1 %is_kf, label %parse_kf, label %kf_skip
+
+kf_skip:
+  %fp_pos = getelementptr inbounds %BitReader, ptr %fbr, i32 0, i32 2
+  %fhbits = load i64, ptr %fp_pos, align 8
+  %fhbytes = lshr i64 %fhbits, 3
+  %fplen = load i64, ptr %fpl, align 8
+  %fstep = add i64 %fhbytes, %fplen
+  %foff_n = add i64 %foff, %fstep
+  %fmore = icmp ult i64 %foff_n, %flen
+  br i1 %fmore, label %find_kf, label %fail_free
+
+parse_kf:
+  %kf_rc = call i32 @av2_spec_parse_frame_hdr_preamble(ptr %fbr, i32 %ftv, i32 %seq8_id, ptr %fh_info)
   call void @free(ptr %fbuf)
   %tot_obus = load i32, ptr %counts, align 4
   %p_ft = getelementptr inbounds [4 x i32], ptr %counts, i32 0, i32 3
   %ft_cnt = load i32, ptr %p_ft, align 4
+  %p_kff = getelementptr inbounds [4 x i32], ptr %fh_info, i32 0, i32 2
+  %kff = load i32, ptr %p_kff, align 4
   %ok_sc1 = icmp eq i32 %scan_rc, 0
   %ok_sc2 = icmp sge i32 %tot_obus, 10
-  %ok_sc = and i1 %ok_sc1, %ok_sc2
+  %ok_sc3 = icmp eq i32 %kf_rc, 0
+  %ok_sc4 = icmp eq i32 %kff, 1
+  %ok_sc12 = and i1 %ok_sc1, %ok_sc2
+  %ok_sc34 = and i1 %ok_sc3, %ok_sc4
+  %ok_sc = and i1 %ok_sc12, %ok_sc34
   br i1 %ok_sc, label %pass, label %fail_zero
+
+fail_free:
+  call void @free(ptr %fbuf)
+  br label %fail_zero
 
 pass:
   %_pp = call i32 (ptr, ...) @printf(ptr @.str.pass, i32 %w8, i32 %h8, i32 %bd8, i32 %w10, i32 %h10, i32 %bd10, i32 %tot_obus, i32 %ft_cnt)

@@ -669,3 +669,21 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Built `ir/bench_metal_gpu.ll` dispatching real Metal compute kernels (`av2_gpu_idct_deblock`) on the 19-core Apple M2 Pro GPU directly from pure LLVM 23 IR via `MTLCreateSystemDefaultDevice` + non-variadic ARM64 `objc_msgSend` and zero-copy Unified Memory (`MTLResourceStorageModeShared`).
   - Measured live head-to-head CPU-only vs. CPU + Metal GPU throughput against `dav2d cf399e2` (`1,964.21 MPix/s` / `947.25 fps` @ 1080p Metal GPU Dequant+IDCT; `72.26 MPix/s` AsyncGOP CPU+GPU CIF decode vs. `10.27–21.68 MPix/s` `dav2d`).
+
+---
+
+### Milestone 67 — Performance Optimization (LLVM IR LTO, Zero-Copy Tile, Skip-Block Bypass & `int4` Batched Metal GPU)
+- **Files Modified**:
+  - `ir/msac.ll`: Annotated hot-path MSAC helpers (`@msac_norm`, `@msac_get_rate`, `@msac_enc_norm`, `@msac_calc_v`) with `alwaysinline`.
+  - `ir/txb_msac.ll`: Replaced the 16-iteration scalar zeroing loop in `@av2_txb_msac_decode_4x4` with a single 64-byte `@llvm.memset.p0.i64` (2-cycle NEON `stp q0, q0`) and removed redundant `%levels` initialization.
+  - `ir/frame_codec.ll`: Eliminated the per-frame `malloc` + 12,257-call byte-by-byte `av2_br_read_bits(8)` tile copy in `@av2_decode_frame_wx_h_msac` (zero-copy `%in_obu + (bit_pos >> 3)` pointer directly into `@av2_msac_init`); replaced the 12,257-call `av2_bw_write_bits(8)` loop in `@av2_encode_frame_wx_h_msac` with `@llvm.memcpy.p0.p0.i64`; added `@fc_qcoeff_is_zero` skip-block fast path bypassing `dequant + idct + add` on zero-residual blocks; marked block load/store/neighbor helpers `alwaysinline`.
+  - `Makefile`: Added whole-library LLVM IR LTO (`llvm-link` -> `opt -passes='default<O2>'` -> `llc -O2 -mcpu=native`) for `bench` and `bench-gpu` targets while keeping MLIR 4×4 kernel TUs at `-O2 -mcpu=native`.
+  - `ir/bench_metal_gpu.ll`: Vectorized the Metal compute shader `av2_gpu_idct_deblock` using 128-bit `device const int4*` / `device int4*` coalesced loads/stores and register-only 4-wide SIMD 2D IDCT-II, added GPU warmup + single-command-buffer batching, and eliminated the byte-by-byte tile copy.
+- **Verification**:
+  - `make verify && make test && make targets`: **47 `.ll` + 11 `.mlir` verified**, **26/26 native ARM64 tests passing**, **7/7 hardware targets verified**.
+  - **Measured Speedups (Apple M2 Pro, ARM64 + 19-core Metal GPU)**:
+    - `1080p Dequant+IDCT (Metal GPU)`: `1,964.21` -> **`13,798.24 MPix/s`** (**`6,654.25 fps`** @ 1080p — **7.02× faster**)
+    - `CIF 352×288 Dec (CPU + Metal GPU AsyncGOP)`: `72.26` -> **`113.77–146.69 MPix/s`** (**`54.87–70.74 fps`** @ 1080p — **1.57×–2.03× faster**, **7.7×–10.0× faster than `dav2d` 1T**)
+    - `CIF 352×288 Decode (CPU 1T)`: `72.17` -> **`79.03 MPix/s`** (**`38.11 fps`** @ 1080p — **+9.5%**)
+    - `E2E AV2 Decode (16×16 q64, CPU 1T)`: `17.86` -> **`41.65–45.29 MPix/s`** (**2.33×–2.54× faster**)
+    - `E2E AV2 Encode (16×16 q64, CPU 1T)`: `15.50` -> **`26.99–31.08 MPix/s`** (**1.74×–2.01× faster**)

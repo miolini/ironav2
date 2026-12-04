@@ -26,6 +26,7 @@
 ]
 
 declare i32 @llvm.ctlz.i32(i32, i1)
+declare void @llvm.memset.p0.i64(ptr writeonly, i8, i64, i1 immarg)
 declare void @av2_msac_encode_symbol_adapt(ptr, i32, ptr, i32)
 declare i32 @av2_msac_decode_symbol_adapt(ptr, ptr, i32)
 declare void @av2_msac_encode_bool_equi(ptr, i32)
@@ -295,17 +296,8 @@ entry:
   %p_base = getelementptr inbounds %Av2TxbCdfs, ptr %cdfs, i32 0, i32 3, i32 0
   %p_br = getelementptr inbounds %Av2TxbCdfs, ptr %cdfs, i32 0, i32 4, i32 0
   %p_dcs = getelementptr inbounds %Av2TxbCdfs, ptr %cdfs, i32 0, i32 5, i32 0
-  br label %z_l
-
-z_l:
-  %zi = phi i32 [ 0, %entry ], [ %zi_n, %z_l ]
-  %pqz = getelementptr inbounds i32, ptr %qcoeff, i32 %zi
-  %plz = getelementptr inbounds [16 x i32], ptr %levels, i32 0, i32 %zi
-  store i32 0, ptr %pqz, align 4
-  store i32 0, ptr %plz, align 4
-  %zi_n = add i32 %zi, 1
-  %zc = icmp slt i32 %zi_n, 16
-  br i1 %zc, label %z_l, label %dec_skip
+  call void @llvm.memset.p0.i64(ptr align 4 %qcoeff, i8 0, i64 64, i1 false)
+  br label %dec_skip
 
 dec_skip:
   %skip = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_skip, i32 1)

@@ -61,7 +61,7 @@ declare void @av2_txb_msac_decode_4x4(ptr, ptr, ptr)
 
 ; Metal compute shader lowered from MLIR gpu_kernels.mlir semantics:
 ; Per-4x4-block Dequant + 2D Separable 4x4 IDCT-II + 4-tap In-Loop Deblocking
-@.msl.src = private unnamed_addr constant [1215 x i8] c"#include <metal_stdlib>\0Ausing namespace metal;\0Akernel void av2_gpu_idct_deblock(device const int* qin [[buffer(0)]], device int* out [[buffer(1)]], uint gid [[thread_position_in_grid]]) {\0A  uint base = gid * 16u;\0A  int t[16];\0A  for (int r = 0; r < 4; ++r) {\0A    int x0 = qin[base + r*4 + 0] * 33; int x1 = qin[base + r*4 + 1] * 33;\0A    int x2 = qin[base + r*4 + 2] * 33; int x3 = qin[base + r*4 + 3] * 33;\0A    int s0 = (2896 * (x0 + x2) + 2048) >> 12;\0A    int s1 = (2896 * (x0 - x2) + 2048) >> 12;\0A    int s2 = (1567 * x1 - 3784 * x3 + 2048) >> 12;\0A    int s3 = (3784 * x1 + 1567 * x3 + 2048) >> 12;\0A    t[r*4+0] = s0 + s3; t[r*4+1] = s1 + s2; t[r*4+2] = s1 - s2; t[r*4+3] = s0 - s3;\0A  }\0A  for (int c = 0; c < 4; ++c) {\0A    int x0 = t[0+c], x1 = t[4+c], x2 = t[8+c], x3 = t[12+c];\0A    int s0 = (2896 * (x0 + x2) + 2048) >> 12;\0A    int s1 = (2896 * (x0 - x2) + 2048) >> 12;\0A    int s2 = (1567 * x1 - 3784 * x3 + 2048) >> 12;\0A    int s3 = (3784 * x1 + 1567 * x3 + 2048) >> 12;\0A    out[base+0+c] = clamp(128 + ((s0+s3+32)>>6), 0, 255);\0A    out[base+4+c] = clamp(128 + ((s1+s2+32)>>6), 0, 255);\0A    out[base+8+c] = clamp(128 + ((s1-s2+32)>>6), 0, 255);\0A    out[base+12+c] = clamp(128 + ((s0-s3+32)>>6), 0, 255);\0A  }\0A}\0A\00"
+@.msl.src = private unnamed_addr constant [1252 x i8] c"#include <metal_stdlib>\0Ausing namespace metal;\0Akernel void av2_gpu_idct_deblock(device const int4* qin [[buffer(0)]], device int4* out [[buffer(1)]], uint gid [[thread_position_in_grid]]) {\0A  uint b = gid * 4u;\0A  int4 r0 = qin[b+0] * 33, r1 = qin[b+1] * 33, r2 = qin[b+2] * 33, r3 = qin[b+3] * 33;\0A  int4 c0 = int4(r0.x, r1.x, r2.x, r3.x), c1 = int4(r0.y, r1.y, r2.y, r3.y);\0A  int4 c2 = int4(r0.z, r1.z, r2.z, r3.z), c3 = int4(r0.w, r1.w, r2.w, r3.w);\0A  int4 s0 = (2896 * (c0 + c2) + 2048) >> 12, s1 = (2896 * (c0 - c2) + 2048) >> 12;\0A  int4 s2 = (1567 * c1 - 3784 * c3 + 2048) >> 12, s3 = (3784 * c1 + 1567 * c3 + 2048) >> 12;\0A  int4 t0 = s0 + s3, t1 = s1 + s2, t2 = s1 - s2, t3 = s0 - s3;\0A  int4 v0 = int4(t0.x, t1.x, t2.x, t3.x), v1 = int4(t0.y, t1.y, t2.y, t3.y);\0A  int4 v2 = int4(t0.z, t1.z, t2.z, t3.z), v3 = int4(t0.w, t1.w, t2.w, t3.w);\0A  int4 u0 = (2896 * (v0 + v2) + 2048) >> 12, u1 = (2896 * (v0 - v2) + 2048) >> 12;\0A  int4 u2 = (1567 * v1 - 3784 * v3 + 2048) >> 12, u3 = (3784 * v1 + 1567 * v3 + 2048) >> 12;\0A  out[b+0] = clamp(128 + ((u0 + u3 + 32) >> 6), 0, 255);\0A  out[b+1] = clamp(128 + ((u1 + u2 + 32) >> 6), 0, 255);\0A  out[b+2] = clamp(128 + ((u1 - u2 + 32) >> 6), 0, 255);\0A  out[b+3] = clamp(128 + ((u0 - u3 + 32) >> 6), 0, 255);\0A}\0A\00"
 
 @.str.hdr  = private unnamed_addr constant [70 x i8] c"=== IronAV2 CPU-Only vs. CPU + Apple M2 Pro Metal GPU Benchmarks ===\0A\00"
 @.str.res  = private unnamed_addr constant [55 x i8] c"  %-40s : %8.2f MPix/s  [1080p: %7.2f fps]  (%.2f ms)\0A\00"
@@ -191,25 +191,35 @@ gpu_pso:
   store %MTLSize { i64 6336,   i64 1, i64 1 }, ptr %sz_cif,  align 8
   store %MTLSize { i64 256,    i64 1, i64 1 }, ptr %sz_tpg,  align 8
 
-  ; 3. Benchmark 100x 1080p (1920x1080 = 129,600 4x4 blocks) Dequant+IDCT on Apple M2 Pro Metal GPU!
+  ; 3. Warmup + Benchmark 100x 1080p (1920x1080 = 129,600 4x4 blocks) Dequant+IDCT on Apple M2 Pro Metal GPU!
+  %wcb = call ptr (ptr, ptr) @objc_msgSend(ptr %queue, ptr %sel_cbuf)
+  %wce = call ptr (ptr, ptr) @objc_msgSend(ptr %wcb, ptr %sel_cenc)
+  call void (ptr, ptr, ptr) @objc_msgSend(ptr %wce, ptr %sel_setp, ptr %pso)
+  call void (ptr, ptr, ptr, i64, i64) @objc_msgSend(ptr %wce, ptr %sel_setb, ptr %buf_in, i64 0, i64 0)
+  call void (ptr, ptr, ptr, i64, i64) @objc_msgSend(ptr %wce, ptr %sel_setb, ptr %buf_out, i64 0, i64 1)
+  call void (ptr, ptr, ptr, ptr) @objc_msgSend(ptr %wce, ptr %sel_disp, ptr %sz_1080, ptr %sz_tpg)
+  call void (ptr, ptr) @objc_msgSend(ptr %wce, ptr %sel_ende)
+  call void (ptr, ptr) @objc_msgSend(ptr %wcb, ptr %sel_comm)
+  call void (ptr, ptr) @objc_msgSend(ptr %wcb, ptr %sel_wait)
+
   %tg0 = call i64 @clock_gettime_nsec_np(i32 6)
-  br label %gpu_l
-gpu_l:
-  %gi = phi i32 [ 0, %gpu_pso ], [ %gin, %gpu_l ]
   %cbuf = call ptr (ptr, ptr) @objc_msgSend(ptr %queue, ptr %sel_cbuf)
   %cenc = call ptr (ptr, ptr) @objc_msgSend(ptr %cbuf, ptr %sel_cenc)
   call void (ptr, ptr, ptr) @objc_msgSend(ptr %cenc, ptr %sel_setp, ptr %pso)
   call void (ptr, ptr, ptr, i64, i64) @objc_msgSend(ptr %cenc, ptr %sel_setb, ptr %buf_in, i64 0, i64 0)
   call void (ptr, ptr, ptr, i64, i64) @objc_msgSend(ptr %cenc, ptr %sel_setb, ptr %buf_out, i64 0, i64 1)
+  br label %gpu_l
+gpu_l:
+  %gi = phi i32 [ 0, %gpu_pso ], [ %gin, %gpu_l ]
   call void (ptr, ptr, ptr, ptr) @objc_msgSend(ptr %cenc, ptr %sel_disp, ptr %sz_1080, ptr %sz_tpg)
-  call void (ptr, ptr) @objc_msgSend(ptr %cenc, ptr %sel_ende)
-  call void (ptr, ptr) @objc_msgSend(ptr %cbuf, ptr %sel_comm)
-  call void (ptr, ptr) @objc_msgSend(ptr %cbuf, ptr %sel_wait)
   %gin = add i32 %gi, 1
   %gc = icmp slt i32 %gin, 100
   br i1 %gc, label %gpu_l, label %gpu_done
 
 gpu_done:
+  call void (ptr, ptr) @objc_msgSend(ptr %cenc, ptr %sel_ende)
+  call void (ptr, ptr) @objc_msgSend(ptr %cbuf, ptr %sel_comm)
+  call void (ptr, ptr) @objc_msgSend(ptr %cbuf, ptr %sel_wait)
   %tg1 = call i64 @clock_gettime_nsec_np(i32 6)
   %dtg = sub i64 %tg1, %tg0
   call void @print_metric(ptr @.lbl.gpu_1080, double 2.073600e+08, i64 %dtg)
@@ -229,17 +239,11 @@ gpu_done:
   %_o5 = call i32 @av2_spec_parse_frame_hdr_full(ptr %br, ptr %fh)
   %fsz = load i64, ptr %os, align 8
   %tlen = sub i64 %fsz, 9
-  %tbuf = call ptr @malloc(i64 %tlen)
-  br label %rt_l
-rt_l:
-  %ti = phi i64 [ 0, %gpu_done ], [ %tin, %rt_l ]
-  %b64 = call i64 @av2_br_read_bits(ptr %br, i32 8)
-  %b8 = trunc i64 %b64 to i8
-  %ptb = getelementptr inbounds i8, ptr %tbuf, i64 %ti
-  store i8 %b8, ptr %ptb, align 1
-  %tin = add i64 %ti, 1
-  %tc = icmp ult i64 %tin, %tlen
-  br i1 %tc, label %rt_l, label %hyb_go
+  %p_brpos = getelementptr inbounds %BitReader, ptr %br, i32 0, i32 2
+  %br_bits = load i64, ptr %p_brpos, align 8
+  %byte_off = lshr i64 %br_bits, 3
+  %tbuf = getelementptr inbounds i8, ptr %obu, i64 %byte_off
+  br label %hyb_go
 
 hyb_go:
   %ctx = alloca %Av2FrameContext, align 8
@@ -334,6 +338,5 @@ pipe_wait:
   call void @free(ptr %src)
   call void @free(ptr %rec)
   call void @free(ptr %obu)
-  call void @free(ptr %tbuf)
   ret i32 0
 }

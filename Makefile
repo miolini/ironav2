@@ -5,6 +5,7 @@ LLVM_BIN ?= /opt/homebrew/opt/llvm/bin
 MLIR_OPT := $(LLVM_BIN)/mlir-opt
 MLIR_TRANSLATE := $(LLVM_BIN)/mlir-translate
 LLVM_AS := $(LLVM_BIN)/llvm-as
+LLVM_LINK := $(LLVM_BIN)/llvm-link
 OPT := $(LLVM_BIN)/opt
 LLC := $(LLVM_BIN)/llc
 CLANG := $(LLVM_BIN)/clang
@@ -34,10 +35,12 @@ MLIR_KERNEL_SRCS := $(wildcard mlir/*.mlir)
 MLIR_TARGET_SRCS := $(wildcard mlir/targets/*.mlir)
 
 LIB_IR_OBJS := $(patsubst ir/%.ll, $(OBJ_DIR)/ir_%.o, $(LIB_IR_SRCS))
+LIB_IR_BCS := $(patsubst ir/%.ll, $(IR_GEN_DIR)/ir_%.bc, $(LIB_IR_SRCS))
 MLIR_KERNEL_LLS := $(patsubst mlir/%.mlir, $(IR_GEN_DIR)/mlir_%.ll, $(MLIR_KERNEL_SRCS))
+MLIR_KERNEL_BCS := $(patsubst mlir/%.mlir, $(IR_GEN_DIR)/mlir_%.bc, $(MLIR_KERNEL_SRCS))
 MLIR_KERNEL_OBJS := $(patsubst mlir/%.mlir, $(OBJ_DIR)/mlir_%.o, $(MLIR_KERNEL_SRCS))
 
-.PHONY: all verify test bench targets clean dirs
+.PHONY: all verify test bench bench-gpu targets clean dirs
 
 all: verify test
 
@@ -50,17 +53,28 @@ $(IR_GEN_DIR)/mlir_%.ll: mlir/%.mlir | dirs
 	@$(MLIR_OPT) $< $(MLIR_TO_LLVM_PASSES) | $(MLIR_TRANSLATE) --mlir-to-llvmir -o $@
 
 # Compile lowered MLIR LLVM IR -> native host object (.o)
-$(OBJ_DIR)/mlir_%.o: $(IR_GEN_DIR)/mlir_%.ll | dirs
+$(IR_GEN_DIR)/mlir_%.bc: $(IR_GEN_DIR)/mlir_%.ll | dirs
+	@$(OPT) -O2 $< -o $@
+
+$(OBJ_DIR)/mlir_%.o: $(IR_GEN_DIR)/mlir_%.bc | dirs
 	@echo "[OPT+LLC] $< -> $@"
-	@$(OPT) -O2 $< -o $(IR_GEN_DIR)/mlir_$*.bc
-	@$(LLC) -O2 -filetype=obj $(IR_GEN_DIR)/mlir_$*.bc -o $@
+	@$(LLC) -O2 -mcpu=native -filetype=obj $< -o $@
 
 # Compile hand-written pure LLVM IR -> native host object (.o)
-$(OBJ_DIR)/ir_%.o: ir/%.ll | dirs
+$(IR_GEN_DIR)/ir_%.bc: ir/%.ll | dirs
+	@$(LLVM_AS) $< -o $@
+
+$(OBJ_DIR)/ir_%.o: $(IR_GEN_DIR)/ir_%.bc | dirs
 	@echo "[LLVM-AS+LLC] $< -> $@"
-	@$(LLVM_AS) $< -o $(IR_GEN_DIR)/ir_$*.bc
-	@$(OPT) -passes='verify,default<O2>' $(IR_GEN_DIR)/ir_$*.bc -o $(IR_GEN_DIR)/ir_$*.opt.bc
-	@$(LLC) -O2 -filetype=obj $(IR_GEN_DIR)/ir_$*.opt.bc -o $@
+	@$(OPT) -passes='verify,default<O2>' $< -o $(IR_GEN_DIR)/ir_$*.opt.bc
+	@$(LLC) -O2 -mcpu=native -filetype=obj $(IR_GEN_DIR)/ir_$*.opt.bc -o $@
+
+# Whole-library LLVM IR LTO object (-O2 -mcpu=native: cross-module inlining across MSAC, TXB, frame_codec, bitstream, OBU)
+$(OBJ_DIR)/libironav2_ir.lto.o: $(LIB_IR_BCS) | dirs
+	@echo "[LTO] Linking $(words $(LIB_IR_BCS)) LLVM IR modules -> $@"
+	@$(LLVM_LINK) $(LIB_IR_BCS) -o $(IR_GEN_DIR)/libironav2_ir.bc
+	@$(OPT) -passes='default<O2>' $(IR_GEN_DIR)/libironav2_ir.bc -o $(IR_GEN_DIR)/libironav2_ir.opt.bc
+	@$(LLC) -O2 -mcpu=native -filetype=obj $(IR_GEN_DIR)/libironav2_ir.opt.bc -o $@
 
 # Verify all .ll and .mlir modules parse and pass IR verification
 verify: dirs
@@ -88,20 +102,28 @@ test: dirs $(LIB_IR_OBJS) $(MLIR_KERNEL_OBJS)
 		name=$$(basename $$tf .ll); \
 		echo "  [build-test] $$name"; \
 		$(LLVM_AS) $$tf -o $(IR_GEN_DIR)/$$name.bc || exit 1; \
-		$(LLC) -O2 -filetype=obj $(IR_GEN_DIR)/$$name.bc -o $(OBJ_DIR)/$$name.o || exit 1; \
+		$(LLC) -O3 -mcpu=native -filetype=obj $(IR_GEN_DIR)/$$name.bc -o $(OBJ_DIR)/$$name.o || exit 1; \
 		$(CLANG) $(OBJ_DIR)/$$name.o $(LIB_IR_OBJS) $(MLIR_KERNEL_OBJS) -o $(BIN_DIR)/$$name || exit 1; \
 		echo "  [run-test] $$name"; \
 		$(BIN_DIR)/$$name || exit 1; \
 	done
 	@echo "=== All native tests passed ==="
 
-# Build and run pure LLVM IR + MLIR benchmark suite + reference comparison
-bench: dirs $(LIB_IR_OBJS) $(MLIR_KERNEL_OBJS)
+# Build and run pure LLVM IR + MLIR benchmark suite (with LLVM IR LTO -O2 -mcpu=native)
+bench: dirs $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS)
 	@$(LLVM_AS) $(BENCH_IR_SRC) -o $(IR_GEN_DIR)/bench_ironav2.bc
 	@$(OPT) -passes='verify,default<O2>' $(IR_GEN_DIR)/bench_ironav2.bc -o $(IR_GEN_DIR)/bench_ironav2.opt.bc
-	@$(LLC) -O2 -filetype=obj $(IR_GEN_DIR)/bench_ironav2.opt.bc -o $(OBJ_DIR)/bench_ironav2.o
-	@$(CLANG) $(OBJ_DIR)/bench_ironav2.o $(LIB_IR_OBJS) $(MLIR_KERNEL_OBJS) -o $(BIN_DIR)/bench_ironav2
+	@$(LLC) -O2 -mcpu=native -filetype=obj $(IR_GEN_DIR)/bench_ironav2.opt.bc -o $(OBJ_DIR)/bench_ironav2.o
+	@$(CLANG) $(OBJ_DIR)/bench_ironav2.o $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS) -o $(BIN_DIR)/bench_ironav2
 	@bash scripts/benchmark.sh
+
+# Build and run pure LLVM IR CPU + Apple Metal GPU benchmark (with LLVM IR LTO -O2 -mcpu=native)
+bench-gpu: dirs $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS)
+	@$(LLVM_AS) ir/bench_metal_gpu.ll -o $(IR_GEN_DIR)/bench_metal_gpu.bc
+	@$(OPT) -passes='verify,default<O2>' $(IR_GEN_DIR)/bench_metal_gpu.bc -o $(IR_GEN_DIR)/bench_metal_gpu.opt.bc
+	@$(LLC) -O2 -mcpu=native -filetype=obj $(IR_GEN_DIR)/bench_metal_gpu.opt.bc -o $(OBJ_DIR)/bench_metal_gpu.o
+	@$(CLANG) $(OBJ_DIR)/bench_metal_gpu.o $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS) -framework Metal -framework Foundation -lobjc -o $(BIN_DIR)/bench_metal_gpu
+	@$(BIN_DIR)/bench_metal_gpu
 
 # Cross-compile and verify all 7 target backends
 targets: dirs $(MLIR_KERNEL_LLS)

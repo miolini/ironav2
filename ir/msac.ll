@@ -70,7 +70,7 @@ done:
 }
 
 ; Internal: renormalize rng into [32768, 65536) and shift dif
-define internal void @msac_norm(ptr %s, i64 %dif, i32 %rng) {
+define internal void @msac_norm(ptr %s, i64 %dif, i32 %rng) alwaysinline {
 entry:
   %lz = call i32 @llvm.ctlz.i32(i32 %rng, i1 true)
   %x1 = xor i32 31, %lz
@@ -104,7 +104,7 @@ done:
 
 ; AV2 3-stage configurable CDF adaptation rate:
 ; rate = (((pc << ((count >> 4) * 3)) >> 14) & 7) + 2
-define internal i32 @msac_get_rate(i32 %pc, i32 %count) {
+define internal i32 @msac_get_rate(i32 %pc, i32 %count) alwaysinline {
 entry:
   %idx = lshr i32 %count, 4
   %sh = mul i32 %idx, 3
@@ -369,7 +369,7 @@ done:
   ret void
 }
 
-define internal void @msac_enc_norm(ptr %e, i64 %low0, i32 %rng0) {
+define internal void @msac_enc_norm(ptr %e, i64 %low0, i32 %rng0) alwaysinline {
 entry:
   %lz = call i32 @llvm.ctlz.i32(i32 %rng0, i1 true)
   %x1 = xor i32 31, %lz
@@ -447,7 +447,7 @@ entry:
   ret void
 }
 
-define internal i32 @msac_calc_v(i32 %rng, ptr %cdf, i32 %n_symbols, i32 %idx) {
+define internal i32 @msac_calc_v(i32 %rng, ptr %cdf, i32 %n_symbols, i32 %idx) alwaysinline {
 entry:
   %is_end = icmp uge i32 %idx, %n_symbols
   br i1 %is_end, label %ret_zero, label %calc

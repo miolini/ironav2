@@ -161,6 +161,7 @@ wasm: dirs $(WASM_IR_BCS) $(WASM_MLIR_BCS)
 		--export=ironav2_wasm_probe_obu \
 		--export=ironav2_wasm_decode_yuv420_rgba \
 		--export=ironav2_wasm_decode_yuv420_planes \
+		--export=ironav2_wasm_decode_iv2_frame_planes \
 		--export=ironav2_wasm_decode_obu_rgba \
 		$(BUILD_DIR)/wasm/ironav2.o -o $(BUILD_DIR)/wasm/ironav2.wasm
 	@ls -lh $(BUILD_DIR)/wasm/ironav2.wasm

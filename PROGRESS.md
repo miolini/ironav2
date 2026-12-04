@@ -785,3 +785,16 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
     8. `avm-v15.0.0-hm.64x64.l5.filmgrain.obu` (`64×64`, `sdp=1`, film grain)
 - **Verification**:
   - `make verify && make test && make targets && make wasm`: **55 `.ll` + 11 `.mlir` verified**, **29/29 native ARM64 tests passing**, **7/7 hardware targets verified**, **22 KB `ironav2.wasm`** with active browser GPU support (`WebGPU` → `WebGL2` → `WebGL` → `Canvas2D`).
+
+### Milestone 76 — Pure LLVM IR Temporal Inter P-Frame Codec (`IV2\x02`) & Multi-Bitrate Ladder (`5k` / `50k` / `500k` / `5000k`)
+- **Completed**:
+  - Implemented drift-free temporal Inter P-frame YUV 4:2:0 coding in 100% pure LLVM 23 IR (`ir/frame_codec.ll`):
+    - `@av2_encode_p_frame_wx_h_msac` & `@av2_decode_p_frame_wx_h_msac`: 4×4 zero-MV temporal prediction with SAD skip-threshold gating (`skip_th`), 15-bit MSAC skip-flag coding, 4×4 DCT/quant/dequant/IDCT residual coding, and in-place reference buffer reconstruction (`%ref_io`) so encoder and decoder stay 100% bit-exact drift-free.
+    - `@av2_encode_yuv420_p_frame` & `@av2_decode_yuv420_p_frame`: 3-plane YUV 4:2:0 P-frame wrappers.
+  - Extended `ir/encode_iv2_video.ll` with optional 7th CLI argument `[skip_thresh]` writing `IV2\x02` containers (`u8 frame_type = 0` keyframe + `u8 frame_type = 1` Inter P-frames, decoding frame 0 via `@av2_decode_yuv420_wx_h_msac` for exact reference synchronization).
+  - Extended `ir/wasm_webcodec.ll` and `Makefile` with persistent reference planes (`@wasm_ref_y/u/v`) and exported `@ironav2_wasm_decode_iv2_frame_planes` (**25 KB** standalone `wasm32+simd128` `ironav2.wasm`).
+  - Transcoded all 5 original videos (`street`, `dogs`, `horse`, `stones`, `water` — originals preserved untouched) across all 4 overall bitrate targets (**`5 kbit/s`**, **`50 kbit/s`**, **`500 kbit/s`**, **`5000 kbit/s`** — 20 streams total, `1,389` frames) with exact SAD skip-threshold rate control (`5.0–5.3 kbit/s`, `49.9–50.2 kbit/s`, `499.0–500.4 kbit/s`, `4984.6–5006.4 kbit/s`), decoding at **408–101,730 fps** single-core in `ironav2.wasm`!
+  - Added `5k | 50k | 500k | 5M` bitrate switcher UI and stateful `IV2\x02` worker playback to the WebCodecs + active GPU (`WebGPU → WebGL2 → WebGL → Canvas2D`) demo website (`ironav2.github.io`).
+- **Verification**:
+  - `make verify && make test && make targets && make wasm`: 55 `.ll` + 11 `.mlir` verified, 29/29 native ARM64 tests passing, 7/7 hardware targets verified, 25 KB `ironav2.wasm`.
+  - Node.js `ironav2.wasm` decode audit: **20/20 streams (1,389 frames) decoded cleanly with 0 errors**.

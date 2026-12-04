@@ -12,6 +12,10 @@
 @__heap_base = external global i8
 @wasm_heap_pos = internal global i32 0, align 4
 @wasm_scratch_base = internal global i32 0, align 4
+@wasm_ref_y = internal global ptr null, align 4
+@wasm_ref_u = internal global ptr null, align 4
+@wasm_ref_v = internal global ptr null, align 4
+@wasm_ref_cap = internal global i32 0, align 4
 
 declare i32 @llvm.wasm.memory.size.i32(i32)
 declare i32 @llvm.wasm.memory.grow.i32(i32, i32)
@@ -20,6 +24,8 @@ declare void @av2_br_init(ptr, ptr, i64)
 declare i32 @av2_obu_read_header(ptr, ptr, ptr)
 declare i32 @av2_read_seq_header_payload(ptr, ptr)
 declare i32 @av2_decode_frame_wx_h_msac(ptr, i64, ptr, ptr, ptr)
+declare i32 @av2_decode_yuv420_wx_h_msac(ptr, ptr, ptr, ptr, ptr, ptr)
+declare i32 @av2_decode_yuv420_p_frame(ptr, ptr, ptr, ptr, ptr, ptr)
 declare void @av2_inloop_cdef_lr_frame(ptr, i32, i32, i32)
 
 define internal i32 @wasm_ensure_init() alwaysinline {
@@ -92,6 +98,10 @@ entry:
   %b_al = and i32 %b_a, -16
   store i32 %b_al, ptr @wasm_heap_pos, align 4
   store i32 %b_al, ptr @wasm_scratch_base, align 4
+  store ptr null, ptr @wasm_ref_y, align 4
+  store ptr null, ptr @wasm_ref_u, align 4
+  store ptr null, ptr @wasm_ref_v, align 4
+  store i32 0, ptr @wasm_ref_cap, align 4
   ret void
 }
 
@@ -413,6 +423,94 @@ pack_planes:
   call void @wc_pack_i32_to_u8(ptr %y_buf, ptr %out_y8, i32 %yn32)
   call void @wc_pack_i32_to_u8(ptr %u_buf, ptr %out_u8, i32 %cn32)
   call void @wc_pack_i32_to_u8(ptr %v_buf, ptr %out_v8, i32 %cn32)
+  ret i32 0
+
+fail:
+  ret i32 -1
+}
+
+; Stateful IV2 v2 (Key I + Inter P) YUV 4:2:0 decoder -> tight 8-bit Y, U, V planes
+; Maintains persistent reference planes across P-frames (frame_type: 0=Key I, 1=Inter P).
+define i32 @ironav2_wasm_decode_iv2_frame_planes(
+    ptr %in_buf, i32 %frame_type,
+    ptr %out_y8, ptr %out_u8, ptr %out_v8,
+    ptr %out_w, ptr %out_h, i32 %apply_cdef_lr) {
+entry:
+  %is_p = icmp ne i32 %frame_type, 0
+  br i1 %is_p, label %dec_p, label %dec_i
+
+dec_i:
+  %h0 = getelementptr inbounds i64, ptr %in_buf, i64 0
+  %ly = load i64, ptr %h0, align 8
+  %p_y = getelementptr inbounds i8, ptr %in_buf, i64 24
+  %ly32 = trunc i64 %ly to i32
+  %prc = call i32 @ironav2_wasm_probe_obu(ptr %p_y, i32 %ly32, ptr %out_w, ptr %out_h)
+  %pok = icmp eq i32 %prc, 0
+  br i1 %pok, label %chk_ref, label %fail
+
+chk_ref:
+  %pw = load i32, ptr %out_w, align 4
+  %ph = load i32, ptr %out_h, align 4
+  %npix = mul i32 %pw, %ph
+  %cur_cap = load i32, ptr @wasm_ref_cap, align 4
+  %need_alloc = icmp sgt i32 %npix, %cur_cap
+  br i1 %need_alloc, label %alloc_ref, label %run_dec_i
+
+alloc_ref:
+  ; Allocate persistent reference planes above scratch base so wasm_reset_scratch keeps them intact
+  call void @wasm_reset_scratch()
+  %y_bytes = shl i32 %npix, 2
+  %c_bytes = lshr i32 %y_bytes, 2
+  %new_ry = call ptr @ironav2_wasm_alloc(i32 %y_bytes)
+  %new_ru = call ptr @ironav2_wasm_alloc(i32 %c_bytes)
+  %new_rv = call ptr @ironav2_wasm_alloc(i32 %c_bytes)
+  %ok_ry = icmp ne ptr %new_ry, null
+  %ok_ru = icmp ne ptr %new_ru, null
+  %ok_rv = icmp ne ptr %new_rv, null
+  %ok_ryu = and i1 %ok_ry, %ok_ru
+  %ok_rall = and i1 %ok_ryu, %ok_rv
+  br i1 %ok_rall, label %store_ref, label %fail
+
+store_ref:
+  store ptr %new_ry, ptr @wasm_ref_y, align 4
+  store ptr %new_ru, ptr @wasm_ref_u, align 4
+  store ptr %new_rv, ptr @wasm_ref_v, align 4
+  store i32 %npix, ptr @wasm_ref_cap, align 4
+  br label %run_dec_i
+
+run_dec_i:
+  call void @wasm_reset_scratch()
+  %ry_i = load ptr, ptr @wasm_ref_y, align 4
+  %ru_i = load ptr, ptr @wasm_ref_u, align 4
+  %rv_i = load ptr, ptr @wasm_ref_v, align 4
+  %rc_i = call i32 @av2_decode_yuv420_wx_h_msac(ptr %in_buf, ptr %ry_i, ptr %ru_i, ptr %rv_i, ptr %out_w, ptr %out_h)
+  %ok_i = icmp eq i32 %rc_i, 0
+  br i1 %ok_i, label %pack_ref, label %fail
+
+dec_p:
+  call void @wasm_reset_scratch()
+  %ry_p = load ptr, ptr @wasm_ref_y, align 4
+  %ru_p = load ptr, ptr @wasm_ref_u, align 4
+  %rv_p = load ptr, ptr @wasm_ref_v, align 4
+  %has_ry = icmp ne ptr %ry_p, null
+  br i1 %has_ry, label %run_dec_p, label %fail
+
+run_dec_p:
+  %rc_p = call i32 @av2_decode_yuv420_p_frame(ptr %in_buf, ptr %ry_p, ptr %ru_p, ptr %rv_p, ptr %out_w, ptr %out_h)
+  %ok_p = icmp eq i32 %rc_p, 0
+  br i1 %ok_p, label %pack_ref, label %fail
+
+pack_ref:
+  %ry_f = load ptr, ptr @wasm_ref_y, align 4
+  %ru_f = load ptr, ptr @wasm_ref_u, align 4
+  %rv_f = load ptr, ptr @wasm_ref_v, align 4
+  %fw = load i32, ptr %out_w, align 4
+  %fh = load i32, ptr %out_h, align 4
+  %yn32 = mul i32 %fw, %fh
+  %cn32 = lshr i32 %yn32, 2
+  call void @wc_pack_i32_to_u8(ptr %ry_f, ptr %out_y8, i32 %yn32)
+  call void @wc_pack_i32_to_u8(ptr %ru_f, ptr %out_u8, i32 %cn32)
+  call void @wc_pack_i32_to_u8(ptr %rv_f, ptr %out_v8, i32 %cn32)
   ret i32 0
 
 fail:

@@ -8,6 +8,7 @@
 @avm_v15_idct_mat32 = external constant [1024 x i32]
 @avm_v15_idct_mat64 = external constant [2048 x i32]
 @avm_v15_idct_shifts = external constant [10 x i32]
+@avm_v15_qstep_8bit = external constant [256 x i32]
 
 ; AVM v15.0.0 smooth predictor weight table (indexed by sm_weights + bw/bh, scale = 256)
 @avm_sm_weights = private constant [128 x i8] [
@@ -1297,7 +1298,7 @@ cl_body:
   %pq = getelementptr inbounds i32, ptr %dqcoeff, i64 %ci64
   %qv = load i32, ptr %pq, align 4
   %qv64 = sext i32 %qv to i64
-  %m64 = mul i64 %qv64, 5793
+  %m64 = mul i64 %qv64, 2896
   %a64 = add i64 %m64, 2048
   %s64 = ashr i64 %a64, 12
   %s32 = trunc i64 %s64 to i32
@@ -1313,7 +1314,7 @@ pass1:
                                 i32 6, i32 -32768, i32 32767)
   call void @avm_v15_idct1d_mat(ptr %tmp, ptr %block, ptr @avm_v15_idct_mat32,
                                 i32 32, i32 32, i32 32, i32 32,
-                                i32 13, i32 -256, i32 255)
+                                i32 12, i32 -256, i32 255)
   %w_b = icmp ne i32 %is_64x32, 0
   %bw = select i1 %w_b, i32 64, i32 32
   %bh = select i1 %w_b, i32 32, i32 64
@@ -1583,6 +1584,769 @@ cp_xb:
 cp_yl:
   %cy_n = add i32 %cy, 1
   br label %cp_y
+
+exit:
+  ret void
+}
+
+; ============================================================================
+; AV2 (AVM v15.0.0) Bit-Exact Unified In-Loop Deblocking Filter
+; Matches av2/common/av2_loopfilter.c + avm_dsp/loopfilter.c bit-for-bit.
+; ============================================================================
+
+@avm_lpf_w_mult = private constant [8 x i32] [
+  i32 85, i32 51, i32 37, i32 28, i32 23, i32 20, i32 17, i32 15
+], align 4
+
+@avm_lpf_q_mults = private constant [8 x i32] [
+  i32 32, i32 25, i32 19, i32 19, i32 18, i32 18, i32 17, i32 17
+], align 4
+
+@avm_lpf_q_first = private constant [5 x i32] [
+  i32 45, i32 43, i32 40, i32 35, i32 32
+], align 4
+
+@avm_lpf_side_tbl = private constant [296 x i16] [
+  i16 -16, i16 -16, i16 -16, i16 -16, i16 -16, i16 -16, i16 -16, i16 -16,
+  i16 -16, i16 -16, i16 -16, i16 -16, i16 -16, i16 -16, i16 -16, i16 -16,
+  i16 -16, i16 -16, i16 -16, i16 -16, i16 -16, i16 -16, i16 -16, i16 -16,
+  i16 -16, i16 -16, i16 -16, i16 -16, i16 -16, i16 -16, i16 -16, i16 -16,
+  i16 -16, i16 -16, i16 -16, i16 -16, i16 -16, i16 -16, i16 -16, i16 -16,
+  i16 -16, i16 -16, i16 -16, i16 -16, i16 -16, i16 -16, i16 -16, i16 -16,
+  i16 -16, i16 -16, i16 -16, i16 -16, i16 -16, i16 -16, i16 -16, i16 -16,
+  i16 -16, i16 -14, i16 -13, i16 -11, i16 -10, i16 -9,  i16 -7,  i16 -6,
+  i16 -4,  i16 -3,  i16 -2,  i16 0,   i16 0,   i16 2,   i16 3,   i16 5,
+  i16 6,   i16 7,   i16 9,   i16 10,  i16 12,  i16 13,  i16 15,  i16 16,
+  i16 17,  i16 19,  i16 20,  i16 22,  i16 23,  i16 24,  i16 26,  i16 27,
+  i16 29,  i16 30,  i16 32,  i16 33,  i16 34,  i16 36,  i16 37,  i16 39,
+  i16 40,  i16 42,  i16 43,  i16 44,  i16 46,  i16 47,  i16 49,  i16 50,
+  i16 51,  i16 53,  i16 54,  i16 56,  i16 57,  i16 59,  i16 60,  i16 61,
+  i16 63,  i16 64,  i16 66,  i16 67,  i16 69,  i16 70,  i16 71,  i16 73,
+  i16 74,  i16 76,  i16 77,  i16 78,  i16 80,  i16 81,  i16 83,  i16 84,
+  i16 86,  i16 87,  i16 88,  i16 90,  i16 91,  i16 93,  i16 94,  i16 96,
+  i16 101, i16 111, i16 120, i16 130, i16 140, i16 150, i16 160, i16 170,
+  i16 180, i16 190, i16 200, i16 210, i16 220, i16 230, i16 240, i16 249,
+  i16 259, i16 269, i16 279, i16 289, i16 299, i16 309, i16 319, i16 329,
+  i16 339, i16 349, i16 359, i16 368, i16 378, i16 388, i16 398, i16 408,
+  i16 418, i16 428, i16 438, i16 448, i16 458, i16 468, i16 478, i16 488,
+  i16 497, i16 507, i16 517, i16 527, i16 537, i16 547, i16 557, i16 567,
+  i16 577, i16 587, i16 597, i16 607, i16 616, i16 626, i16 636, i16 646,
+  i16 656, i16 666, i16 676, i16 686, i16 696, i16 706, i16 716, i16 726,
+  i16 736, i16 745, i16 755, i16 765, i16 775, i16 785, i16 795, i16 805,
+  i16 815, i16 825, i16 835, i16 845, i16 855, i16 864, i16 874, i16 884,
+  i16 894, i16 904, i16 914, i16 924, i16 934, i16 944, i16 954, i16 964,
+  i16 974, i16 984, i16 993, i16 1003, i16 1013, i16 1023, i16 1033, i16 1043,
+  i16 1053, i16 1063, i16 1073, i16 1083, i16 1093, i16 1103, i16 1112, i16 1122,
+  i16 1132, i16 1142, i16 1152, i16 1162, i16 1172, i16 1182, i16 1192, i16 1202,
+  i16 1212, i16 1222, i16 1232, i16 1241, i16 1251, i16 1261, i16 1271, i16 1281,
+  i16 1291, i16 1301, i16 1311, i16 1321, i16 1331, i16 1341, i16 1351, i16 1360,
+  i16 1370, i16 1380, i16 1390, i16 1400, i16 1410, i16 1420, i16 1430, i16 1440,
+  i16 1450, i16 1460, i16 1470, i16 1480, i16 1489, i16 1499, i16 1509, i16 1519,
+  i16 1529, i16 1539, i16 1549, i16 1559, i16 1569, i16 1579, i16 1589, i16 1599,
+  i16 1608, i16 1618, i16 1628, i16 1638, i16 1648, i16 1658, i16 1668, i16 1678
+], align 2
+
+define private i32 @lpf_abs(i32 %x) {
+  %neg = sub i32 0, %x
+  %lt = icmp slt i32 %x, 0
+  %r = select i1 %lt, i32 %neg, i32 %x
+  ret i32 %r
+}
+
+define private i32 @lpf_ld(ptr %p, i32 %idx) {
+  %i64 = sext i32 %idx to i64
+  %q = getelementptr inbounds i8, ptr %p, i64 %i64
+  %v = load i8, ptr %q, align 1
+  %r = zext i8 %v to i32
+  ret i32 %r
+}
+
+; Exact AV2 df_quant_from_qindex(q_index, 8)
+define i32 @avm_v15_lpf_q_thresh(i32 %q_index) {
+entry:
+  %qc = call i32 @clamp_i32(i32 %q_index, i32 0, i32 255)
+  %qc64 = sext i32 %qc to i64
+  %p = getelementptr inbounds [256 x i32], ptr @avm_v15_qstep_8bit, i64 0, i64 %qc64
+  %qs = load i32, ptr %p, align 4
+  %r0 = add i32 %qs, 4
+  %r1 = ashr i32 %r0, 3
+  %qt = ashr i32 %r1, 6
+  ret i32 %qt
+}
+
+; Exact AV2 df_side_from_qindex(q_index, 8)
+define i32 @avm_v15_lpf_side_thresh(i32 %q_index) {
+entry:
+  %qc = call i32 @clamp_i32(i32 %q_index, i32 0, i32 295)
+  %qc64 = sext i32 %qc to i64
+  %p = getelementptr inbounds [296 x i16], ptr @avm_lpf_side_tbl, i64 0, i64 %qc64
+  %v16 = load i16, ptr %p, align 2
+  %v = sext i16 %v16 to i32
+  %vp = add i32 %v, 16
+  %gt0 = icmp sgt i32 %vp, 0
+  %cl = select i1 %gt0, i32 %vp, i32 0
+  %st = ashr i32 %cl, 5
+  ret i32 %st
+}
+
+; Exact AV2 filt_choice_highbd (avm_dsp/loopfilter.c:59-179) for 8-bit buffers
+define private i32 @avm_lpf_filt_choice(ptr %s, ptr %t, i32 %step,
+                                        i32 %max_filt_neg, i32 %max_filt_pos,
+                                        i32 %q_thresh, i32 %side_thresh) {
+entry:
+  %qz = icmp eq i32 %q_thresh, 0
+  %sz = icmp eq i32 %side_thresh, 0
+  %either0 = or i1 %qz, %sz
+  br i1 %either0, label %ret0, label %chk_max
+
+chk_max:
+  %neg0 = icmp eq i32 %max_filt_neg, 0
+  %nh = ashr i32 %max_filt_neg, 1
+  %nm1 = sub i32 %nh, 1
+  %max_neg = select i1 %neg0, i32 0, i32 %nm1
+  %ph = ashr i32 %max_filt_pos, 1
+  %max_pos = sub i32 %ph, 1
+  %bad1 = icmp slt i32 %max_pos, 1
+  %bad2 = icmp slt i32 %max_pos, %max_neg
+  %bad = or i1 %bad1, %bad2
+  br i1 %bad, label %ret0, label %test1
+
+test1:
+  %m1 = sub i32 0, %step
+  %m2 = shl i32 %m1, 1
+  %m3 = add i32 %m2, %m1
+  %p1 = add i32 0, %step
+  %p2 = shl i32 %step, 1
+
+  %sm3 = call i32 @lpf_ld(ptr %s, i32 %m3)
+  %sm2 = call i32 @lpf_ld(ptr %s, i32 %m2)
+  %sm1 = call i32 @lpf_ld(ptr %s, i32 %m1)
+  %s0  = call i32 @lpf_ld(ptr %s, i32 0)
+  %sp1 = call i32 @lpf_ld(ptr %s, i32 %p1)
+  %sp2 = call i32 @lpf_ld(ptr %s, i32 %p2)
+
+  %tm3 = call i32 @lpf_ld(ptr %t, i32 %m3)
+  %tm2 = call i32 @lpf_ld(ptr %t, i32 %m2)
+  %tm1 = call i32 @lpf_ld(ptr %t, i32 %m1)
+  %t0  = call i32 @lpf_ld(ptr %t, i32 0)
+  %tp1 = call i32 @lpf_ld(ptr %t, i32 %p1)
+  %tp2 = call i32 @lpf_ld(ptr %t, i32 %p2)
+
+  ; sd[-2]
+  %sm2_2 = shl i32 %sm2, 1
+  %ds_m2_0 = sub i32 %sm3, %sm2_2
+  %ds_m2_1 = add i32 %ds_m2_0, %sm1
+  %ds_m2 = call i32 @lpf_abs(i32 %ds_m2_1)
+  %tm2_2 = shl i32 %tm2, 1
+  %dt_m2_0 = sub i32 %tm3, %tm2_2
+  %dt_m2_1 = add i32 %dt_m2_0, %tm1
+  %dt_m2 = call i32 @lpf_abs(i32 %dt_m2_1)
+  %sdm2_0 = add i32 %ds_m2, %dt_m2
+  %sdm2_1 = add i32 %sdm2_0, 1
+  %sd_m2  = ashr i32 %sdm2_1, 1
+
+  ; sd[1]
+  %sp1_2 = shl i32 %sp1, 1
+  %ds_p1_0 = sub i32 %s0, %sp1_2
+  %ds_p1_1 = add i32 %ds_p1_0, %sp2
+  %ds_p1 = call i32 @lpf_abs(i32 %ds_p1_1)
+  %tp1_2 = shl i32 %tp1, 1
+  %dt_p1_0 = sub i32 %t0, %tp1_2
+  %dt_p1_1 = add i32 %dt_p1_0, %tp2
+  %dt_p1 = call i32 @lpf_abs(i32 %dt_p1_1)
+  %sdp1_0 = add i32 %ds_p1, %dt_p1
+  %sdp1_1 = add i32 %sdp1_0, 1
+  %sd_p1  = ashr i32 %sdp1_1, 1
+
+  %f1a = icmp sgt i32 %sd_m2, %side_thresh
+  %f1b = icmp sgt i32 %sd_p1, %side_thresh
+  %f1 = or i1 %f1a, %f1b
+  br i1 %f1, label %ret0, label %chk_mp1
+
+chk_mp1:
+  %is_mp1 = icmp eq i32 %max_pos, 1
+  br i1 %is_mp1, label %ret1, label %test2
+
+test2:
+  %st2 = ashr i32 %side_thresh, 2
+  %f2a = icmp sgt i32 %sd_m2, %st2
+  %f2b = icmp sgt i32 %sd_p1, %st2
+
+  ; sd[-1]
+  %sm1_2 = shl i32 %sm1, 1
+  %ds_m1_0 = sub i32 %sm2, %sm1_2
+  %ds_m1_1 = add i32 %ds_m1_0, %s0
+  %ds_m1 = call i32 @lpf_abs(i32 %ds_m1_1)
+  %tm1_2 = shl i32 %tm1, 1
+  %dt_m1_0 = sub i32 %tm2, %tm1_2
+  %dt_m1_1 = add i32 %dt_m1_0, %t0
+  %dt_m1 = call i32 @lpf_abs(i32 %dt_m1_1)
+  %sdm1_0 = add i32 %ds_m1, %dt_m1
+  %sdm1_1 = add i32 %sdm1_0, 1
+  %sd_m1  = ashr i32 %sdm1_1, 1
+
+  ; sd[0]
+  %s0_2 = shl i32 %s0, 1
+  %ds_0_0 = sub i32 %sm1, %s0_2
+  %ds_0_1 = add i32 %ds_0_0, %sp1
+  %ds_0 = call i32 @lpf_abs(i32 %ds_0_1)
+  %t0_2 = shl i32 %t0, 1
+  %dt_0_0 = sub i32 %tm1, %t0_2
+  %dt_0_1 = add i32 %dt_0_0, %tp1
+  %dt_0 = call i32 @lpf_abs(i32 %dt_0_1)
+  %sd0_0 = add i32 %ds_0, %dt_0
+  %sd0_1 = add i32 %sd0_0, 1
+  %sd_0  = ashr i32 %sd0_1, 1
+
+  %sd_mid = add i32 %sd_m1, %sd_0
+  %qt6 = shl i32 %q_thresh, 2 ; DF_6_THRESH = 4
+  %f2c = icmp sgt i32 %sd_mid, %qt6
+  %f2_0 = or i1 %f2a, %f2b
+  %f2 = or i1 %f2_0, %f2c
+  br i1 %f2, label %ret1, label %test3
+
+test3:
+  %st3 = ashr i32 %side_thresh, 3 ; FILT_8_THRESH_SHIFT = 3
+  %f3a = icmp sgt i32 %sd_m2, %st3
+  %f3b = icmp sgt i32 %sd_p1, %st3
+  %qt8 = mul i32 %q_thresh, 3 ; DF_8_THRESH = 3
+  %f3c = icmp sgt i32 %sd_mid, %qt8
+  %st_x3 = mul i32 %side_thresh, 3
+  %ed3 = ashr i32 %st_x3, 4
+
+  %mn_gt2 = icmp sgt i32 %max_neg, 2
+  br i1 %mn_gt2, label %t3_neg, label %t3_pos
+
+t3_neg:
+  %m4 = mul i32 %step, -4
+  %sm4 = call i32 @lpf_ld(ptr %s, i32 %m4)
+  %tm4 = call i32 @lpf_ld(ptr %t, i32 %m4)
+  %d3sn0 = sub i32 %sm1, %sm4
+  %d3sn1 = sub i32 %sm1, %sm2
+  %d3sn2 = mul i32 %d3sn1, 3
+  %d3sn3 = sub i32 %d3sn0, %d3sn2
+  %d3sn = call i32 @lpf_abs(i32 %d3sn3)
+  %d3tn0 = sub i32 %tm1, %tm4
+  %d3tn1 = sub i32 %tm1, %tm2
+  %d3tn2 = mul i32 %d3tn1, 3
+  %d3tn3 = sub i32 %d3tn0, %d3tn2
+  %d3tn = call i32 @lpf_abs(i32 %d3tn3)
+  %d3n0 = add i32 %d3sn, %d3tn
+  %d3n1 = add i32 %d3n0, 1
+  %d3n  = ashr i32 %d3n1, 1
+  %f3n = icmp sgt i32 %d3n, %ed3
+  br label %t3_pos
+
+t3_pos:
+  %f3_neg = phi i1 [ false, %test3 ], [ %f3n, %t3_neg ]
+  %p3 = mul i32 %step, 3
+  %sp3 = call i32 @lpf_ld(ptr %s, i32 %p3)
+  %tp3 = call i32 @lpf_ld(ptr %t, i32 %p3)
+  %d3sp0 = sub i32 %s0, %sp3
+  %d3sp1 = sub i32 %s0, %sp1
+  %d3sp2 = mul i32 %d3sp1, 3
+  %d3sp3 = sub i32 %d3sp0, %d3sp2
+  %d3sp = call i32 @lpf_abs(i32 %d3sp3)
+  %d3tp0 = sub i32 %t0, %tp3
+  %d3tp1 = sub i32 %t0, %tp1
+  %d3tp2 = mul i32 %d3tp1, 3
+  %d3tp3 = sub i32 %d3tp0, %d3tp2
+  %d3tp = call i32 @lpf_abs(i32 %d3tp3)
+  %d3p0 = add i32 %d3sp, %d3tp
+  %d3p1 = add i32 %d3p0, 1
+  %d3p  = ashr i32 %d3p1, 1
+  %f3p = icmp sgt i32 %d3p, %ed3
+
+  %f3_0 = or i1 %f3a, %f3b
+  %f3_1 = or i1 %f3c, %f3_neg
+  %f3_2 = or i1 %f3_0, %f3_1
+  %f3 = or i1 %f3_2, %f3p
+  br i1 %f3, label %ret2, label %chk_mp3
+
+chk_mp3:
+  %is_mp3 = icmp eq i32 %max_pos, 3
+  br i1 %is_mp3, label %ret3, label %test4_init
+
+test4_init:
+  %trans = shl i32 %sd_mid, 4 ; DF_Q_THRESH_SHIFT = 4
+  br label %d4_loop
+
+d4_loop:
+  %dist = phi i32 [ 4, %test4_init ], [ %dist_n, %d4_next ]
+  %d_done = icmp sge i32 %dist, 9
+  br i1 %d_done, label %ret8, label %d4_body
+
+d4_body:
+  %qfi = sub i32 %dist, 4
+  %qfi64 = sext i32 %qfi to i64
+  %pqf = getelementptr inbounds [5 x i32], ptr @avm_lpf_q_first, i64 0, i64 %qfi64
+  %qfv = load i32, ptr %pqf, align 4
+  %qt4 = mul i32 %q_thresh, %qfv
+  %f4a = icmp sgt i32 %trans, %qt4
+  %ed4_0 = mul i32 %side_thresh, %dist
+  %ed4 = ashr i32 %ed4_0, 4
+  %is_d8 = icmp eq i32 %dist, 8
+  %deff = select i1 %is_d8, i32 7, i32 %dist
+  %mn_ge = icmp sge i32 %max_neg, %deff
+  br i1 %mn_ge, label %d4_neg, label %d4_pos
+
+d4_neg:
+  %dm1_0 = sub i32 0, %deff
+  %dm1_1 = sub i32 %dm1_0, 1
+  %m_off = mul i32 %dm1_1, %step
+  %smd = call i32 @lpf_ld(ptr %s, i32 %m_off)
+  %tmd = call i32 @lpf_ld(ptr %t, i32 %m_off)
+  %d4sn0 = sub i32 %sm1, %smd
+  %d4sn1 = sub i32 %sm1, %sm2
+  %d4sn2 = mul i32 %d4sn1, %deff
+  %d4sn3 = sub i32 %d4sn0, %d4sn2
+  %d4sn = call i32 @lpf_abs(i32 %d4sn3)
+  %d4tn0 = sub i32 %tm1, %tmd
+  %d4tn1 = sub i32 %tm1, %tm2
+  %d4tn2 = mul i32 %d4tn1, %deff
+  %d4tn3 = sub i32 %d4tn0, %d4tn2
+  %d4tn = call i32 @lpf_abs(i32 %d4tn3)
+  %d4n0 = add i32 %d4sn, %d4tn
+  %d4n1 = add i32 %d4n0, 1
+  %d4n  = ashr i32 %d4n1, 1
+  %f4n = icmp sgt i32 %d4n, %ed4
+  br label %d4_pos
+
+d4_pos:
+  %f4_neg = phi i1 [ false, %d4_body ], [ %f4n, %d4_neg ]
+  %p_off = mul i32 %deff, %step
+  %spd = call i32 @lpf_ld(ptr %s, i32 %p_off)
+  %tpd = call i32 @lpf_ld(ptr %t, i32 %p_off)
+  %d4sp0 = sub i32 %s0, %spd
+  %d4sp1 = sub i32 %s0, %sp1
+  %d4sp2 = mul i32 %d4sp1, %deff
+  %d4sp3 = sub i32 %d4sp0, %d4sp2
+  %d4sp = call i32 @lpf_abs(i32 %d4sp3)
+  %d4tp0 = sub i32 %t0, %tpd
+  %d4tp1 = sub i32 %t0, %tp1
+  %d4tp2 = mul i32 %d4tp1, %deff
+  %d4tp3 = sub i32 %d4tp0, %d4tp2
+  %d4tp = call i32 @lpf_abs(i32 %d4tp3)
+  %d4p0 = add i32 %d4sp, %d4tp
+  %d4p1 = add i32 %d4p0, 1
+  %d4p  = ashr i32 %d4p1, 1
+  %f4p = icmp sgt i32 %d4p, %ed4
+  %f4_0 = or i1 %f4a, %f4_neg
+  %f4 = or i1 %f4_0, %f4p
+  br i1 %f4, label %d4_fail, label %d4_chk_mp
+
+d4_fail:
+  %is_d4 = icmp eq i32 %dist, 4
+  %dm1_r = sub i32 %dist, 1
+  %dm2_r = sub i32 %dist, 2
+  %r_fail = select i1 %is_d4, i32 %dm1_r, i32 %dm2_r
+  ret i32 %r_fail
+
+d4_chk_mp:
+  %mp_le = icmp sle i32 %max_pos, %dist
+  br i1 %mp_le, label %d4_ret_mp, label %d4_next
+
+d4_ret_mp:
+  %r_mp = and i32 %dist, -2
+  ret i32 %r_mp
+
+d4_next:
+  %dist_n = add i32 %dist, 2
+  br label %d4_loop
+
+ret0:
+  ret i32 0
+ret1:
+  ret i32 1
+ret2:
+  ret i32 2
+ret3:
+  ret i32 3
+ret8:
+  ret i32 8
+}
+
+; Exact AV2 4-pixel edge filter (both vert and horz via step/stride)
+; Vert edge: step=1, line_stride=pitch; Horz edge: step=pitch, line_stride=1
+define private void @avm_lpf_edge_4(ptr %s0, i32 %step, i32 %line_stride,
+                                    i32 %filt_w_neg, i32 %filt_w_pos,
+                                    i32 %q_thresh, i32 %side_thresh) {
+entry:
+  %fn0 = ashr i32 %filt_w_neg, 1
+  %filt_neg = sub i32 %fn0, 1
+  %t_off = mul i32 %line_stride, 3
+  %t_off64 = sext i32 %t_off to i64
+  %t_ptr = getelementptr inbounds i8, ptr %s0, i64 %t_off64
+  %flt = call i32 @avm_lpf_filt_choice(ptr %s0, ptr %t_ptr, i32 %step,
+                                       i32 %filt_w_neg, i32 %filt_w_pos,
+                                       i32 %q_thresh, i32 %side_thresh)
+  %w_neg_lt = icmp slt i32 %flt, %filt_neg
+  %w_neg = select i1 %w_neg_lt, i32 %flt, i32 %filt_neg
+  %ok_n = icmp sge i32 %w_neg, 1
+  %ok_p = icmp sge i32 %flt, 1
+  %ok = and i1 %ok_n, %ok_p
+  br i1 %ok, label %prep, label %exit
+
+prep:
+  %gt_np = icmp sgt i32 %w_neg, %flt
+  %w_max = select i1 %gt_np, i32 %w_neg, i32 %flt
+  %wm1 = sub i32 %w_max, 1
+  %wm1_64 = sext i32 %wm1 to i64
+  %pqm = getelementptr inbounds [8 x i32], ptr @avm_lpf_q_mults, i64 0, i64 %wm1_64
+  %qm = load i32, ptr %pqm, align 4
+  %qclamp = mul i32 %q_thresh, %qm
+  %nqclamp = sub i32 0, %qclamp
+
+  %wnm1 = sub i32 %w_neg, 1
+  %wnm1_64 = sext i32 %wnm1 to i64
+  %pwn = getelementptr inbounds [8 x i32], ptr @avm_lpf_w_mult, i64 0, i64 %wnm1_64
+  %mult_n = load i32, ptr %pwn, align 4
+
+  %wpm1 = sub i32 %flt, 1
+  %wpm1_64 = sext i32 %wpm1 to i64
+  %pwp = getelementptr inbounds [8 x i32], ptr @avm_lpf_w_mult, i64 0, i64 %wpm1_64
+  %mult_p = load i32, ptr %pwp, align 4
+
+  %m1 = sub i32 0, %step
+  %m2 = shl i32 %m1, 1
+  br label %line_loop
+
+line_loop:
+  %li = phi i32 [ 0, %prep ], [ %li_n, %line_latch ]
+  %ldone = icmp sge i32 %li, 4
+  br i1 %ldone, label %exit, label %line_body
+
+line_body:
+  %lo = mul i32 %li, %line_stride
+  %lo64 = sext i32 %lo to i64
+  %sp = getelementptr inbounds i8, ptr %s0, i64 %lo64
+  %vm2 = call i32 @lpf_ld(ptr %sp, i32 %m2)
+  %vm1 = call i32 @lpf_ld(ptr %sp, i32 %m1)
+  %v0  = call i32 @lpf_ld(ptr %sp, i32 0)
+  %vp1 = call i32 @lpf_ld(ptr %sp, i32 %step)
+  %d0 = sub i32 %v0, %vm1
+  %d1 = mul i32 %d0, 3
+  %d2 = sub i32 %vp1, %vm2
+  %d3 = sub i32 %d1, %d2
+  %d4 = shl i32 %d3, 2
+  %dm2 = call i32 @clamp_i32(i32 %d4, i32 %nqclamp, i32 %qclamp)
+  %dm2_n = mul i32 %dm2, %mult_n
+  %dm2_p = mul i32 %dm2, %mult_p
+  br label %neg_loop
+
+neg_loop:
+  %ni = phi i32 [ 0, %line_body ], [ %ni_n, %neg_loop ]
+  %nk = sub i32 %w_neg, %ni
+  %np0 = mul i32 %dm2_n, %nk
+  %np1 = add i32 %np0, 1024
+  %np2 = ashr i32 %np1, 11
+  %nio0 = sub i32 -1, %ni
+  %nio = mul i32 %nio0, %step
+  %nio64 = sext i32 %nio to i64
+  %pns = getelementptr inbounds i8, ptr %sp, i64 %nio64
+  %nv8 = load i8, ptr %pns, align 1
+  %nv = zext i8 %nv8 to i32
+  %nv_s = add i32 %nv, %np2
+  %nv_c = call i32 @clamp_i32(i32 %nv_s, i32 0, i32 255)
+  %nv_o = trunc i32 %nv_c to i8
+  store i8 %nv_o, ptr %pns, align 1
+  %ni_n = add i32 %ni, 1
+  %nd = icmp sge i32 %ni_n, %w_neg
+  br i1 %nd, label %pos_loop, label %neg_loop
+
+pos_loop:
+  %pi = phi i32 [ 0, %neg_loop ], [ %pi_n, %pos_loop ]
+  %pk = sub i32 %flt, %pi
+  %pp0 = mul i32 %dm2_p, %pk
+  %pp1 = add i32 %pp0, 1024
+  %pp2 = ashr i32 %pp1, 11
+  %pio = mul i32 %pi, %step
+  %pio64 = sext i32 %pio to i64
+  %pps = getelementptr inbounds i8, ptr %sp, i64 %pio64
+  %pv8 = load i8, ptr %pps, align 1
+  %pv = zext i8 %pv8 to i32
+  %pv_s = sub i32 %pv, %pp2
+  %pv_c = call i32 @clamp_i32(i32 %pv_s, i32 0, i32 255)
+  %pv_o = trunc i32 %pv_c to i8
+  store i8 %pv_o, ptr %pps, align 1
+  %pi_n = add i32 %pi, 1
+  %pd = icmp sge i32 %pi_n, %flt
+  br i1 %pd, label %line_latch, label %pos_loop
+
+line_latch:
+  %li_n = add i32 %li, 1
+  br label %line_loop
+
+exit:
+  ret void
+}
+
+; Helper: log2(x) for power-of-two x in {4, 8, 16, 32, 64} -> returns 0..4 (TX_4X4..TX_64X64)
+define private i32 @lpf_tx_from_px(i32 %px) {
+  %is4  = icmp sle i32 %px, 4
+  %is8  = icmp sle i32 %px, 8
+  %is16 = icmp sle i32 %px, 16
+  %is32 = icmp sle i32 %px, 32
+  %r3 = select i1 %is32, i32 3, i32 4
+  %r2 = select i1 %is16, i32 2, i32 %r3
+  %r1 = select i1 %is8,  i32 1, i32 %r2
+  %r0 = select i1 %is4,  i32 0, i32 %r1
+  ret i32 %r0
+}
+
+; Exact AV2 In-Loop Deblocking Filter for one plane (all vertical edges, then all horizontal edges)
+; mi_grid: mir * mic * 16 bytes: {flags, mv_r, mv_c, bw_mi | (bh_mi << 8)}
+define void @avm_v15_deblock_plane_8bit(ptr %buf, i32 %stride, i32 %pw, i32 %ph, i32 %plane,
+                                        i32 %do_v, i32 %do_h, i32 %q_v, i32 %s_v, i32 %q_h, i32 %s_h,
+                                        ptr %mi_grid, i32 %mic, i32 %mir) {
+entry:
+  %is_uv = icmp ne i32 %plane, 0
+  %ss = zext i1 %is_uv to i32
+  %mic_m1 = sub i32 %mic, 1
+  %mir_m1 = sub i32 %mir, 1
+  %v_en0 = icmp ne i32 %do_v, 0
+  %v_q0 = icmp ne i32 %q_v, 0
+  %v_s0 = icmp ne i32 %s_v, 0
+  %v_qs = and i1 %v_q0, %v_s0
+  %v_go = and i1 %v_en0, %v_qs
+  br i1 %v_go, label %vert_y, label %chk_horz
+
+; --- PASS 1: Vertical edges (x = 4, 8, ... < pw; y = 0, 4, ... < ph) ---
+vert_y:
+  %vy = phi i32 [ 0, %entry ], [ %vy_n, %vert_yl ]
+  %vyd = icmp sge i32 %vy, %ph
+  br i1 %vyd, label %chk_horz, label %vert_x
+
+vert_x:
+  %vx = phi i32 [ 4, %vert_y ], [ %vx_n, %vert_xl ]
+  %vxd = icmp sge i32 %vx, %pw
+  br i1 %vxd, label %vert_yl, label %vert_blk
+
+vert_blk:
+  ; Lookup cur MI at (vy, vx) and prev MI at (vy, vx - 4)
+  %vmr0 = shl i32 %vy, %ss
+  %vmr1 = ashr i32 %vmr0, 2
+  %vmr2 = or i32 %vmr1, %ss
+  %vmr  = call i32 @clamp_i32(i32 %vmr2, i32 0, i32 %mir_m1)
+  %vmc0 = shl i32 %vx, %ss
+  %vmc1 = ashr i32 %vmc0, 2
+  %vmc2 = or i32 %vmc1, %ss
+  %vmc  = call i32 @clamp_i32(i32 %vmc2, i32 0, i32 %mic_m1)
+  %vmi_i0 = mul i32 %vmr, %mic
+  %vmi_i = add i32 %vmi_i0, %vmc
+  %vmi_o = shl i32 %vmi_i, 2
+  %vmi_o64 = zext i32 %vmi_o to i64
+  %vpf = getelementptr inbounds i32, ptr %mi_grid, i64 %vmi_o64
+  %vfl = load i32, ptr %vpf, align 4
+  %vpp = getelementptr inbounds i32, ptr %vpf, i64 3
+  %vpad = load i32, ptr %vpp, align 4
+  %vbw_mi = and i32 %vpad, 255
+  %vbw_px0 = shl i32 %vbw_mi, 2
+  %vbw_px1 = lshr i32 %vbw_px0, %ss
+  %vbw_px = call i32 @clamp_i32(i32 %vbw_px1, i32 4, i32 256)
+  %vtx_px = call i32 @clamp_i32(i32 %vbw_px, i32 4, i32 64)
+  %vtx_m1 = sub i32 %vtx_px, 1
+  %v_tu_rem = and i32 %vx, %vtx_m1
+  %v_is_tu = icmp eq i32 %v_tu_rem, 0
+  br i1 %v_is_tu, label %vert_tu, label %vert_xl
+
+vert_tu:
+  %vbw_m1 = sub i32 %vbw_px, 1
+  %v_pu_rem = and i32 %vx, %vbw_m1
+  %v_is_pu = icmp eq i32 %v_pu_rem, 0
+  %v_inter = and i32 %vfl, 1
+  %v_skp = and i32 %vfl, 2
+  %v_is_sk = icmp eq i32 %v_skp, 2
+  %v_is_in = icmp ne i32 %v_inter, 0
+  %v_csk = and i1 %v_is_sk, %v_is_in
+  %v_not_sk = xor i1 %v_csk, true
+  %v_do_e = or i1 %v_not_sk, %v_is_pu
+  br i1 %v_do_e, label %vert_filt, label %vert_xl
+
+vert_filt:
+  ; Prev MI at (vy, vx - 4)
+  %pvx = sub i32 %vx, 4
+  %pvmc0 = shl i32 %pvx, %ss
+  %pvmc1 = ashr i32 %pvmc0, 2
+  %pvmc2 = or i32 %pvmc1, %ss
+  %pvmc  = call i32 @clamp_i32(i32 %pvmc2, i32 0, i32 %mic_m1)
+  %pvmi_i = add i32 %vmi_i0, %pvmc
+  %pvmi_o = shl i32 %pvmi_i, 2
+  %pvmi_o64 = zext i32 %pvmi_o to i64
+  %pvpp = getelementptr inbounds i32, ptr %mi_grid, i64 %pvmi_o64
+  %pvpp3 = getelementptr inbounds i32, ptr %pvpp, i64 3
+  %pvpad = load i32, ptr %pvpp3, align 4
+  %pvbw_mi = and i32 %pvpad, 255
+  %pvbw_px0 = shl i32 %pvbw_mi, 2
+  %pvbw_px1 = lshr i32 %pvbw_px0, %ss
+  %pvtx_px = call i32 @clamp_i32(i32 %pvbw_px1, i32 4, i32 64)
+
+  %vts0 = call i32 @lpf_tx_from_px(i32 %vtx_px)
+  %pvts = call i32 @lpf_tx_from_px(i32 %pvtx_px)
+  ; Clip ts near right frame boundary
+  %v_lim = select i1 %is_uv, i32 8, i32 16
+  %v_cl_cap = select i1 %is_uv, i32 1, i32 2
+  %vx_pl = add i32 %vx, %v_lim
+  %v_near_r = icmp slt i32 %pw, %vx_pl
+  %vts_c0 = call i32 @clamp_i32(i32 %vts0, i32 0, i32 %v_cl_cap)
+  %vts = select i1 %v_near_r, i32 %vts_c0, i32 %vts0
+  %vm_lt = icmp slt i32 %vts, %pvts
+  %vmin_ts = select i1 %vm_lt, i32 %vts, i32 %pvts
+
+  ; Filter length for vert edge (never horz_superblock_edge, single tile -> never vert_tile_edge)
+  %vm_0 = icmp eq i32 %vmin_ts, 0
+  %vm_1 = icmp eq i32 %vmin_ts, 1
+  %vm_2 = icmp eq i32 %vmin_ts, 2
+  %vl_y2 = select i1 %vm_2, i32 14, i32 18
+  %vl_u2 = select i1 %vm_2, i32 10, i32 10
+  %vl_hi = select i1 %is_uv, i32 %vl_u2, i32 %vl_y2
+  %vl_1  = select i1 %vm_1, i32 8, i32 %vl_hi
+  %vflen = select i1 %vm_0, i32 4, i32 %vl_1
+
+  %v_off0 = mul i32 %vy, %stride
+  %v_off  = add i32 %v_off0, %vx
+  %v_off64 = sext i32 %v_off to i64
+  %vs_ptr = getelementptr inbounds i8, ptr %buf, i64 %v_off64
+  call void @avm_lpf_edge_4(ptr %vs_ptr, i32 1, i32 %stride, i32 %vflen, i32 %vflen, i32 %q_v, i32 %s_v)
+  br label %vert_xl
+
+vert_xl:
+  %vx_n = add i32 %vx, 4
+  br label %vert_x
+
+vert_yl:
+  %vy_n = add i32 %vy, 4
+  br label %vert_y
+
+; --- PASS 2: Horizontal edges (y = 4, 8, ... < ph; x = 0, 4, ... < pw) ---
+chk_horz:
+  %h_en0 = icmp ne i32 %do_h, 0
+  %h_q0 = icmp ne i32 %q_h, 0
+  %h_s0 = icmp ne i32 %s_h, 0
+  %h_qs = and i1 %h_q0, %h_s0
+  %h_go = and i1 %h_en0, %h_qs
+  br i1 %h_go, label %horz_y, label %exit
+
+horz_y:
+  %hy = phi i32 [ 4, %chk_horz ], [ %hy_n, %horz_yl ]
+  %hyd = icmp sge i32 %hy, %ph
+  br i1 %hyd, label %exit, label %horz_x
+
+horz_x:
+  %hx = phi i32 [ 0, %horz_y ], [ %hx_n, %horz_xl ]
+  %hxd = icmp sge i32 %hx, %pw
+  br i1 %hxd, label %horz_yl, label %horz_blk
+
+horz_blk:
+  %hmr0 = shl i32 %hy, %ss
+  %hmr1 = ashr i32 %hmr0, 2
+  %hmr2 = or i32 %hmr1, %ss
+  %hmr  = call i32 @clamp_i32(i32 %hmr2, i32 0, i32 %mir_m1)
+  %hmc0 = shl i32 %hx, %ss
+  %hmc1 = ashr i32 %hmc0, 2
+  %hmc2 = or i32 %hmc1, %ss
+  %hmc  = call i32 @clamp_i32(i32 %hmc2, i32 0, i32 %mic_m1)
+  %hmi_i0 = mul i32 %hmr, %mic
+  %hmi_i = add i32 %hmi_i0, %hmc
+  %hmi_o = shl i32 %hmi_i, 2
+  %hmi_o64 = zext i32 %hmi_o to i64
+  %hpf = getelementptr inbounds i32, ptr %mi_grid, i64 %hmi_o64
+  %hfl = load i32, ptr %hpf, align 4
+  %hpp = getelementptr inbounds i32, ptr %hpf, i64 3
+  %hpad = load i32, ptr %hpp, align 4
+  %hbh_mi = lshr i32 %hpad, 8
+  %hbh_px0 = shl i32 %hbh_mi, 2
+  %hbh_px1 = lshr i32 %hbh_px0, %ss
+  %hbh_px = call i32 @clamp_i32(i32 %hbh_px1, i32 4, i32 256)
+  %htx_px = call i32 @clamp_i32(i32 %hbh_px, i32 4, i32 64)
+  %htx_m1 = sub i32 %htx_px, 1
+  %h_tu_rem = and i32 %hy, %htx_m1
+  %h_is_tu = icmp eq i32 %h_tu_rem, 0
+  br i1 %h_is_tu, label %horz_tu, label %horz_xl
+
+horz_tu:
+  %hbh_m1 = sub i32 %hbh_px, 1
+  %h_pu_rem = and i32 %hy, %hbh_m1
+  %h_is_pu = icmp eq i32 %h_pu_rem, 0
+  %h_inter = and i32 %hfl, 1
+  %h_skp = and i32 %hfl, 2
+  %h_is_sk = icmp eq i32 %h_skp, 2
+  %h_is_in = icmp ne i32 %h_inter, 0
+  %h_csk = and i1 %h_is_sk, %h_is_in
+  %h_not_sk = xor i1 %h_csk, true
+  %h_do_e = or i1 %h_not_sk, %h_is_pu
+  br i1 %h_do_e, label %horz_filt, label %horz_xl
+
+horz_filt:
+  ; Prev MI at (hy - 4, hx)
+  %phy = sub i32 %hy, 4
+  %phmr0 = shl i32 %phy, %ss
+  %phmr1 = ashr i32 %phmr0, 2
+  %phmr2 = or i32 %phmr1, %ss
+  %phmr  = call i32 @clamp_i32(i32 %phmr2, i32 0, i32 %mir_m1)
+  %phmi_i0 = mul i32 %phmr, %mic
+  %phmi_i = add i32 %phmi_i0, %hmc
+  %phmi_o = shl i32 %phmi_i, 2
+  %phmi_o64 = zext i32 %phmi_o to i64
+  %phpp = getelementptr inbounds i32, ptr %mi_grid, i64 %phmi_o64
+  %phpp3 = getelementptr inbounds i32, ptr %phpp, i64 3
+  %phpad = load i32, ptr %phpp3, align 4
+  %phbh_mi = lshr i32 %phpad, 8
+  %phbh_px0 = shl i32 %phbh_mi, 2
+  %phbh_px1 = lshr i32 %phbh_px0, %ss
+  %phtx_px = call i32 @clamp_i32(i32 %phbh_px1, i32 4, i32 64)
+
+  %hts0 = call i32 @lpf_tx_from_px(i32 %htx_px)
+  %phts = call i32 @lpf_tx_from_px(i32 %phtx_px)
+  %h_lim = select i1 %is_uv, i32 8, i32 16
+  %h_cl_cap = select i1 %is_uv, i32 1, i32 2
+  %hy_pl = add i32 %hy, %h_lim
+  %h_near_b = icmp slt i32 %ph, %hy_pl
+  %hts_c0 = call i32 @clamp_i32(i32 %hts0, i32 0, i32 %h_cl_cap)
+  %hts = select i1 %h_near_b, i32 %hts_c0, i32 %hts0
+  %hm_lt = icmp slt i32 %hts, %phts
+  %hmin_ts = select i1 %hm_lt, i32 %hts, i32 %phts
+
+  ; horz_superblock_edge: (y & 63) == 0 for Y, (y & 31) == 0 for UV
+  %sb_msk_h = select i1 %is_uv, i32 31, i32 63
+  %h_sb_rem = and i32 %hy, %sb_msk_h
+  %h_sb_e = icmp eq i32 %h_sb_rem, 0
+
+  %hm_0 = icmp eq i32 %hmin_ts, 0
+  %hm_1 = icmp eq i32 %hmin_ts, 1
+  %hm_2 = icmp eq i32 %hmin_ts, 2
+  ; neg length:
+  %hn_y3 = select i1 %h_sb_e, i32 14, i32 18
+  %hn_u3 = select i1 %h_sb_e, i32 6, i32 10
+  %hn_3  = select i1 %is_uv, i32 %hn_u3, i32 %hn_y3
+  %hn_u2 = select i1 %h_sb_e, i32 6, i32 10
+  %hn_2  = select i1 %is_uv, i32 %hn_u2, i32 14
+  %hn_u1 = select i1 %h_sb_e, i32 6, i32 8
+  %hn_1  = select i1 %is_uv, i32 %hn_u1, i32 8
+  %hn_a  = select i1 %hm_2, i32 %hn_2, i32 %hn_3
+  %hn_b  = select i1 %hm_1, i32 %hn_1, i32 %hn_a
+  %hfn   = select i1 %hm_0, i32 4, i32 %hn_b
+  ; pos length:
+  %hp_3  = select i1 %is_uv, i32 10, i32 18
+  %hp_2  = select i1 %is_uv, i32 10, i32 14
+  %hp_a  = select i1 %hm_2, i32 %hp_2, i32 %hp_3
+  %hp_b  = select i1 %hm_1, i32 8, i32 %hp_a
+  %hfp   = select i1 %hm_0, i32 4, i32 %hp_b
+
+  %h_off0 = mul i32 %hy, %stride
+  %h_off  = add i32 %h_off0, %hx
+  %h_off64 = sext i32 %h_off to i64
+  %hs_ptr = getelementptr inbounds i8, ptr %buf, i64 %h_off64
+  call void @avm_lpf_edge_4(ptr %hs_ptr, i32 %stride, i32 1, i32 %hfn, i32 %hfp, i32 %q_h, i32 %s_h)
+  br label %horz_xl
+
+horz_xl:
+  %hx_n = add i32 %hx, 4
+  br label %horz_x
+
+horz_yl:
+  %hy_n = add i32 %hy, 4
+  br label %horz_y
 
 exit:
   ret void

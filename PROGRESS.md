@@ -892,3 +892,16 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - 30-frame 1920x1080 `--sb-size=256` I+P `av02` MP4: `diffs=0/93,312,000 == avmdec` (100% bit-exact).
 - **Next**:
   - Add bit-exact AV2 in-loop deblocking (`--enable-deblocking=1`), rebuild `ironav2.wasm`, update encoder defaults to non-realtime max-PSNR CBR without frame dropping, and re-encode + verify all 20 demo streams.
+
+### Milestone 85 — Bit-Exact AV2 In-Loop Deblocking Filter in Pure LLVM 23 IR (PASS)
+- **Files modified**: `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_recon_txfm.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`.
+- **Implementation**:
+  - Updated `avm_v15_parse_frame_hdr_exact` to capture signed `delta_q_u` and `delta_q_v` in `setup_loopfilter` and pack them into `fh[19]` / `fh[20]`.
+  - Implemented the exact AV2 unified in-loop deblocking filter (`@avm_v15_lpf_q_thresh`, `@avm_v15_lpf_side_thresh`, `@avm_lpf_filt_choice`, `@avm_lpf_edge_4`, `@avm_v15_deblock_plane_8bit`) in `ir/avm_v15_recon_txfm.ll` covering vertical + horizontal passes, asymmetric superblock-boundary lengths (14/18 luma, 6/8 and 6/10 chroma), frame-boundary clipping, and skip-block PU-edge rules.
+  - Populated `mi_grid` block dimensions (`bw_mi | (bh_mi << 8)`) on both KEY and INTER frames, added per-frame `mi_grid` zeroing, implemented exact `is_mi_coded` `has_top_right` lookup in `avm_setup_ref_mv_list`, and wired `avm_v15_deblock_plane_8bit` for Y/U/V before DPB update.
+  - Fixed two exact AV2 conformance details surfaced by deblocking tests: `!have_top && !have_left` top-left intra reference value (`128`), and `TX_64X32`/`TX_32X64` inverse transform `NewInvSqrt2=2896` with `inv_tx_shift={6, 12}`.
+- **Verification**:
+  - `make verify && make test`: 67 `.ll` + 11 `.mlir` verified, 34/34 native tests pass.
+  - 10-frame 1920x1080 `--sb-size=128 --enable-deblocking=1` I+P MP4 with Smooth/Paeth intra (`/tmp/dbf10_ok.mp4`): `diffs=0/31,104,000 == avmdec` (0 diffs across Y, U, V on all 10 frames).
+- **Next**:
+  - Rebuild `ironav2.wasm`, update encoder defaults to non-realtime max-PSNR CBR without frame dropping, and re-encode + verify all 20 demo streams.

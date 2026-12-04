@@ -115,6 +115,9 @@ declare void @avm_v15_idct2d_add_8bit(ptr, ptr, i32, i32)
 declare void @avm_v15_idct2d_rect_add_8bit(ptr, ptr, i32, i32)
 declare void @avm_v15_idtx2d_add_8bit(ptr, ptr, i32, i32)
 declare void @avm_v15_mc_8bit(ptr, i32, i32, i32, ptr, i32, i32, i32, i32, i32, i32, i32, i32)
+declare i32 @avm_v15_lpf_q_thresh(i32)
+declare i32 @avm_v15_lpf_side_thresh(i32)
+declare void @avm_v15_deblock_plane_8bit(ptr, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, ptr, i32, i32)
 declare void @avm_v15_reset_cdf_arr(ptr, i32, i32)
 declare void @avm_v15_reset_core_cdf_counts(ptr)
 declare void @avm_v15_set_sct(ptr, i32)
@@ -640,6 +643,10 @@ rx_b:
   store i32 %mvr, ptr %p1, align 4
   %p2 = getelementptr inbounds i32, ptr %p, i64 2
   store i32 %mvc, ptr %p2, align 4
+  %p3 = getelementptr inbounds i32, ptr %p, i64 3
+  %bh_s8 = shl i32 %bh_mi, 8
+  %dim_pk = or i32 %bw_mi, %bh_s8
+  store i32 %dim_pk, ptr %p3, align 4
   %c_n = add i32 %c, 1
   br label %rx
 ry_n:
@@ -1108,14 +1115,26 @@ do_bl:
   br label %chk_tr
 
 chk_tr:
-  ; 6. row_smvp_state[2]: Top-right (-1, r2_col) (AVM mvref_common.c:1568: disabled when bw_mi > 16!)
-  %tr_mask = shl i32 %bw_mi, 1
-  %tr_m1 = sub i32 %tr_mask, 1
-  %c_in_p = and i32 %mi_col, %tr_m1
-  %tr_left_child = icmp eq i32 %c_in_p, 0
-  %tr_ok0 = or i1 %is_sbb, %tr_left_child
-  %tr_ok = and i1 %tr_ok0, %tr_le16
-  br i1 %tr_ok, label %do_tr, label %s_tl
+  ; 6. row_smvp_state[2]: Top-right (-1, r2_col) (exact AVM mvref_common.c:1562-1593!)
+  br i1 %tr_le16, label %tr_chk_sbb, label %s_tl
+tr_chk_sbb:
+  br i1 %is_sbb, label %do_tr, label %tr_chk_insb
+tr_chk_insb:
+  %tr_mcol = add i32 %c_mod16, %bw_mi
+  %tr_in_sb = icmp slt i32 %tr_mcol, %sbmi_mv
+  %tr_in_r = icmp sge i32 %rm1, 0
+  %p_mic_tr = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 25
+  %mic_tr = load i32, ptr %p_mic_tr, align 4
+  %tr_in_c = icmp slt i32 %c_tr, %mic_tr
+  %tr_in0 = and i1 %tr_in_sb, %tr_in_r
+  %tr_in = and i1 %tr_in0, %tr_in_c
+  br i1 %tr_in, label %tr_chk_coded, label %s_tl
+tr_chk_coded:
+  %p_tr_mi = call ptr @avm_mi_ptr(ptr %ictx, i32 %rm1, i32 %c_tr)
+  %p_tr_pad = getelementptr inbounds i32, ptr %p_tr_mi, i64 3
+  %tr_pad = load i32, ptr %p_tr_pad, align 4
+  %tr_coded = icmp ne i32 %tr_pad, 0
+  br i1 %tr_coded, label %do_tr, label %s_tl
 do_tr:
   call void @avm_scan_mv_pos(ptr %ictx, i32 %rm1, i32 %r2_col, i32 %ref_frame, ptr %stk_r, ptr %stk_c, ptr %p_cnt, i32 %max_cnt, ptr %dstk_r, ptr %dstk_c, ptr %p_dcnt, ptr %p_pr, ptr %p_dpr)
   br label %s_tl
@@ -1914,6 +1933,63 @@ write_out:
   ret void
 }
 
+; Recursive partition traversal for KEY frame that also populates mi_grid for deblocking
+define internal void @avm_v15_decode_partition_key_grid(ptr %ictx, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bsl) {
+entry:
+  %p_mir = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 24
+  %p_mic = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 25
+  %mir = load i32, ptr %p_mir, align 4
+  %mic = load i32, ptr %p_mic, align 4
+  %oob_r = icmp sge i32 %mi_row, %mir
+  %oob_c = icmp sge i32 %mi_col, %mic
+  %oob = or i1 %oob_r, %oob_c
+  br i1 %oob, label %exit, label %in_b
+
+in_b:
+  %p_core = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 30
+  %core = load ptr, ptr %p_core, align 8
+  %is_leaf = icmp eq i32 %bsl, 0
+  br i1 %is_leaf, label %leaf, label %chk_split
+
+chk_split:
+  %split = call i32 @avm_v15_read_split_flag(ptr %core, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bsl)
+  %do_sp = icmp eq i32 %split, 1
+  br i1 %do_sp, label %recurse, label %leaf
+
+recurse:
+  %sbsl = sub i32 %bsl, 1
+  %step = shl i32 1, %sbsl
+  %r1 = add i32 %mi_row, %step
+  %c1 = add i32 %mi_col, %step
+  call void @avm_v15_decode_partition_key_grid(ptr %ictx, ptr %m, i32 %mi_row, i32 %mi_col, i32 %sbsl)
+  call void @avm_v15_decode_partition_key_grid(ptr %ictx, ptr %m, i32 %mi_row, i32 %c1, i32 %sbsl)
+  call void @avm_v15_decode_partition_key_grid(ptr %ictx, ptr %m, i32 %r1, i32 %mi_col, i32 %sbsl)
+  call void @avm_v15_decode_partition_key_grid(ptr %ictx, ptr %m, i32 %r1, i32 %c1, i32 %sbsl)
+  ret void
+
+leaf:
+  %rect_pk = phi i32 [ 0, %in_b ], [ %split, %chk_split ]
+  %is_rwk = icmp eq i32 %rect_pk, 2
+  %is_rtk = icmp eq i32 %rect_pk, 3
+  %rect_ck0 = select i1 %is_rwk, i32 1, i32 0
+  %rect_ck  = select i1 %is_rtk, i32 2, i32 %rect_ck0
+  %bsl_pkm1 = sub i32 %bsl, 1
+  %bw_spk = select i1 %is_rtk, i32 %bsl_pkm1, i32 %bsl
+  %bh_spk = select i1 %is_rwk, i32 %bsl_pkm1, i32 %bsl
+  %bw_nk = shl i32 1, %bw_spk
+  %bh_nk = shl i32 1, %bh_spk
+  call void @avm_v15_set_part_ctx_rect(ptr %core, i32 %mi_row, i32 %mi_col, i32 %bw_nk, i32 %bh_nk)
+  %rck_sh = shl i32 %rect_ck, 8
+  %bsl_pkk = or i32 %bsl, %rck_sh
+  call void @avm_v15_decode_block_intra(ptr %core, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bsl_pkk)
+  call void @avm_v15_mark_coded_rect(ptr %core, i32 %mi_row, i32 %mi_col, i32 %bw_nk, i32 %bh_nk, i32 0)
+  call void @avm_mi_fill_rect(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_nk, i32 %bh_nk, i32 252, i32 0, i32 0)
+  ret void
+
+exit:
+  ret void
+}
+
 ; Recursive partition traversal for INTER frame using core ctx's partition CDFs + above/left seg_ctx
 define void @avm_v15_decode_partition_inter(ptr %ictx, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bsl) {
 entry:
@@ -2144,6 +2220,12 @@ setup_frame:
   %sb_msk_f = sub i32 %sb_mi_f, 1
   call void @avm_v15_set_sb_mask(ptr %core, i32 %sb_msk_f)
   call void @avm_inter_reset_cdfs(ptr %ictx)
+  %p_mig_clr = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 31
+  %mig_clr = load ptr, ptr %p_mig_clr, align 8
+  %mig_cells = mul i32 %mir, %mic
+  %mig_bytes32 = shl i32 %mig_cells, 4
+  %mig_bytes = zext i32 %mig_bytes32 to i64
+  call void @llvm.memset.p0.i64(ptr align 4 %mig_clr, i8 0, i64 %mig_bytes, i1 false)
 
   ; Init MSAC on tile payload
   %toff64 = sext i32 %toff to i64
@@ -2207,7 +2289,7 @@ blend_cdfs:
 dec_sb_loop:
   %sb_r = phi i32 [ 0, %setup_frame ], [ 0, %prep_inter ], [ 0, %restore_cdfs ], [ 0, %blend_cdfs ], [ %sb_r_n, %sb_rn ]
   %rdone = icmp sge i32 %sb_r, %mir
-  br i1 %rdone, label %update_dpb, label %sb_row_init
+  br i1 %rdone, label %do_deblock, label %sb_row_init
 
 sb_row_init:
   call void @avm_v15_reset_sb_row(ptr %core)
@@ -2223,7 +2305,7 @@ sb_body:
   br i1 %is_inter_f, label %sb_inter, label %sb_intra
 
 sb_intra:
-  call void @avm_v15_decode_partition(ptr %core, ptr %msac, i32 %sb_r, i32 %sb_c, i32 %sb_bsl_f)
+  call void @avm_v15_decode_partition_key_grid(ptr %ictx, ptr %msac, i32 %sb_r, i32 %sb_c, i32 %sb_bsl_f)
   br label %sb_cn
 
 sb_inter:
@@ -2237,6 +2319,59 @@ sb_cn:
 sb_rn:
   %sb_r_n = add i32 %sb_r, %sb_mi_f
   br label %dec_sb_loop
+
+  ; AV2 In-Loop Deblocking Filter (runs before DPB copy when enabled in frame header)
+do_deblock:
+  %p_db0 = getelementptr inbounds i32, ptr %fh, i64 17
+  %p_db1 = getelementptr inbounds i32, ptr %fh, i64 18
+  %p_dbu = getelementptr inbounds i32, ptr %fh, i64 19
+  %p_dbv = getelementptr inbounds i32, ptr %fh, i64 20
+  %p_dq0 = getelementptr inbounds i32, ptr %fh, i64 21
+  %p_dq1 = getelementptr inbounds i32, ptr %fh, i64 22
+  %dby0 = load i32, ptr %p_db0, align 4
+  %dby1 = load i32, ptr %p_db1, align 4
+  %dbu_pk = load i32, ptr %p_dbu, align 4
+  %dbv_pk = load i32, ptr %p_dbv, align 4
+  %dbu = and i32 %dbu_pk, 1
+  %dbv = and i32 %dbv_pk, 1
+  %db_any0 = or i32 %dby0, %dby1
+  %db_any1 = or i32 %dbu, %dbv
+  %db_any = or i32 %db_any0, %db_any1
+  %do_db = icmp ne i32 %db_any, 0
+  br i1 %do_db, label %run_deblock, label %update_dpb
+
+run_deblock:
+  %dqy0 = load i32, ptr %p_dq0, align 4
+  %dqy1 = load i32, ptr %p_dq1, align 4
+  %dqu = ashr i32 %dbu_pk, 16
+  %dqv = ashr i32 %dbv_pk, 16
+  ; DF_DELTA_SCALE = 8
+  %dy0_s = shl i32 %dqy0, 3
+  %dy1_s = shl i32 %dqy1, 3
+  %du_s  = shl i32 %dqu, 3
+  %dv_s  = shl i32 %dqv, 3
+  %qy0_i = add i32 %base_q, %dy0_s
+  %qy1_i = add i32 %base_q, %dy1_s
+  %qu_i  = add i32 %base_q, %du_s
+  %qv_i  = add i32 %base_q, %dv_s
+  %qy0_t = call i32 @avm_v15_lpf_q_thresh(i32 %qy0_i)
+  %sy0_t = call i32 @avm_v15_lpf_side_thresh(i32 %qy0_i)
+  %qy1_t = call i32 @avm_v15_lpf_q_thresh(i32 %qy1_i)
+  %sy1_t = call i32 @avm_v15_lpf_side_thresh(i32 %qy1_i)
+  %qu_t  = call i32 @avm_v15_lpf_q_thresh(i32 %qu_i)
+  %su_t  = call i32 @avm_v15_lpf_side_thresh(i32 %qu_i)
+  %qv_t  = call i32 @avm_v15_lpf_q_thresh(i32 %qv_i)
+  %sv_t  = call i32 @avm_v15_lpf_side_thresh(i32 %qv_i)
+  %p_mig_db = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 31
+  %mig_db = load ptr, ptr %p_mig_db, align 8
+  %fw1_db = add i32 %fw, 1
+  %uvw_db = ashr i32 %fw1_db, 1
+  %fh1_db = add i32 %fh_v, 1
+  %uvh_db = ashr i32 %fh1_db, 1
+  call void @avm_v15_deblock_plane_8bit(ptr %y_out, i32 %y_stride, i32 %fw, i32 %fh_v, i32 0, i32 %dby0, i32 %dby1, i32 %qy0_t, i32 %sy0_t, i32 %qy1_t, i32 %sy1_t, ptr %mig_db, i32 %mic, i32 %mir)
+  call void @avm_v15_deblock_plane_8bit(ptr %u_out, i32 %uv_stride, i32 %uvw_db, i32 %uvh_db, i32 1, i32 %dbu, i32 %dbu, i32 %qu_t, i32 %su_t, i32 %qu_t, i32 %su_t, ptr %mig_db, i32 %mic, i32 %mir)
+  call void @avm_v15_deblock_plane_8bit(ptr %v_out, i32 %uv_stride, i32 %uvw_db, i32 %uvh_db, i32 2, i32 %dbv, i32 %dbv, i32 %qv_t, i32 %sv_t, i32 %qv_t, i32 %sv_t, ptr %mig_db, i32 %mic, i32 %mir)
+  br label %update_dpb
 
   ; Reset CDF symbol counters & copy decoded frame + CDFs into every DPB slot selected by rff
 update_dpb:

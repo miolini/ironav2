@@ -2097,7 +2097,7 @@ ret_l0:
 
 fill_left_129:
   call void @llvm.memset.p0.i64(ptr align 1 %left, i8 -127, i64 %n2_64, i1 false) ; 129
-  ret i32 127
+  ret i32 128
 
 load_top:
   %pym1 = sub i32 %py, 1

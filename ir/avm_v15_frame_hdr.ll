@@ -900,18 +900,21 @@ done_dqy1:
 
   ; delta_q_u / delta_q_v
   %has_u = icmp ne i32 %dbu, 0
-  br i1 %has_u, label %chk_dqu, label %chk_v
+  br i1 %has_u, label %chk_dqu, label %done_dqu
 
 chk_dqu:
   %f_dqu = call i32 @av2_br_read_bit(ptr %br)
   %do_dqu = icmp ne i32 %f_dqu, 0
-  br i1 %do_dqu, label %rd_dqu, label %chk_v
+  br i1 %do_dqu, label %rd_dqu, label %done_dqu
 
 rd_dqu:
-  %_vdqu = call i64 @av2_br_read_bits(ptr %br, i32 %dfp)
-  br label %chk_v
+  %v_dqu_64 = call i64 @av2_br_read_bits(ptr %br, i32 %dfp)
+  %v_dqu_u = trunc i64 %v_dqu_64 to i32
+  %v_dqu = sub i32 %v_dqu_u, %df_off
+  br label %done_dqu
 
-chk_v:
+done_dqu:
+  %dqu = phi i32 [ 0, %done_dqy1 ], [ 0, %chk_dqu ], [ %v_dqu, %rd_dqu ]
   %has_v = icmp ne i32 %dbv, 0
   br i1 %has_v, label %chk_dqv, label %cdef_sec
 
@@ -921,10 +924,13 @@ chk_dqv:
   br i1 %do_dqv, label %rd_dqv, label %cdef_sec
 
 rd_dqv:
-  %_vdqv = call i64 @av2_br_read_bits(ptr %br, i32 %dfp)
+  %v_dqv_64 = call i64 @av2_br_read_bits(ptr %br, i32 %dfp)
+  %v_dqv_u = trunc i64 %v_dqv_64 to i32
+  %v_dqv = sub i32 %v_dqv_u, %df_off
   br label %cdef_sec
 
 cdef_sec:
+  %dqv = phi i32 [ 0, %done_dqu ], [ 0, %chk_dqv ], [ %v_dqv, %rd_dqv ]
   ; 8. CDEF -> off=42
   %has_cdef_seq = icmp ne i32 %scdf, 0
   br i1 %has_cdef_seq, label %cdef_en_chk, label %rst_sec
@@ -1122,8 +1128,12 @@ r_rtx_bits:
   store i32 %stcq, ptr %f16, align 4
   store i32 %dby0, ptr %f17, align 4
   store i32 %dby1, ptr %f18, align 4
-  store i32 %dbu, ptr %f19, align 4
-  store i32 %dbv, ptr %f20, align 4
+  %dqu_sh = shl i32 %dqu, 16
+  %dbu_pk = or i32 %dbu, %dqu_sh
+  %dqv_sh = shl i32 %dqv, 16
+  %dbv_pk = or i32 %dbv, %dqv_sh
+  store i32 %dbu_pk, ptr %f19, align 4
+  store i32 %dbv_pk, ptr %f20, align 4
   store i32 %dqy0, ptr %f21, align 4
   store i32 %dqy1, ptr %f22, align 4
   store i32 %cdef_en_f, ptr %f23, align 4

@@ -25,6 +25,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M17**: End-to-End AV2 2-Frame GOP (Intra I-Frame + Inter P-Frame ME/MC + EOB/Zigzag) Pipeline in pure LLVM IR + MLIR
 - [x] **M18**: AV2-Exact 15-bit MSAC Decoder (`ir/msac.ll`, matching AVM / `dav2d/src/msac.c` bit-for-bit) in pure LLVM IR
 - [x] **M19**: Real AV2 / AVM v15.0.0 Section-5 OBU & Sequence Header Parser (`ir/av2_spec_obu.ll`) verified on official AVM v15.0.0 `.obu` bitstreams
+- [x] **M20**: AV2 Recursive Superblock Partition Tree (`NONE`, `HORZ`, `VERT`, `SPLIT`, `HORZ_3`, `VERT_3`) in pure LLVM IR (`ir/partition.ll`)
 
 ---
 
@@ -226,3 +227,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Implemented exact AV2 Section 5 OBU framing (`av2_spec_read_obu_hdr`: leading `uleb128` length + 1-byte header with 5-bit `obu_type` and 2-bit `tlayer_id` + optional layer extension byte) and exact AVM v15.0.0 `OBU_SEQ_HDR` parser (`av2_spec_parse_seq_hdr`) in 100% pure LLVM 23 IR.
   - Tested directly against real official AVM v15.0.0 `.obu` bitstreams (`avm-v15.0.0-bus.352x288.l10.deltaq1.obu` and `avm.flower.352x288.l10.422.10bit.tools.obu`): `[PASS] test_av2_spec_obu: parsed REAL AVM v15.0.0 OBUs (352x288 8bit, 352x288 10bit)!`.
+
+### M20 — AV2 Recursive Superblock Partition Tree (Pure LLVM IR)
+- **Date**: 2026-12-03
+- **Status**: Complete
+- **Files**: `ir/partition.ll`, `ir/test_partition.ll`
+- **Summary**:
+  - Implemented recursive AV2 superblock partitioning (`av2_partition_encode_tree`, `av2_partition_decode_tree`) supporting `PARTITION_NONE`, `PARTITION_HORZ`, `PARTITION_VERT`, `PARTITION_SPLIT`, and AV2 3-way splits (`PARTITION_HORZ_3`, `PARTITION_VERT_3`) with adaptive 6-symbol partition CDF coding.
+  - Verified natively via `ir/test_partition.ll` on a 128x128 superblock: `[PASS] test_partition: 128x128 AV2 recursive tree (13 leaves, area=16384) OK!`.

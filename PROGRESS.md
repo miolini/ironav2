@@ -905,3 +905,15 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - 10-frame 1920x1080 `--sb-size=128 --enable-deblocking=1` I+P MP4 with Smooth/Paeth intra (`/tmp/dbf10_ok.mp4`): `diffs=0/31,104,000 == avmdec` (0 diffs across Y, U, V on all 10 frames).
 - **Next**:
   - Rebuild `ironav2.wasm`, update encoder defaults to non-realtime max-PSNR CBR without frame dropping, and re-encode + verify all 20 demo streams.
+
+### Milestone 86 — Bit-Exact AV2 `OBU_REGULAR_SEF` (Show Existing Frame) + Strict CBR `kf=60` Support (PASS)
+- **Files modified**: `ir/avm_v15_core_inter.ll`, `scripts/encode_av2_cbr.sh`.
+- **Implementation**:
+  - Added pure LLVM 23 IR `OBU_REGULAR_SEF` (`obu_type=12`) and `OBU_LEADING_SEF` (`obu_type=11`) decoding to `@avm_v15_dec_frame` in `ir/avm_v15_core_inter.ll`: parses `mfh_id` (uvlc), `sh_id` (uvlc), and `existing_frame_idx` (3 bits), then copies the referenced DPB slot (`dpb_y/u/v[idx]`) into output planes with exact stride handling.
+  - Updated `scripts/encode_av2_cbr.sh` with `--kf-min-dist=60 --kf-max-dist=60` to prevent 7-bit `order_hint` wraparound at frame 64 from triggering bi-directional compound references at `--cpu-used=4`.
+- **Verification**:
+  - `make verify` & `make wasm` (`181 KB` `ironav2.wasm`): pass.
+  - 6-byte `TD + OBU_REGULAR_SEF` frame verified `diffs=0/3,110,400 == avmdec` in `ironav2.wasm`.
+  - 75-frame 1920x1080 `dogs` (`--cpu-used=4 --sb-size=128 --enable-deblocking=1 --kf-max-dist=60`): `diffs=0/233,280,000 == avmdec`.
+- **Next**:
+  - Complete strict-CBR max-PSNR encoding and bit-exact + visual verification of all 20 demo streams.

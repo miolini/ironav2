@@ -98,6 +98,9 @@ declare i32 @llvm.smax.i32(i32, i32)
 declare i32 @llvm.abs.i32(i32, i1)
 
 declare void @av2_br_init(ptr, ptr, i64)
+declare i32 @av2_br_read_bit(ptr)
+declare i32 @av2_br_read_uvlc(ptr)
+declare i64 @av2_br_read_bits(ptr, i32)
 declare i32 @av2_spec_read_obu_hdr(ptr, ptr, ptr, ptr)
 declare i32 @avm_v15_parse_seq_hdr_exact(ptr, ptr)
 declare i32 @avm_v15_parse_frame_hdr_exact(ptr, ptr, i32, ptr)
@@ -2103,7 +2106,52 @@ chk_frm:
   %is_reg = icmp eq i32 %ot, 7
   %fk1 = or i1 %is_k2, %is_k3
   %is_f = or i1 %fk1, %is_reg
-  br i1 %is_f, label %do_frame, label %obu_loop
+  br i1 %is_f, label %do_frame, label %chk_sef
+
+chk_sef:
+  %is_sef11 = icmp eq i32 %ot, 11
+  %is_sef12 = icmp eq i32 %ot, 12
+  %is_sef = or i1 %is_sef11, %is_sef12
+  br i1 %is_sef, label %do_sef, label %obu_loop
+
+do_sef:
+  call void @av2_br_init(ptr %br, ptr %pay, i64 %ps)
+  %_s_mf = call i32 @av2_br_read_uvlc(ptr %br)
+  %_s_sh = call i32 @av2_br_read_uvlc(ptr %br)
+  %s_idx64_0 = call i64 @av2_br_read_bits(ptr %br, i32 3)
+  %s_idx64 = and i64 %s_idx64_0, 7
+  %p_sw = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 22
+  %p_sh = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 23
+  %sw = load i32, ptr %p_sw, align 4
+  %sh_v = load i32, ptr %p_sh, align 4
+  %sy_b32 = mul i32 %y_stride, %sh_v
+  %sy_b64 = sext i32 %sy_b32 to i64
+  %sh_p1 = add i32 %sh_v, 1
+  %suvh = ashr i32 %sh_p1, 1
+  %suv_b32 = mul i32 %uv_stride, %suvh
+  %suv_b64 = sext i32 %suv_b32 to i64
+  %p_sdy = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 7, i64 %s_idx64
+  %p_sdu = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 8, i64 %s_idx64
+  %p_sdv = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 9, i64 %s_idx64
+  %sdy = load ptr, ptr %p_sdy, align 8
+  %sdu = load ptr, ptr %p_sdu, align 8
+  %sdv = load ptr, ptr %p_sdv, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %y_out, ptr align 1 %sdy, i64 %sy_b64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %u_out, ptr align 1 %sdu, i64 %suv_b64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v_out, ptr align 1 %sdv, i64 %suv_b64, i1 false)
+  %shas_ow = icmp ne ptr %w_out, null
+  br i1 %shas_ow, label %sef_ow, label %sef_oh_chk
+sef_ow:
+  store i32 %sw, ptr %w_out, align 4
+  br label %sef_oh_chk
+sef_oh_chk:
+  %shas_oh = icmp ne ptr %h_out, null
+  br i1 %shas_oh, label %sef_oh, label %sef_ret
+sef_oh:
+  store i32 %sh_v, ptr %h_out, align 4
+  br label %sef_ret
+sef_ret:
+  ret i32 0
 
 do_frame:
   %sv = load i32, ptr %p_sv, align 4

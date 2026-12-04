@@ -28,21 +28,23 @@ CPU_USED="${8:-4}"
 SB_SIZE="${SB_SIZE:-128}"
 AVMENC="${AVMENC:-/tmp/avm_build/avmenc}"
 MUXER="${MUXER:-./build/bin/ivf_to_mp4_av2}"
-TMP_IVF="$(mktemp /tmp/ironav2_cbr_XXXXXX.ivf)"
-TMP_MP4="$(mktemp /tmp/ironav2_cbr_XXXXXX.mp4)"
-BEST_MP4="$(mktemp /tmp/ironav2_cbr_best_XXXXXX.mp4)"
-trap 'rm -f "$TMP_IVF" "$TMP_MP4" "$BEST_MP4"' EXIT
+TMP_DIR="$(mktemp -d /tmp/ironav2_cbr.XXXXXX)"
+TMP_IVF="$TMP_DIR/out.ivf"
+TMP_MP4="$TMP_DIR/out.mp4"
+BEST_MP4="$TMP_DIR/best.mp4"
+trap 'rm -rf "$TMP_DIR"' EXIT
 
 # Exact max-bytes budget for strict CBR: mp4_bytes * 8 / (FRAMES / FPS) <= TARGET_KBPS * 1000
 MAX_BYTES=$(( TARGET_KBPS * 1000 * FRAMES / (8 * FPS) ))
 
 encode_once() {
   local br="$1"
+  local cu="$2"
   "$AVMENC" --width="$W" --height="$H" --fps="${FPS}/1" --limit="$FRAMES" \
     --bit-depth=8 --input-bit-depth=8 --i420 \
     --end-usage=vbr --target-bitrate="$br" --overshoot-pct=0 --drop-frame=0 \
-    --cpu-used="$CPU_USED" --threads=8 --lag-in-frames=0 \
-    --kf-min-dist=999 --kf-max-dist=999 --sb-size="$SB_SIZE" --tile-columns=0 --tile-rows=0 \
+    --cpu-used="$cu" --threads=8 --lag-in-frames=0 \
+    --kf-min-dist=60 --kf-max-dist=60 --sb-size="$SB_SIZE" --tile-columns=0 --tile-rows=0 \
     --enable-sdp=0 --enable-ext-partitions=0 --enable-rect-partitions=0 --enable-uneven-4way-partitions=0 \
     --enable-tx-partition=0 --reduced-tx-type-set=2 --enable-flip-idtx=0 --enable-ist=0 --enable-fsc=0 --enable-idtx-intra=0 --enable-chroma-dctonly=1 \
     --enable-tcq=0 --enable-parity-hiding=0 --enable-qm=0 --deltaq-mode=0 --enable-chroma-deltaq=0 \
@@ -63,26 +65,21 @@ encode_once() {
   stat -f%z "$TMP_MP4"
 }
 
+PROBE_CPU="${PROBE_CPU:-6}"
 lo=1
 hi="$TARGET_KBPS"
-best_sz=0
-best_br=0
+best_br=1
 
-# First try target directly (fast path if already <= MAX_BYTES)
-sz=$(encode_once "$hi")
+# Fast binary search with PROBE_CPU to locate max bitrate <= MAX_BYTES
+sz=$(encode_once "$hi" "$PROBE_CPU")
 if [ "$sz" -le "$MAX_BYTES" ]; then
-  cp "$TMP_MP4" "$BEST_MP4"
-  best_sz="$sz"
   best_br="$hi"
 else
-  # Binary search highest bitrate parameter whose muxed MP4 is <= MAX_BYTES (5 iterations)
   for _ in 1 2 3 4 5; do
     mid=$(( (lo + hi) / 2 ))
     [ "$mid" -lt 1 ] && mid=1
-    sz=$(encode_once "$mid")
+    sz=$(encode_once "$mid" "$PROBE_CPU")
     if [ "$sz" -le "$MAX_BYTES" ]; then
-      cp "$TMP_MP4" "$BEST_MP4"
-      best_sz="$sz"
       best_br="$mid"
       lo=$(( mid + 1 ))
     else
@@ -90,13 +87,16 @@ else
     fi
     [ "$lo" -gt "$hi" ] && break
   done
-  if [ "$best_sz" -eq 0 ]; then
-    # Even br=1 exceeded MAX_BYTES (physical floor without dropping frames)
-    cp "$TMP_MP4" "$BEST_MP4"
-    best_sz="$sz"
-    best_br=1
-  fi
 fi
+
+# Final max-PSNR pass at CPU_USED (default 4, non-realtime RDO)
+best_sz=$(encode_once "$best_br" "$CPU_USED")
+if [ "$best_sz" -gt "$MAX_BYTES" ] && [ "$best_br" -gt 1 ]; then
+  best_br=$(( best_br * 92 / 100 ))
+  [ "$best_br" -lt 1 ] && best_br=1
+  best_sz=$(encode_once "$best_br" "$CPU_USED")
+fi
+cp "$TMP_MP4" "$BEST_MP4"
 
 cp "$BEST_MP4" "$OUT_MP4"
 actual_kbps=$(awk -v b="$best_sz" -v f="$FRAMES" -v fps="$FPS" 'BEGIN{printf "%.2f", (b*8.0*fps)/(f*1000.0)}')

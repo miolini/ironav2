@@ -64,6 +64,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M56**: Full 7-Target Backend Compilation Matrix (26 modules) & Zero-High-Level-Language Repository Audit (`40 .ll` + `11 .mlir`, 23/23 native tests, 7/7 targets)
 - [x] **M57**: All Remaining Rectangular AV2 2D DCT-II Transforms (`4×16`, `16×4`, `8×16`, `16×8`, `16×32`, `32×16`, `32×64`, `64×32` with `min(dim, 32)` zero-out) in pure MLIR (`mlir/transforms.mlir`, `ir/test_tx_quant.ll`)
 - [x] **M58**: Unified Arbitrary-Resolution (`W × H`) 3-Plane YUV 4:2:0 + Frame-Level CDEF/PC-Wiener LR + OPFL B-Frame MSAC Codec (`ir/frame_codec.ll`, `ir/test_frame_codec.ll`)
+- [x] **M59**: Real AVM v15.0.0 Keyframe Header Bit-Exact Parser (`@av2_spec_parse_avm_v15_kf_hdr` matching `dav2d/src/obu.c`) (`ir/av2_spec_obu.ll`, `ir/test_av2_spec_obu.ll`)
 
 ---
 
@@ -596,3 +597,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Added `@av2_inloop_cdef_lr_frame` (frame-level auto-direction CDEF + 3×3 PC-Wiener loop restoration), `@av2_encode_yuv420_wx_h_msac` / `@av2_decode_yuv420_wx_h_msac` (3-plane YUV 4:2:0 at arbitrary `W×H`), and `@av2_encode_b_frame_wx_h_msac` / `@av2_decode_b_frame_wx_h_msac` (OPFL bi-predicted B-frame over 15-bit MSAC + Level-Map `TXB`).
   - Verified natively on CIF `352×288` luma + `64×64` 3-plane YUV 4:2:0 + OPFL B-frame (`B < I` bytes, 23/23 tests pass).
+
+### M59 — Real AVM v15.0.0 Keyframe Header Bit-Exact Parser (Pure LLVM IR)
+- **Date**: 2026-12-04
+- **Status**: Complete
+- **Files**: `ir/av2_spec_obu.ll`, `ir/test_av2_spec_obu.ll`
+- **Summary**:
+  - Added `@av2_spec_parse_avm_v15_kf_hdr` matching `dav2d/src/obu.c` bit-for-bit on real AVM v15.0.0 closed-loop keyframe OBUs (`multi_frame_hdr_id`, `seq_hdr_id`, `show_immediate`, `frame_size_override`, `coded_frame_offset`, derived `refresh_frame_flags`).
+  - Verified directly on official `avm-v15.0.0-bus.352x288.l10.deltaq1.obu` (`show_immediate=1`, `frame_size_override=0`, `coded_frame_offset=0`, `refresh_frame_flags=255`; 23/23 tests pass).

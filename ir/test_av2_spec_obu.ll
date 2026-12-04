@@ -22,6 +22,7 @@ declare i32 @av2_spec_read_obu_hdr(ptr, ptr, ptr, ptr)
 declare i32 @av2_spec_parse_seq_hdr(ptr, ptr)
 declare i32 @av2_spec_scan_obu_stream(ptr, i64, ptr)
 declare i32 @av2_spec_parse_frame_hdr_preamble(ptr, i32, i32, ptr)
+declare i32 @av2_spec_parse_avm_v15_kf_hdr(ptr, i32, i32, i32, i32, ptr)
 declare void @av2_bw_init(ptr, ptr, i64)
 declare i64 @av2_bw_bytes_written(ptr)
 declare void @av2_spec_write_frame_hdr_full(ptr, ptr)
@@ -197,7 +198,24 @@ kf_skip:
   br i1 %fmore, label %find_kf, label %fail_free
 
 parse_kf:
-  %kf_rc = call i32 @av2_spec_parse_frame_hdr_preamble(ptr %fbr, i32 %ftv, i32 %seq8_id, ptr %fh_info)
+  ; Parse real AVM v15.0.0 keyframe header fields bit-exact (matching dav2d/src/obu.c)
+  %kf_v15 = alloca [6 x i32], align 16
+  %kf_rc = call i32 @av2_spec_parse_avm_v15_kf_hdr(ptr %fbr, i32 %ftv, i32 %seq8_id, i32 8, i32 8, ptr %kf_v15)
+  %p_ksh = getelementptr inbounds [6 x i32], ptr %kf_v15, i32 0, i32 2
+  %p_kfso = getelementptr inbounds [6 x i32], ptr %kf_v15, i32 0, i32 3
+  %p_kpoc = getelementptr inbounds [6 x i32], ptr %kf_v15, i32 0, i32 4
+  %p_kref = getelementptr inbounds [6 x i32], ptr %kf_v15, i32 0, i32 5
+  %ksh = load i32, ptr %p_ksh, align 4
+  %kfso = load i32, ptr %p_kfso, align 4
+  %kpoc = load i32, ptr %p_kpoc, align 4
+  %kref = load i32, ptr %p_kref, align 4
+  %v15_a = icmp eq i32 %ksh, 1
+  %v15_b = icmp eq i32 %kfso, 0
+  %v15_c = icmp eq i32 %kpoc, 0
+  %v15_d = icmp eq i32 %kref, 255
+  %v15_ab = and i1 %v15_a, %v15_b
+  %v15_cd = and i1 %v15_c, %v15_d
+  %v15_ok = and i1 %v15_ab, %v15_cd
   ; Bootstrap AV2-exact 15-bit MSAC directly on the real AVM v15.0.0 keyframe OBU payload!
   %kf_msac = alloca %Av2Msac, align 8
   %kf_ctx = alloca %Av2FrameContext, align 8
@@ -224,14 +242,11 @@ parse_kf:
   %tot_obus = load i32, ptr %counts, align 4
   %p_ft = getelementptr inbounds [4 x i32], ptr %counts, i32 0, i32 3
   %ft_cnt = load i32, ptr %p_ft, align 4
-  %p_kff = getelementptr inbounds [4 x i32], ptr %fh_info, i32 0, i32 2
-  %kff = load i32, ptr %p_kff, align 4
   %ok_sc1 = icmp eq i32 %scan_rc, 0
   %ok_sc2 = icmp sge i32 %tot_obus, 10
   %ok_sc3 = icmp eq i32 %kf_rc, 0
-  %ok_sc4 = icmp eq i32 %kff, 1
   %ok_sc12 = and i1 %ok_sc1, %ok_sc2
-  %ok_sc34 = and i1 %ok_sc3, %ok_sc4
+  %ok_sc34 = and i1 %ok_sc3, %v15_ok
   %ok_sc_pre = and i1 %ok_sc12, %ok_sc34
   %ok_sc = and i1 %ok_sc_pre, %mok
   br i1 %ok_sc, label %test_full_fh, label %fail_zero

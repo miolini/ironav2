@@ -559,3 +559,64 @@ entry:
   store i32 %v22, ptr %p22, align 4
   ret i32 0
 }
+
+; ============================================================================
+; Real AVM v15.0.0 Keyframe Header Bit-Exact Parser (matching dav2d/src/obu.c)
+; Parses: multi_frame_hdr_id(uvlc), seq_hdr_id(uvlc), show_immediate(1),
+;         frame_size_override(1), coded_frame_offset(order_hint_n_bits),
+;         and derives refresh_frame_flags = (1 << ref_frames) - 1.
+; out_kf[0]=mfh_id, [1]=seq_id, [2]=show_immediate, [3]=frame_size_override,
+; out_kf[4]=coded_frame_offset, [5]=refresh_frame_flags
+; ============================================================================
+define i32 @av2_spec_parse_avm_v15_kf_hdr(
+    ptr %br, i32 %obu_type, i32 %expected_seq_id,
+    i32 %order_hint_bits, i32 %ref_frames, ptr %out_kf) {
+entry:
+  %mfh_id = call i32 @av2_br_read_uvlc(ptr %br)
+  %need_seq = icmp eq i32 %mfh_id, 0
+  br i1 %need_seq, label %r_seq, label %err
+
+r_seq:
+  %seq_id = call i32 @av2_br_read_uvlc(ptr %br)
+  %seq_ok = icmp eq i32 %seq_id, %expected_seq_id
+  br i1 %seq_ok, label %r_show, label %err
+
+r_show:
+  %is_ol = icmp eq i32 %obu_type, 5
+  br i1 %is_ol, label %show_zero, label %read_show
+
+show_zero:
+  br label %after_show
+
+read_show:
+  %sh64 = call i64 @av2_br_read_bits(ptr %br, i32 1)
+  %sh32 = trunc i64 %sh64 to i32
+  br label %after_show
+
+after_show:
+  %show_imm = phi i32 [ 0, %show_zero ], [ %sh32, %read_show ]
+  %fso64 = call i64 @av2_br_read_bits(ptr %br, i32 1)
+  %fso = trunc i64 %fso64 to i32
+  %poc64 = call i64 @av2_br_read_bits(ptr %br, i32 %order_hint_bits)
+  %poc = trunc i64 %poc64 to i32
+
+  %one_sh = shl i32 1, %ref_frames
+  %ref_mask = sub i32 %one_sh, 1
+
+  %p0 = getelementptr inbounds i32, ptr %out_kf, i32 0
+  %p1 = getelementptr inbounds i32, ptr %out_kf, i32 1
+  %p2 = getelementptr inbounds i32, ptr %out_kf, i32 2
+  %p3 = getelementptr inbounds i32, ptr %out_kf, i32 3
+  %p4 = getelementptr inbounds i32, ptr %out_kf, i32 4
+  %p5 = getelementptr inbounds i32, ptr %out_kf, i32 5
+  store i32 %mfh_id,   ptr %p0, align 4
+  store i32 %seq_id,   ptr %p1, align 4
+  store i32 %show_imm, ptr %p2, align 4
+  store i32 %fso,      ptr %p3, align 4
+  store i32 %poc,      ptr %p4, align 4
+  store i32 %ref_mask, ptr %p5, align 4
+  ret i32 0
+
+err:
+  ret i32 -1
+}

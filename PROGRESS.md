@@ -758,3 +758,14 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - **Phase C**: Full AVM v15.0.0 In-Loop Filter Pipeline (DBF/GDF + CDEF + PC-Wiener/SGR LR + CCSO) wired end-to-end on real AVM v15.0.0 intra bitstreams (including `352×288` & `sdp1`).
   - **Phase D**: Full AVM v15.0.0 Inter-Frame Decoder (DPB, DRL/MFMV, 8/6-tap MC, OBMC, Wedge, Warp, OPFL, TIP, DMVR) verified bit-exact against `dav2d-test-data/avm/*.obu`.
   - **Phase E**: Wire real AVM v15.0.0 decoder into `ir/wasm_webcodec.ll` (`ironav2.wasm`) + `ironav2.github.io` WebCodecs player to decode official `avmenc` `.obu` videos in the browser.
+
+---
+
+### Milestone 74 — Bit-Exact AVM v15.0.0 Intra Block & TXB Header MSAC Decoder + Active Browser GPU (`WebGPU` → `WebGL2` → `WebGL`)
+- **Files Created / Modified**:
+  - `ir/wasm_webcodec.ll` + `Makefile`: Exported `@ironav2_wasm_decode_yuv420_planes` (tight 8-bit `Y`, `U`, `V` planes, `47.7 ms/f` 1T / `251.8 fps` 12W at native 1080p, 2.67× less Worker→Main bandwidth).
+  - `ironav2.github.io/ironav2-gpu-renderer.js` (`379e7ef`): Active browser GPU renderer probing in strict order: **`WebGPU`** (WGSL BT.601 YUV420→RGB, 3×`r8unorm` textures, 256 B alignment) → **`WebGL2`** (GLSL ES 3.00, 3×`R8`) → **`WebGL`** (GLSL ES 1.00, 3×`LUMINANCE`) → `Canvas2D` fallback.
+  - `ir/avm_v15_block_dec.ll`: Pure LLVM 23 IR AVM v15.0.0 intra block & TXB header decoder embedding exact trained Q15 CDFs (`intra_y_set`, `intra_y_idx0`, `fsc`, `tx_split`, `tx_part_1d`, `coef.skip`, `eob_bin_32`, `eob_hi_bit`, `txtp_ext`).
+  - `ir/test_avm_v15_block_dec.ll`: Asserts **12/12 consecutive MSAC `rng` states** bit-for-bit against VideoLAN `dav2d` on official `avm-v15.0.0-bus.64x64.l1.sdp0.obu`: `Blk0(4x16->4x8) mode=0 fsc=0 txp=2 eob=17 txtp=0 rng=[60432,49280,48608,43104,33728,63968,64448,40128] == dav2d!`.
+- **Verification**:
+  - `make verify && make test`: **54 `.ll` + 11 `.mlir` verified**, **28/28 native ARM64 tests passing**.

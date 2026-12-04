@@ -39,28 +39,30 @@ ironav2/
 ├── AGENTS.md                 # This file: architecture & engineering rules
 ├── README.md                 # Project overview, design, build & test guide
 ├── PROGRESS.md               # Chronological task & verification log
-├── Makefile                  # Top-level build, verify, cross-compile, and test runner
+├── Makefile                  # Top-level build, LTO, verify, cross-compile, benchmark & test runner
 ├── scripts/
-│   └── build_targets.sh      # 7-target lowering & verification driver
-├── ir/                       # Pure LLVM IR (.ll) scalar & orchestration modules
+│   ├── build_targets.sh      # 7-target lowering & verification driver
+│   └── benchmark.sh          # Reference codec & IronAV2 benchmark runner
+├── ir/                       # 47 pure LLVM 23 IR (.ll) scalar, entropy, orchestration & test modules
 │   ├── bitstream.ll          # Bit-level reader/writer, LEB128, UVLC, su(), ns()
-│   ├── obu.ll                # AV2 OBU framing, Sequence Header, Frame Header, Tile Group
-│   ├── entropy.ll            # AV2 multi-symbol range/arithmetic coder + 15-bit CDF adaptation
-│   ├── codec_pipeline.ll     # End-to-end AV2 frame encoder & decoder orchestrator
-│   ├── test_bitstream.ll     # Native LLVM IR unit test for bitstream & OBU
-│   ├── test_entropy.ll       # Native LLVM IR unit test for EcEnc/EcDec & CDFs
-│   ├── test_kernels.ll       # Native LLVM IR test harness for MLIR kernels
-│   └── test_e2e.ll           # Native LLVM IR end-to-end encode -> OBU -> decode test
-├── mlir/                     # Pure MLIR (.mlir) compute kernels
-│   ├── transforms.mlir       # AV2 2D separable DCT-II, ADST, FlipADST, Identity (4x4..32x32)
-│   ├── quant.mlir            # Forward quantization, deadzone/trellis-ready & inverse dequantization
-│   ├── intra_pred.mlir       # AV2 Intra Prediction (DC, V, H, Smooth, Paeth, Directional, Recursive, CfL)
-│   ├── inter_pred.mlir       # AV2 Inter Prediction (8-tap/6-tap sub-pel MC, compound blend, warped)
-│   ├── loop_filter.mlir      # AV2 In-Loop Filters (Deblocking, CDEF deringing, Wiener & SGR LR)
+│   ├── obu.ll / av2_spec_obu.ll / avm_v15_seq_fh.ll  # AV2 / AVM v15.0.0 OBU, Seq & Frame headers
+│   ├── entropy.ll / msac.ll / txb_msac.ll            # AV2-exact 15-bit MSAC & Level-Map TXB
+│   ├── cdf_tables.ll / avm_cdf_v15.ll / avm_tile_dec.ll # Trained Q15 CDFs & causal tile codec
+│   ├── partition.ll / tile.ll / dpb.ll / mv_pred.ll / segmentation.ll / rdo.ll
+│   ├── codec_pipeline.ll / frame_codec.ll / yuv420_10bit.ll # End-to-end 8/10-bit frame & GOP codecs
+│   ├── bench_ironav2.ll / bench_metal_gpu.ll         # Pure LLVM IR CPU & Apple Metal GPU benchmarks
+│   └── test_*.ll (26 files)                          # Native LLVM IR unit & integration test suite
+├── mlir/                     # 11 pure MLIR (.mlir) compute & accelerator kernel modules
+│   ├── transforms.mlir       # AV2 2D separable DCT-II, ADST, FlipADST, DST-VII, IST, IDTX, WHT (4x4..64x64)
+│   ├── quant.mlir            # Forward/inverse quantization, OBU_QM, Delta-Q
+│   ├── intra_pred.mlir       # AV2 Intra Prediction (56-angle, MRL, cubic edge, FilterIntra, CfL, CCP)
+│   ├── inter_pred.mlir       # AV2 Inter Prediction (8/6-tap MC, OBMC, Wedge, Warp LSQ, OPFL, TIP)
+│   ├── loop_filter.mlir      # AV2 In-Loop Filters (4/8/14-tap DBF, GDF, CDEF, Wiener/PC-Wiener/SGR, CCSO)
+│   ├── scc.mlir / hbd.mlir / superres.mlir / film_grain.mlir # SCC, 10/12-bit HBD, SuperRes, Film Grain
 │   └── targets/              # Target-specific GPU & accelerator lowering wrappers
 │       ├── gpu_kernels.mlir  # Unified MLIR `gpu.module` kernels (NVIDIA/AMD/Intel/Metal)
 │       └── tenstorrent.mlir  # Tenstorrent 32x32 Tensix tile-partitioned MLIR kernels
-└── build/                    # Generated IR, object files, PTX, AMDGCN, SPIR-V, binaries (gitignored)
+└── build/                    # Generated IR, bitcode, LTO objects, PTX, AMDGCN, SPIR-V, binaries (gitignored)
 ```
 
 ---

@@ -687,3 +687,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
     - `CIF 352×288 Decode (CPU 1T)`: `72.17` -> **`79.03 MPix/s`** (**`38.11 fps`** @ 1080p — **+9.5%**)
     - `E2E AV2 Decode (16×16 q64, CPU 1T)`: `17.86` -> **`41.65–45.29 MPix/s`** (**2.33×–2.54× faster**)
     - `E2E AV2 Encode (16×16 q64, CPU 1T)`: `15.50` -> **`26.99–31.08 MPix/s`** (**1.74×–2.01× faster**)
+
+---
+
+### Milestone 68 — Documentation & README Update
+- **Files Modified**:
+  - `README.md`: Updated tracked module counts (`47 .ll` + `11 .mlir`, `30 modules` across ARM64/x86_64 target matrix), added the **Benchmarks (CPU-Only vs. CPU + Apple Metal GPU vs. `dav2d`)** table with separate CPU-Only and CPU + Metal GPU columns, documented whole-library LLVM IR LTO (`-O2 -mcpu=native`) and direct LLVM IR Metal GPU dispatch (`ir/bench_metal_gpu.ll`), and added `make bench` / `make bench-gpu` to Quick Start.
+  - `AGENTS.md`: Updated the Repository Architecture tree to reflect all 47 `.ll` modules, 11 `.mlir` modules, 26 native tests, and the benchmark/LTO build flow.
+- **Verification**:
+  - `make verify` confirmed 47 `.ll` + 11 `.mlir` modules pass without regressions.

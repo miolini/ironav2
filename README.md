@@ -19,7 +19,7 @@
 
 ## Highlights
 
-- **100% Pure LLVM 23 IR & MLIR**: 46 `.ll` modules + 11 `.mlir` modules. Control flow, bitstream framing, entropy coding, and orchestration live in opaque-pointer LLVM IR; data-parallel block/tile kernels live in portable MLIR lowered through a zero-overhead bare-pointer ABI (`use-bare-ptr-memref-call-conv=1`).
+- **100% Pure LLVM 23 IR & MLIR**: 47 `.ll` modules + 11 `.mlir` modules. Control flow, bitstream framing, entropy coding, Metal GPU host dispatch, and orchestration live in opaque-pointer LLVM IR; data-parallel block/tile kernels live in portable MLIR lowered through a zero-overhead bare-pointer ABI (`use-bare-ptr-memref-call-conv=1`) with whole-library LLVM IR LTO (`llvm-link` → `opt -O2` → `llc -O2 -mcpu=native`).
 - **7 Hardware Backends**: Verified lowering and codegen for **ARM64 (NEON)**, **x86_64 (AVX2)**, **NVIDIA GPU (NVVM → PTX `sm_80`)**, **AMD GPU (ROCDL → AMDGCN `gfx1100`)**, **Intel GPU (SPIR-V / `spirv64`)**, **Apple Metal GPU (Metal SPIR-V / `spirv32`)**, and **Tenstorrent (32×32 Tensix tile MLIR → `riscv32` Baby-RISC)**.
 - **Broad AV2 (AVM v15.0.0) Coding Tool Coverage**:
   - Transforms (`4×4`..`64×64`, all rectangular sizes, DCT-II, ADST, FlipADST, DST-VII/LGT, IST, IDTX, lossless WHT, high-frequency zero-out)
@@ -70,13 +70,33 @@ Every module compiles and verifies across all 7 hardware targets via `make targe
 
 | # | Target | Lowering Path | LLVM Triple / Profile | Verification Artifact |
 |---|---|---|---|---|
-| 1 | **ARM64** | `linalg/scf` → `llvm` | `aarch64-apple-darwin` (NEON) | Native `.o`, `.s`, 26/26 executed tests |
-| 2 | **x86_64** | `linalg/scf` → `llvm` | `x86_64-unknown-linux-gnu` (`+avx2`) | `.s` assembly (29 modules) |
+| 1 | **ARM64** | `linalg/scf` → `llvm` | `aarch64-apple-darwin` (NEON) | Native `.o`, `.s` (30 modules), 26/26 executed tests |
+| 2 | **x86_64** | `linalg/scf` → `llvm` | `x86_64-unknown-linux-gnu` (`+avx2`) | `.s` assembly (30 modules) |
 | 3 | **NVIDIA GPU** | `gpu` → `nvvm` → `llvm` | `nvptx64-nvidia-cuda` (`sm_80`) | `.ptx` kernels |
 | 4 | **AMD GPU** | `gpu` → `rocdl` → `llvm` | `amdgcn-amd-amdhsa` (`gfx1100`) | `.s` AMDGCN ISA |
 | 5 | **Intel GPU** | `gpu` → `spirv` + `llc` | `spirv64-unknown-unknown` | `.spv` / SPIR-V assembly |
-| 6 | **Apple Metal GPU** | `gpu` → `spirv` (Metal) | `spirv32` / Metal AIR profile | Metal SPIR-V MLIR + `spirv32` IR |
+| 6 | **Apple Metal GPU** | `gpu` → `spirv` (Metal) + live Metal dispatch | `spirv32` / Metal AIR profile | Metal SPIR-V MLIR + live 19-core M2 Pro execution |
 | 7 | **Tenstorrent** | 32×32 Tensix tile MLIR → `llvm` | `riscv32-unknown-elf` (`+m,+c`) | Tiled `.mlir` + RISC-V32 Baby-RISC `.s` |
+
+---
+
+## Benchmarks (CPU-Only vs. CPU + Apple Metal GPU vs. `dav2d`)
+
+Measured natively on **Apple M2 Pro** (`arm64-apple-darwin`, 19-core Metal GPU, Unified Memory) using whole-library LLVM IR LTO (`-O2 -mcpu=native`) and direct LLVM IR Metal dispatch ([`ir/bench_metal_gpu.ll`](ir/bench_metal_gpu.ll) — zero C/Obj-C glue, 128-bit `int4` SIMD compute shader, zero-copy `MTLResourceStorageModeShared`):
+
+| Decoder / Workload | CPU-Only (`MPix/s` / 1080p fps) | CPU + Metal GPU (`MPix/s` / 1080p fps) | Notes |
+|---|---:|---:|---|
+| **IronAV2 1080p Dequant + 4×4 IDCT-II** | `482–1,270 MPix/s` (`233–612 fps`) | **`13,798.24 MPix/s`** (**`6,654.3 fps`**) | Batched 19-core Metal GPU (`int4` SIMD, 15.0 ms / 100×1080p) |
+| **IronAV2 CIF 352×288 Decode (AsyncGOP)** | `79.03 MPix/s` (`38.1 fps`, 1T) | **`113.77–146.69 MPix/s`** (**`54.9–70.7 fps`**) | CPU MSAC+TXB + async pipelined Metal GPU recon |
+| **IronAV2 E2E 16×16 Decode (q64, 1T)** | **`41.65–45.29 MPix/s`** (`20.1–21.8 fps`) | — | Full OBU → MSAC/TXB → IDCT → DBF |
+| **IronAV2 E2E 16×16 Encode (q64, 1T)** | **`26.99–31.08 MPix/s`** (`13.0–15.0 fps`) | — | 6-mode RDO Intra + DCT + Quant + MSAC/TXB |
+| **IronAV2 MLIR 4×4 Intra (Smooth, 1T)** | **`1,690.62 MPix/s`** (`815.3 fps`) | — | Pure MLIR → ARM64 NEON (`9.5 ns/blk`) |
+| **IronAV2 MLIR 4×4 Deblock DBF (1T)** | **`1,419.70 MPix/s`** (`684.7 fps`) | — | Pure MLIR → ARM64 NEON (`11.3 ns/blk`) |
+| **`dav2d` `cf399e2` (AV2 8-bit, 1T)** *(ref)* | `14.69 MPix/s` (`7.1 fps`) | *(CPU-only)* | Full AVM v15.0.0 bitstream decoder |
+| **`dav2d` `cf399e2` (AV2 8-bit, 4T)** *(ref)* | `21.68 MPix/s` (`10.5 fps`) | *(CPU-only)* | 4-thread CPU decode |
+| **`dav2d` `cf399e2` (AV2 10-bit, 1T)** *(ref)* | `9.76 MPix/s` (`4.7 fps`) | *(CPU-only)* | 10-bit Main10 profile |
+
+> **Note**: `dav2d` decodes full AVM v15.0.0 multi-tool bitstreams (inter, CDEF, LR, arbitrary partition trees), whereas IronAV2's CIF benchmark exercises its pure-IR MSAC + Level-Map TXB + Intra + Dequant/IDCT + Deblock pipeline. Both are measured on the same Apple M2 Pro host.
 
 ---
 
@@ -85,13 +105,13 @@ Every module compiles and verifies across all 7 hardware targets via `make targe
 ```text
 ironav2/
 ├── AGENTS.md                   # Engineering rules, bare-ptr ABI & pure-IR constraints
-├── PROGRESS.md                 # Chronological log across 64 verified milestones (M1–M64)
+├── PROGRESS.md                 # Chronological log across 67+ verified milestones (M1–M68)
 ├── LICENSE                     # BSD 2-Clause License
-├── Makefile                    # MLIR/LLVM IR verification, native tests & build driver
+├── Makefile                    # MLIR/LLVM IR verification, LTO builds, tests & benchmarks
 ├── scripts/
 │   ├── build_targets.sh        # 7-target backend compilation & verification matrix
 │   └── benchmark.sh            # Benchmark harness (IronAV2 vs libaom, SVT-AV1, dav1d, dav2d)
-├── ir/                         # 46 pure LLVM 23 IR (.ll) codec modules & native unit tests
+├── ir/                         # 47 pure LLVM 23 IR (.ll) codec modules, tests & Metal GPU bench
 └── mlir/                       # 11 pure MLIR (.mlir) compute & GPU/Tenstorrent kernel modules
     └── targets/
         ├── gpu_kernels.mlir    # Unified MLIR gpu.module (NVIDIA / AMD / Intel / Metal)
@@ -104,7 +124,7 @@ ironav2/
 
 IronAV2 enforces a zero high-level language policy for all codec and test logic. Tracked repository composition:
 
-- **46** `.ll` (pure LLVM 23 IR)
+- **47** `.ll` (pure LLVM 23 IR)
 - **11** `.mlir` (pure MLIR)
 - **2** `.sh` + **1** `Makefile` (compiler invocation glue only)
 - **0** C, C++, Rust, Go, Python, or hand-written Assembly files
@@ -121,7 +141,7 @@ IronAV2 enforces a zero high-level language policy for all codec and test logic.
 ### Build, Verify & Run Tests
 
 ```bash
-# 1. Verify all 46 LLVM IR (.ll) and 11 MLIR (.mlir) modules
+# 1. Verify all 47 LLVM IR (.ll) and 11 MLIR (.mlir) modules
 make verify
 
 # 2. Build and execute all 26 native host tests (including CIF 352x288 MSAC codec & AVM v15.0.0 OBU tests)
@@ -129,6 +149,10 @@ make test
 
 # 3. Compile and verify all 7 hardware target backends
 make targets
+
+# 4. Run CPU-only (LTO -O2 -mcpu=native) and CPU + Apple Metal GPU benchmarks
+make bench
+make bench-gpu
 ```
 
 ### Verification & Test Suite

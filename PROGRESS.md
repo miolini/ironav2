@@ -696,3 +696,16 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `AGENTS.md`: Updated the Repository Architecture tree to reflect all 47 `.ll` modules, 11 `.mlir` modules, 26 native tests, and the benchmark/LTO build flow.
 - **Verification**:
   - `make verify` confirmed 47 `.ll` + 11 `.mlir` modules pass without regressions.
+
+---
+
+### Milestone 69 — WebCodecs Decoder (`wasm32+simd128`), Multi-Frame `.iv2` Encoder CLI & `ironav2.github.io` Demo Website
+- **Files Created / Modified in `ironav2`**:
+  - `ir/wasm_webcodec.ll`: Pure LLVM 23 IR WebAssembly (`wasm32`) WebCodecs runtime exporting a zero-libc linear-memory bump allocator (`@ironav2_wasm_alloc`, `@ironav2_wasm_reset_io`, `@malloc`, `@free`) and `@ironav2_wasm_decode_yuv420_rgba` (3-plane YUV 4:2:0 AV2 MSAC + TXB + Intra + IDCT + DBF + optional CDEF/PC-Wiener LR + BT.601 RGBA8888 output).
+  - `ir/encode_iv2_video.ll`: Pure LLVM 23 IR multi-frame YUV 4:2:0 -> `.iv2` container encoder CLI.
+  - `Makefile`: Added `make wasm` (compiling pure LLVM IR + MLIR via `llvm-link` -> `opt -O2` -> `llc -mtriple=wasm32-unknown-unknown -mattr=+simd128` -> `wasm-ld` into a **20 KB** standalone `build/wasm/ironav2.wasm`) and `make encoder`.
+- **Demo Repository (`~/work/ironav2.github.io`)**:
+  - `ironav2.wasm` (20 KB standalone wasm32+simd128 decoder), `ironav2-webcodec.js` (W3C WebCodecs `IronAV2VideoDecoder` emitting native `VideoFrame` objects), `demo.iv2` (75-frame `384×216 @ 15fps` CC0 Public Domain Mandelbrot zoom encoded by IronAV2, `3.00×` compression), and interactive dark-mode player (`index.html`, `styles.css`, `app.js`).
+- **Verification**:
+  - End-to-end WebAssembly verification decoded 10 frames of `demo.iv2` in `40.72 ms` (`4.07 ms/frame` = **`245.6 fps` in WASM**), producing `82,944/82,944` valid RGBA pixels.
+  - `make verify && make test && make wasm`: **49 `.ll` + 11 `.mlir` verified**, **26/26 native ARM64 tests passing**, **20 KB `ironav2.wasm`** built cleanly.

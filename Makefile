@@ -9,6 +9,7 @@ LLVM_LINK := $(LLVM_BIN)/llvm-link
 OPT := $(LLVM_BIN)/opt
 LLC := $(LLVM_BIN)/llc
 CLANG := $(LLVM_BIN)/clang
+WASM_LD := $(shell which wasm-ld 2>/dev/null || echo $(LLVM_BIN)/wasm-ld)
 SPIRV_VAL := $(shell which spirv-val 2>/dev/null)
 
 BUILD_DIR := build
@@ -28,7 +29,7 @@ MLIR_TO_LLVM_PASSES := \
 	--reconcile-unrealized-casts
 
 # Source discovery (pure .ll and .mlir only)
-LIB_IR_SRCS := $(filter-out ir/test_%.ll ir/bench_%.ll, $(wildcard ir/*.ll))
+LIB_IR_SRCS := $(filter-out ir/test_%.ll ir/bench_%.ll ir/wasm_%.ll ir/encode_%.ll, $(wildcard ir/*.ll))
 TEST_IR_SRCS := $(wildcard ir/test_*.ll)
 BENCH_IR_SRC := ir/bench_ironav2.ll
 MLIR_KERNEL_SRCS := $(wildcard mlir/*.mlir)
@@ -40,7 +41,7 @@ MLIR_KERNEL_LLS := $(patsubst mlir/%.mlir, $(IR_GEN_DIR)/mlir_%.ll, $(MLIR_KERNE
 MLIR_KERNEL_BCS := $(patsubst mlir/%.mlir, $(IR_GEN_DIR)/mlir_%.bc, $(MLIR_KERNEL_SRCS))
 MLIR_KERNEL_OBJS := $(patsubst mlir/%.mlir, $(OBJ_DIR)/mlir_%.o, $(MLIR_KERNEL_SRCS))
 
-.PHONY: all verify test bench bench-gpu targets clean dirs
+.PHONY: all verify test bench bench-gpu wasm encoder targets clean dirs
 
 all: verify test
 
@@ -125,9 +126,41 @@ bench-gpu: dirs $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS)
 	@$(CLANG) $(OBJ_DIR)/bench_metal_gpu.o $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS) -framework Metal -framework Foundation -lobjc -o $(BIN_DIR)/bench_metal_gpu
 	@$(BIN_DIR)/bench_metal_gpu
 
+# Build pure LLVM IR multi-frame YUV 4:2:0 -> .iv2 video encoder CLI
+encoder: dirs $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS)
+	@$(LLVM_AS) ir/encode_iv2_video.ll -o $(IR_GEN_DIR)/encode_iv2_video.bc
+	@$(OPT) -passes='verify,default<O2>' $(IR_GEN_DIR)/encode_iv2_video.bc -o $(IR_GEN_DIR)/encode_iv2_video.opt.bc
+	@$(LLC) -O2 -mcpu=native -filetype=obj $(IR_GEN_DIR)/encode_iv2_video.opt.bc -o $(OBJ_DIR)/encode_iv2_video.o
+	@$(CLANG) $(OBJ_DIR)/encode_iv2_video.o $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS) -o $(BIN_DIR)/encode_iv2_video
+
 # Cross-compile and verify all 7 target backends
 targets: dirs $(MLIR_KERNEL_LLS)
 	@LLVM_BIN=$(LLVM_BIN) bash scripts/build_targets.sh
+
+# Build standalone WebAssembly (wasm32 + simd128) WebCodecs decoder from 100% pure LLVM IR + MLIR
+WASM_IR_SRCS := ir/bitstream.ll ir/obu.ll ir/av2_spec_obu.ll ir/cdf_tables.ll ir/msac.ll ir/txb_msac.ll ir/frame_codec.ll ir/wasm_webcodec.ll
+WASM_MLIR_SRCS := mlir/transforms.mlir mlir/quant.mlir mlir/intra_pred.mlir mlir/inter_pred.mlir mlir/loop_filter.mlir
+WASM_IR_BCS := $(patsubst ir/%.ll, $(IR_GEN_DIR)/wasm_ir_%.bc, $(WASM_IR_SRCS))
+WASM_MLIR_BCS := $(patsubst mlir/%.mlir, $(IR_GEN_DIR)/wasm_mlir_%.bc, $(WASM_MLIR_SRCS))
+
+$(IR_GEN_DIR)/wasm_ir_%.bc: ir/%.ll | dirs
+	@$(LLVM_AS) $< -o $@
+
+$(IR_GEN_DIR)/wasm_mlir_%.bc: $(IR_GEN_DIR)/mlir_%.ll | dirs
+	@$(LLVM_AS) $< -o $@
+
+wasm: dirs $(WASM_IR_BCS) $(WASM_MLIR_BCS)
+	@mkdir -p $(BUILD_DIR)/wasm
+	@echo "[WASM-LTO] Linking pure LLVM IR + MLIR -> wasm32-unknown-unknown (+simd128)"
+	@$(LLVM_LINK) $(WASM_IR_BCS) $(WASM_MLIR_BCS) -o $(BUILD_DIR)/wasm/ironav2.bc
+	@$(OPT) -passes='default<O2>' $(BUILD_DIR)/wasm/ironav2.bc -o $(BUILD_DIR)/wasm/ironav2.opt.bc
+	@$(LLC) -mtriple=wasm32-unknown-unknown -mattr=+simd128 -O2 -filetype=obj $(BUILD_DIR)/wasm/ironav2.opt.bc -o $(BUILD_DIR)/wasm/ironav2.o
+	@$(WASM_LD) --no-entry --strip-all --initial-memory=20971520 \
+		--export=ironav2_wasm_alloc \
+		--export=ironav2_wasm_reset_io \
+		--export=ironav2_wasm_decode_yuv420_rgba \
+		$(BUILD_DIR)/wasm/ironav2.o -o $(BUILD_DIR)/wasm/ironav2.wasm
+	@ls -lh $(BUILD_DIR)/wasm/ironav2.wasm
 
 clean:
 	@rm -rf $(BUILD_DIR)

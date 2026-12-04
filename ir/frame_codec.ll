@@ -46,6 +46,7 @@ declare void @av2_msac_init(ptr, ptr, i64, i32)
 declare i32 @av2_msac_decode_symbol_adapt(ptr, ptr, i32)
 declare void @av2_txb_msac_encode_4x4(ptr, ptr, ptr)
 declare void @av2_txb_msac_decode_4x4(ptr, ptr, ptr)
+declare i32 @av2_txb_msac_decode_4x4_nz(ptr, ptr, ptr)
 declare void @av2_intra_predict_4x4(i32, ptr, ptr, i32, ptr)
 declare void @av2_fdct4x4(ptr, ptr)
 declare void @av2_idct4x4(ptr, ptr)
@@ -216,83 +217,94 @@ def_tl:
   ret i32 128
 }
 
-; In-loop vertical 4x4 boundary deblocking pass across arbitrary W x H frame
+; In-loop vertical 4x4 boundary deblocking pass (bit-exact in-place row-major, zero stack copy)
 define internal void @fc_deblock_frame(ptr %img, i32 %w, i32 %h, i32 %lf_level) {
 entry:
   %do_db = icmp sgt i32 %lf_level, 0
-  br i1 %do_db, label %go, label %done
+  %has_e = icmp sgt i32 %w, 4
+  %go_ok = and i1 %do_db, %has_e
+  br i1 %go_ok, label %go, label %done
 go:
-  %edge = alloca [16 x i32], align 16
-  %nbx = lshr i32 %w, 2
-  %nby = lshr i32 %h, 2
   %blimit = shl i32 %lf_level, 1
-  %has_e = icmp sgt i32 %nbx, 1
-  br i1 %has_e, label %by_l, label %done
-by_l:
-  %by = phi i32 [ 0, %go ], [ %byn, %by_e ]
-  %y0 = shl i32 %by, 2
-  br label %bx_l
-bx_l:
-  %bx = phi i32 [ 1, %by_l ], [ %bxn, %bx_e ]
-  %x0 = shl i32 %bx, 2
-  %xs = sub i32 %x0, 2
-  ; Load 4x4 window straddling vertical edge x0 (cols x0-2..x0+1)
-  br label %ld_r
-ld_r:
-  %r = phi i32 [ 0, %bx_l ], [ %rn, %ld_re ]
-  %y = add i32 %y0, %r
-  %yb = mul i32 %y, %w
-  %rb = shl i32 %r, 2
-  br label %ld_c
-ld_c:
-  %c = phi i32 [ 0, %ld_r ], [ %cn, %ld_c ]
-  %x = add i32 %xs, %c
-  %si = add i32 %yb, %x
-  %di = add i32 %rb, %c
-  %ps = getelementptr inbounds i32, ptr %img, i32 %si
-  %pe = getelementptr inbounds [16 x i32], ptr %edge, i32 0, i32 %di
-  %v = load i32, ptr %ps, align 4
-  store i32 %v, ptr %pe, align 4
-  %cn = add i32 %c, 1
-  %cc = icmp slt i32 %cn, 4
-  br i1 %cc, label %ld_c, label %ld_re
-ld_re:
-  %rn = add i32 %r, 1
-  %rc = icmp slt i32 %rn, 4
-  br i1 %rc, label %ld_r, label %run_db
-run_db:
-  call void @av2_deblock_4x4(ptr %edge, i32 %lf_level, i32 %blimit)
-  br label %st_r
-st_r:
-  %sr = phi i32 [ 0, %run_db ], [ %srn, %st_re ]
-  %sy = add i32 %y0, %sr
-  %syb = mul i32 %sy, %w
-  %srb = shl i32 %sr, 2
-  br label %st_c
-st_c:
-  %sc = phi i32 [ 0, %st_r ], [ %scn, %st_c ]
-  %sx = add i32 %xs, %sc
-  %sdi = add i32 %syb, %sx
-  %ssi = add i32 %srb, %sc
-  %spe = getelementptr inbounds [16 x i32], ptr %edge, i32 0, i32 %ssi
-  %spd = getelementptr inbounds i32, ptr %img, i32 %sdi
-  %sv = load i32, ptr %spe, align 4
-  store i32 %sv, ptr %spd, align 4
-  %scn = add i32 %sc, 1
-  %scc = icmp slt i32 %scn, 4
-  br i1 %scc, label %st_c, label %st_re
-st_re:
-  %srn = add i32 %sr, 1
-  %src = icmp slt i32 %srn, 4
-  br i1 %src, label %st_r, label %bx_e
-bx_e:
-  %bxn = add i32 %bx, 1
-  %bxc = icmp slt i32 %bxn, %nbx
-  br i1 %bxc, label %bx_l, label %by_e
-by_e:
-  %byn = add i32 %by, 1
-  %byc = icmp slt i32 %byn, %nby
-  br i1 %byc, label %by_l, label %done
+  br label %y_l
+y_l:
+  %y = phi i32 [ 0, %go ], [ %yn, %y_e ]
+  %row_off = mul i32 %y, %w
+  br label %x_l
+x_l:
+  %x0 = phi i32 [ 4, %y_l ], [ %x0n, %x_e ]
+  %ip1 = add i32 %row_off, %x0
+  %p1_idx = sub i32 %ip1, 2
+  %p0_idx = sub i32 %ip1, 1
+  %q1_idx = add i32 %ip1, 1
+  %pp1 = getelementptr inbounds i32, ptr %img, i32 %p1_idx
+  %pp0 = getelementptr inbounds i32, ptr %img, i32 %p0_idx
+  %pq0 = getelementptr inbounds i32, ptr %img, i32 %ip1
+  %pq1 = getelementptr inbounds i32, ptr %img, i32 %q1_idx
+  %p1 = load i32, ptr %pp1, align 4
+  %p0 = load i32, ptr %pp0, align 4
+  %q0 = load i32, ptr %pq0, align 4
+  %q1 = load i32, ptr %pq1, align 4
+
+  %dp = sub i32 %p1, %p0
+  %dq = sub i32 %q1, %q0
+  %dpq0 = sub i32 %p0, %q0
+  %dpq1 = sub i32 %p1, %q1
+
+  %dp_neg = icmp slt i32 %dp, 0
+  %ndp = sub i32 0, %dp
+  %adp = select i1 %dp_neg, i32 %ndp, i32 %dp
+  %m2 = icmp sle i32 %adp, %lf_level
+  br i1 %m2, label %chk_dq, label %x_e
+
+chk_dq:
+  %dq_neg = icmp slt i32 %dq, 0
+  %ndq = sub i32 0, %dq
+  %adq = select i1 %dq_neg, i32 %ndq, i32 %dq
+  %m3 = icmp sle i32 %adq, %lf_level
+  br i1 %m3, label %chk_edge, label %x_e
+
+chk_edge:
+  %dpq0_neg = icmp slt i32 %dpq0, 0
+  %ndpq0 = sub i32 0, %dpq0
+  %adpq0 = select i1 %dpq0_neg, i32 %ndpq0, i32 %dpq0
+  %dpq1_neg = icmp slt i32 %dpq1, 0
+  %ndpq1 = sub i32 0, %dpq1
+  %adpq1 = select i1 %dpq1_neg, i32 %ndpq1, i32 %dpq1
+  %e1 = shl i32 %adpq0, 1
+  %e2 = ashr i32 %adpq1, 1
+  %em = add i32 %e1, %e2
+  %m1 = icmp sle i32 %em, %blimit
+  br i1 %m1, label %apply_f, label %x_e
+
+apply_f:
+  %q0_m_p0 = sub i32 %q0, %p0
+  %t1 = mul i32 3, %q0_m_p0
+  %t2 = sub i32 %p1, %q1
+  %f_raw = add i32 %t1, %t2
+  %fl = icmp slt i32 %f_raw, -128
+  %f1c = select i1 %fl, i32 -128, i32 %f_raw
+  %fh = icmp sgt i32 %f1c, 127
+  %f = select i1 %fh, i32 127, i32 %f1c
+  %fa1 = add i32 %f, 4
+  %f1 = ashr i32 %fa1, 3
+  %fa2 = add i32 %f, 3
+  %f2 = ashr i32 %fa2, 3
+  %np0_r = add i32 %p0, %f2
+  %nq0_r = sub i32 %q0, %f1
+  %np0 = call i32 @fc_clamp255(i32 %np0_r)
+  %nq0 = call i32 @fc_clamp255(i32 %nq0_r)
+  store i32 %np0, ptr %pp0, align 4
+  store i32 %nq0, ptr %pq0, align 4
+  br label %x_e
+x_e:
+  %x0n = add i32 %x0, 4
+  %xc = icmp slt i32 %x0n, %w
+  br i1 %xc, label %x_l, label %y_e
+y_e:
+  %yn = add i32 %y, 1
+  %yc = icmp slt i32 %yn, %h
+  br i1 %yc, label %y_l, label %done
 done:
   ret void
 }
@@ -540,8 +552,8 @@ bx_l:
   %tl = call i32 @fc_get_neighbors(ptr %out_y, i32 %w, i32 %bx, i32 %by, ptr %top, ptr %left)
   %mode = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_icdf, i32 5)
   call void @av2_intra_predict_4x4(i32 %mode, ptr %top, ptr %left, i32 %tl, ptr %pred_blk)
-  call void @av2_txb_msac_decode_4x4(ptr %dec, ptr %qcoeff, ptr %p_txb)
-  %dec_skip = call i1 @fc_qcoeff_is_zero(ptr %qcoeff)
+  %nz = call i32 @av2_txb_msac_decode_4x4_nz(ptr %dec, ptr %qcoeff, ptr %p_txb)
+  %dec_skip = icmp eq i32 %nz, 0
   br i1 %dec_skip, label %bx_e_skip, label %dec_idct
 
 dec_idct:

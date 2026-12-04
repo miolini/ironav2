@@ -286,25 +286,25 @@ done:
   ret void
 }
 
-; Decode a 4x4 quantized transform block using AV2 Level-Map TXB over MSAC
-define void @av2_txb_msac_decode_4x4(ptr %dec, ptr %qcoeff, ptr %cdfs) {
+; Fast skip-first 4x4 Level-Map TXB decoder: returns 0 on txb_skip (without touching qcoeff), 1 on non-skip
+define i32 @av2_txb_msac_decode_4x4_nz(ptr %dec, ptr %qcoeff, ptr %cdfs) {
 entry:
   %levels = alloca [16 x i32], align 16
   %p_skip = getelementptr inbounds %Av2TxbCdfs, ptr %cdfs, i32 0, i32 0, i32 0
+  %skip = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_skip, i32 1)
+  %is_skip = icmp ne i32 %skip, 0
+  br i1 %is_skip, label %ret_zero, label %dec_eob
+
+ret_zero:
+  ret i32 0
+
+dec_eob:
   %p_eob = getelementptr inbounds %Av2TxbCdfs, ptr %cdfs, i32 0, i32 1, i32 0
   %p_beob = getelementptr inbounds %Av2TxbCdfs, ptr %cdfs, i32 0, i32 2, i32 0
   %p_base = getelementptr inbounds %Av2TxbCdfs, ptr %cdfs, i32 0, i32 3, i32 0
   %p_br = getelementptr inbounds %Av2TxbCdfs, ptr %cdfs, i32 0, i32 4, i32 0
   %p_dcs = getelementptr inbounds %Av2TxbCdfs, ptr %cdfs, i32 0, i32 5, i32 0
   call void @llvm.memset.p0.i64(ptr align 4 %qcoeff, i8 0, i64 64, i1 false)
-  br label %dec_skip
-
-dec_skip:
-  %skip = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_skip, i32 1)
-  %is_skip = icmp ne i32 %skip, 0
-  br i1 %is_skip, label %done, label %dec_eob
-
-dec_eob:
   %ept = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_eob, i32 4)
   %is_pt0 = icmp eq i32 %ept, 0
   br i1 %is_pt0, label %have_eob, label %dec_eob_ex
@@ -424,5 +424,18 @@ sg_next:
   br i1 %gc, label %sg_l, label %done
 
 done:
+  ret i32 1
+}
+
+; Backward-compatible void wrapper that always guarantees zeroed qcoeff on skip
+define void @av2_txb_msac_decode_4x4(ptr %dec, ptr %qcoeff, ptr %cdfs) {
+entry:
+  %nz = call i32 @av2_txb_msac_decode_4x4_nz(ptr %dec, ptr %qcoeff, ptr %cdfs)
+  %is_z = icmp eq i32 %nz, 0
+  br i1 %is_z, label %zero_q, label %ret_ok
+zero_q:
+  call void @llvm.memset.p0.i64(ptr align 4 %qcoeff, i8 0, i64 64, i1 false)
+  br label %ret_ok
+ret_ok:
   ret void
 }

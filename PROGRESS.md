@@ -732,3 +732,14 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Updated `app.js` with a `2×workerCount` lookahead ring buffer, `desynchronized: true` 2D canvas, `60fps` target toggle, and live `fps • NW • ms` overlay.
 - **Verification**:
   - `make verify && make wasm`: 52 `.ll` + 11 `.mlir` verified, 22 KB `ironav2.wasm`; estimated 8-worker 1080p decode throughput `122–219 fps` (easily sustaining locked **60 fps** on native 1080p).
+
+---
+
+### Milestone 72 — Skip-First TXB, In-Place Row-Major DBF & 12-Worker Pre-Buffered VSync-Locked 60 fps Playback
+- **Files Modified in `ironav2`**:
+  - `ir/txb_msac.ll`: Added `@av2_txb_msac_decode_4x4_nz` returning `0` immediately on `txb_skip == 1` without touching `qcoeff` (eliminating per-block `memset` and `fc_qcoeff_is_zero` scans on skip blocks).
+  - `ir/frame_codec.ll`: Wired `@av2_decode_frame_wx_h_msac` to `@av2_txb_msac_decode_4x4_nz` and replaced `@fc_deblock_frame`'s 16-element stack copy-in/copy-out loop with bit-exact in-place row-major 4-tap AV2 deblocking (zero stack buffer, early-exit per edge, `ironav2.wasm` shrank to **21 KB**).
+- **Demo Repository (`ironav2.github.io`)**:
+  - Upgraded `app.js` to a **12-worker** WASM pool (`maxWorkers: 12`, `173–311 fps` aggregate 1080p decode capacity), added initial wave pre-buffering before starting playback, and switched 60 fps pacing to a VSync-locked `14.5 ms` cadence (`?v=8`) to prevent 60 Hz display half-rate drops.
+- **Verification**:
+  - `make verify && make test && make wasm`: 52 `.ll` + 11 `.mlir` verified, **26/26 native ARM64 tests passing** (bit-exact `CIF 12257 B, MSE=0.09`), 21 KB `ironav2.wasm` verified on all 4 native 1080p streams (`street`, `dogs`, `stones`, `water`).

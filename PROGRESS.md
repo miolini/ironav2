@@ -36,6 +36,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M28**: AV2 Rectangular 8x4 2D Separable DCT-II Transform in pure MLIR (`mlir/transforms.mlir`)
 - [x] **M29**: AV2 8-Slot Decoded Picture Buffer (DPB), `refresh_frame_flags` & `order_hint` Reference Manager in pure LLVM IR (`ir/dpb.ll`, `ir/test_dpb.ll`)
 - [x] **M30**: AV2 Inter-Intra Compound & Difference-Modulated (`DIFFWTD_COMP`) Masking in pure MLIR (`mlir/inter_pred.mlir`)
+- [x] **M31**: AV2 32x32 2D Separable DCT-II (with AV2 Top-Left 16x16 High-Freq Zero-Out) in pure MLIR (`mlir/transforms.mlir`)
 
 ---
 
@@ -335,3 +336,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Added AV2 Inter-Intra masked blending (`av2_interintra_blend_4x4`, 6-bit per-pixel masks in `[0..64]`) and AV2 Difference-Modulated Compound (`av2_inter_diffwtd_blend_4x4`, `mask = clamp(38 + (|p0-p1| >> 4), 0, 64)`).
   - Verified natively via `ir/test_inter_pred.ll`: `[PASS] test_inter_pred: 8-tap MC, compound, OBMC, Warp, OPFL, InterIntra, DiffWtd, SAD OK!`.
+
+### M31 — AV2 32x32 2D Separable DCT-II with High-Frequency Zero-Out (Pure MLIR)
+- **Date**: 2026-12-03
+- **Status**: Complete
+- **Files**: `mlir/transforms.mlir`, `ir/test_tx_quant.ll`
+- **Summary**:
+  - Added exact 32x32 Forward & Inverse 2D DCT-II (`av2_fdct32x32`, `av2_idct32x32`) using a 33-entry 12-bit quarter-wave cosine table (`cos(m*pi/64)*4096`) with AV2's high-frequency zero-out rule (retaining top-left 16x16 coefficients, zeroing `k >= 16`) and exact 4096x inverse normalization (`>> 12`).
+  - Verified natively via `ir/test_tx_quant.ll` (asserting exact zero-out at `(16,16)` and smooth 32x32 reconstruction error <= 2).

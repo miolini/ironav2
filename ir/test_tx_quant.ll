@@ -17,6 +17,8 @@ declare void @av2_fdct16x16(ptr, ptr)
 declare void @av2_idct16x16(ptr, ptr)
 declare void @av2_fdct8x4(ptr, ptr)
 declare void @av2_idct8x4(ptr, ptr)
+declare void @av2_fdct32x32(ptr, ptr)
+declare void @av2_idct32x32(ptr, ptr)
 declare void @av2_fist4x4(ptr, ptr)
 declare void @av2_iist4x4(ptr, ptr)
 declare i32 @av2_qindex_to_step(i32)
@@ -292,7 +294,41 @@ r_run:
   %rd0 = sub i32 %rs0, %rr0
   %rad0 = call i32 @abs_i32(i32 %rd0)
   %ok_r = icmp sle i32 %rad0, 2
-  br i1 %ok_r, label %pass, label %fail
+  br i1 %ok_r, label %test_dct32, label %fail
+
+test_dct32:
+  ; 10. 32x32 DCT-II (with AV2 top-left 16x16 zero-out) on smooth 32x32 gradient
+  %in32 = alloca [1024 x i32], align 16
+  %c32 = alloca [1024 x i32], align 16
+  %out32 = alloca [1024 x i32], align 16
+  br label %i32_l
+i32_l:
+  %t32 = phi i32 [ 0, %test_dct32 ], [ %t32_n, %i32_l ]
+  %y32 = lshr i32 %t32, 5
+  %x32 = and i32 %t32, 31
+  %v32 = add i32 %x32, %y32
+  %p32 = getelementptr inbounds [1024 x i32], ptr %in32, i32 0, i32 %t32
+  store i32 %v32, ptr %p32, align 4
+  %t32_n = add i32 %t32, 1
+  %c32_cont = icmp slt i32 %t32_n, 1024
+  br i1 %c32_cont, label %i32_l, label %run32
+run32:
+  call void @av2_fdct32x32(ptr %in32, ptr %c32)
+  ; Verify AV2 high-frequency zero-out at (16, 16) = index 528 is exact 0
+  %p_hf = getelementptr inbounds [1024 x i32], ptr %c32, i32 0, i32 528
+  %v_hf = load i32, ptr %p_hf, align 4
+  %ok_hf = icmp eq i32 %v_hf, 0
+  call void @av2_idct32x32(ptr %c32, ptr %out32)
+  ; Verify center pixel (16,16) = 32 reconstructs within error <= 2
+  %p_s32 = getelementptr inbounds [1024 x i32], ptr %in32, i32 0, i32 528
+  %p_r32 = getelementptr inbounds [1024 x i32], ptr %out32, i32 0, i32 528
+  %vs32 = load i32, ptr %p_s32, align 4
+  %vr32 = load i32, ptr %p_r32, align 4
+  %d32 = sub i32 %vs32, %vr32
+  %ad32 = call i32 @abs_i32(i32 %d32)
+  %ok_32v = icmp sle i32 %ad32, 2
+  %ok_32 = and i1 %ok_hf, %ok_32v
+  br i1 %ok_32, label %pass, label %fail
 
 pass:
   %_p = call i32 @puts(ptr @.str.pass)

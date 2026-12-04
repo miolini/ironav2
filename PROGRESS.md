@@ -56,6 +56,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M48**: AV2 Local Warped Motion LSQ 4-Param Fit, 6-Tap Chroma Sub-Pel MC, AV2 TIP Temporal Interpolated Prediction, and Sub-Block 2×2 MFMV (`mlir/inter_pred.mlir`, `ir/mv_pred.ll`)
 - [x] **M49**: AV2 Guided Deblocking Filter (`GDF`), 8-Tap Narrow Deblocking (`filter8`), Non-Separable PC-Wiener Loop Restoration, and Luma-Guided Chroma CDEF (`mlir/loop_filter.mlir`, `ir/test_loop_filter.ll`)
 - [x] **M50**: Full AV2 Level-Map `TXB` Entropy Coding (`txb_skip`, `eob_pt`, `base_eob`, `base`, `coeff_br`, Exp-Golomb, DC/AC signs) over AV2-Exact 15-bit MSAC (`ir/txb_msac.ll`, `ir/test_txb_msac.ll`)
+- [x] **M51**: AV2 Segmentation Map (`SEG_ID`, 8 segments × feature masks), Per-Superblock `delta_q`/`delta_lf`, and `OBU_METADATA` / `OBU_TILE_LIST` Framing (`ir/segmentation.ll`, `ir/test_segmentation.ll`)
 
 ---
 
@@ -524,3 +525,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Implemented AV2 Spec Section 5.11.39 level-map `TXB` coefficient entropy coding (`@av2_txb_msac_encode_4x4`, `@av2_txb_msac_decode_4x4`, `@av2_txb_cdfs_init`) directly on top of the `dav2d`-exact 15-bit MSAC engine: `txb_skip`, `eob_pt` + `eob_extra`, `coeff_base_eob`, reverse-scan `coeff_base`, 4-round `coeff_br` (`3..14`), Exp-Golomb (`>= 15`), adaptive DC sign, and equiprobable AC signs.
   - Verified bit-exact roundtrip on skip and rich coefficient blocks (`-42, +19, -9, +5, -3, -2, +1`) via `ir/test_txb_msac.ll` (20/20 native tests pass).
+
+### M51 — AV2 Segmentation (`SEG_ID`), Per-SB `delta_q`/`delta_lf`, and `OBU_METADATA`/`OBU_TILE_LIST` (Pure LLVM IR)
+- **Date**: 2026-12-04
+- **Status**: Complete
+- **Files**: `ir/segmentation.ll`, `ir/test_segmentation.ll`
+- **Summary**:
+  - Implemented 8-segment AV2 feature table (`SEG_LVL_ALT_Q`, `ALT_LF`, `REF_FRAME`, `SKIP`, `GLOBALMV`), per-superblock `delta_q` and `delta_lf` shift-scaled accumulators, `OBU_METADATA` (`HDR_CLL`), and `OBU_TILE_LIST` OBU framing in pure LLVM 23 IR.
+  - Verified natively via `ir/test_segmentation.ll`: `[PASS] test_segmentation: AV2 SEG_ID, Delta-Q/LF, Metadata & TileList OBU!` (21/21 native tests pass).

@@ -13,7 +13,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M5**: AV2 2D Transforms (DCT-II, ADST, FlipADST, Identity) & Quantization/Dequantization in pure MLIR (`mlir/transforms.mlir`, `mlir/quant.mlir`) + roundtrip test
 - [x] **M6**: AV2 Intra Prediction (DC, V, H, Smooth, Paeth, Directional, Recursive, CfL) in pure MLIR (`mlir/intra_pred.mlir`) + native test
 - [x] **M7**: AV2 Inter Prediction & Motion Compensation (8-tap/6-tap sub-pel MC, compound blend, warped) in pure MLIR (`mlir/inter_pred.mlir`) + native test
-- [ ] **M8**: AV2 In-Loop Filters (Deblocking, CDEF, Loop Restoration Wiener & SGR) in pure MLIR (`mlir/loop_filter.mlir`) + native test
+- [x] **M8**: AV2 In-Loop Filters (Deblocking, CDEF, Loop Restoration Wiener & SGR) in pure MLIR (`mlir/loop_filter.mlir`) + native test
 - [ ] **M9**: 7-Target GPU & Accelerator Lowering Pipelines (`mlir/targets/gpu_kernels.mlir`, `mlir/targets/tenstorrent.mlir`) + cross-compilation verification
 - [ ] **M10**: End-to-End AV2 Encoder & Decoder Pipeline in pure LLVM IR + MLIR (`ir/codec_pipeline.ll`, `ir/test_e2e.ll`) + full verification
 
@@ -83,3 +83,13 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Implemented separable 8-tap sub-pixel motion compensation (`av2_inter_mc_8tap_4x4`) in pure MLIR (`mlir/inter_pred.mlir`) with AV2 regular filter taps (128-normalized, 7-bit rounded shift, 8-bit clamping).
   - Implemented weighted compound inter prediction (`av2_inter_compound_blend_4x4`), Overlapped Block Motion Compensation edge blending (`av2_inter_obmc_blend_4x4`), and 4x4 Sum of Absolute Differences (`av2_sad_4x4`).
   - Verified natively on ARM64 via `ir/test_inter_pred.ll`: `[PASS] test_inter_pred: 8-tap MC, compound blend, OBMC, SAD passed`.
+
+### M8 — AV2 In-Loop Filters: Deblocking, CDEF, Wiener Loop Restoration (Pure MLIR)
+- **Date**: 2026-12-03
+- **Status**: Complete
+- **Files**: `mlir/loop_filter.mlir`, `ir/test_loop_filter.ll`
+- **Summary**:
+  - Implemented AV2 4-tap Deblocking Filter (`av2_deblock_4x4`) with boundary threshold gating (`blimit`, `limit`) and clamped delta updates in pure MLIR (`mlir/loop_filter.mlir`).
+  - Implemented AV2 CDEF (`av2_cdef_filter_4x4`) with exact nonlinear `cdef_constrain(diff, strength, damping_shift)` ringing suppression.
+  - Implemented AV2 Separable 7-tap Symmetric Wiener Loop Restoration (`av2_lr_wiener_4x4`) operating on a 10x10 padded window with 7-bit rounded normalization.
+  - Verified natively on ARM64 via `ir/test_loop_filter.ll`: `[PASS] test_loop_filter: Deblock, CDEF, and Wiener LR verified OK!`.

@@ -9,6 +9,9 @@ declare void @avm_v15_copy_intra_idx0_cdf(i32, ptr)
 declare void @avm_v15_copy_dc_sign_cdf(i32, ptr)
 declare void @avm_v15_copy_br_lf_cdf(i32, ptr)
 declare void @avm_v15_copy_br_hf_cdf(i32, ptr)
+declare void @avm_v15_copy_part_split_cdf(i32, ptr)
+declare void @avm_v15_copy_eob_bin_16_cdf(i32, ptr)
+declare void @avm_v15_copy_eob_bin_64_cdf(i32, ptr)
 declare void @av2_msac_enc_init(ptr, ptr, i64, i32)
 declare void @av2_msac_encode_symbol_adapt(ptr, i32, ptr, i32)
 declare i64 @av2_msac_enc_finish(ptr)
@@ -68,7 +71,37 @@ msac_rt:
   %k3 = icmp eq i32 %s3, 2
   %k01 = and i1 %k0, %k1
   %k23 = and i1 %k2, %k3
-  %ok = and i1 %k01, %k23
+  %ok_a = and i1 %k01, %k23
+  br i1 %ok_a, label %msac_part_eob, label %fail
+
+msac_part_eob:
+  ; 3. Verify real AVM v15.0.0 part_split + eob_bin_16 + eob_bin_64 MSAC roundtrip
+  %pe = alloca [3 x i16], align 2
+  %pd = alloca [3 x i16], align 2
+  %e16e = alloca [6 x i16], align 2
+  %e16d = alloca [6 x i16], align 2
+  %e64e = alloca [8 x i16], align 2
+  %e64d = alloca [8 x i16], align 2
+  call void @avm_v15_copy_part_split_cdf(i32 0, ptr %pe)
+  call void @avm_v15_copy_part_split_cdf(i32 0, ptr %pd)
+  call void @avm_v15_copy_eob_bin_16_cdf(i32 0, ptr %e16e)
+  call void @avm_v15_copy_eob_bin_16_cdf(i32 0, ptr %e16d)
+  call void @avm_v15_copy_eob_bin_64_cdf(i32 2, ptr %e64e)
+  call void @avm_v15_copy_eob_bin_64_cdf(i32 2, ptr %e64d)
+  call void @av2_msac_enc_init(ptr %enc, ptr %buf, i64 128, i32 0)
+  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 1, ptr %pe, i32 1)
+  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 3, ptr %e16e, i32 4)
+  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 5, ptr %e64e, i32 6)
+  %n2 = call i64 @av2_msac_enc_finish(ptr %enc)
+  call void @av2_msac_init(ptr %dec, ptr %buf, i64 %n2, i32 0)
+  %g0 = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %pd, i32 1)
+  %g1 = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %e16d, i32 4)
+  %g2 = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %e64d, i32 6)
+  %m0 = icmp eq i32 %g0, 1
+  %m1 = icmp eq i32 %g1, 3
+  %m2 = icmp eq i32 %g2, 5
+  %m01 = and i1 %m0, %m1
+  %ok = and i1 %m01, %m2
   br i1 %ok, label %pass, label %fail
 
 pass:

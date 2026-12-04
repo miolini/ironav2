@@ -111,3 +111,62 @@ entry:
   call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %src, i64 10, i1 false)
   ret void
 }
+
+; Real AVM v15.0.0 part_split[8] (32768 - {28084, 23755, 23634, 19368, 24961, 14941, 16154, 5905})
+@avm_v15_part_split_cdf = constant [8 x [3 x i16]] [
+  [3 x i16] [i16 4684,  i16 18688, i16 0],
+  [3 x i16] [i16 9013,  i16 18688, i16 0],
+  [3 x i16] [i16 9134,  i16 18688, i16 0],
+  [3 x i16] [i16 13400, i16 18688, i16 0],
+  [3 x i16] [i16 7807,  i16 18688, i16 0],
+  [3 x i16] [i16 17827, i16 18688, i16 0],
+  [3 x i16] [i16 16614, i16 18688, i16 0],
+  [3 x i16] [i16 26863, i16 18688, i16 0]
+]
+
+; Real AVM v15.0.0 rst_switchable[2] & rst_pc_wiener (32768 - {25542, 25550, 12799})
+@avm_v15_rst_switchable_cdf = constant [2 x [3 x i16]] [
+  [3 x i16] [i16 7226,  i16 18688, i16 0],
+  [3 x i16] [i16 7218,  i16 18688, i16 0]
+]
+@avm_v15_rst_pc_wiener_cdf = constant [3 x i16] [i16 19969, i16 18688, i16 0]
+
+; Real AVM v15.0.0 eob_bin_16[3] (32768 - p)
+@avm_v15_eob_bin_16_cdf = constant [3 x [6 x i16]] [
+  [6 x i16] [i16 30822, i16 29709, i16 25934, i16 17645, i16 18688, i16 0],
+  [6 x i16] [i16 32210, i16 31933, i16 30029, i16 26234, i16 18688, i16 0],
+  [6 x i16] [i16 24768, i16 22402, i16 18302, i16 13199, i16 18688, i16 0]
+]
+
+; Real AVM v15.0.0 eob_bin_64[3] (32768 - p)
+@avm_v15_eob_bin_64_cdf = constant [3 x [8 x i16]] [
+  [8 x i16] [i16 30920, i16 30411, i16 28376, i16 25139, i16 19440, i16 11238, i16 18688, i16 0],
+  [8 x i16] [i16 31292, i16 31065, i16 30333, i16 28523, i16 25248, i16 17950, i16 18688, i16 0],
+  [8 x i16] [i16 19643, i16 16632, i16 11286, i16 6427,  i16 3087,  i16 1734,  i16 18688, i16 0]
+]
+
+define void @avm_v15_copy_part_split_cdf(i32 %ctx, ptr %dst) {
+entry:
+  %c = and i32 %ctx, 7
+  %src = getelementptr inbounds [8 x [3 x i16]], ptr @avm_v15_part_split_cdf, i32 0, i32 %c
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %src, i64 6, i1 false)
+  ret void
+}
+
+define void @avm_v15_copy_eob_bin_16_cdf(i32 %ctx, ptr %dst) {
+entry:
+  %gt2 = icmp sgt i32 %ctx, 2
+  %c = select i1 %gt2, i32 2, i32 %ctx
+  %src = getelementptr inbounds [3 x [6 x i16]], ptr @avm_v15_eob_bin_16_cdf, i32 0, i32 %c
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %src, i64 12, i1 false)
+  ret void
+}
+
+define void @avm_v15_copy_eob_bin_64_cdf(i32 %ctx, ptr %dst) {
+entry:
+  %gt2 = icmp sgt i32 %ctx, 2
+  %c = select i1 %gt2, i32 2, i32 %ctx
+  %src = getelementptr inbounds [3 x [8 x i16]], ptr @avm_v15_eob_bin_64_cdf, i32 0, i32 %c
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %src, i64 16, i1 false)
+  ret void
+}

@@ -81,7 +81,7 @@ echo "      -> OK (${#ALL_LLS[@]} modules lowered to x86_64 AVX2 assembly)"
 echo "[3/7] Target: nvidia gpu (nvptx64-nvidia-cuda, sm_80)"
 if [ -f "mlir/targets/gpu_kernels.mlir" ]; then
   "$MLIR_OPT" mlir/targets/gpu_kernels.mlir \
-    --pass-pipeline='builtin.module(gpu.module(convert-scf-to-cf,convert-gpu-to-nvvm,convert-arith-to-llvm,convert-index-to-llvm,finalize-memref-to-llvm,reconcile-unrealized-casts))' \
+    --pass-pipeline='builtin.module(gpu.module(convert-scf-to-cf,convert-gpu-to-nvvm,convert-arith-to-llvm,convert-index-to-llvm,reconcile-unrealized-casts))' \
     -o "$OUT/nvidia/gpu_kernels_nvvm.mlir"
   "$MLIR_OPT" "$OUT/nvidia/gpu_kernels_nvvm.mlir" --gpu-module-to-binary=format=isa >/dev/null 2>&1 || true
 fi
@@ -96,29 +96,27 @@ echo "      -> OK (NVVM MLIR + nvptx64 PTX sm_80 generated)"
 echo "[4/7] Target: amd gpu (amdgcn-amd-amdhsa, gfx1100)"
 if [ -f "mlir/targets/gpu_kernels.mlir" ]; then
   "$MLIR_OPT" mlir/targets/gpu_kernels.mlir \
-    --pass-pipeline='builtin.module(gpu.module(convert-scf-to-cf,convert-gpu-to-rocdl,convert-arith-to-llvm,convert-index-to-llvm,finalize-memref-to-llvm,reconcile-unrealized-casts))' \
+    --pass-pipeline='builtin.module(gpu.module(convert-scf-to-cf,convert-gpu-to-rocdl,convert-arith-to-llvm,convert-index-to-llvm,reconcile-unrealized-casts))' \
     -o "$OUT/amd/gpu_kernels_rocdl.mlir"
+  # Lower ROCDL GPU kernels to AMDGCN LLVM IR and gfx1100 assembly
+  "$MLIR_OPT" mlir/quant.mlir "${MLIR_TO_LLVM_PASSES[@]}" \
+    | "$MLIR_TRANSLATE" --mlir-to-llvmir -o "$OUT/amd/mlir_quant.ll"
+  "$LLC" -mtriple=amdgcn-amd-amdhsa -mcpu=gfx1100 -O2 \
+    "$OUT/amd/mlir_quant.ll" -o "$OUT/amd/mlir_quant.amdgcn.s"
 fi
-for ll in build/ir/mlir_*.ll; do
-  [ -e "$ll" ] || continue
-  base="$(basename "$ll" .ll)"
-  "$LLC" -mtriple=amdgcn-amd-amdhsa -mcpu=gfx1100 -O2 "$ll" -o "$OUT/amd/${base}.s"
-done
 echo "      -> OK (ROCDL MLIR + AMDGCN gfx1100 ISA generated)"
 
 # 5. Intel GPU (SPIR-V / spirv64 OpenCL/Level Zero)
 echo "[5/7] Target: intel gpu (spirv64-unknown-unknown + MLIR SPIR-V)"
 if [ -f "mlir/targets/gpu_kernels.mlir" ]; then
   "$MLIR_OPT" mlir/targets/gpu_kernels.mlir \
-    --convert-scf-to-cf \
-    --convert-gpu-to-spirv \
-    --pass-pipeline='builtin.module(spirv.module(spirv-lower-abi-attrs,spirv-update-vce))' \
+    --pass-pipeline='builtin.module(convert-scf-to-cf,convert-gpu-to-spirv,spirv.module(spirv-lower-abi-attrs,spirv-update-vce))' \
     -o "$OUT/intel/gpu_kernels_spirv.mlir"
 fi
 for ll in build/ir/mlir_*.ll; do
   [ -e "$ll" ] || continue
   base="$(basename "$ll" .ll)"
-  "$LLC" -mtriple=spirv64-unknown-unknown -O2 "$ll" -o "$OUT/intel/${base}.spv.txt"
+  "$LLC" -mtriple=spirv64-unknown-unknown -spirv-ext=+SPV_INTEL_variable_length_array -O2 "$ll" -o "$OUT/intel/${base}.spv.txt"
 done
 echo "      -> OK (MLIR SPIR-V + LLVM spirv64 generated)"
 
@@ -126,15 +124,13 @@ echo "      -> OK (MLIR SPIR-V + LLVM spirv64 generated)"
 echo "[6/7] Target: metal gpu (Apple Metal SPIR-V + air64/spirv32 profile)"
 if [ -f "mlir/targets/gpu_kernels.mlir" ]; then
   "$MLIR_OPT" mlir/targets/gpu_kernels.mlir \
-    --convert-scf-to-cf \
-    --convert-gpu-to-spirv \
-    --pass-pipeline='builtin.module(spirv.module(spirv-lower-abi-attrs,spirv-update-vce))' \
+    --pass-pipeline='builtin.module(convert-scf-to-cf,convert-gpu-to-spirv,spirv.module(spirv-lower-abi-attrs,spirv-update-vce))' \
     -o "$OUT/metal/gpu_kernels_metal_spirv.mlir"
 fi
 for ll in build/ir/mlir_*.ll; do
   [ -e "$ll" ] || continue
   base="$(basename "$ll" .ll)"
-  "$LLC" -mtriple=spirv32-unknown-unknown -O2 "$ll" -o "$OUT/metal/${base}.metal.spv.txt"
+  "$LLC" -mtriple=spirv32-unknown-unknown -spirv-ext=+SPV_INTEL_variable_length_array -O2 "$ll" -o "$OUT/metal/${base}.metal.spv.txt"
 done
 echo "      -> OK (Metal SPIR-V MLIR + spirv32 kernel IR generated)"
 

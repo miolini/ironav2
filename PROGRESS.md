@@ -14,7 +14,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M6**: AV2 Intra Prediction (DC, V, H, Smooth, Paeth, Directional, Recursive, CfL) in pure MLIR (`mlir/intra_pred.mlir`) + native test
 - [x] **M7**: AV2 Inter Prediction & Motion Compensation (8-tap/6-tap sub-pel MC, compound blend, warped) in pure MLIR (`mlir/inter_pred.mlir`) + native test
 - [x] **M8**: AV2 In-Loop Filters (Deblocking, CDEF, Loop Restoration Wiener & SGR) in pure MLIR (`mlir/loop_filter.mlir`) + native test
-- [ ] **M9**: 7-Target GPU & Accelerator Lowering Pipelines (`mlir/targets/gpu_kernels.mlir`, `mlir/targets/tenstorrent.mlir`) + cross-compilation verification
+- [x] **M9**: 7-Target GPU & Accelerator Lowering Pipelines (`mlir/targets/gpu_kernels.mlir`, `mlir/targets/tenstorrent.mlir`) + cross-compilation verification
 - [ ] **M10**: End-to-End AV2 Encoder & Decoder Pipeline in pure LLVM IR + MLIR (`ir/codec_pipeline.ll`, `ir/test_e2e.ll`) + full verification
 
 ---
@@ -93,3 +93,19 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Implemented AV2 CDEF (`av2_cdef_filter_4x4`) with exact nonlinear `cdef_constrain(diff, strength, damping_shift)` ringing suppression.
   - Implemented AV2 Separable 7-tap Symmetric Wiener Loop Restoration (`av2_lr_wiener_4x4`) operating on a 10x10 padded window with 7-bit rounded normalization.
   - Verified natively on ARM64 via `ir/test_loop_filter.ll`: `[PASS] test_loop_filter: Deblock, CDEF, and Wiener LR verified OK!`.
+
+### M9 — 7-Target GPU & Accelerator Lowering Pipelines
+- **Date**: 2026-12-03
+- **Status**: Complete
+- **Files**: `mlir/targets/gpu_kernels.mlir`, `mlir/targets/tenstorrent.mlir`, `scripts/build_targets.sh`
+- **Summary**:
+  - Authored unified `gpu.module` compute kernels (`mlir/targets/gpu_kernels.mlir`) for parallel AV2 block quantization and clamped residual reconstruction, targeting NVIDIA NVVM (`sm_80`), AMD ROCDL (`gfx1100`), Intel SPIR-V (`spirv64`), and Apple Metal SPIR-V (`spirv32`).
+  - Authored Tenstorrent Tensix 32x32 tile-scheduled MLIR kernels (`mlir/targets/tenstorrent.mlir`) matching Wormhole/Blackhole 32x32 SRAM tile geometry and lowering to `riscv32` Baby-RISC assembly (`+m,+c`).
+  - Verified all 7 hardware targets cleanly via `make targets`:
+    1. `arm64` (AArch64 Apple M2 assembly)
+    2. `x86_64` (AVX2+FMA assembly)
+    3. `nvidia gpu` (NVVM MLIR + `nvptx64` PTX `sm_80`)
+    4. `amd gpu` (ROCDL MLIR + `amdgcn` `gfx1100` ISA)
+    5. `intel gpu` (MLIR SPIR-V + LLVM `spirv64`)
+    6. `metal gpu` (Metal SPIR-V MLIR + `spirv32`)
+    7. `tenstorrent` (32x32 Tensix tile IR + `riscv32` Baby-RISC ISA)

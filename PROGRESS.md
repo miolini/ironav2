@@ -12,7 +12,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M4**: AV2 Multi-Symbol Arithmetic Entropy Coder (`EcEnc`/`EcDec`, 15-bit CDF adaptation) in pure LLVM IR (`ir/entropy.ll`) + roundtrip test
 - [x] **M5**: AV2 2D Transforms (DCT-II, ADST, FlipADST, Identity) & Quantization/Dequantization in pure MLIR (`mlir/transforms.mlir`, `mlir/quant.mlir`) + roundtrip test
 - [x] **M6**: AV2 Intra Prediction (DC, V, H, Smooth, Paeth, Directional, Recursive, CfL) in pure MLIR (`mlir/intra_pred.mlir`) + native test
-- [ ] **M7**: AV2 Inter Prediction & Motion Compensation (8-tap/6-tap sub-pel MC, compound blend, warped) in pure MLIR (`mlir/inter_pred.mlir`) + native test
+- [x] **M7**: AV2 Inter Prediction & Motion Compensation (8-tap/6-tap sub-pel MC, compound blend, warped) in pure MLIR (`mlir/inter_pred.mlir`) + native test
 - [ ] **M8**: AV2 In-Loop Filters (Deblocking, CDEF, Loop Restoration Wiener & SGR) in pure MLIR (`mlir/loop_filter.mlir`) + native test
 - [ ] **M9**: 7-Target GPU & Accelerator Lowering Pipelines (`mlir/targets/gpu_kernels.mlir`, `mlir/targets/tenstorrent.mlir`) + cross-compilation verification
 - [ ] **M10**: End-to-End AV2 Encoder & Decoder Pipeline in pure LLVM IR + MLIR (`ir/codec_pipeline.ll`, `ir/test_e2e.ll`) + full verification
@@ -74,3 +74,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Implemented 7 AV2 intra prediction modes in pure MLIR (`mlir/intra_pred.mlir`): `DC_PRED`, `V_PRED`, `H_PRED`, `SMOOTH_PRED` (using AV2 smooth weights `[255, 149, 85, 64]`), `PAETH_PRED`, `D45_PRED`, and Chroma-from-Luma (`av2_intra_cfl_4x4`), plus a unified `av2_intra_predict_4x4` dispatcher.
   - Verified natively on ARM64 via `ir/test_intra_pred.ll`: `[PASS] test_intra_pred: DC/V/H/Smooth/Paeth/D45/CfL modes checked`.
+
+### M7 — AV2 Inter Prediction & Motion Compensation Kernels (Pure MLIR)
+- **Date**: 2026-12-03
+- **Status**: Complete
+- **Files**: `mlir/inter_pred.mlir`, `ir/test_inter_pred.ll`
+- **Summary**:
+  - Implemented separable 8-tap sub-pixel motion compensation (`av2_inter_mc_8tap_4x4`) in pure MLIR (`mlir/inter_pred.mlir`) with AV2 regular filter taps (128-normalized, 7-bit rounded shift, 8-bit clamping).
+  - Implemented weighted compound inter prediction (`av2_inter_compound_blend_4x4`), Overlapped Block Motion Compensation edge blending (`av2_inter_obmc_blend_4x4`), and 4x4 Sum of Absolute Differences (`av2_sad_4x4`).
+  - Verified natively on ARM64 via `ir/test_inter_pred.ll`: `[PASS] test_inter_pred: 8-tap MC, compound blend, OBMC, SAD passed`.

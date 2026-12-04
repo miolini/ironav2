@@ -67,15 +67,15 @@ $(IR_GEN_DIR)/ir_%.bc: ir/%.ll | dirs
 
 $(OBJ_DIR)/ir_%.o: $(IR_GEN_DIR)/ir_%.bc | dirs
 	@echo "[LLVM-AS+LLC] $< -> $@"
-	@$(OPT) -passes='verify,default<O2>' $< -o $(IR_GEN_DIR)/ir_$*.opt.bc
-	@$(LLC) -O2 -mcpu=native -filetype=obj $(IR_GEN_DIR)/ir_$*.opt.bc -o $@
+	@$(OPT) -passes='verify,default<O3>' $< -o $(IR_GEN_DIR)/ir_$*.opt.bc
+	@$(LLC) -O3 -mcpu=native -filetype=obj $(IR_GEN_DIR)/ir_$*.opt.bc -o $@
 
-# Whole-library LLVM IR LTO object (-O2 -mcpu=native: cross-module inlining across MSAC, TXB, frame_codec, bitstream, OBU)
+# Whole-library LLVM IR LTO object (-O3 -mcpu=native: cross-module inlining across MSAC, TXB, frame_codec, bitstream, OBU)
 $(OBJ_DIR)/libironav2_ir.lto.o: $(LIB_IR_BCS) | dirs
 	@echo "[LTO] Linking $(words $(LIB_IR_BCS)) LLVM IR modules -> $@"
 	@$(LLVM_LINK) $(LIB_IR_BCS) -o $(IR_GEN_DIR)/libironav2_ir.bc
-	@$(OPT) -passes='default<O2>' $(IR_GEN_DIR)/libironav2_ir.bc -o $(IR_GEN_DIR)/libironav2_ir.opt.bc
-	@$(LLC) -O2 -mcpu=native -filetype=obj $(IR_GEN_DIR)/libironav2_ir.opt.bc -o $@
+	@$(OPT) -passes='default<O3>' $(IR_GEN_DIR)/libironav2_ir.bc -o $(IR_GEN_DIR)/libironav2_ir.opt.bc
+	@$(LLC) -O3 -mcpu=native -filetype=obj $(IR_GEN_DIR)/libironav2_ir.opt.bc -o $@
 
 # Verify all .ll and .mlir modules parse and pass IR verification
 verify: dirs
@@ -162,8 +162,8 @@ wasm: dirs $(WASM_IR_BCS) $(WASM_MLIR_BCS)
 	@mkdir -p $(BUILD_DIR)/wasm
 	@echo "[WASM-LTO] Linking pure LLVM IR + MLIR -> wasm32-unknown-unknown (+simd128)"
 	@$(LLVM_LINK) $(WASM_IR_BCS) $(WASM_MLIR_BCS) -o $(BUILD_DIR)/wasm/ironav2.bc
-	@$(OPT) -mtriple=wasm32-unknown-unknown -passes='default<O2>' $(BUILD_DIR)/wasm/ironav2.bc -o $(BUILD_DIR)/wasm/ironav2.opt.bc
-	@$(LLC) -mtriple=wasm32-unknown-unknown -mattr=+simd128 -O2 -filetype=obj $(BUILD_DIR)/wasm/ironav2.opt.bc -o $(BUILD_DIR)/wasm/ironav2.o
+	@$(OPT) -mtriple=wasm32-unknown-unknown -passes='default<O3>' $(BUILD_DIR)/wasm/ironav2.bc -o $(BUILD_DIR)/wasm/ironav2.opt.bc
+	@$(LLC) -mtriple=wasm32-unknown-unknown -mattr=+simd128 -O3 -filetype=obj $(BUILD_DIR)/wasm/ironav2.opt.bc -o $(BUILD_DIR)/wasm/ironav2.o
 	@$(WASM_LD) --no-entry --strip-all -z stack-size=262144 \
 		--export=ironav2_wasm_alloc \
 		--export=ironav2_wasm_reset_io \

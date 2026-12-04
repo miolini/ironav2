@@ -928,3 +928,22 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Verification**:
   - `make gst`: built `build/gst/libgstironav2.dylib` (349 KB) with all GStreamer 1.0 plugin entrypoints exported.
   - `make verify && make test`: 69 `.ll` + 11 `.mlir` verified, 35/35 native tests pass (`test_gst_ironav2`: 2 elements, 28+10 properties, I=71B P=17B, MSE=11.50).
+
+### Milestone 88 - Pure LLVM 23 IR SIMD + Multi-Threaded AV2 Optimization (Up to 26.3x Decode Speedup, 3.05 GPix/s) (PASS)
+- **Files created**: `ir/avm_v15_mt.ll`, `ir/test_avm_v15_mt.ll`.
+- **Files modified**: `ir/avm_v15_recon_txfm.ll`, `ir/avm_v15_core_inter.ll`, `ir/avm_v15_core_intra.ll`, `Makefile`, `README.md`.
+- **Implementation**:
+  - **Signed-Offset `<8 x i16>` SIMD 8-Tap MC + Border Pad (`ir/avm_v15_recon_txfm.ll`)**: Replaced per-pixel clamped scalar MC with row-wise `llvm.memcpy` integer-pel copy, mathematically overflow-free `<8 x i16>` signed-offset (`q = p ^ 0x80`, `max|sum| = 30,784 < 32,767`) 8-tap horizontal/vertical/2D filters using single 128-bit `<16 x i8>` loads, and clamped edge-pad stack copies (`@avm_mc_pad_rect`) so border blocks run 100% SIMD with zero per-pixel clamping.
+  - **DC-Only, Bounding-Box-Pruned, Zero-Skipping SIMD 2D IDCT (`ir/avm_v15_recon_txfm.ll`)**: Added `<8 x i32>` / `<4 x i32>` SIMD bounding-box scan, direct DC-only fast path (`@avm_v15_idct2d_dc_add_8bit`), non-zero row/col pruning for Pass 1 & Pass 2, zero-skipping `<8 x i32>` 1D IDCT (`@avm_v15_idct1d_mat`), and SIMD 2x2-duplicating add-to-dst (7.6x faster IDCT).
+  - **Block-Skipping + Band-Parallel AV2 Deblocking (`ir/avm_v15_recon_txfm.ll`)**: Hoisted row MI lookups out of inner loops, skipped interior 4x4 TU/block positions in both vertical and horizontal passes, and refactored into band-ranged `@avm_v15_deblock_vert_band` / `@avm_v15_deblock_horz_band`.
+  - **Direct-to-Frame Inter MC/IDCT, Branchless Binary MSAC, Lazy TXB Memset (`ir/avm_v15_core_inter.ll`, `ir/avm_v15_core_intra.ll`)**: Eliminated `%blk_y/u/v` temp buffer copies for in-bounds inter blocks, added a branchless `nsyms == 2` fast path and split CDF update loops in `@avm_v15_msac_read_symbol`, and deferred `dqcoeff` `llvm.memset` until after `all_zero == 0` in `@avm_v15_decode_txb_ex`.
+  - **Pure LLVM 23 IR Multi-Threaded Parallel Decoder (`ir/avm_v15_mt.ll`)**: Implemented lock-free monotonic CAS work-stealing `pthread` pool (`%AvmMtPool`, 128-byte cache-line-separated atomics, zero-copy DC-only jobs `txb_kind=5`) offloading inter MC+IDCT and band-parallel deblocking, combined with multi-GOP parallel MP4 decoding (`@avm_v15_dec_mp4_mt`). Upgraded LTO and WASM builds to `-O3`.
+- **Verification (Apple M2 Pro, `aarch64-apple-darwin`, exact same real AV2 streams)**:
+  - **Bit-exactness**: `test_avm_v15_mt` at 1T and 8T on `street_500k.mp4` (120 frames, 1080p): `diffs=0/373,248,000 == avmdec == dav2d`.
+  - **Decode throughput**:
+    - `street_500k` (1080p, 120f): `55.8 fps` -> **`325.2 fps`** (1T, 5.8x) -> **`1,470.3 fps` / `3,048.9 MPix/s`** (10T, 26.3x; 23.7x faster than `avmdec`, 2.38x faster than `dav2d 1T`).
+    - `street_5000k` (1080p, 120f): `41.2 fps` -> **`187.6 fps`** (1T, 4.6x) -> **`787.7 fps` / `1,633.4 MPix/s`** (10T, 19.1x; 15.4x faster than `avmdec`, 2.32x faster than `dav2d 1T`).
+    - `dogs_500k` (1080p, 100f): `50.9 fps` -> **`308.0 fps`** (1T, 6.1x) -> **`1,315.9 fps` / `2,728.7 MPix/s`** (10T, 25.9x; 22.7x faster than `avmdec`, 2.17x faster than `dav2d 1T`).
+    - `horse_5000k` (4K, 60f, 1-GOP): `14.1 fps` -> **`69.4 fps`** (1T, 4.9x) -> **`187.0 fps` / `1,550.9 MPix/s`** (8T, 13.3x; 11.7x faster than `avmdec`, 1.44x faster than `dav2d 1T`).
+  - **Encode throughput (1080p)**: IronAV2 `ironav2enc` (1T) **`39.06 fps` (`81.00 MPix/s`)** vs official AOMedia `avmenc` `--cpu-used=8` `0.03 fps` (1T, **1,300x faster**) / `0.06 fps` (4T, **650x faster**).
+  - `make verify && make test && make wasm && make gst`: 71/71 `.ll` + 11/11 `.mlir` verified, 36/36 native tests pass, `ironav2.wasm` (227 KB `+simd128 -O3`) copied to `ironav2.github.io`, `libgstironav2.dylib` (399 KB) built.

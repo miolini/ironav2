@@ -286,13 +286,71 @@ entry:
   %c64 = lshr i64 %dif, 48
   %c   = trunc i64 %c64 to i32
   %rr  = lshr i32 %r, 8
+  %is_bin = icmp eq i32 %nsyms, 2
+  br i1 %is_bin, label %bin_fast, label %gen_init
+
+; Fast branchless path for nsyms == 2 (binary symbol, ~60% of all MSAC calls)
+bin_fast:
+  %bp16 = load i16, ptr %cdf, align 2
+  %bp32 = zext i16 %bp16 to i32
+  %bpp0 = lshr i32 %bp32, 7
+  %bpp1 = shl i32 %bpp0, 4
+  %binc16 = load i16, ptr @avm_prob_inc_tbl, align 2
+  %binc32 = zext i16 %binc16 to i32
+  %bpp = add nuw nsw i32 %bpp1, %binc32
+  %bprod = mul nuw i32 %rr, %bpp
+  %bv0 = lshr i32 %bprod, 7
+  %bv  = shl i32 %bv0, 3
+  %bbit = icmp ult i32 %c, %bv
+  %bret = zext i1 %bbit to i32
+  %br0 = sub i32 %r, %bv
+  %br_new = select i1 %bbit, i32 %bv, i32 %br0
+  %bv64 = zext i32 %bv to i64
+  %bvsh = shl i64 %bv64, 48
+  %bdif0 = sub i64 %dif, %bvsh
+  %bdif_new = select i1 %bbit, i64 %dif, i64 %bdif0
+  call void @avm_msac_normalize(ptr %m, i64 %bdif_new, i32 %br_new)
+  %b_upd = icmp ne i32 %allow_upd, 0
+  br i1 %b_upd, label %bin_upd, label %bin_exit
+
+bin_upd:
+  %bp_cnt = getelementptr inbounds i16, ptr %cdf, i64 2
+  %bcnt16 = load i16, ptr %bp_cnt, align 2
+  %bcnt = zext i16 %bcnt16 to i32
+  %bgt31 = icmp ugt i32 %bcnt, 31
+  %bgt15 = icmp ugt i32 %bcnt, 15
+  %bti1 = select i1 %bgt15, i64 4, i64 3
+  %bti  = select i1 %bgt31, i64 5, i64 %bti1
+  %bprate = getelementptr inbounds i16, ptr %cdf, i64 %bti
+  %bro16 = load i16, ptr %bprate, align 2
+  %bro = zext i16 %bro16 to i32
+  %brate = add nuw nsw i32 2, %bro
+  %bd_sub = lshr i32 %bp32, %brate
+  %bv_sub = sub i32 %bp32, %bd_sub
+  %bd_add0 = sub i32 32768, %bp32
+  %bd_add = lshr i32 %bd_add0, %brate
+  %bv_add = add i32 %bp32, %bd_add
+  %bcv_n = select i1 %bbit, i32 %bv_add, i32 %bv_sub
+  %bcv_n16 = trunc i32 %bcv_n to i16
+  store i16 %bcv_n16, ptr %cdf, align 2
+  %binc_c = icmp ult i32 %bcnt, 32
+  %badd_c = zext i1 %binc_c to i32
+  %bcnt_n = add nuw nsw i32 %bcnt, %badd_c
+  %bcnt_n16 = trunc i32 %bcnt_n to i16
+  store i16 %bcnt_n16, ptr %bp_cnt, align 2
+  ret i32 %bret
+
+bin_exit:
+  ret i32 %bret
+
+gen_init:
   %row_idx = sub i32 %nsyms, 2
   %row_off = shl i32 %row_idx, 4
   br label %loop
 
 loop:
-  %ret = phi i32 [ 0, %entry ], [ %ret_n, %loop_cont ]
-  %u   = phi i32 [ %r, %entry ], [ %v, %loop_cont ]
+  %ret = phi i32 [ 0, %gen_init ], [ %ret_n, %loop_cont ]
+  %u   = phi i32 [ %r, %gen_init ], [ %v, %loop_cont ]
   %ret64 = zext i32 %ret to i64
   %pc = getelementptr inbounds i16, ptr %cdf, i64 %ret64
   %p16 = load i16, ptr %pc, align 2
@@ -326,7 +384,7 @@ found:
   br i1 %do_upd, label %upd_init, label %exit
 
 upd_init:
-  ; Exact AVM v15.0.0 update_cdf(cdf, ret, nsyms)
+  ; Exact AVM v15.0.0 update_cdf(cdf, ret, nsyms) — split into [0..ret-1] (+add) and [ret..nm1-1] (-sub)
   %ns64 = sext i32 %nsyms to i64
   %p_cnt = getelementptr inbounds i16, ptr %cdf, i64 %ns64
   %cnt16 = load i16, ptr %p_cnt, align 2
@@ -341,35 +399,43 @@ upd_init:
   %prate = getelementptr inbounds i16, ptr %cdf, i64 %ridx64
   %ro16 = load i16, ptr %prate, align 2
   %ro = zext i16 %ro16 to i32
-  %rate = add i32 2, %ro
+  %rate = add nuw nsw i32 2, %ro
   %nm1 = sub i32 %nsyms, 1
-  br label %upd_loop
+  %has_lo = icmp sgt i32 %ret, 0
+  br i1 %has_lo, label %upd_lo, label %upd_hi_chk
 
-upd_loop:
-  %ui = phi i32 [ 0, %upd_init ], [ %ui_n, %upd_body ]
-  %tmp = phi i32 [ 32768, %upd_init ], [ %tmp_n, %upd_body ]
-  %udone = icmp sge i32 %ui, %nm1
-  br i1 %udone, label %upd_cnt, label %upd_body
+upd_lo:
+  %ul = phi i32 [ 0, %upd_init ], [ %ul_n, %upd_lo ]
+  %ul64 = zext i32 %ul to i64
+  %pul = getelementptr inbounds i16, ptr %cdf, i64 %ul64
+  %cvl16 = load i16, ptr %pul, align 2
+  %cvl = zext i16 %cvl16 to i32
+  %dl = sub i32 32768, %cvl
+  %sl = lshr i32 %dl, %rate
+  %cvl_n = add i32 %cvl, %sl
+  %cvl_n16 = trunc i32 %cvl_n to i16
+  store i16 %cvl_n16, ptr %pul, align 2
+  %ul_n = add nuw nsw i32 %ul, 1
+  %ul_d = icmp sge i32 %ul_n, %ret
+  br i1 %ul_d, label %upd_hi_chk, label %upd_lo
 
-upd_body:
-  %is_val = icmp eq i32 %ui, %ret
-  %tmp_n = select i1 %is_val, i32 0, i32 %tmp
-  %ui64 = sext i32 %ui to i64
-  %pu = getelementptr inbounds i16, ptr %cdf, i64 %ui64
-  %cv16 = load i16, ptr %pu, align 2
-  %cv = zext i16 %cv16 to i32
-  %lt = icmp slt i32 %tmp_n, %cv
-  %d_sub = sub i32 %cv, %tmp_n
-  %s_sub = ashr i32 %d_sub, %rate
-  %v_sub = sub i32 %cv, %s_sub
-  %d_add = sub i32 %tmp_n, %cv
-  %s_add = ashr i32 %d_add, %rate
-  %v_add = add i32 %cv, %s_add
-  %cv_n = select i1 %lt, i32 %v_sub, i32 %v_add
-  %cv_n16 = trunc i32 %cv_n to i16
-  store i16 %cv_n16, ptr %pu, align 2
-  %ui_n = add i32 %ui, 1
-  br label %upd_loop
+upd_hi_chk:
+  %has_hi = icmp slt i32 %ret, %nm1
+  br i1 %has_hi, label %upd_hi, label %upd_cnt
+
+upd_hi:
+  %uh = phi i32 [ %ret, %upd_hi_chk ], [ %uh_n, %upd_hi ]
+  %uh64 = zext i32 %uh to i64
+  %puh = getelementptr inbounds i16, ptr %cdf, i64 %uh64
+  %cvh16 = load i16, ptr %puh, align 2
+  %cvh = zext i16 %cvh16 to i32
+  %sh = lshr i32 %cvh, %rate
+  %cvh_n = sub i32 %cvh, %sh
+  %cvh_n16 = trunc i32 %cvh_n to i16
+  store i16 %cvh_n16, ptr %puh, align 2
+  %uh_n = add nuw nsw i32 %uh, 1
+  %uh_d = icmp sge i32 %uh_n, %nm1
+  br i1 %uh_d, label %upd_cnt, label %upd_hi
 
 upd_cnt:
   %inc_c = icmp ult i32 %cnt, 32
@@ -1165,7 +1231,6 @@ entry:
   %w2 = mul i32 %w_eff, %w_eff
   %w2_b = shl i32 %w2, 2
   %w2_b64 = sext i32 %w2_b to i64
-  call void @llvm.memset.p0.i64(ptr align 4 %dqcoeff, i8 0, i64 %w2_b64, i1 false)
 
   ; Compute dc_sign_ctx and entropy_ctx from above_ent[plane] and left_ent[plane]
   ; Clamp above count to (mic >> ss) - tx_col and left count to (mir >> ss) - tx_row (exact AVM v15!)
@@ -1321,6 +1386,7 @@ ret0_exit:
   ret i32 0
 
 dec_eob:
+  call void @llvm.memset.p0.i64(ptr align 4 %dqcoeff, i8 0, i64 %w2_b64, i1 false)
   ; pl_ctx = (plane > 0) ? 2 : is_int_f (get_eob_plane_ctx: intra Y=0, inter Y=1, UV=2)
   %pl_ctx = select i1 %is_uv, i32 2, i32 %is_int_f
 

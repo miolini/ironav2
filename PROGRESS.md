@@ -822,3 +822,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Verification**:
   - `make verify && make test && make wasm`: **57 `.ll` + 11 `.mlir` verified**, **30/30 native ARM64 tests passing**, **33 KB `ironav2.wasm`**.
   - PSNR & decode speed audit across all 20 native-resolution streams (`street`, `dogs`, `horse` 4K60, `stones`, `water` × `{5k, 50k, 500k, 5000k}`): monotonically increasing PSNR (`17.7–25.7 dB` across 5k..5000k, `46.35 dB` on 64×64 crop) at **0.3–4.5 ms/frame** in `ironav2.wasm`.
+
+### Milestone 79 — Pure LLVM 23 IR ISOBMFF MP4 (`av02` + `av2C`) Muxer & Demuxer + AVM v15.0.0 Reference Oracle
+- **Completed**:
+  - Built official AOMedia AVM `research-v15.0.0` reference binaries (`avmenc` / `avmdec`) in `/tmp/avm_build` as our bit-exact conformance oracle.
+  - Authored [ir/mp4_av2.ll](file:///Users/mio/work/ironav2/ir/mp4_av2.ll) (100% pure LLVM 23 IR, zero libc, native + `wasm32`): fast-start ISO/IEC 14496-12 + AV2-in-ISOBMFF (`ftyp` `av02`, `moov` -> `stsd` -> `av02` -> `av2C`, `stts`/`stsc`/`stsz`/`stco`/`co64`, `mdat`) muxer (`@av2_mp4_mux`) and recursive box demuxer (`@av2_mp4_demux`, `@av2_mp4_get_samples`).
+  - Authored [ir/test_mp4_av2.ll](file:///Users/mio/work/ironav2/ir/test_mp4_av2.ll) and [ir/ivf_to_mp4_av2.ll](file:///Users/mio/work/ironav2/ir/ivf_to_mp4_av2.ll) (`make mp4mux`).
+- **Verification**:
+  - `make verify && make test && make mp4mux`: **59 `.ll` + 11 `.mlir` verified**, **31/31 native tests passing** (`test_mp4_av2` passed).
+  - End-to-end `avmenc` (AVM v15.0.0) -> `build/bin/ivf_to_mp4_av2` -> `ffprobe`: recognized as valid `mov,mp4` with `codec_tag_string=av02`, exact dimensions & frame count; `avmdec --md5` verified.

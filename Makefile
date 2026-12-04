@@ -29,7 +29,7 @@ MLIR_TO_LLVM_PASSES := \
 	--reconcile-unrealized-casts
 
 # Source discovery (pure .ll and .mlir only)
-LIB_IR_SRCS := $(filter-out ir/test_%.ll ir/bench_%.ll ir/wasm_%.ll ir/encode_%.ll, $(wildcard ir/*.ll))
+LIB_IR_SRCS := $(filter-out ir/test_%.ll ir/bench_%.ll ir/wasm_%.ll ir/encode_%.ll ir/ivf_to_%.ll, $(wildcard ir/*.ll))
 TEST_IR_SRCS := $(wildcard ir/test_*.ll)
 BENCH_IR_SRC := ir/bench_ironav2.ll
 MLIR_KERNEL_SRCS := $(wildcard mlir/*.mlir)
@@ -41,7 +41,7 @@ MLIR_KERNEL_LLS := $(patsubst mlir/%.mlir, $(IR_GEN_DIR)/mlir_%.ll, $(MLIR_KERNE
 MLIR_KERNEL_BCS := $(patsubst mlir/%.mlir, $(IR_GEN_DIR)/mlir_%.bc, $(MLIR_KERNEL_SRCS))
 MLIR_KERNEL_OBJS := $(patsubst mlir/%.mlir, $(OBJ_DIR)/mlir_%.o, $(MLIR_KERNEL_SRCS))
 
-.PHONY: all verify test bench bench-gpu wasm encoder targets clean dirs
+.PHONY: all verify test bench bench-gpu wasm encoder mp4mux targets clean dirs
 
 all: verify test
 
@@ -132,6 +132,13 @@ encoder: dirs $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS)
 	@$(OPT) -passes='verify,default<O2>' $(IR_GEN_DIR)/encode_iv2_video.bc -o $(IR_GEN_DIR)/encode_iv2_video.opt.bc
 	@$(LLC) -O2 -mcpu=native -filetype=obj $(IR_GEN_DIR)/encode_iv2_video.opt.bc -o $(OBJ_DIR)/encode_iv2_video.o
 	@$(CLANG) $(OBJ_DIR)/encode_iv2_video.o $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS) -o $(BIN_DIR)/encode_iv2_video
+
+# Build pure LLVM IR IVF (AVM/AV2) -> ISOBMFF MP4 (av02 + av2C) muxer CLI
+mp4mux: dirs $(OBJ_DIR)/ir_mp4_av2.o
+	@$(LLVM_AS) ir/ivf_to_mp4_av2.ll -o $(IR_GEN_DIR)/ivf_to_mp4_av2.bc
+	@$(OPT) -passes='verify,default<O2>' $(IR_GEN_DIR)/ivf_to_mp4_av2.bc -o $(IR_GEN_DIR)/ivf_to_mp4_av2.opt.bc
+	@$(LLC) -O2 -mcpu=native -filetype=obj $(IR_GEN_DIR)/ivf_to_mp4_av2.opt.bc -o $(OBJ_DIR)/ivf_to_mp4_av2.o
+	@$(CLANG) $(OBJ_DIR)/ivf_to_mp4_av2.o $(OBJ_DIR)/ir_mp4_av2.o -o $(BIN_DIR)/ivf_to_mp4_av2
 
 # Cross-compile and verify all 7 target backends
 targets: dirs $(MLIR_KERNEL_LLS)

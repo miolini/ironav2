@@ -4,6 +4,7 @@
 
 declare i32 @puts(ptr)
 declare i32 @av2_drl_build(ptr, i32, i16, i16, i32, i32, ptr)
+declare void @av2_mv_subblock_mfmv_4x4(ptr, i32, i32, ptr)
 
 @.str.pass = private unnamed_addr constant [66 x i8] c"[PASS] test_mv_pred: AV2 DRL dedup & temporal MFMV projection OK!\00"
 @.str.fail = private unnamed_addr constant [38 x i8] c"[FAIL] test_mv_pred: DRL check failed\00"
@@ -30,7 +31,21 @@ chk_vals:
   %ok_r = icmp eq i16 %v2r, -20
   %ok_c = icmp eq i16 %v2c, 10
   %ok = and i1 %ok_r, %ok_c
-  br i1 %ok, label %pass, label %fail
+  br i1 %ok, label %chk_subblock, label %fail
+
+chk_subblock:
+  ; Sub-block 2x2 temporal MFMV projection (cur_dist=1, ref_dist=2 -> halve each MV)
+  %col = alloca [4 x %Av2Mv], align 4
+  %sub = alloca [4 x %Av2Mv], align 4
+  store [4 x %Av2Mv] [
+    %Av2Mv { i16 16, i16 -8 }, %Av2Mv { i16 -24, i16 12 },
+    %Av2Mv { i16 8, i16 4 },   %Av2Mv { i16 -10, i16 -6 }
+  ], ptr %col, align 4
+  call void @av2_mv_subblock_mfmv_4x4(ptr %col, i32 1, i32 2, ptr %sub)
+  %ps1r = getelementptr inbounds [4 x %Av2Mv], ptr %sub, i32 0, i32 1, i32 0
+  %vs1r = load i16, ptr %ps1r, align 2
+  %ok_sb = icmp eq i16 %vs1r, -12
+  br i1 %ok_sb, label %pass, label %fail
 
 pass:
   %_p = call i32 @puts(ptr @.str.pass)

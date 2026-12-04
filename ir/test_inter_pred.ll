@@ -13,6 +13,9 @@ declare void @av2_inter_diffwtd_blend_4x4(ptr, ptr, ptr)
 declare void @av2_global_motion_project_4x4(ptr, ptr, ptr)
 declare void @av2_inter_refine_mv_4x4(ptr, ptr, ptr, ptr)
 declare void @av2_inter_wedge_blend_4x4(ptr, ptr, i32, i32, ptr)
+declare void @av2_inter_mc_chroma_6tap_4x4(ptr, i32, i32, ptr)
+declare void @av2_local_warp_fit_lsq(ptr, ptr, ptr)
+declare void @av2_inter_tip_blend_4x4(ptr, ptr, i32, i32, ptr)
 
 @.str.pass = private unnamed_addr constant [91 x i8] c"[PASS] test_inter_pred: 8-tap MC, compound, OBMC, Warp, OPFL, InterIntra, DiffWtd, SAD OK!\00"
 @.str.fail = private unnamed_addr constant [43 x i8] c"[FAIL] test_inter_pred: verification error\00"
@@ -157,7 +160,36 @@ test_wedge:
   %wg_a = icmp eq i32 %vwg0, 55
   %wg_b = icmp eq i32 %vwg1, 49
   %ok12 = and i1 %wg_a, %wg_b
-  br i1 %ok12, label %pass, label %fail
+  br i1 %ok12, label %test_m48, label %fail
+
+test_m48:
+  ; 13. 6-tap Chroma half-pel MC on linear ramp (c*16): at (3,3) -> 3.5*16 = 56
+  call void @av2_inter_mc_chroma_6tap_4x4(ptr %ref, i32 8, i32 0, ptr %out)
+  %vch0 = load i32, ptr %out, align 4
+  %ok13 = icmp eq i32 %vch0, 56
+
+  ; 14. Local Warped Motion LSQ fit: mvx = 0.5*x (alpha_q6 = 32), mvy = 0.25*y (delta_q6 = 16)
+  %pts = alloca [8 x i32], align 16
+  %mvs = alloca [8 x i32], align 16
+  %wprm = alloca [4 x i32], align 16
+  store [8 x i32] [i32 -4, i32 -4, i32 4, i32 -4, i32 -4, i32 4, i32 4, i32 4], ptr %pts, align 16
+  store [8 x i32] [i32 -2, i32 -1, i32 2, i32 -1, i32 -2, i32 1, i32 2, i32 1], ptr %mvs, align 16
+  call void @av2_local_warp_fit_lsq(ptr %pts, ptr %mvs, ptr %wprm)
+  %wa = load i32, ptr %wprm, align 4
+  %pwd = getelementptr inbounds [4 x i32], ptr %wprm, i32 0, i32 3
+  %wd = load i32, ptr %pwd, align 4
+  %ok14a = icmp eq i32 %wa, 32
+  %ok14b = icmp eq i32 %wd, 16
+  %ok14 = and i1 %ok14a, %ok14b
+
+  ; 15. AV2 TIP distance-weighted blend: d_past=1, d_future=3 -> w0=48 (75% past=48, 25% future=56 -> 50)
+  call void @av2_inter_tip_blend_4x4(ptr %p0, ptr %p1, i32 1, i32 3, ptr %out)
+  %vtip = load i32, ptr %out, align 4
+  %ok15 = icmp eq i32 %vtip, 50
+
+  %ok_m48a = and i1 %ok13, %ok14
+  %ok_m48 = and i1 %ok_m48a, %ok15
+  br i1 %ok_m48, label %pass, label %fail
 
 pass:
   %_p = call i32 @puts(ptr @.str.pass)

@@ -53,6 +53,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M45**: AV2-Exact MSAC Equiprobable Bool (`bool_equi`), Fixed-Prob Bool (`bool`), and Non-Symmetric Integer (`ns(n)`) Encoder/Decoder in pure LLVM IR (`ir/msac.ll`, `ir/test_msac.ll`)
 - [x] **M46**: AV2 64×64 2D DCT-II (with 32×32 high-freq zero-out), Rectangular 4×8 DCT-II, and Orthonormal 4×4 DST-VII / LGT in pure MLIR (`mlir/transforms.mlir`, `ir/test_tx_quant.ll`)
 - [x] **M47**: AV2 256×256 Superblock Partitioning (`HORZ_4`/`VERT_4`), 4-Tap Cubic Intra Edge Filter, and Cross-Component Prediction (`CCP`) in pure LLVM IR + MLIR (`ir/partition.ll`, `mlir/intra_pred.mlir`)
+- [x] **M48**: AV2 Local Warped Motion LSQ 4-Param Fit, 6-Tap Chroma Sub-Pel MC, AV2 TIP Temporal Interpolated Prediction, and Sub-Block 2×2 MFMV (`mlir/inter_pred.mlir`, `ir/mv_pred.ll`)
 
 ---
 
@@ -496,3 +497,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Extended `ir/partition.ll` with AV2 4-way symmetric partitions (`PARTITION_HORZ_4 = 6`, `PARTITION_VERT_4 = 7`, 8-symbol CDF) and verified a full 256×256 AV2 superblock tree (`19` leaves, area = `65536`) in `ir/test_partition.ll`.
   - Added `@av2_intra_cubic_edge_4` (`[-1, 5, 5, -1] >> 3` cubic edge filter) and `@av2_intra_ccp_4x4` (linear Cross-Component Prediction from reconstructed luma residuals to chroma) in `mlir/intra_pred.mlir`, verified natively in `ir/test_intra_pred.ll`.
+
+### M48 — AV2 Local Warped Motion LSQ Fit, 6-Tap Chroma MC, TIP, and Sub-Block MFMV
+- **Date**: 2026-12-04
+- **Status**: Complete
+- **Files**: `mlir/inter_pred.mlir`, `ir/test_inter_pred.ll`, `ir/mv_pred.ll`, `ir/test_mv_pred.ll`
+- **Summary**:
+  - Added `@av2_inter_mc_chroma_6tap_4x4` (6-tap `[1, -5, 20, 20, -5, 1] >> 5` separable chroma sub-pel MC), `@av2_local_warp_fit_lsq` (exact 2×2 Cramer's rule least-squares affine fit recovering Q6 `[alpha, beta, gamma, delta]` from neighbor MVs), and `@av2_inter_tip_blend_4x4` (AV2 Temporal Interpolated Prediction distance-weighted blend) in `mlir/inter_pred.mlir`.
+  - Added `@av2_mv_subblock_mfmv_4x4` (2×2 sub-block temporal MFMV projection) in `ir/mv_pred.ll`.
+  - Verified natively via `ir/test_inter_pred.ll` and `ir/test_mv_pred.ll` (19/19 tests pass).

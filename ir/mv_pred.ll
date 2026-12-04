@@ -101,3 +101,33 @@ add_tmv:
   %final_cnt = load i32, ptr %cnt, align 4
   ret i32 %final_cnt
 }
+
+; AV2 Sub-Block 2x2 Temporal MFMV Projection (4 sub-blocks)
+define void @av2_mv_subblock_mfmv_4x4(
+    ptr %col_mvs, i32 %cur_dist, i32 %ref_dist, ptr %out_mvs) {
+entry:
+  br label %sb_loop
+
+sb_loop:
+  %i = phi i32 [ 0, %entry ], [ %in, %sb_loop ]
+  %pr = getelementptr inbounds %Av2Mv, ptr %col_mvs, i32 %i, i32 0
+  %pc = getelementptr inbounds %Av2Mv, ptr %col_mvs, i32 %i, i32 1
+  %r16 = load i16, ptr %pr, align 2
+  %c16 = load i16, ptr %pc, align 2
+  %r32 = sext i16 %r16 to i32
+  %c32 = sext i16 %c16 to i32
+  %pr32 = call i32 @av2_mv_project_temporal(i32 %r32, i32 %cur_dist, i32 %ref_dist)
+  %pc32 = call i32 @av2_mv_project_temporal(i32 %c32, i32 %cur_dist, i32 %ref_dist)
+  %or16 = trunc i32 %pr32 to i16
+  %oc16 = trunc i32 %pc32 to i16
+  %opr = getelementptr inbounds %Av2Mv, ptr %out_mvs, i32 %i, i32 0
+  %opc = getelementptr inbounds %Av2Mv, ptr %out_mvs, i32 %i, i32 1
+  store i16 %or16, ptr %opr, align 2
+  store i16 %oc16, ptr %opc, align 2
+  %in = add i32 %i, 1
+  %cont = icmp slt i32 %in, 4
+  br i1 %cont, label %sb_loop, label %done
+
+done:
+  ret void
+}

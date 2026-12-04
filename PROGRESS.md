@@ -15,7 +15,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M7**: AV2 Inter Prediction & Motion Compensation (8-tap/6-tap sub-pel MC, compound blend, warped) in pure MLIR (`mlir/inter_pred.mlir`) + native test
 - [x] **M8**: AV2 In-Loop Filters (Deblocking, CDEF, Loop Restoration Wiener & SGR) in pure MLIR (`mlir/loop_filter.mlir`) + native test
 - [x] **M9**: 7-Target GPU & Accelerator Lowering Pipelines (`mlir/targets/gpu_kernels.mlir`, `mlir/targets/tenstorrent.mlir`) + cross-compilation verification
-- [ ] **M10**: End-to-End AV2 Encoder & Decoder Pipeline in pure LLVM IR + MLIR (`ir/codec_pipeline.ll`, `ir/test_e2e.ll`) + full verification
+- [x] **M10**: End-to-End AV2 Encoder & Decoder Pipeline in pure LLVM IR + MLIR (`ir/codec_pipeline.ll`, `ir/test_e2e.ll`) + full verification
 
 ---
 
@@ -109,3 +109,16 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
     5. `intel gpu` (MLIR SPIR-V + LLVM `spirv64`)
     6. `metal gpu` (Metal SPIR-V MLIR + `spirv32`)
     7. `tenstorrent` (32x32 Tensix tile IR + `riscv32` Baby-RISC ISA)
+
+### M10 — End-to-End AV2 Frame Encoder & Decoder Pipeline (Pure LLVM IR + MLIR)
+- **Date**: 2026-12-03
+- **Status**: Complete
+- **Files**: `ir/codec_pipeline.ll`, `ir/test_e2e.ll`
+- **Summary**:
+  - Implemented closed-loop AV2 16x16 keyframe encoder (`av2_encode_frame_16x16`) and decoder (`av2_decode_frame_16x16`) in 100% pure LLVM 23 IR orchestrating pure MLIR compute kernels via bare-pointer ABI.
+  - Encoder performs per-4x4-block SAD intra mode search across all 6 modes (`DC`, `V`, `H`, `SMOOTH`, `PAETH`, `D45`), 2D DCT-II transform, quantization, adaptive 15-bit CDF arithmetic coding, local closed-loop reconstruction, and OBU framing (`OBU_TEMPORAL_DELIMITER` + `OBU_SEQUENCE_HEADER` + `OBU_FRAME`).
+  - Decoder parses OBU headers, decodes modes and quantized coefficients with synchronized adaptive CDFs, dequantizes, applies inverse 2D DCT-II, and reconstructs pixels.
+  - Full verification (`make verify && make test && make targets`) passed with exit code 0:
+    - All 11 `.ll` and 7 `.mlir` modules verified cleanly.
+    - All 7 native ARM64 tests passed, including `[PASS] test_e2e: AV2 16x16 encode->OBU->decode OK! (196 bytes, SSE=26/256)` (MSE = 0.10, PSNR = 58.1 dB).
+    - All 7 target backends (`arm64`, `x86_64`, `nvidia`, `amd`, `intel`, `metal`, `tenstorrent`) compiled cleanly.

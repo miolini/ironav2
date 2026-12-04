@@ -503,3 +503,139 @@ loop:
 done:
   ret i32 %acc_next
 }
+
+; ============================================================================
+; AV2 Transform Block (4x4) Diagonal Zigzag Scan + EOB Coefficient Coding
+; Scan order: [0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15]
+; eob_cdf: 17-symbol adaptive CDF (eob in 0..16), tok_cdf: 4-symbol token CDF
+; ============================================================================
+
+@av2_scan_4x4 = private unnamed_addr constant [16 x i32] [
+  i32 0, i32 1, i32 4, i32 8,
+  i32 5, i32 2, i32 3, i32 6,
+  i32 9, i32 12, i32 13, i32 10,
+  i32 7, i32 11, i32 14, i32 15
+], align 16
+
+define void @av2_ec_encode_txb4x4(ptr %enc, ptr %qcoeff, ptr %eob_cdf, ptr %tok_cdf) {
+entry:
+  ; Find eob = 1 + last non-zero scan index (0 if all-zero block)
+  br label %find_eob
+
+find_eob:
+  %si = phi i32 [ 0, %entry ], [ %si_next, %find_eob ]
+  %eob = phi i32 [ 0, %entry ], [ %eob_next, %find_eob ]
+  %pscan = getelementptr inbounds [16 x i32], ptr @av2_scan_4x4, i32 0, i32 %si
+  %pos = load i32, ptr %pscan, align 4
+  %pq = getelementptr inbounds i32, ptr %qcoeff, i32 %pos
+  %qv = load i32, ptr %pq, align 4
+  %nz = icmp ne i32 %qv, 0
+  %si_p1 = add i32 %si, 1
+  %eob_next = select i1 %nz, i32 %si_p1, i32 %eob
+  %si_next = add i32 %si, 1
+  %fcont = icmp slt i32 %si_next, 16
+  br i1 %fcont, label %find_eob, label %emit_eob
+
+emit_eob:
+  call void @av2_ec_encode_symbol(ptr %enc, i32 %eob_next, ptr %eob_cdf, i32 17, i32 1)
+  %has_nz = icmp sgt i32 %eob_next, 0
+  br i1 %has_nz, label %code_loop, label %done
+
+code_loop:
+  %k = phi i32 [ 0, %emit_eob ], [ %k_next, %code_next ]
+  %ps = getelementptr inbounds [16 x i32], ptr @av2_scan_4x4, i32 0, i32 %k
+  %cpos = load i32, ptr %ps, align 4
+  %pc = getelementptr inbounds i32, ptr %qcoeff, i32 %cpos
+  %val = load i32, ptr %pc, align 4
+  %is_z = icmp eq i32 %val, 0
+  br i1 %is_z, label %c_zero, label %c_nz
+
+c_zero:
+  call void @av2_ec_encode_symbol(ptr %enc, i32 0, ptr %tok_cdf, i32 4, i32 1)
+  br label %code_next
+
+c_nz:
+  %is_neg = icmp slt i32 %val, 0
+  %nv = sub i32 0, %val
+  %mag = select i1 %is_neg, i32 %nv, i32 %val
+  %sign = select i1 %is_neg, i32 1, i32 0
+  %is1 = icmp eq i32 %mag, 1
+  %is2 = icmp eq i32 %mag, 2
+  %t0 = select i1 %is2, i32 2, i32 3
+  %tok = select i1 %is1, i32 1, i32 %t0
+  call void @av2_ec_encode_symbol(ptr %enc, i32 %tok, ptr %tok_cdf, i32 4, i32 1)
+  call void @av2_ec_encode_bool(ptr %enc, i32 %sign, i32 16384)
+  %is_esc = icmp eq i32 %tok, 3
+  br i1 %is_esc, label %c_esc, label %code_next
+
+c_esc:
+  %rem = sub i32 %mag, 3
+  call void @av2_ec_encode_literal(ptr %enc, i32 %rem, i32 11)
+  br label %code_next
+
+code_next:
+  %k_next = add i32 %k, 1
+  %k_cont = icmp slt i32 %k_next, %eob_next
+  br i1 %k_cont, label %code_loop, label %done
+
+done:
+  ret void
+}
+
+define void @av2_ec_decode_txb4x4(ptr %dec, ptr %qcoeff, ptr %eob_cdf, ptr %tok_cdf) {
+entry:
+  ; Zero-initialize output block
+  br label %zero_loop
+
+zero_loop:
+  %z = phi i32 [ 0, %entry ], [ %z_next, %zero_loop ]
+  %pz = getelementptr inbounds i32, ptr %qcoeff, i32 %z
+  store i32 0, ptr %pz, align 4
+  %z_next = add i32 %z, 1
+  %zcont = icmp slt i32 %z_next, 16
+  br i1 %zcont, label %zero_loop, label %read_eob
+
+read_eob:
+  %eob = call i32 @av2_ec_decode_symbol(ptr %dec, ptr %eob_cdf, i32 17, i32 1)
+  %has_nz = icmp sgt i32 %eob, 0
+  br i1 %has_nz, label %dec_loop, label %done
+
+dec_loop:
+  %k = phi i32 [ 0, %read_eob ], [ %k_next, %dec_store ]
+  %tok = call i32 @av2_ec_decode_symbol(ptr %dec, ptr %tok_cdf, i32 4, i32 1)
+  %is_z = icmp eq i32 %tok, 0
+  br i1 %is_z, label %dec_store_zero, label %dec_nz
+
+dec_store_zero:
+  br label %dec_store
+
+dec_nz:
+  %sign = call i32 @av2_ec_decode_bool(ptr %dec, i32 16384)
+  %is_esc = icmp eq i32 %tok, 3
+  br i1 %is_esc, label %dec_esc, label %dec_apply_sign
+
+dec_esc:
+  %rem = call i32 @av2_ec_decode_literal(ptr %dec, i32 11)
+  %emag = add i32 %rem, 3
+  br label %dec_apply_sign
+
+dec_apply_sign:
+  %mag = phi i32 [ %tok, %dec_nz ], [ %emag, %dec_esc ]
+  %is_neg = icmp ne i32 %sign, 0
+  %nmag = sub i32 0, %mag
+  %sval = select i1 %is_neg, i32 %nmag, i32 %mag
+  br label %dec_store
+
+dec_store:
+  %final_val = phi i32 [ 0, %dec_store_zero ], [ %sval, %dec_apply_sign ]
+  %ps = getelementptr inbounds [16 x i32], ptr @av2_scan_4x4, i32 0, i32 %k
+  %cpos = load i32, ptr %ps, align 4
+  %pc = getelementptr inbounds i32, ptr %qcoeff, i32 %cpos
+  store i32 %final_val, ptr %pc, align 4
+  %k_next = add i32 %k, 1
+  %k_cont = icmp slt i32 %k_next, %eob
+  br i1 %k_cont, label %dec_loop, label %done
+
+done:
+  ret void
+}

@@ -14,8 +14,10 @@ declare i64 @av2_ec_enc_finish(ptr)
 declare void @av2_ec_dec_init(ptr, ptr, i64)
 declare i32 @av2_ec_decode_symbol(ptr, ptr, i32, i32)
 declare i32 @av2_ec_decode_literal(ptr, i32)
+declare void @av2_ec_encode_txb4x4(ptr, ptr, ptr, ptr)
+declare void @av2_ec_decode_txb4x4(ptr, ptr, ptr, ptr)
 
-@.str.pass = private unnamed_addr constant [62 x i8] c"[PASS] test_entropy: 256 adaptive 8-ary symbols + literals OK\00"
+@.str.pass = private unnamed_addr constant [76 x i8] c"[PASS] test_entropy: 256 adaptive symbols, literals & EOB/zigzag TXB4x4 OK!\00"
 @.str.fail = private unnamed_addr constant [37 x i8] c"[FAIL] test_entropy: decode mismatch\00"
 
 define i32 @main() {
@@ -79,7 +81,45 @@ dec_ok:
 dec_lit:
   %lit = call i32 @av2_ec_decode_literal(ptr %dec, i32 16)
   %lit_ok = icmp eq i32 %lit, 43981
-  br i1 %lit_ok, label %pass, label %fail
+  br i1 %lit_ok, label %test_txb, label %fail
+
+test_txb:
+  ; Test AV2 EOB + diagonal zigzag 4x4 transform block coding (sparse block: DC=12, AC[1]=-2, AC[4]=1)
+  %eob_ce = alloca [18 x i16], align 2
+  %eob_cd = alloca [18 x i16], align 2
+  %tok_ce = alloca [5 x i16], align 2
+  %tok_cd = alloca [5 x i16], align 2
+  %qc_in = alloca [16 x i32], align 16
+  %qc_out = alloca [16 x i32], align 16
+  store [16 x i32] [i32 12, i32 -2, i32 0, i32 0, i32 1, i32 0, i32 0, i32 0, i32 0, i32 0, i32 0, i32 0, i32 0, i32 0, i32 0, i32 0], ptr %qc_in, align 16
+
+  call void @av2_cdf_init_uniform(ptr %eob_ce, i32 17)
+  call void @av2_cdf_init_uniform(ptr %eob_cd, i32 17)
+  call void @av2_cdf_init_uniform(ptr %tok_ce, i32 4)
+  call void @av2_cdf_init_uniform(ptr %tok_cd, i32 4)
+
+  call void @av2_ec_enc_init(ptr %enc, ptr %buf, i64 1024)
+  call void @av2_ec_encode_txb4x4(ptr %enc, ptr %qc_in, ptr %eob_ce, ptr %tok_ce)
+  %tb_len = call i64 @av2_ec_enc_finish(ptr %enc)
+
+  call void @av2_ec_dec_init(ptr %dec, ptr %buf, i64 %tb_len)
+  call void @av2_ec_decode_txb4x4(ptr %dec, ptr %qc_out, ptr %eob_cd, ptr %tok_cd)
+
+  br label %txb_chk
+
+txb_chk:
+  %t = phi i32 [ 0, %test_txb ], [ %t_next, %txb_ok ]
+  %pi = getelementptr inbounds [16 x i32], ptr %qc_in, i32 0, i32 %t
+  %po = getelementptr inbounds [16 x i32], ptr %qc_out, i32 0, i32 %t
+  %vi = load i32, ptr %pi, align 4
+  %vo = load i32, ptr %po, align 4
+  %eq = icmp eq i32 %vi, %vo
+  br i1 %eq, label %txb_ok, label %fail
+
+txb_ok:
+  %t_next = add i32 %t, 1
+  %t_cont = icmp slt i32 %t_next, 16
+  br i1 %t_cont, label %txb_chk, label %pass
 
 pass:
   %_p = call i32 @puts(ptr @.str.pass)

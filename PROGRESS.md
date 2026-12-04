@@ -21,6 +21,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M13**: AV2 56-Angle Directional Intra, SMOOTH_V/SMOOTH_H, and Recursive Filter Intra in pure MLIR
 - [x] **M14**: AV2 Affine Warped Motion Compensation and OPFL (Optical Flow Refinement) in pure MLIR
 - [x] **M15**: AV2 CDEF Direction Search, Self-Guided Restoration (SGR), and Cross-Component Sample Offset (CCSO) in pure MLIR
+- [x] **M16**: AV2 EOB (End-of-Block) + Diagonal Zigzag Transform Block (`TXB4x4`) Entropy Coding in pure LLVM IR
 
 ---
 
@@ -187,3 +188,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Added AV2 Self-Guided Restoration (`av2_lr_sgr_4x4`) computing 3x3 box mean/variance and edge-preserving guided gain `a = (var << 8) / (var + eps)`.
   - Added AV2 Cross-Component Sample Offset (`av2_ccso_filter_4x4`), quantizing co-located luma neighbor differences into a 9-entry signed chroma offset LUT.
   - Verified natively via `ir/test_loop_filter.ll`: `[PASS] test_loop_filter: Deblock, CDEF+Dir, Wiener LR, SGR LR, and CCSO OK!`.
+
+### M16 — AV2 EOB + Diagonal Zigzag Transform Block Entropy Coding (Pure LLVM IR)
+- **Date**: 2026-12-03
+- **Status**: Complete
+- **Files**: `ir/entropy.ll`, `ir/test_entropy.ll`
+- **Summary**:
+  - Added AV2 diagonal zigzag scan table (`@av2_scan_4x4`) and EOB-terminated 4x4 transform block entropy coder (`av2_ec_encode_txb4x4`, `av2_ec_decode_txb4x4`) using a 17-ary adaptive EOB CDF (`eob in 0..16`) + adaptive 4-ary magnitude token CDF.
+  - Skips trailing zero coefficients completely (`eob == 0` encodes in a single symbol), matching AV2's sparse transform block coding structure.
+  - Verified natively via `ir/test_entropy.ll`: `[PASS] test_entropy: 256 adaptive symbols, literals & EOB/zigzag TXB4x4 OK!`.

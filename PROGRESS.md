@@ -60,6 +60,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M52**: Full 23-Field AV2 / AVM v15.0.0 Frame Header Codec (`%Av2SpecFrameHdr`, `coded_lossless` derivation, byte-aligned tile offset) in pure LLVM IR (`ir/av2_spec_obu.ll`, `ir/test_av2_spec_obu.ll`)
 - [x] **M53**: AV2 Default Q15 CDF Context Tables & 8-Slot `primary_ref_frame` Context Bank (`ir/cdf_tables.ll`, `ir/test_cdf_tables.ll`)
 - [x] **M54**: Arbitrary-Resolution (`W × H`) Pure LLVM IR + MLIR AV2 MSAC + Level-Map `TXB` + In-Loop Deblocking Frame Codec (`ir/frame_codec.ll`, `ir/test_frame_codec.ll`, verified on full CIF `352×288`)
+- [x] **M55**: Real AVM v15.0.0 Tile Payload MSAC Bootstrap & Compliance Cross-Check against VideoLAN `dav2d` (`ir/test_av2_spec_obu.ll`)
 
 ---
 
@@ -560,3 +561,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Built `@av2_encode_frame_wx_h_msac` and `@av2_decode_frame_wx_h_msac` in pure LLVM 23 IR driving arbitrary `W × H` resolutions with OBU framing, 23-field `%Av2SpecFrameHdr`, AV2 default Q15 `%Av2FrameContext`, AV2-exact 15-bit MSAC (`ir/msac.ll`), full level-map `TXB` (`ir/txb_msac.ll`), MLIR 6-mode intra prediction, 4×4 DCT-II, quantization, and frame-level in-loop deblocking.
   - Verified natively on full CIF `352×288` (`101,376` pixels / `6,336` blocks): `[PASS] test_frame_codec: CIF 352x288 MSAC+TXB+DBF OK! (12257 B / 101376 B, MSE=0.09)` (8.27× compression, 58.6 dB PSNR, 23/23 native tests pass).
+
+### M55 — Real AVM v15.0.0 Tile Payload MSAC Bootstrap & `dav2d` Cross-Check
+- **Date**: 2026-12-04
+- **Status**: Complete
+- **Files**: `ir/test_av2_spec_obu.ll`
+- **Summary**:
+  - Extended `ir/test_av2_spec_obu.ll` to initialize `%Av2Msac` + `%Av2FrameContext` directly on the real official AVM v15.0.0 keyframe OBU tile payload (`avm-v15.0.0-bus.352x288.l10.deltaq1.obu`) and decode initial adaptive partition/intra/equi symbols with invariant checks (`rng >= 32768`, valid alphabet bounds).
+  - Cross-checked both real AVM v15.0.0 test vectors (`352×288` 8-bit `I420` and `352×288` 10-bit `I422`, 10/10 frames each) against the locally built VideoLAN `dav2d cf399e2` binary.

@@ -6,6 +6,12 @@
 %BitWriter = type { ptr, i64, i64, i64, i32 }
 %Av2SpecSeqHdr = type { i32, i32, i32, i32, i32, i32, i32, i32 }
 %Av2SpecFrameHdr = type { i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32 }
+%Av2Msac = type { ptr, ptr, i64, i32, i32, i32 }
+%Av2TxbCdfs = type { [3 x i16], [6 x i16], [4 x i16], [5 x i16], [5 x i16], [3 x i16] }
+%Av2FrameContext = type {
+  [4 x [9 x i16]], [7 x i16], [5 x i16], [3 x i16],
+  [5 x i16], [5 x i16], [3 x i16], [9 x i16], [3 x i16], %Av2TxbCdfs
+}
 
 declare ptr @fopen(ptr, ptr)
 declare i64 @fread(ptr, i64, i64, ptr)
@@ -20,6 +26,10 @@ declare void @av2_bw_init(ptr, ptr, i64)
 declare i64 @av2_bw_bytes_written(ptr)
 declare void @av2_spec_write_frame_hdr_full(ptr, ptr)
 declare i32 @av2_spec_parse_frame_hdr_full(ptr, ptr)
+declare void @av2_cdf_ctx_init_default(ptr, i32)
+declare void @av2_msac_init(ptr, ptr, i64, i32)
+declare i32 @av2_msac_decode_symbol_adapt(ptr, ptr, i32)
+declare i32 @av2_msac_decode_bool_equi(ptr)
 declare ptr @malloc(i64)
 declare void @free(ptr)
 
@@ -188,6 +198,28 @@ kf_skip:
 
 parse_kf:
   %kf_rc = call i32 @av2_spec_parse_frame_hdr_preamble(ptr %fbr, i32 %ftv, i32 %seq8_id, ptr %fh_info)
+  ; Bootstrap AV2-exact 15-bit MSAC directly on the real AVM v15.0.0 keyframe OBU payload!
+  %kf_msac = alloca %Av2Msac, align 8
+  %kf_ctx = alloca %Av2FrameContext, align 8
+  %kf_plen = load i64, ptr %fpl, align 8
+  %kf_tile_ptr = getelementptr inbounds i8, ptr %fptr, i64 16
+  %kf_tile_len = sub i64 %kf_plen, 16
+  call void @av2_cdf_ctx_init_default(ptr %kf_ctx, i32 64)
+  call void @av2_msac_init(ptr %kf_msac, ptr %kf_tile_ptr, i64 %kf_tile_len, i32 0)
+  %p_pcdf = getelementptr inbounds %Av2FrameContext, ptr %kf_ctx, i32 0, i32 0, i32 0, i32 0
+  %psym0 = call i32 @av2_msac_decode_symbol_adapt(ptr %kf_msac, ptr %p_pcdf, i32 7)
+  %p_icdf = getelementptr inbounds %Av2FrameContext, ptr %kf_ctx, i32 0, i32 1, i32 0
+  %isym0 = call i32 @av2_msac_decode_symbol_adapt(ptr %kf_msac, ptr %p_icdf, i32 5)
+  %eqb0 = call i32 @av2_msac_decode_bool_equi(ptr %kf_msac)
+  %p_mrng = getelementptr inbounds %Av2Msac, ptr %kf_msac, i32 0, i32 3
+  %mrng = load i32, ptr %p_mrng, align 4
+  %mok1 = icmp ule i32 %psym0, 7
+  %mok2 = icmp ule i32 %isym0, 5
+  %mok3 = icmp ule i32 %eqb0, 1
+  %mok4 = icmp uge i32 %mrng, 32768
+  %moka = and i1 %mok1, %mok2
+  %mokb = and i1 %mok3, %mok4
+  %mok = and i1 %moka, %mokb
   call void @free(ptr %fbuf)
   %tot_obus = load i32, ptr %counts, align 4
   %p_ft = getelementptr inbounds [4 x i32], ptr %counts, i32 0, i32 3
@@ -200,7 +232,8 @@ parse_kf:
   %ok_sc4 = icmp eq i32 %kff, 1
   %ok_sc12 = and i1 %ok_sc1, %ok_sc2
   %ok_sc34 = and i1 %ok_sc3, %ok_sc4
-  %ok_sc = and i1 %ok_sc12, %ok_sc34
+  %ok_sc_pre = and i1 %ok_sc12, %ok_sc34
+  %ok_sc = and i1 %ok_sc_pre, %mok
   br i1 %ok_sc, label %test_full_fh, label %fail_zero
 
 test_full_fh:

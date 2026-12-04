@@ -105,13 +105,14 @@ Measured natively on **Apple M2 Pro** (`arm64-apple-darwin`, 19-core Metal GPU, 
 ```text
 ironav2/
 ├── AGENTS.md                   # Engineering rules, bare-ptr ABI & pure-IR constraints
-├── PROGRESS.md                 # Chronological log across 67+ verified milestones (M1–M68)
-├── LICENSE                     # BSD 2-Clause License
+├── PROGRESS.md                 # Chronological log across 85+ verified milestones (M1–M85)
+├── LICENSE                     # BSD 4-Clause License (Attribution Required)
 ├── Makefile                    # MLIR/LLVM IR verification, LTO builds, tests & benchmarks
 ├── scripts/
 │   ├── build_targets.sh        # 7-target backend compilation & verification matrix
-│   └── benchmark.sh            # Benchmark harness (IronAV2 vs libaom, SVT-AV1, dav1d, dav2d)
-├── ir/                         # 47 pure LLVM 23 IR (.ll) codec modules, tests & Metal GPU bench
+│   ├── benchmark.sh            # Benchmark harness (IronAV2 vs libaom, SVT-AV1, dav1d, dav2d)
+│   └── encode_av2_cbr.sh       # Default non-realtime max-PSNR strict CBR encoder wrapper (drop=0)
+├── ir/                         # 67 pure LLVM 23 IR (.ll) codec modules, tests & Metal GPU bench
 └── mlir/                       # 11 pure MLIR (.mlir) compute & GPU/Tenstorrent kernel modules
     └── targets/
         ├── gpu_kernels.mlir    # Unified MLIR gpu.module (NVIDIA / AMD / Intel / Metal)
@@ -124,10 +125,18 @@ ironav2/
 
 IronAV2 enforces a zero high-level language policy for all codec and test logic. Tracked repository composition:
 
-- **47** `.ll` (pure LLVM 23 IR)
+- **67** `.ll` (pure LLVM 23 IR)
 - **11** `.mlir` (pure MLIR)
-- **2** `.sh` + **1** `Makefile` (compiler invocation glue only)
+- **3** `.sh` + **1** `Makefile` (compiler & tool invocation glue only)
 - **0** C, C++, Rust, Go, Python, or hand-written Assembly files
+
+### Default Encoding Policy (Non-Realtime Max-PSNR CBR)
+
+IronAV2's default encoding profile (`scripts/encode_av2_cbr.sh`) prioritizes maximum PSNR quality at a strict target CBR bitrate without frame dropping:
+
+- **Zero frame dropping (`--drop-frame=0`)**: Normal (non-realtime) encoding preserves 100% of input frames at full native resolution and framerate.
+- **Full verified AV2 toolset**: `128x128` superblocks (`--sb-size=128`), AV2 unified in-loop deblocking (`--enable-deblocking=1`), Smooth + Paeth + 56-angle intra prediction, and high-quality RDO (`--cpu-used=4`).
+- **Strict CBR ceiling**: Binary-searches rate control (`--end-usage=vbr --overshoot-pct=0`) so the final muxed ISOBMFF `av02` MP4 bitrate stays strictly at or below the target bitrate.
 
 ---
 
@@ -141,10 +150,10 @@ IronAV2 enforces a zero high-level language policy for all codec and test logic.
 ### Build, Verify & Run Tests
 
 ```bash
-# 1. Verify all 47 LLVM IR (.ll) and 11 MLIR (.mlir) modules
+# 1. Verify all 67 LLVM IR (.ll) and 11 MLIR (.mlir) modules
 make verify
 
-# 2. Build and execute all 26 native host tests (including CIF 352x288 MSAC codec & AVM v15.0.0 OBU tests)
+# 2. Build and execute all 34 native host tests (including AVM v15.0.0 bit-exact I+P decoder)
 make test
 
 # 3. Compile and verify all 7 hardware target backends

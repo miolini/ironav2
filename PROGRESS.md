@@ -9,7 +9,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M1**: Repository initialization, `AGENTS.md`, `README.md`, `PROGRESS.md`, `.gitignore`
 - [x] **M2**: Multi-target build & verification harness (`Makefile`, `scripts/build_targets.sh`)
 - [x] **M3**: AV2 Bitstream Reader/Writer & OBU Layer in pure LLVM IR (`ir/bitstream.ll`, `ir/obu.ll`) + native test
-- [ ] **M4**: AV2 Multi-Symbol Arithmetic Entropy Coder (`EcEnc`/`EcDec`, 15-bit CDF adaptation) in pure LLVM IR (`ir/entropy.ll`) + roundtrip test
+- [x] **M4**: AV2 Multi-Symbol Arithmetic Entropy Coder (`EcEnc`/`EcDec`, 15-bit CDF adaptation) in pure LLVM IR (`ir/entropy.ll`) + roundtrip test
 - [ ] **M5**: AV2 2D Transforms (DCT-II, ADST, FlipADST, Identity) & Quantization/Dequantization in pure MLIR (`mlir/transforms.mlir`, `mlir/quant.mlir`) + roundtrip test
 - [ ] **M6**: AV2 Intra Prediction (DC, V, H, Smooth, Paeth, Directional, Recursive, CfL) in pure MLIR (`mlir/intra_pred.mlir`) + native test
 - [ ] **M7**: AV2 Inter Prediction & Motion Compensation (8-tap/6-tap sub-pel MC, compound blend, warped) in pure MLIR (`mlir/inter_pred.mlir`) + native test
@@ -48,3 +48,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Implemented `BitWriter` and `BitReader` in 100% pure LLVM 23 IR (`ir/bitstream.ll`): MSB-first `f(n)` bit read/write, LEB128 unsigned varints, AV2 UVLC variable-length codes, and byte alignment.
   - Implemented AV2 Open Bitstream Unit (OBU) framing (`ir/obu.ll`): OBU header encoding/decoding with LEB128 payload sizes, `OBU_TEMPORAL_DELIMITER`, `OBU_SEQUENCE_HEADER` (including 8/10/12-bit depth and 64/128/256 superblock sizes), and AV2 Frame Header (frame type, `base_q_idx`, tile grid, CDEF damping, loop restoration type).
   - Verified natively on ARM64 via `ir/test_bitstream.ll`: `[PASS] test_bitstream: bits/LEB128/UVLC/OBU verified`.
+
+### M4 — AV2 Multi-Symbol Arithmetic Entropy Coder (Pure LLVM IR)
+- **Date**: 2026-12-03
+- **Status**: Complete
+- **Files**: `ir/entropy.ll`, `ir/test_entropy.ll`
+- **Summary**:
+  - Implemented AV2 15-bit CDF multi-symbol range coder (`Av2EcEnc`, `Av2EcDec`) in 100% pure LLVM 23 IR with carry-propagating byte renormalization, boolean coding, and multi-bit literal coding.
+  - Implemented Daala/AV2-style adaptive CDF update (`av2_cdf_update`) with dynamic adaptation rate schedule (`rate = 4 + (cnt > 15) + (cnt > 31)`) and minimum probability floor clamping to prevent zero-interval collapse.
+  - Verified natively on ARM64 via `ir/test_entropy.ll`: 256 skewed 8-ary symbols + 16-bit literal `0xABCD` compressed below 72 bytes (from 96 raw bytes) and decoded with 100% bit-exact fidelity.

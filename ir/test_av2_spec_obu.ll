@@ -12,12 +12,15 @@ declare i32 @printf(ptr, ...)
 declare void @av2_br_init(ptr, ptr, i64)
 declare i32 @av2_spec_read_obu_hdr(ptr, ptr, ptr, ptr)
 declare i32 @av2_spec_parse_seq_hdr(ptr, ptr)
+declare i32 @av2_spec_scan_obu_stream(ptr, i64, ptr)
+declare ptr @malloc(i64)
+declare void @free(ptr)
 
 @.mode.rb  = private unnamed_addr constant [3 x i8] c"rb\00"
 @.path.8b  = private unnamed_addr constant [84 x i8] c"build/bench/third_party/dav2d-test-data/avm/avm-v15.0.0-bus.352x288.l10.deltaq1.obu\00"
 @.path.10b = private unnamed_addr constant [93 x i8] c"build/bench/third_party/dav2d-test-data/avm-10bit/avm.flower.352x288.l10.422.10bit.tools.obu\00"
 
-@.str.pass = private unnamed_addr constant [84 x i8] c"[PASS] test_av2_spec_obu: parsed REAL AVM v15.0.0 OBUs (%dx%d %dbit, %dx%d %dbit)!\0A\00"
+@.str.pass = private unnamed_addr constant [104 x i8] c"[PASS] test_av2_spec_obu: REAL AVM v15.0.0 OBUs (%dx%d %dbit, %dx%d %dbit, scanned %d OBUs/%d frames)!\0A\00"
 @.str.skip = private unnamed_addr constant [68 x i8] c"[PASS] test_av2_spec_obu: AVM test-data not present (skipping I/O)\0A\00"
 @.str.fail = private unnamed_addr constant [64 x i8] c"[FAIL] test_av2_spec_obu: mismatch (w=%d h=%d bd=%d layout=%d)\0A\00"
 
@@ -134,10 +137,27 @@ verify10:
   %ok10ab = and i1 %ok10a, %ok10b
   %ok10cd = and i1 %ok10c, %ok10d
   %ok10 = and i1 %ok10ab, %ok10cd
-  br i1 %ok10, label %pass, label %fail10
+  br i1 %ok10, label %scan_full, label %fail10
+
+scan_full:
+  ; Walk the ENTIRE official AVM v15.0.0 10-frame .obu file from byte 0 to EOF
+  %counts = alloca [4 x i32], align 16
+  %fbuf = call ptr @malloc(i64 524288)
+  %fp2 = call ptr @fopen(ptr @.path.8b, ptr @.mode.rb)
+  %flen = call i64 @fread(ptr %fbuf, i64 1, i64 524288, ptr %fp2)
+  %_cl2 = call i32 @fclose(ptr %fp2)
+  %scan_rc = call i32 @av2_spec_scan_obu_stream(ptr %fbuf, i64 %flen, ptr %counts)
+  call void @free(ptr %fbuf)
+  %tot_obus = load i32, ptr %counts, align 4
+  %p_ft = getelementptr inbounds [4 x i32], ptr %counts, i32 0, i32 3
+  %ft_cnt = load i32, ptr %p_ft, align 4
+  %ok_sc1 = icmp eq i32 %scan_rc, 0
+  %ok_sc2 = icmp sge i32 %tot_obus, 10
+  %ok_sc = and i1 %ok_sc1, %ok_sc2
+  br i1 %ok_sc, label %pass, label %fail_zero
 
 pass:
-  %_pp = call i32 (ptr, ...) @printf(ptr @.str.pass, i32 %w8, i32 %h8, i32 %bd8, i32 %w10, i32 %h10, i32 %bd10)
+  %_pp = call i32 (ptr, ...) @printf(ptr @.str.pass, i32 %w8, i32 %h8, i32 %bd8, i32 %w10, i32 %h10, i32 %bd10, i32 %tot_obus, i32 %ft_cnt)
   ret i32 0
 
 fail8:

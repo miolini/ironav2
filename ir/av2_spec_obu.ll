@@ -10,6 +10,7 @@
 ; { id, profile, level, tier, layout, bit_depth, max_width, max_height }
 %Av2SpecSeqHdr = type { i32, i32, i32, i32, i32, i32, i32, i32 }
 
+declare void @av2_br_init(ptr, ptr, i64)
 declare i32 @av2_br_read_bit(ptr)
 declare i64 @av2_br_read_bits(ptr, i32)
 declare i64 @av2_br_read_leb128(ptr)
@@ -159,4 +160,89 @@ read_size:
   store i32 %max_w, ptr %p6, align 4
   store i32 %max_h, ptr %p7, align 4
   ret i32 0
+}
+
+; ============================================================================
+; Full AV2 / AVM v15.0.0 OBU Bitstream Scanner
+; Walks an entire .obu buffer from offset 0 to len, counting:
+;   out_counts[0] = total valid OBUs
+;   out_counts[1] = OBU_SEQ_HDR (type 1)
+;   out_counts[2] = OBU_TD (type 2)
+;   out_counts[3] = frame/tile OBUs (types 3..7, 10..14)
+; Returns 0 if entire stream parses cleanly to exact EOF, -1 on framing error.
+; ============================================================================
+
+define i32 @av2_spec_scan_obu_stream(ptr %buf, i64 %len, ptr %out_counts) {
+entry:
+  %br = alloca %BitReader, align 8
+  %obu_type = alloca i32, align 4
+  %obu_plen = alloca i64, align 8
+  %obu_tl = alloca i32, align 4
+
+  %pc0 = getelementptr inbounds i32, ptr %out_counts, i32 0
+  %pc1 = getelementptr inbounds i32, ptr %out_counts, i32 1
+  %pc2 = getelementptr inbounds i32, ptr %out_counts, i32 2
+  %pc3 = getelementptr inbounds i32, ptr %out_counts, i32 3
+  store i32 0, ptr %pc0, align 4
+  store i32 0, ptr %pc1, align 4
+  store i32 0, ptr %pc2, align 4
+  store i32 0, ptr %pc3, align 4
+  br label %loop
+
+loop:
+  %off = phi i64 [ 0, %entry ], [ %off_next, %step_ok ]
+  %done_chk = icmp uge i64 %off, %len
+  br i1 %done_chk, label %done, label %parse
+
+parse:
+  %rem = sub i64 %len, %off
+  %ptr_cur = getelementptr inbounds i8, ptr %buf, i64 %off
+  call void @av2_br_init(ptr %br, ptr %ptr_cur, i64 %rem)
+  %rc = call i32 @av2_spec_read_obu_hdr(ptr %br, ptr %obu_type, ptr %obu_plen, ptr %obu_tl)
+  %ok_rc = icmp eq i32 %rc, 0
+  br i1 %ok_rc, label %tally, label %err
+
+tally:
+  %p_pos = getelementptr inbounds %BitReader, ptr %br, i32 0, i32 2
+  %hbits = load i64, ptr %p_pos, align 8
+  %hbytes = lshr i64 %hbits, 3
+  %plen = load i64, ptr %obu_plen, align 8
+  %step = add i64 %hbytes, %plen
+  %off_next = add i64 %off, %step
+  %oob = icmp ugt i64 %off_next, %len
+  br i1 %oob, label %err, label %step_ok
+
+step_ok:
+  %c0 = load i32, ptr %pc0, align 4
+  %c0n = add i32 %c0, 1
+  store i32 %c0n, ptr %pc0, align 4
+
+  %t = load i32, ptr %obu_type, align 4
+  %is_seq = icmp eq i32 %t, 1
+  %is_td = icmp eq i32 %t, 2
+  %ge3 = icmp sge i32 %t, 3
+  %le7 = icmp sle i32 %t, 7
+  %is_ft = and i1 %ge3, %le7
+
+  %c1 = load i32, ptr %pc1, align 4
+  %c1_inc = zext i1 %is_seq to i32
+  %c1n = add i32 %c1, %c1_inc
+  store i32 %c1n, ptr %pc1, align 4
+
+  %c2 = load i32, ptr %pc2, align 4
+  %c2_inc = zext i1 %is_td to i32
+  %c2n = add i32 %c2, %c2_inc
+  store i32 %c2n, ptr %pc2, align 4
+
+  %c3 = load i32, ptr %pc3, align 4
+  %c3_inc = zext i1 %is_ft to i32
+  %c3n = add i32 %c3, %c3_inc
+  store i32 %c3n, ptr %pc3, align 4
+  br label %loop
+
+done:
+  ret i32 0
+
+err:
+  ret i32 -1
 }

@@ -27,6 +27,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M19**: Real AV2 / AVM v15.0.0 Section-5 OBU & Sequence Header Parser (`ir/av2_spec_obu.ll`) verified on official AVM v15.0.0 `.obu` bitstreams
 - [x] **M20**: AV2 Recursive Superblock Partition Tree (`NONE`, `HORZ`, `VERT`, `SPLIT`, `HORZ_3`, `VERT_3`) in pure LLVM IR (`ir/partition.ll`)
 - [x] **M21**: Multi-Plane 10-bit YUV 4:2:0 AV2 Codec Pipeline (`ir/yuv420_10bit.ll`, `ir/test_yuv420_10bit.ll`) in pure LLVM IR + MLIR
+- [x] **M22**: Full AV2 / AVM v15.0.0 OBU Bitstream Scanner (`av2_spec_scan_obu_stream`) verified to exact EOF on official 10-frame AVM v15.0.0 `.obu` file
 
 ---
 
@@ -247,3 +248,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
     - 20 `.ll` + 7 `.mlir` modules verified cleanly.
     - 11/11 native ARM64 tests passed, including `[PASS] test_yuv420_10bit: 10-bit YUV 4:2:0 OK! (207 B / 768 B, SSE Y=7 U=4 V=6)`.
     - All 7 hardware targets (`arm64`, `x86_64`, `nvidia`, `amd`, `intel`, `metal`, `tenstorrent`) compiled cleanly.
+
+### M22 — Full AVM v15.0.0 OBU Bitstream Scanner (Pure LLVM IR)
+- **Date**: 2026-12-03
+- **Status**: Complete
+- **Files**: `ir/av2_spec_obu.ll`, `ir/test_av2_spec_obu.ll`
+- **Summary**:
+  - Added `av2_spec_scan_obu_stream` in 100% pure LLVM 23 IR walking complete AV2 Section-5 `.obu` streams from byte 0 to exact EOF, validating every OBU length/header and tallying `OBU_SEQ_HDR`, `OBU_TD`, and frame/tile OBUs.
+  - Verified natively against `avm-v15.0.0-bus.352x288.l10.deltaq1.obu`: `[PASS] test_av2_spec_obu: REAL AVM v15.0.0 OBUs (352x288 8bit, 352x288 10bit, scanned 22 OBUs/10 frames)!`.

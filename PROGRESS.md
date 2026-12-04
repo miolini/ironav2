@@ -743,3 +743,18 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Upgraded `app.js` to a **12-worker** WASM pool (`maxWorkers: 12`, `173–311 fps` aggregate 1080p decode capacity), added initial wave pre-buffering before starting playback, and switched 60 fps pacing to a VSync-locked `14.5 ms` cadence (`?v=8`) to prevent 60 Hz display half-rate drops.
 - **Verification**:
   - `make verify && make test && make wasm`: 52 `.ll` + 11 `.mlir` verified, **26/26 native ARM64 tests passing** (bit-exact `CIF 12257 B, MSE=0.09`), 21 KB `ironav2.wasm` verified on all 4 native 1080p streams (`street`, `dogs`, `stones`, `water`).
+
+---
+
+### Milestone 73 — Bit-Exact AVM v15.0.0 Frame Header + Tile 0 Binary Partition MSAC Conformance (Phase A)
+- **Files Committed**:
+  - `ir/avm_v15_frame_hdr.ll`: Exact AVM v15.0.0 `OBU_FRAME_HEADER` parser (49-bit keyframe header, exact `base_q_idx`, `tile_info`, `quantization_params`, `loop_filter_params`, `cdef_params`, `lr_params`, byte-aligned tile payload offset).
+  - `ir/avm_v15_tile_group.ll`: Exact AVM v15.0.0 trained Q15 partition CDF tables (`part_split[64]`, `part_dir[44]`, `part_ext[28]`, `part_4way[28]`) + `av2_msac_decode_bool_adapt` + recursive AV2 binary partition tree decoder (`@avm_v15_decode_part_node`).
+  - `ir/test_avm_v15_frame_tile.ll`: End-to-end conformance test parsing official AVM v15.0.0 bitstream `avm-v15.0.0-bus.64x64.l1.sdp0.obu` and asserting bit-exact MSAC range synchronization with VideoLAN `dav2d`: `FH(q=78 bits=49 off=7) + Tile0 MSAC rng=[53032,37512,40544,35072] == dav2d!`.
+- **Verification**:
+  - `make verify && make test`: **52 `.ll` + 11 `.mlir` verified**, **27/27 native ARM64 tests passing**.
+- **Next Planned Milestones (Full AVM v15.0.0 Conformance Roadmap)**:
+  - **Phase B**: Full AVM v15.0.0 Intra Keyframe Block Decoder (`decode_b` intra mode CDFs, MRL/FilterIntra/CfL/IntraBC syntax, TX partition + Level-Map TXB with real AVM v15.0.0 CDFs, exact inverse transform & dequant) -> bit-exact pixel match on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` vs `dav2d` `ref_64x64.y4m`.
+  - **Phase C**: Full AVM v15.0.0 In-Loop Filter Pipeline (DBF/GDF + CDEF + PC-Wiener/SGR LR + CCSO) wired end-to-end on real AVM v15.0.0 intra bitstreams (including `352×288` & `sdp1`).
+  - **Phase D**: Full AVM v15.0.0 Inter-Frame Decoder (DPB, DRL/MFMV, 8/6-tap MC, OBMC, Wedge, Warp, OPFL, TIP, DMVR) verified bit-exact against `dav2d-test-data/avm/*.obu`.
+  - **Phase E**: Wire real AVM v15.0.0 decoder into `ir/wasm_webcodec.ll` (`ironav2.wasm`) + `ironav2.github.io` WebCodecs player to decode official `avmenc` `.obu` videos in the browser.

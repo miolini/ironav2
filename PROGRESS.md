@@ -46,6 +46,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M38**: AV2 Exact Reversible 4x4 Walsh-Hadamard Transform (`WHT4x4`) for Lossless Mode in pure MLIR (`mlir/transforms.mlir`)
 - [x] **M39**: AV2 Decoder-Side Motion Vector Refinement (`REFINE_MV` / DMVR) in pure MLIR (`mlir/inter_pred.mlir`)
 - [x] **M40**: AV2-Exact 15-bit MSAC Encoder (`av2_msac_enc_*`) paired bit-exact with `dav2d`-matching MSAC Decoder in pure LLVM IR (`ir/msac.ll`, `ir/test_msac.ll`)
+- [x] **M41**: 3-Frame Hierarchical B-Frame GOP (`I0 -> P2 -> B1`) with AV2 OPFL Optical Flow Refinement in pure LLVM IR + MLIR (`ir/codec_pipeline.ll`, `ir/test_e2e.ll`)
 
 ---
 
@@ -431,3 +432,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Implemented the exact Daala / AVM / AV2 15-bit MSAC encoder (`av2_msac_enc_init`, `av2_msac_encode_symbol_adapt`, `av2_msac_enc_finish`) with carry-propagating byte emission, exact `av2_msac_min_prob[7][8]` interval splits, and identical 3-stage CDF adaptation.
   - Verified 64-symbol adaptive 4-ary MSAC encode -> `dav2d`-exact MSAC decode roundtrip bit-for-bit via `ir/test_msac.ll`: `[PASS] test_msac: AV2-exact 15-bit MSAC Enc<->Dec (64 adaptive 4-ary syms) verified!`.
+
+### M41 — 3-Frame Hierarchical B-Frame GOP (`I0 -> P2 -> B1`) with AV2 OPFL (Pure LLVM IR + MLIR)
+- **Date**: 2026-12-04
+- **Status**: Complete
+- **Files**: `ir/codec_pipeline.ll`, `ir/test_e2e.ll`
+- **Summary**:
+  - Added `@av2_encode_b_frame_16x16` and `@av2_decode_b_frame_16x16` to `ir/codec_pipeline.ll`, performing bi-directional prediction from past (`LAST` / `I0`) and future (`ALTREF` / `P2`) reference frames refined by the MLIR AV2 Optical Flow Refinement kernel (`@av2_inter_opfl_refine_4x4`), followed by 4x4 DCT-II, quantization, and AV2 EOB/zigzag `TXB4x4` entropy coding (`OBU_FRAME` with `frame_type = 2`).
+  - Extended `ir/test_e2e.ll` to encode and decode a complete 3-frame hierarchical `I0 -> P2 -> B1` GOP, verifying `[PASS] test_e2e: AV2 3-frame I-P-B GOP (I=195 B SSE=26 | P=39 B SSE=19 | B=143 B SSE=14) OK!`.
+  - Verified `make verify && make test && make targets`: all 32 `.ll` + 11 `.mlir` modules verified, 19/19 native ARM64 tests passed, and 7/7 hardware targets (`arm64`, `x86_64`, `nvidia`, `amd`, `intel`, `metal`, `tenstorrent`) compiled cleanly.

@@ -8,8 +8,10 @@ declare i64 @av2_encode_frame_16x16(ptr, i32, ptr, i64)
 declare i32 @av2_decode_frame_16x16(ptr, i64, ptr)
 declare i64 @av2_encode_inter_frame_16x16(ptr, ptr, i32, ptr, i64)
 declare i32 @av2_decode_inter_frame_16x16(ptr, i64, ptr, ptr)
+declare i64 @av2_encode_b_frame_16x16(ptr, ptr, ptr, i32, ptr, i64)
+declare i32 @av2_decode_b_frame_16x16(ptr, i64, ptr, ptr, ptr)
 
-@.str.pass = private unnamed_addr constant [93 x i8] c"[PASS] test_e2e: AV2 2-frame GOP (I=%lld B SSE=%d | P=%lld B SSE=%d) encode->OBU->decode OK\0A\00"
+@.str.pass = private unnamed_addr constant [98 x i8] c"[PASS] test_e2e: AV2 3-frame I-P-B GOP (I=%lld B SSE=%d | P=%lld B SSE=%d | B=%lld B SSE=%d) OK!\0A\00"
 @.str.fail = private unnamed_addr constant [53 x i8] c"[FAIL] test_e2e: failed (bytes=%lld, rc=%d, SSE=%d)\0A\00"
 
 define i32 @main() {
@@ -136,10 +138,57 @@ pcheck:
   %pok_sse = icmp sle i32 %psse_n, 4096
   %pok12 = and i1 %pok_rc, %pok_sz
   %pok_all = and i1 %pok12, %pok_sse
-  br i1 %pok_all, label %pass, label %fail
+  br i1 %pok_all, label %test_bframe, label %fail
+
+test_bframe:
+  ; Frame B1: temporal midpoint = average(src, src_p), predicted from past I0 (rec) & future P2 (rec_p) with OPFL!
+  %src_b = alloca [256 x i32], align 16
+  %rec_b = alloca [256 x i32], align 16
+  %obu_b = alloca [4096 x i8], align 16
+  br label %bi_l
+bi_l:
+  %bi = phi i32 [ 0, %test_bframe ], [ %bi_n, %bi_l ]
+  %p0 = getelementptr inbounds [256 x i32], ptr %src, i32 0, i32 %bi
+  %p2 = getelementptr inbounds [256 x i32], ptr %src_p, i32 0, i32 %bi
+  %v0 = load i32, ptr %p0, align 4
+  %v2 = load i32, ptr %p2, align 4
+  %b_sum = add i32 %v0, %v2
+  %b_mid = lshr i32 %b_sum, 1
+  %pb = getelementptr inbounds [256 x i32], ptr %src_b, i32 0, i32 %bi
+  store i32 %b_mid, ptr %pb, align 4
+  %bi_n = add i32 %bi, 1
+  %bc = icmp slt i32 %bi_n, 256
+  br i1 %bc, label %bi_l, label %run_b
+
+run_b:
+  %bbytes = call i64 @av2_encode_b_frame_16x16(ptr %src_b, ptr %rec, ptr %rec_p, i32 64, ptr %obu_b, i64 4096)
+  %brc = call i32 @av2_decode_b_frame_16x16(ptr %obu_b, i64 %bbytes, ptr %rec, ptr %rec_p, ptr %rec_b)
+  br label %bsse_l
+
+bsse_l:
+  %bk = phi i32 [ 0, %run_b ], [ %bk_n, %bsse_l ]
+  %bsse = phi i32 [ 0, %run_b ], [ %bsse_n, %bsse_l ]
+  %bps = getelementptr inbounds [256 x i32], ptr %src_b, i32 0, i32 %bk
+  %bpr = getelementptr inbounds [256 x i32], ptr %rec_b, i32 0, i32 %bk
+  %bvs = load i32, ptr %bps, align 4
+  %bvr = load i32, ptr %bpr, align 4
+  %bd = sub i32 %bvs, %bvr
+  %bd2 = mul i32 %bd, %bd
+  %bsse_n = add i32 %bsse, %bd2
+  %bk_n = add i32 %bk, 1
+  %bsc = icmp slt i32 %bk_n, 256
+  br i1 %bsc, label %bsse_l, label %bcheck
+
+bcheck:
+  %bok1 = icmp eq i32 %brc, 0
+  %bok2 = icmp ult i64 %bbytes, %nbytes
+  %bok3 = icmp sle i32 %bsse_n, 4096
+  %bok12 = and i1 %bok1, %bok2
+  %bok = and i1 %bok12, %bok3
+  br i1 %bok, label %pass, label %fail
 
 pass:
-  %_p = call i32 (ptr, ...) @printf(ptr @.str.pass, i64 %nbytes, i32 %sse_next, i64 %pbytes, i32 %psse_n)
+  %_p = call i32 (ptr, ...) @printf(ptr @.str.pass, i64 %nbytes, i32 %sse_next, i64 %pbytes, i32 %psse_n, i64 %bbytes, i32 %bsse_n)
   ret i32 0
 
 fail:

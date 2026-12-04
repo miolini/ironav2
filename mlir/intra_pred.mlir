@@ -550,4 +550,84 @@ module {
         : (i32, memref<4xi32>, memref<4xi32>, i32, memref<16xi32>) -> ()
     return
   }
+
+  // =========================================================================
+  // AV2 4-Tap Cubic Intra Edge Filter ([-1, 5, 5, -1] >> 3, clamped [0,255])
+  // Smooths half-pel reference edge samples without over-blurring sharp edges.
+  // =========================================================================
+  func.func @av2_intra_cubic_edge_4(
+      %ref_in: memref<4xi32>, %prev_edge: i32, %ref_out: memref<4xi32>) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c2 = arith.constant 2 : index
+    %c3 = arith.constant 3 : index
+    %c3_i32 = arith.constant 3 : i32
+    %c4_i32 = arith.constant 4 : i32
+    %c5_i32 = arith.constant 5 : i32
+
+    %v0 = memref.load %ref_in[%c0] : memref<4xi32>
+    %v1 = memref.load %ref_in[%c1] : memref<4xi32>
+    %v2 = memref.load %ref_in[%c2] : memref<4xi32>
+    %v3 = memref.load %ref_in[%c3] : memref<4xi32>
+
+    // o0 = (-prev + 5*v0 + 5*v1 - v2 + 4) >> 3
+    %p0a = arith.addi %v0, %v1 : i32
+    %p0b = arith.muli %p0a, %c5_i32 : i32
+    %p0c = arith.subi %p0b, %prev_edge : i32
+    %p0d = arith.subi %p0c, %v2 : i32
+    %p0e = arith.addi %p0d, %c4_i32 : i32
+    %p0f = arith.shrsi %p0e, %c3_i32 : i32
+    %o0 = func.call @clamp_u8(%p0f) : (i32) -> i32
+    memref.store %o0, %ref_out[%c0] : memref<4xi32>
+
+    // o1 = (-v0 + 5*v1 + 5*v2 - v3 + 4) >> 3
+    %p1a = arith.addi %v1, %v2 : i32
+    %p1b = arith.muli %p1a, %c5_i32 : i32
+    %p1c = arith.subi %p1b, %v0 : i32
+    %p1d = arith.subi %p1c, %v3 : i32
+    %p1e = arith.addi %p1d, %c4_i32 : i32
+    %p1f = arith.shrsi %p1e, %c3_i32 : i32
+    %o1 = func.call @clamp_u8(%p1f) : (i32) -> i32
+    memref.store %o1, %ref_out[%c1] : memref<4xi32>
+
+    // o2 = (-v1 + 5*v2 + 5*v3 - v3 + 4) >> 3
+    %p2a = arith.addi %v2, %v3 : i32
+    %p2b = arith.muli %p2a, %c5_i32 : i32
+    %p2c = arith.subi %p2b, %v1 : i32
+    %p2d = arith.subi %p2c, %v3 : i32
+    %p2e = arith.addi %p2d, %c4_i32 : i32
+    %p2f = arith.shrsi %p2e, %c3_i32 : i32
+    %o2 = func.call @clamp_u8(%p2f) : (i32) -> i32
+    memref.store %o2, %ref_out[%c2] : memref<4xi32>
+
+    memref.store %v3, %ref_out[%c3] : memref<4xi32>
+    return
+  }
+
+  // =========================================================================
+  // AV2 Cross-Component Prediction (CCP) for 4x4 Chroma Blocks
+  // out[i] = clamp(chroma_pred[i] + ((alpha_q4 * luma_res[i] + 8) >> 4) + beta)
+  // =========================================================================
+  func.func @av2_intra_ccp_4x4(
+      %luma_res: memref<16xi32>, %chroma_pred: memref<16xi32>,
+      %alpha_q4: i32, %beta: i32, %out: memref<16xi32>) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c16 = arith.constant 16 : index
+    %c4_i32 = arith.constant 4 : i32
+    %c8_i32 = arith.constant 8 : i32
+
+    scf.for %i = %c0 to %c16 step %c1 {
+      %lr = memref.load %luma_res[%i] : memref<16xi32>
+      %cp = memref.load %chroma_pred[%i] : memref<16xi32>
+      %prod = arith.muli %alpha_q4, %lr : i32
+      %rnd = arith.addi %prod, %c8_i32 : i32
+      %scaled = arith.shrsi %rnd, %c4_i32 : i32
+      %s1 = arith.addi %cp, %scaled : i32
+      %s2 = arith.addi %s1, %beta : i32
+      %val = func.call @clamp_u8(%s2) : (i32) -> i32
+      memref.store %val, %out[%i] : memref<16xi32>
+    }
+    return
+  }
 }

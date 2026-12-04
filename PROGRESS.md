@@ -52,6 +52,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M44**: AV2 Wide 14-Tap Flat-Region Deblocking Filter (`filter14`, Section 7.14.6.4) in pure MLIR (`mlir/loop_filter.mlir`, `ir/test_loop_filter.ll`)
 - [x] **M45**: AV2-Exact MSAC Equiprobable Bool (`bool_equi`), Fixed-Prob Bool (`bool`), and Non-Symmetric Integer (`ns(n)`) Encoder/Decoder in pure LLVM IR (`ir/msac.ll`, `ir/test_msac.ll`)
 - [x] **M46**: AV2 64×64 2D DCT-II (with 32×32 high-freq zero-out), Rectangular 4×8 DCT-II, and Orthonormal 4×4 DST-VII / LGT in pure MLIR (`mlir/transforms.mlir`, `ir/test_tx_quant.ll`)
+- [x] **M47**: AV2 256×256 Superblock Partitioning (`HORZ_4`/`VERT_4`), 4-Tap Cubic Intra Edge Filter, and Cross-Component Prediction (`CCP`) in pure LLVM IR + MLIR (`ir/partition.ll`, `mlir/intra_pred.mlir`)
 
 ---
 
@@ -487,3 +488,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Implemented `@av2_fdst7_4x4` / `@av2_idst7_4x4` (exact orthonormal 4×4 DST-VII / LGT in Q12 fixed-point), `@av2_fdct4x8` / `@av2_idct4x8` (rectangular 4×8 separable 2D DCT-II), and `@av2_fdct64x64` / `@av2_idct64x64` (full 64×64 2D DCT-II with AV2 spec-exact top-left 32×32 high-frequency zero-out using pure integer Q12 cosine interpolation, zero `libm` dependency).
   - Verified natively via `ir/test_tx_quant.ll` (all 19/19 tests pass, max roundtrip error ≤ 2, exact zero at `(32, 32)`).
+
+### M47 — AV2 256×256 Superblock (`HORZ_4`/`VERT_4`), 4-Tap Cubic Edge Filter, and Cross-Component Prediction (`CCP`)
+- **Date**: 2026-12-04
+- **Status**: Complete
+- **Files**: `ir/partition.ll`, `ir/test_partition.ll`, `mlir/intra_pred.mlir`, `ir/test_intra_pred.ll`
+- **Summary**:
+  - Extended `ir/partition.ll` with AV2 4-way symmetric partitions (`PARTITION_HORZ_4 = 6`, `PARTITION_VERT_4 = 7`, 8-symbol CDF) and verified a full 256×256 AV2 superblock tree (`19` leaves, area = `65536`) in `ir/test_partition.ll`.
+  - Added `@av2_intra_cubic_edge_4` (`[-1, 5, 5, -1] >> 3` cubic edge filter) and `@av2_intra_ccp_4x4` (linear Cross-Component Prediction from reconstructed luma residuals to chroma) in `mlir/intra_pred.mlir`, verified natively in `ir/test_intra_pred.ll`.

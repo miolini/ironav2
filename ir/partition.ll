@@ -51,7 +51,7 @@ read_mode:
   %mi_next = add i32 %mi, 1
   store i32 %mi_next, ptr %mode_idx, align 4
 
-  call void @av2_ec_encode_symbol(ptr %enc, i32 %mode, ptr %part_cdf, i32 6, i32 1)
+  call void @av2_ec_encode_symbol(ptr %enc, i32 %mode, ptr %part_cdf, i32 8, i32 1)
   %half = lshr i32 %sz, 1
   %qtr = lshr i32 %sz, 2
 
@@ -62,6 +62,8 @@ read_mode:
     i32 3, label %case_split
     i32 4, label %case_horz3
     i32 5, label %case_vert3
+    i32 6, label %case_horz4
+    i32 7, label %case_vert4
   ]
 
 case_none:
@@ -104,6 +106,26 @@ case_vert3:
   %x2 = add i32 %x1, %half
   call void @emit_rect(ptr %out_rects, ptr %out_cnt, i32 %x2, i32 %y, i32 %qtr, i32 %sz)
   ret void
+
+case_horz4:
+  call void @emit_rect(ptr %out_rects, ptr %out_cnt, i32 %x, i32 %y, i32 %sz, i32 %qtr)
+  %hy1 = add i32 %y, %qtr
+  call void @emit_rect(ptr %out_rects, ptr %out_cnt, i32 %x, i32 %hy1, i32 %sz, i32 %qtr)
+  %hy2 = add i32 %hy1, %qtr
+  call void @emit_rect(ptr %out_rects, ptr %out_cnt, i32 %x, i32 %hy2, i32 %sz, i32 %qtr)
+  %hy3 = add i32 %hy2, %qtr
+  call void @emit_rect(ptr %out_rects, ptr %out_cnt, i32 %x, i32 %hy3, i32 %sz, i32 %qtr)
+  ret void
+
+case_vert4:
+  call void @emit_rect(ptr %out_rects, ptr %out_cnt, i32 %x, i32 %y, i32 %qtr, i32 %sz)
+  %vx1 = add i32 %x, %qtr
+  call void @emit_rect(ptr %out_rects, ptr %out_cnt, i32 %vx1, i32 %y, i32 %qtr, i32 %sz)
+  %vx2 = add i32 %vx1, %qtr
+  call void @emit_rect(ptr %out_rects, ptr %out_cnt, i32 %vx2, i32 %y, i32 %qtr, i32 %sz)
+  %vx3 = add i32 %vx2, %qtr
+  call void @emit_rect(ptr %out_rects, ptr %out_cnt, i32 %vx3, i32 %y, i32 %qtr, i32 %sz)
+  ret void
 }
 
 ; Decode a recursive AV2 partition tree from arithmetic bitstream
@@ -120,7 +142,7 @@ emit_leaf:
   ret void
 
 dec_mode:
-  %mode = call i32 @av2_ec_decode_symbol(ptr %dec, ptr %part_cdf, i32 6, i32 1)
+  %mode = call i32 @av2_ec_decode_symbol(ptr %dec, ptr %part_cdf, i32 8, i32 1)
   %half = lshr i32 %sz, 1
   %qtr = lshr i32 %sz, 2
 
@@ -131,6 +153,8 @@ dec_mode:
     i32 3, label %case_split
     i32 4, label %case_horz3
     i32 5, label %case_vert3
+    i32 6, label %case_horz4
+    i32 7, label %case_vert4
   ]
 
 case_none:
@@ -172,5 +196,25 @@ case_vert3:
   call void @emit_rect(ptr %out_rects, ptr %out_cnt, i32 %x1, i32 %y, i32 %half, i32 %sz)
   %x2 = add i32 %x1, %half
   call void @emit_rect(ptr %out_rects, ptr %out_cnt, i32 %x2, i32 %y, i32 %qtr, i32 %sz)
+  ret void
+
+case_horz4:
+  call void @emit_rect(ptr %out_rects, ptr %out_cnt, i32 %x, i32 %y, i32 %sz, i32 %qtr)
+  %hy1 = add i32 %y, %qtr
+  call void @emit_rect(ptr %out_rects, ptr %out_cnt, i32 %x, i32 %hy1, i32 %sz, i32 %qtr)
+  %hy2 = add i32 %hy1, %qtr
+  call void @emit_rect(ptr %out_rects, ptr %out_cnt, i32 %x, i32 %hy2, i32 %sz, i32 %qtr)
+  %hy3 = add i32 %hy2, %qtr
+  call void @emit_rect(ptr %out_rects, ptr %out_cnt, i32 %x, i32 %hy3, i32 %sz, i32 %qtr)
+  ret void
+
+case_vert4:
+  call void @emit_rect(ptr %out_rects, ptr %out_cnt, i32 %x, i32 %y, i32 %qtr, i32 %sz)
+  %vx1 = add i32 %x, %qtr
+  call void @emit_rect(ptr %out_rects, ptr %out_cnt, i32 %vx1, i32 %y, i32 %qtr, i32 %sz)
+  %vx2 = add i32 %vx1, %qtr
+  call void @emit_rect(ptr %out_rects, ptr %out_cnt, i32 %vx2, i32 %y, i32 %qtr, i32 %sz)
+  %vx3 = add i32 %vx2, %qtr
+  call void @emit_rect(ptr %out_rects, ptr %out_cnt, i32 %vx3, i32 %y, i32 %qtr, i32 %sz)
   ret void
 }

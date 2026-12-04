@@ -10,6 +10,8 @@ declare void @av2_intra_directional_4x4(ptr, i32, ptr)
 declare void @av2_intra_filter_recursive_4x4(ptr, ptr, i32, ptr)
 declare void @av2_intra_edge_smooth_4(ptr, i32, ptr)
 declare void @av2_intra_mrl_predict_4x4(ptr, ptr, i32, i32, i32, ptr)
+declare void @av2_intra_cubic_edge_4(ptr, i32, ptr)
+declare void @av2_intra_ccp_4x4(ptr, ptr, i32, i32, ptr)
 
 @.str.pass = private unnamed_addr constant [85 x i8] c"[PASS] test_intra_pred: DC/V/H/Smooth-VH/Paeth/56-Angle/FilterIntra/CfL all verified\00"
 @.str.fail = private unnamed_addr constant [41 x i8] c"[FAIL] test_intra_pred: prediction error\00"
@@ -133,7 +135,20 @@ t_mrl:
   %ok_m0 = icmp eq i32 %pm_o0, 200
   %ok_m15 = icmp eq i32 %pm_o15, 230
   %ok_mrl = and i1 %ok_m0, %ok_m15
-  br i1 %ok_mrl, label %pass, label %fail
+  br i1 %ok_mrl, label %t_cubic_ccp, label %fail
+
+t_cubic_ccp:
+  ; 13. AV2 4-tap Cubic Edge Filter on [100,110,120,130] prev=90 -> (-90+500+550-120+4)>>3 = 844>>3 = 105
+  call void @av2_intra_cubic_edge_4(ptr %top, i32 90, ptr %sm_out)
+  %cub0 = load i32, ptr %sm_out, align 4
+  %ok_cub = icmp eq i32 %cub0, 105
+  ; 14. AV2 CCP: chroma_pred[0]=200, luma_res[0]=20, alpha_q4=8 (0.5), beta=-2 -> 200 + 10 - 2 = 208
+  %ccp_out = alloca [16 x i32], align 16
+  call void @av2_intra_ccp_4x4(ptr %luma_ac, ptr %pred, i32 8, i32 -2, ptr %ccp_out)
+  %ccp0 = load i32, ptr %ccp_out, align 4
+  %ok_ccp = icmp eq i32 %ccp0, 208
+  %ok_1314 = and i1 %ok_cub, %ok_ccp
+  br i1 %ok_1314, label %pass, label %fail
 
 pass:
   %_p = call i32 @puts(ptr @.str.pass)

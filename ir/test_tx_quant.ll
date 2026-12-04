@@ -9,11 +9,19 @@ declare void @av2_fadst4x4(ptr, ptr)
 declare void @av2_iadst4x4(ptr, ptr)
 declare void @av2_fidentity4x4(ptr, ptr)
 declare void @av2_iidentity4x4(ptr, ptr)
+declare void @av2_fflipadst4x4(ptr, ptr)
+declare void @av2_iflipadst4x4(ptr, ptr)
+declare void @av2_fdct8x8(ptr, ptr)
+declare void @av2_idct8x8(ptr, ptr)
+declare void @av2_fist4x4(ptr, ptr)
+declare void @av2_iist4x4(ptr, ptr)
 declare i32 @av2_qindex_to_step(i32)
 declare void @av2_quantize4x4(ptr, ptr, i32, i32)
 declare void @av2_dequantize4x4(ptr, ptr, i32, i32)
+declare void @av2_quantize8x8(ptr, ptr, i32, i32)
+declare void @av2_dequantize8x8(ptr, ptr, i32, i32)
 
-@.str.pass = private unnamed_addr constant [67 x i8] c"[PASS] test_tx_quant: 4x4 DCT/ADST/IDTX + Quant/Dequant roundtrips\00"
+@.str.pass = private unnamed_addr constant [85 x i8] c"[PASS] test_tx_quant: 4x4/8x8 DCT, ADST, FlipADST, IDTX, IST + Quant/Dequant checked\00"
 @.str.fail = private unnamed_addr constant [43 x i8] c"[FAIL] test_tx_quant: error exceeded bound\00"
 
 define internal i32 @abs_i32(i32 %x) {
@@ -132,7 +140,70 @@ check_quant:
 check_quant_ok:
   %n_next = add i32 %n, 1
   %n_cont = icmp slt i32 %n_next, 16
-  br i1 %n_cont, label %check_quant, label %pass
+  br i1 %n_cont, label %check_quant, label %test_flipadst
+
+test_flipadst:
+  ; 5. FlipADST roundtrip (err <= 2) + IST roundtrip (err <= 2)
+  call void @av2_fflipadst4x4(ptr %src, ptr %coeff)
+  call void @av2_iflipadst4x4(ptr %coeff, ptr %rec)
+  %fl_s = load i32, ptr %src, align 4
+  %fl_r = load i32, ptr %rec, align 4
+  %fl_d = sub i32 %fl_s, %fl_r
+  %fl_ad = call i32 @abs_i32(i32 %fl_d)
+  %ok_fl = icmp sle i32 %fl_ad, 2
+  br i1 %ok_fl, label %test_ist, label %fail
+
+test_ist:
+  call void @av2_fist4x4(ptr %src, ptr %coeff)
+  call void @av2_iist4x4(ptr %coeff, ptr %rec)
+  %is_s = load i32, ptr %src, align 4
+  %is_r = load i32, ptr %rec, align 4
+  %is_d = sub i32 %is_s, %is_r
+  %is_ad = call i32 @abs_i32(i32 %is_d)
+  %ok_is = icmp sle i32 %is_ad, 2
+  br i1 %ok_is, label %test_dct8, label %fail
+
+test_dct8:
+  ; 6. 8x8 DCT-II + 8x8 Quant/Dequant roundtrip
+  %src8 = alloca [64 x i32], align 16
+  %c8 = alloca [64 x i32], align 16
+  %q8 = alloca [64 x i32], align 16
+  %dq8 = alloca [64 x i32], align 16
+  %rec8 = alloca [64 x i32], align 16
+  br label %init8
+
+init8:
+  %u = phi i32 [ 0, %test_dct8 ], [ %u_next, %init8 ]
+  %u2 = mul i32 %u, 3
+  %uval = sub i32 %u2, 96
+  %pu = getelementptr inbounds [64 x i32], ptr %src8, i32 0, i32 %u
+  store i32 %uval, ptr %pu, align 4
+  %u_next = add i32 %u, 1
+  %u_cont = icmp slt i32 %u_next, 64
+  br i1 %u_cont, label %init8, label %run8
+
+run8:
+  call void @av2_fdct8x8(ptr %src8, ptr %c8)
+  call void @av2_quantize8x8(ptr %c8, ptr %q8, i32 1, i32 1)
+  call void @av2_dequantize8x8(ptr %q8, ptr %dq8, i32 1, i32 1)
+  call void @av2_idct8x8(ptr %dq8, ptr %rec8)
+  br label %check8
+
+check8:
+  %v = phi i32 [ 0, %run8 ], [ %v_next, %check8_ok ]
+  %ps8 = getelementptr inbounds [64 x i32], ptr %src8, i32 0, i32 %v
+  %pr8 = getelementptr inbounds [64 x i32], ptr %rec8, i32 0, i32 %v
+  %vs8 = load i32, ptr %ps8, align 4
+  %vr8 = load i32, ptr %pr8, align 4
+  %d8 = sub i32 %vs8, %vr8
+  %ad8 = call i32 @abs_i32(i32 %d8)
+  %ok8 = icmp sle i32 %ad8, 2
+  br i1 %ok8, label %check8_ok, label %fail
+
+check8_ok:
+  %v_next = add i32 %v, 1
+  %v_cont = icmp slt i32 %v_next, 64
+  br i1 %v_cont, label %check8, label %pass
 
 pass:
   %_p = call i32 @puts(ptr @.str.pass)

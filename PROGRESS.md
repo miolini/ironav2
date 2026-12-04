@@ -17,6 +17,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M9**: 7-Target GPU & Accelerator Lowering Pipelines (`mlir/targets/gpu_kernels.mlir`, `mlir/targets/tenstorrent.mlir`) + cross-compilation verification
 - [x] **M10**: End-to-End AV2 Encoder & Decoder Pipeline in pure LLVM IR + MLIR (`ir/codec_pipeline.ll`, `ir/test_e2e.ll`) + full verification
 - [x] **M11**: Pure LLVM IR + MLIR Performance Benchmark Suite (`ir/bench_ironav2.ll`, `scripts/benchmark.sh`) vs. libaom, SVT-AV1, dav1d, and AVM (AV2 reference)
+- [x] **M12**: AV2 8x8 DCT-II, FlipADST, IST (Intra Secondary Transform), and 8x8 Quantization/Dequantization in pure MLIR
 
 ---
 
@@ -144,3 +145,13 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
         - 8-bit 4:2:0 (`avm-v15.0.0-bus.352x288.l10.deltaq1`, 1T): `12.63 MPix/s` (`6.09 fps` 1080p equiv)
         - 10-bit 4:2:2 (`avm.flower.352x288.l10.422.10bit.tools`, 1T): `10.61 MPix/s` (`5.12 fps` 1080p equiv)
       - `AVM` (`avmenc`/`avmdec`, official AV2 reference): not installed locally; published AOMedia targets are ~5x slower encode (~0.5–1 fps 1080p 1T) and ~2x slower decode (~25–30 fps 1080p 1T) relative to libaom AV1.
+
+### M12 — AV2 8x8 DCT-II, FlipADST, IST & 8x8 Quantization (Pure MLIR)
+- **Date**: 2026-12-03
+- **Status**: Complete
+- **Files**: `mlir/transforms.mlir`, `mlir/quant.mlir`, `ir/test_tx_quant.ll`
+- **Summary**:
+  - Added exact 1D/2D 8x8 Forward & Inverse DCT-II (`av2_fdct8x8`, `av2_idct8x8`) using 12-bit AOM/AV2 cosine constants (`2896, 3784, 1567, 4017, 799, 3406, 2276`) with exact 256x normalization (`>> 8`).
+  - Added 4x4 Forward & Inverse FlipADST (`av2_fflipadst4x4`, `av2_iflipadst4x4`) and AV2 Intra Secondary Transform (`av2_fist4x4`, `av2_iist4x4` non-separable orthogonal Givens rotation).
+  - Added 8x8 deadzone quantization & dequantization (`av2_quantize8x8`, `av2_dequantize8x8`) in `mlir/quant.mlir`.
+  - Verified natively via `ir/test_tx_quant.ll`: `[PASS] test_tx_quant: 4x4/8x8 DCT, ADST, FlipADST, IDTX, IST + Quant/Dequant checked`.

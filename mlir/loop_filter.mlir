@@ -695,4 +695,257 @@ module {
     }
     return
   }
+
+  // =========================================================================
+  // AV2 8-Tap Narrow Deblocking Filter (filter8, 4 left + 4 right samples)
+  // Modifies p2..p0, q0..q2 using 8-weight symmetric flat taps when flat.
+  // =========================================================================
+  func.func @av2_deblock_8tap(
+      %line: memref<8xi32>, %blimit: i32, %flat_thresh: i32) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c2 = arith.constant 2 : index
+    %c3 = arith.constant 3 : index
+    %c4 = arith.constant 4 : index
+    %c5 = arith.constant 5 : index
+    %c6 = arith.constant 6 : index
+    %c7 = arith.constant 7 : index
+    %c2_i32 = arith.constant 2 : i32
+    %c3_i32 = arith.constant 3 : i32
+    %c4_i32 = arith.constant 4 : i32
+
+    %p3 = memref.load %line[%c0] : memref<8xi32>
+    %p2 = memref.load %line[%c1] : memref<8xi32>
+    %p1 = memref.load %line[%c2] : memref<8xi32>
+    %p0 = memref.load %line[%c3] : memref<8xi32>
+    %q0 = memref.load %line[%c4] : memref<8xi32>
+    %q1 = memref.load %line[%c5] : memref<8xi32>
+    %q2 = memref.load %line[%c6] : memref<8xi32>
+    %q3 = memref.load %line[%c7] : memref<8xi32>
+
+    %ed = arith.subi %p0, %q0 : i32
+    %ead = func.call @lf_abs(%ed) : (i32) -> i32
+    %d1 = arith.subi %p1, %p0 : i32
+    %ad1 = func.call @lf_abs(%d1) : (i32) -> i32
+    %d2 = arith.subi %q1, %q0 : i32
+    %ad2 = func.call @lf_abs(%d2) : (i32) -> i32
+
+    %ok0 = arith.cmpi sle, %ead, %blimit : i32
+    %ok1 = arith.cmpi sle, %ad1, %flat_thresh : i32
+    %ok2 = arith.cmpi sle, %ad2, %flat_thresh : i32
+    %ok01 = arith.andi %ok0, %ok1 : i1
+    %do_f = arith.andi %ok01, %ok2 : i1
+
+    scf.if %do_f {
+      // op2 = (3*p3 + 2*p2 + p1 + p0 + q0 + 4) >> 3
+      %a2 = arith.muli %p3, %c3_i32 : i32
+      %b2 = arith.muli %p2, %c2_i32 : i32
+      %s2a = arith.addi %a2, %b2 : i32
+      %s2b = arith.addi %s2a, %p1 : i32
+      %s2c = arith.addi %s2b, %p0 : i32
+      %s2d = arith.addi %s2c, %q0 : i32
+      %s2e = arith.addi %s2d, %c4_i32 : i32
+      %op2 = arith.shrsi %s2e, %c3_i32 : i32
+
+      // op1 = (2*p3 + p2 + 2*p1 + p0 + q0 + q1 + 4) >> 3
+      %a1 = arith.muli %p3, %c2_i32 : i32
+      %b1 = arith.muli %p1, %c2_i32 : i32
+      %s1a = arith.addi %a1, %p2 : i32
+      %s1b = arith.addi %s1a, %b1 : i32
+      %s1c = arith.addi %s1b, %p0 : i32
+      %s1d = arith.addi %s1c, %q0 : i32
+      %s1e = arith.addi %s1d, %q1 : i32
+      %s1f = arith.addi %s1e, %c4_i32 : i32
+      %op1 = arith.shrsi %s1f, %c3_i32 : i32
+
+      // op0 = (p3 + p2 + p1 + 2*p0 + q0 + q1 + q2 + 4) >> 3
+      %b0 = arith.muli %p0, %c2_i32 : i32
+      %s0a = arith.addi %p3, %p2 : i32
+      %s0b = arith.addi %s0a, %p1 : i32
+      %s0c = arith.addi %s0b, %b0 : i32
+      %s0d = arith.addi %s0c, %q0 : i32
+      %s0e = arith.addi %s0d, %q1 : i32
+      %s0f = arith.addi %s0e, %q2 : i32
+      %s0g = arith.addi %s0f, %c4_i32 : i32
+      %op0 = arith.shrsi %s0g, %c3_i32 : i32
+
+      // oq0 = (q3 + q2 + q1 + 2*q0 + p0 + p1 + p2 + 4) >> 3
+      %bq0 = arith.muli %q0, %c2_i32 : i32
+      %t0a = arith.addi %q3, %q2 : i32
+      %t0b = arith.addi %t0a, %q1 : i32
+      %t0c = arith.addi %t0b, %bq0 : i32
+      %t0d = arith.addi %t0c, %p0 : i32
+      %t0e = arith.addi %t0d, %p1 : i32
+      %t0f = arith.addi %t0e, %p2 : i32
+      %t0g = arith.addi %t0f, %c4_i32 : i32
+      %oq0 = arith.shrsi %t0g, %c3_i32 : i32
+
+      // oq1 = (2*q3 + q2 + 2*q1 + q0 + p0 + p1 + 4) >> 3
+      %aq1 = arith.muli %q3, %c2_i32 : i32
+      %bq1 = arith.muli %q1, %c2_i32 : i32
+      %t1a = arith.addi %aq1, %q2 : i32
+      %t1b = arith.addi %t1a, %bq1 : i32
+      %t1c = arith.addi %t1b, %q0 : i32
+      %t1d = arith.addi %t1c, %p0 : i32
+      %t1e = arith.addi %t1d, %p1 : i32
+      %t1f = arith.addi %t1e, %c4_i32 : i32
+      %oq1 = arith.shrsi %t1f, %c3_i32 : i32
+
+      // oq2 = (3*q3 + 2*q2 + q1 + q0 + p0 + 4) >> 3
+      %aq2 = arith.muli %q3, %c3_i32 : i32
+      %bq2 = arith.muli %q2, %c2_i32 : i32
+      %t2a = arith.addi %aq2, %bq2 : i32
+      %t2b = arith.addi %t2a, %q1 : i32
+      %t2c = arith.addi %t2b, %q0 : i32
+      %t2d = arith.addi %t2c, %p0 : i32
+      %t2e = arith.addi %t2d, %c4_i32 : i32
+      %oq2 = arith.shrsi %t2e, %c3_i32 : i32
+
+      memref.store %op2, %line[%c1] : memref<8xi32>
+      memref.store %op1, %line[%c2] : memref<8xi32>
+      memref.store %op0, %line[%c3] : memref<8xi32>
+      memref.store %oq0, %line[%c4] : memref<8xi32>
+      memref.store %oq1, %line[%c5] : memref<8xi32>
+      memref.store %oq2, %line[%c6] : memref<8xi32>
+    }
+    return
+  }
+
+  // =========================================================================
+  // AV2 Guided Deblocking Filter (GDF) for 4x4 Blocks
+  // Uses local 3x3 mean/variance guided filtering across deblocked boundaries
+  // to suppress residual blocking without blurring true edges.
+  // =========================================================================
+  func.func @av2_gdf_filter_4x4(
+      %in_win: memref<64xi32>, %guide_win: memref<64xi32>,
+      %eps: i32, %out: memref<16xi32>) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c2 = arith.constant 2 : index
+    %c3_idx = arith.constant 3 : index
+    %c4 = arith.constant 4 : index
+    %c8 = arith.constant 8 : index
+    %c0_i32 = arith.constant 0 : i32
+    %c4_i32 = arith.constant 4 : i32
+    %c9_i32 = arith.constant 9 : i32
+    %c255_i32 = arith.constant 255 : i32
+
+    scf.for %r = %c0 to %c4 step %c1 {
+      %wr = arith.addi %r, %c2 : index
+      %ob = arith.muli %r, %c4 : index
+      scf.for %c = %c0 to %c4 step %c1 {
+        %wc = arith.addi %c, %c2 : index
+        // 3x3 cross-covariance & guide variance
+        %sum_p, %sum_g, %sum_gg, %sum_gp = scf.for %dr = %c0 to %c3_idx step %c1
+            iter_args(%ap = %c0_i32, %ag = %c0_i32, %agg = %c0_i32, %agp = %c0_i32)
+            -> (i32, i32, i32, i32) {
+          %rr0 = arith.addi %wr, %dr : index
+          %rr = arith.subi %rr0, %c1 : index
+          %rb = arith.muli %rr, %c8 : index
+          %bp, %bg, %bgg, %bgp = scf.for %dc = %c0 to %c3_idx step %c1
+              iter_args(%xp = %ap, %xg = %ag, %xgg = %agg, %xgp = %agp)
+              -> (i32, i32, i32, i32) {
+            %cc0 = arith.addi %wc, %dc : index
+            %cc = arith.subi %cc0, %c1 : index
+            %idx = arith.addi %rb, %cc : index
+            %vp = memref.load %in_win[%idx] : memref<64xi32>
+            %vg = memref.load %guide_win[%idx] : memref<64xi32>
+            %gg = arith.muli %vg, %vg : i32
+            %gp = arith.muli %vg, %vp : i32
+            %np = arith.addi %xp, %vp : i32
+            %ng = arith.addi %xg, %vg : i32
+            %ngg = arith.addi %xgg, %gg : i32
+            %ngp = arith.addi %xgp, %gp : i32
+            scf.yield %np, %ng, %ngg, %ngp : i32, i32, i32, i32
+          }
+          scf.yield %bp, %bg, %bgg, %bgp : i32, i32, i32, i32
+        }
+        %mp = arith.divsi %sum_p, %c9_i32 : i32
+        %mg = arith.divsi %sum_g, %c9_i32 : i32
+        %mgg = arith.divsi %sum_gg, %c9_i32 : i32
+        %mgp = arith.divsi %sum_gp, %c9_i32 : i32
+        %mg2 = arith.muli %mg, %mg : i32
+        %mgmp = arith.muli %mg, %mp : i32
+        %var = arith.subi %mgg, %mg2 : i32
+        %cov = arith.subi %mgp, %mgmp : i32
+        %den = arith.addi %var, %eps : i32
+        %cov_q4 = arith.shli %cov, %c4_i32 : i32
+        %a_q4 = arith.divsi %cov_q4, %den : i32
+        %wrb = arith.muli %wr, %c8 : index
+        %cidx = arith.addi %wrb, %wc : index
+        %gc = memref.load %guide_win[%cidx] : memref<64xi32>
+        %dg = arith.subi %gc, %mg : i32
+        %adg = arith.muli %a_q4, %dg : i32
+        %adg_r = arith.addi %adg, %c4_i32 : i32
+        %adg_s = arith.shrsi %adg_r, %c4_i32 : i32
+        %raw = arith.addi %mp, %adg_s : i32
+        %val = func.call @lf_clamp(%raw, %c0_i32, %c255_i32) : (i32, i32, i32) -> i32
+        %oidx = arith.addi %ob, %c : index
+        memref.store %val, %out[%oidx] : memref<16xi32>
+      }
+    }
+    return
+  }
+
+  // =========================================================================
+  // AV2 Non-Separable PC-Wiener Loop Restoration (3x3 non-separable kernel, Q7)
+  // Convolves 3x3 non-separable weights[9] (sum=128) over 8x8 padded window.
+  // =========================================================================
+  func.func @av2_lr_pc_wiener_4x4(
+      %in_win: memref<64xi32>, %weights: memref<9xi32>, %out: memref<16xi32>) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c2 = arith.constant 2 : index
+    %c3 = arith.constant 3 : index
+    %c4 = arith.constant 4 : index
+    %c8 = arith.constant 8 : index
+    %c0_i32 = arith.constant 0 : i32
+    %c7_i32 = arith.constant 7 : i32
+    %c64_i32 = arith.constant 64 : i32
+    %c255_i32 = arith.constant 255 : i32
+
+    scf.for %r = %c0 to %c4 step %c1 {
+      %wr = arith.addi %r, %c2 : index
+      %ob = arith.muli %r, %c4 : index
+      scf.for %c = %c0 to %c4 step %c1 {
+        %wc = arith.addi %c, %c2 : index
+        %sum = scf.for %dr = %c0 to %c3 step %c1 iter_args(%acc_r = %c0_i32) -> (i32) {
+          %rr0 = arith.addi %wr, %dr : index
+          %rr = arith.subi %rr0, %c1 : index
+          %rb = arith.muli %rr, %c8 : index
+          %wb = arith.muli %dr, %c3 : index
+          %rsum = scf.for %dc = %c0 to %c3 step %c1 iter_args(%acc_c = %acc_r) -> (i32) {
+            %cc0 = arith.addi %wc, %dc : index
+            %cc = arith.subi %cc0, %c1 : index
+            %idx = arith.addi %rb, %cc : index
+            %widx = arith.addi %wb, %dc : index
+            %v = memref.load %in_win[%idx] : memref<64xi32>
+            %w = memref.load %weights[%widx] : memref<9xi32>
+            %p = arith.muli %v, %w : i32
+            %na = arith.addi %acc_c, %p : i32
+            scf.yield %na : i32
+          }
+          scf.yield %rsum : i32
+        }
+        %rnd = arith.addi %sum, %c64_i32 : i32
+        %raw = arith.shrsi %rnd, %c7_i32 : i32
+        %val = func.call @lf_clamp(%raw, %c0_i32, %c255_i32) : (i32, i32, i32) -> i32
+        %oidx = arith.addi %ob, %c : index
+        memref.store %val, %out[%oidx] : memref<16xi32>
+      }
+    }
+    return
+  }
+
+  // =========================================================================
+  // AV2 Luma-Guided Chroma CDEF (applies luma-derived direction to chroma)
+  // =========================================================================
+  func.func @av2_cdef_chroma_4x4(
+      %luma_blk: memref<16xi32>, %chroma_win: memref<64xi32>,
+      %strength: i32, %out: memref<16xi32>) {
+    %dir = func.call @av2_cdef_find_dir_4x4(%luma_blk) : (memref<16xi32>) -> i32
+    func.call @av2_cdef_filter_4x4(%chroma_win, %strength, %dir, %out)
+        : (memref<64xi32>, i32, i32, memref<16xi32>) -> ()
+    return
+  }
 }

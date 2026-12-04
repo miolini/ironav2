@@ -10,6 +10,10 @@ declare i32 @av2_cdef_find_dir_4x4(ptr)
 declare void @av2_lr_sgr_4x4(ptr, i32, ptr)
 declare void @av2_ccso_filter_4x4(ptr, ptr, ptr, i32, ptr)
 declare void @av2_deblock_flat_14tap(ptr, i32, i32)
+declare void @av2_deblock_8tap(ptr, i32, i32)
+declare void @av2_gdf_filter_4x4(ptr, ptr, i32, ptr)
+declare void @av2_lr_pc_wiener_4x4(ptr, ptr, ptr)
+declare void @av2_cdef_chroma_4x4(ptr, ptr, i32, ptr)
 
 @.str.pass = private unnamed_addr constant [76 x i8] c"[PASS] test_loop_filter: Deblock, CDEF+Dir, Wiener LR, SGR LR, and CCSO OK!\00"
 @.str.fail = private unnamed_addr constant [42 x i8] c"[FAIL] test_loop_filter: filter check bad\00"
@@ -125,7 +129,39 @@ test_flat14:
   %ok_f6 = icmp eq i32 %vf6, 107
   %ok_f7 = icmp eq i32 %vf7, 109
   %ok_f14 = and i1 %ok_f6, %ok_f7
-  br i1 %ok_f14, label %pass, label %fail
+  br i1 %ok_f14, label %test_m49, label %fail
+
+test_m49:
+  ; 8. AV2 8-tap narrow deblocking: [100x4 | 116x4] -> p0 = (5*100 + 3*116 + 4)>>3 = 106
+  %f8 = alloca [8 x i32], align 16
+  store [8 x i32] [i32 100, i32 100, i32 100, i32 100, i32 116, i32 116, i32 116, i32 116], ptr %f8, align 16
+  call void @av2_deblock_8tap(ptr %f8, i32 20, i32 2)
+  %pf8_3 = getelementptr inbounds [8 x i32], ptr %f8, i32 0, i32 3
+  %vf8_3 = load i32, ptr %pf8_3, align 4
+  %ok_f8 = icmp eq i32 %vf8_3, 106
+
+  ; 9. AV2 Guided Deblocking Filter (GDF) on cdef_in impulse (108 -> smoothed < 108)
+  call void @av2_gdf_filter_4x4(ptr %cdef_in, ptr %cdef_in, i32 64, ptr %cdef_out)
+  %vgdf = load i32, ptr %cdef_out, align 4
+  %ok_gdf = icmp slt i32 %vgdf, 108
+
+  ; 10. Non-Separable PC-Wiener 3x3 (symmetric weights summing to 128 on constant 100s + 108 impulse)
+  %pcw = alloca [9 x i32], align 16
+  store [9 x i32] [i32 8, i32 16, i32 8, i32 16, i32 32, i32 16, i32 8, i32 16, i32 8], ptr %pcw, align 16
+  call void @av2_lr_pc_wiener_4x4(ptr %cdef_in, ptr %pcw, ptr %lr_out)
+  %vpcw = load i32, ptr %lr_out, align 4
+  ; (32*108 + 96*100 + 64) >> 7 = (3456 + 9600 + 64) >> 7 = 13120 >> 7 = 102
+  %ok_pcw = icmp eq i32 %vpcw, 102
+
+  ; 11. Luma-Guided Chroma CDEF
+  call void @av2_cdef_chroma_4x4(ptr %edge, ptr %cdef_in, i32 16, ptr %cdef_out)
+  %vccdef = load i32, ptr %cdef_out, align 4
+  %ok_ccdef = icmp slt i32 %vccdef, 108
+
+  %ok_m49a = and i1 %ok_f8, %ok_gdf
+  %ok_m49b = and i1 %ok_pcw, %ok_ccdef
+  %ok_m49 = and i1 %ok_m49a, %ok_m49b
+  br i1 %ok_m49, label %pass, label %fail
 
 pass:
   %_p = call i32 @puts(ptr @.str.pass)

@@ -47,6 +47,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M39**: AV2 Decoder-Side Motion Vector Refinement (`REFINE_MV` / DMVR) in pure MLIR (`mlir/inter_pred.mlir`)
 - [x] **M40**: AV2-Exact 15-bit MSAC Encoder (`av2_msac_enc_*`) paired bit-exact with `dav2d`-matching MSAC Decoder in pure LLVM IR (`ir/msac.ll`, `ir/test_msac.ll`)
 - [x] **M41**: 3-Frame Hierarchical B-Frame GOP (`I0 -> P2 -> B1`) with AV2 OPFL Optical Flow Refinement in pure LLVM IR + MLIR (`ir/codec_pipeline.ll`, `ir/test_e2e.ll`)
+- [x] **M42**: AV2 Directional Wedge Compound Masks (`WEDGE_COMP`, 8 orientations + sign inversion) in pure MLIR (`mlir/inter_pred.mlir`, `ir/test_inter_pred.ll`)
 
 ---
 
@@ -441,3 +442,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Added `@av2_encode_b_frame_16x16` and `@av2_decode_b_frame_16x16` to `ir/codec_pipeline.ll`, performing bi-directional prediction from past (`LAST` / `I0`) and future (`ALTREF` / `P2`) reference frames refined by the MLIR AV2 Optical Flow Refinement kernel (`@av2_inter_opfl_refine_4x4`), followed by 4x4 DCT-II, quantization, and AV2 EOB/zigzag `TXB4x4` entropy coding (`OBU_FRAME` with `frame_type = 2`).
   - Extended `ir/test_e2e.ll` to encode and decode a complete 3-frame hierarchical `I0 -> P2 -> B1` GOP, verifying `[PASS] test_e2e: AV2 3-frame I-P-B GOP (I=195 B SSE=26 | P=39 B SSE=19 | B=143 B SSE=14) OK!`.
   - Verified `make verify && make test && make targets`: all 32 `.ll` + 11 `.mlir` modules verified, 19/19 native ARM64 tests passed, and 7/7 hardware targets (`arm64`, `x86_64`, `nvidia`, `amd`, `intel`, `metal`, `tenstorrent`) compiled cleanly.
+
+### M42 — AV2 Directional Wedge Compound Blending (`WEDGE_COMP`) (Pure MLIR)
+- **Date**: 2026-12-04
+- **Status**: Complete
+- **Files**: `mlir/inter_pred.mlir`, `ir/test_inter_pred.ll`
+- **Summary**:
+  - Implemented `@av2_inter_wedge_blend_4x4` in pure MLIR supporting 8 cardinal and oblique wedge orientations (`V`, `H`, `±45°`, `±63°`, `±27°`) plus sign inversion (`wedge_sign`) with smooth 6-bit anti-aliased masks `m ∈ [0, 64]` (`out = (m * p0 + (64 - m) * p1 + 32) >> 6`).
+  - Verified natively via `ir/test_inter_pred.ll` (exact `55` for `wedge_sign = 0` and `49` for `wedge_sign = 1` on vertical wedge blending).

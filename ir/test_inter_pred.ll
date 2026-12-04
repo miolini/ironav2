@@ -12,6 +12,7 @@ declare void @av2_interintra_blend_4x4(ptr, ptr, ptr, ptr)
 declare void @av2_inter_diffwtd_blend_4x4(ptr, ptr, ptr)
 declare void @av2_global_motion_project_4x4(ptr, ptr, ptr)
 declare void @av2_inter_refine_mv_4x4(ptr, ptr, ptr, ptr)
+declare void @av2_inter_wedge_blend_4x4(ptr, ptr, i32, i32, ptr)
 
 @.str.pass = private unnamed_addr constant [91 x i8] c"[PASS] test_inter_pred: 8-tap MC, compound, OBMC, Warp, OPFL, InterIntra, DiffWtd, SAD OK!\00"
 @.str.fail = private unnamed_addr constant [43 x i8] c"[FAIL] test_inter_pred: verification error\00"
@@ -145,7 +146,18 @@ rmv_run:
   call void @av2_inter_refine_mv_4x4(ptr %ref, ptr %ref1, ptr %rdx, ptr %rdy)
   %gdx = load i32, ptr %rdx, align 4
   %ok11 = icmp eq i32 %gdx, 1
-  br i1 %ok11, label %pass, label %fail
+  br i1 %ok11, label %test_wedge, label %fail
+
+test_wedge:
+  ; 12. AV2 WEDGE_COMP: vertical wedge (idx=0, sign=0) -> (0,0) m=8 => 55; sign=1 -> (0,0) m=56 => 49
+  call void @av2_inter_wedge_blend_4x4(ptr %p0, ptr %p1, i32 0, i32 0, ptr %out)
+  %vwg0 = load i32, ptr %out, align 4
+  call void @av2_inter_wedge_blend_4x4(ptr %p0, ptr %p1, i32 0, i32 1, ptr %out)
+  %vwg1 = load i32, ptr %out, align 4
+  %wg_a = icmp eq i32 %vwg0, 55
+  %wg_b = icmp eq i32 %vwg1, 49
+  %ok12 = and i1 %wg_a, %wg_b
+  br i1 %ok12, label %pass, label %fail
 
 pass:
   %_p = call i32 @puts(ptr @.str.pass)

@@ -698,4 +698,94 @@ module {
     memref.store %best_dy, %out_dy[%c0] : memref<1xi32>
     return
   }
+
+  // =========================================================================
+  // AV2 Directional Wedge Compound Blending (WEDGE_COMP) for 4x4 Blocks
+  // Supports 8 cardinal/oblique wedge orientations (wedge_idx 0..7) and sign
+  // inversion (wedge_sign 0/1) with smooth 6-bit anti-aliased transition
+  // masks m in [0..64]: out = (m * p0 + (64 - m) * p1 + 32) >> 6.
+  // =========================================================================
+  func.func @av2_inter_wedge_blend_4x4(
+      %p0: memref<16xi32>, %p1: memref<16xi32>,
+      %wedge_idx: i32, %wedge_sign: i32, %out: memref<16xi32>) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c4 = arith.constant 4 : index
+    %c0_i32 = arith.constant 0 : i32
+    %c1_i32 = arith.constant 1 : i32
+    %c2_i32 = arith.constant 2 : i32
+    %c3_i32 = arith.constant 3 : i32
+    %c4_i32 = arith.constant 4 : i32
+    %c5_i32 = arith.constant 5 : i32
+    %c6_i32 = arith.constant 6 : i32
+    %c7_i32 = arith.constant 7 : i32
+    %c8_i32 = arith.constant 8 : i32
+    %c32_i32 = arith.constant 32 : i32
+    %c64_i32 = arith.constant 64 : i32
+    %cm1_i32 = arith.constant -1 : i32
+    %cm2_i32 = arith.constant -2 : i32
+
+    // Map wedge_idx (0..7) to signed normal vector (a, b):
+    // 0:V(1,0), 1:H(0,1), 2:+45(1,1), 3:-45(1,-1),
+    // 4:+63(2,1), 5:-63(2,-1), 6:+27(1,2), 7:-27(1,-2)
+    %is0 = arith.cmpi eq, %wedge_idx, %c0_i32 : i32
+    %is1 = arith.cmpi eq, %wedge_idx, %c1_i32 : i32
+    %is2 = arith.cmpi eq, %wedge_idx, %c2_i32 : i32
+    %is3 = arith.cmpi eq, %wedge_idx, %c3_i32 : i32
+    %is4 = arith.cmpi eq, %wedge_idx, %c4_i32 : i32
+    %is5 = arith.cmpi eq, %wedge_idx, %c5_i32 : i32
+    %is6 = arith.cmpi eq, %wedge_idx, %c6_i32 : i32
+
+    %a0 = arith.select %is1, %c0_i32, %c1_i32 : i32
+    %a1 = arith.select %is4, %c2_i32, %a0 : i32
+    %a = arith.select %is5, %c2_i32, %a1 : i32
+
+    %b0 = arith.select %is0, %c0_i32, %cm2_i32 : i32
+    %b1 = arith.select %is1, %c1_i32, %b0 : i32
+    %b2 = arith.select %is2, %c1_i32, %b1 : i32
+    %b3 = arith.select %is3, %cm1_i32, %b2 : i32
+    %b4 = arith.select %is4, %c1_i32, %b3 : i32
+    %b5 = arith.select %is5, %cm1_i32, %b4 : i32
+    %b = arith.select %is6, %c2_i32, %b5 : i32
+
+    %flip = arith.cmpi ne, %wedge_sign, %c0_i32 : i32
+
+    scf.for %r = %c0 to %c4 step %c1 {
+      %rb = arith.muli %r, %c4 : index
+      %r32 = arith.index_cast %r : index to i32
+      %r2 = arith.shli %r32, %c1_i32 : i32
+      %ry = arith.subi %r2, %c3_i32 : i32
+      %by = arith.muli %b, %ry : i32
+
+      scf.for %c = %c0 to %c4 step %c1 {
+        %c32 = arith.index_cast %c : index to i32
+        %c2 = arith.shli %c32, %c1_i32 : i32
+        %cx = arith.subi %c2, %c3_i32 : i32
+        %ax = arith.muli %a, %cx : i32
+        %d = arith.addi %ax, %by : i32
+        %d8 = arith.muli %d, %c8_i32 : i32
+        %m_raw = arith.addi %c32_i32, %d8 : i32
+
+        %lt0 = arith.cmpi slt, %m_raw, %c0_i32 : i32
+        %m0 = arith.select %lt0, %c0_i32, %m_raw : i32
+        %gt64 = arith.cmpi sgt, %m0, %c64_i32 : i32
+        %m1 = arith.select %gt64, %c64_i32, %m0 : i32
+
+        %m_inv = arith.subi %c64_i32, %m1 : i32
+        %m = arith.select %flip, %m_inv, %m1 : i32
+        %w1 = arith.subi %c64_i32, %m : i32
+
+        %idx = arith.addi %rb, %c : index
+        %v0 = memref.load %p0[%idx] : memref<16xi32>
+        %v1 = memref.load %p1[%idx] : memref<16xi32>
+        %t0 = arith.muli %m, %v0 : i32
+        %t1 = arith.muli %w1, %v1 : i32
+        %sum = arith.addi %t0, %t1 : i32
+        %rnd = arith.addi %sum, %c32_i32 : i32
+        %res = arith.shrsi %rnd, %c6_i32 : i32
+        memref.store %res, %out[%idx] : memref<16xi32>
+      }
+    }
+    return
+  }
 }

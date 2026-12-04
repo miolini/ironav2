@@ -20,6 +20,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M12**: AV2 8x8 DCT-II, FlipADST, IST (Intra Secondary Transform), and 8x8 Quantization/Dequantization in pure MLIR
 - [x] **M13**: AV2 56-Angle Directional Intra, SMOOTH_V/SMOOTH_H, and Recursive Filter Intra in pure MLIR
 - [x] **M14**: AV2 Affine Warped Motion Compensation and OPFL (Optical Flow Refinement) in pure MLIR
+- [x] **M15**: AV2 CDEF Direction Search, Self-Guided Restoration (SGR), and Cross-Component Sample Offset (CCSO) in pure MLIR
 
 ---
 
@@ -176,3 +177,13 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Added 6-parameter affine Warped Motion Compensation (`av2_inter_warp_affine_4x4`) with Q6 fixed-point shear/zoom/rotation coordinates and 2D sub-pixel bilinear resampling.
   - Added AV2 Optical Flow Refinement (`av2_inter_opfl_refine_4x4`), computing spatial gradients `(gx, gy)`, temporal difference `dt = p1 - p0`, regularized 2x2 structure tensor velocity `(vx, vy)`, and per-pixel compound prediction refinement.
   - Verified natively via `ir/test_inter_pred.ll`: `[PASS] test_inter_pred: 8-tap MC, compound, OBMC, Warped Motion, OPFL, SAD OK`.
+
+### M15 — AV2 CDEF Direction Search, SGR Loop Restoration & CCSO (Pure MLIR)
+- **Date**: 2026-12-03
+- **Status**: Complete
+- **Files**: `mlir/loop_filter.mlir`, `ir/test_loop_filter.ll`
+- **Summary**:
+  - Added CDEF directional energy classifier (`av2_cdef_find_dir_4x4`).
+  - Added AV2 Self-Guided Restoration (`av2_lr_sgr_4x4`) computing 3x3 box mean/variance and edge-preserving guided gain `a = (var << 8) / (var + eps)`.
+  - Added AV2 Cross-Component Sample Offset (`av2_ccso_filter_4x4`), quantizing co-located luma neighbor differences into a 9-entry signed chroma offset LUT.
+  - Verified natively via `ir/test_loop_filter.ll`: `[PASS] test_loop_filter: Deblock, CDEF+Dir, Wiener LR, SGR LR, and CCSO OK!`.

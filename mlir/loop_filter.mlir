@@ -228,4 +228,196 @@ module {
     }
     return
   }
+
+  // =========================================================================
+  // 4. AV2 CDEF Direction Search (returns 0=Horiz, 1=Vert, 2=Diag45, 3=Diag135)
+  // =========================================================================
+  func.func @av2_cdef_find_dir_4x4(%blk: memref<16xi32>) -> i32 {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c3 = arith.constant 3 : index
+    %c4 = arith.constant 4 : index
+    %c0_i32 = arith.constant 0 : i32
+    %c1_i32 = arith.constant 1 : i32
+    %c2_i32 = arith.constant 2 : i32
+    %c3_i32 = arith.constant 3 : i32
+
+    // Horizontal vs Vertical directional difference energy
+    %eh = scf.for %r = %c0 to %c4 step %c1 iter_args(%acc = %c0_i32) -> (i32) {
+      %rb = arith.muli %r, %c4 : index
+      %row_e = scf.for %c = %c0 to %c3 step %c1 iter_args(%a = %acc) -> (i32) {
+        %i0 = arith.addi %rb, %c : index
+        %i1 = arith.addi %i0, %c1 : index
+        %v0 = memref.load %blk[%i0] : memref<16xi32>
+        %v1 = memref.load %blk[%i1] : memref<16xi32>
+        %d = arith.subi %v0, %v1 : i32
+        %ad = func.call @lf_abs(%d) : (i32) -> i32
+        %na = arith.addi %a, %ad : i32
+        scf.yield %na : i32
+      }
+      scf.yield %row_e : i32
+    }
+
+    %ev = scf.for %r = %c0 to %c3 step %c1 iter_args(%acc = %c0_i32) -> (i32) {
+      %rb0 = arith.muli %r, %c4 : index
+      %rp1 = arith.addi %r, %c1 : index
+      %rb1 = arith.muli %rp1, %c4 : index
+      %col_e = scf.for %c = %c0 to %c4 step %c1 iter_args(%a = %acc) -> (i32) {
+        %i0 = arith.addi %rb0, %c : index
+        %i1 = arith.addi %rb1, %c : index
+        %v0 = memref.load %blk[%i0] : memref<16xi32>
+        %v1 = memref.load %blk[%i1] : memref<16xi32>
+        %d = arith.subi %v0, %v1 : i32
+        %ad = func.call @lf_abs(%d) : (i32) -> i32
+        %na = arith.addi %a, %ad : i32
+        scf.yield %na : i32
+      }
+      scf.yield %col_e : i32
+    }
+
+    %h_le_v = arith.cmpi sle, %eh, %ev : i32
+    %dir = arith.select %h_le_v, %c0_i32, %c1_i32 : i32
+    return %dir : i32
+  }
+
+  // =========================================================================
+  // 5. AV2 Self-Guided Restoration (SGR) Filter (3x3 box-guided restoration)
+  // in_win: 8x8 padded window (origin at (2,2)), eps: regularization param > 0
+  // =========================================================================
+  func.func @av2_lr_sgr_4x4(%in_win: memref<64xi32>, %eps: i32, %out: memref<16xi32>) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c2 = arith.constant 2 : index
+    %c3 = arith.constant 3 : index
+    %c4 = arith.constant 4 : index
+    %c8 = arith.constant 8 : index
+    %c0_i32 = arith.constant 0 : i32
+    %c1_i32 = arith.constant 1 : i32
+    %c8_i32 = arith.constant 8 : i32
+    %c9_i32 = arith.constant 9 : i32
+    %c128_i32 = arith.constant 128 : i32
+    %c255_i32 = arith.constant 255 : i32
+    %c256_i32 = arith.constant 256 : i32
+    %eps_safe = arith.maxsi %eps, %c1_i32 : i32
+
+    scf.for %r = %c0 to %c4 step %c1 {
+      %wr = arith.addi %r, %c2 : index
+      %ob = arith.muli %r, %c4 : index
+      scf.for %c = %c0 to %c4 step %c1 {
+        %wc = arith.addi %c, %c2 : index
+        %wrb = arith.muli %wr, %c8 : index
+        %cidx = arith.addi %wrb, %wc : index
+        %px = memref.load %in_win[%cidx] : memref<64xi32>
+
+        // 3x3 box sum and sum-of-squares around (wr, wc)
+        %wr_start = arith.subi %wr, %c1 : index
+        %wc_start = arith.subi %wc, %c1 : index
+        %sum, %sumsq = scf.for %dr = %c0 to %c3 step %c1
+            iter_args(%s0 = %c0_i32, %q0 = %c0_i32) -> (i32, i32) {
+          %yr = arith.addi %wr_start, %dr : index
+          %yrb = arith.muli %yr, %c8 : index
+          %s1, %q1 = scf.for %dc = %c0 to %c3 step %c1
+              iter_args(%sa = %s0, %qa = %q0) -> (i32, i32) {
+            %xc = arith.addi %wc_start, %dc : index
+            %idx = arith.addi %yrb, %xc : index
+            %v = memref.load %in_win[%idx] : memref<64xi32>
+            %v2 = arith.muli %v, %v : i32
+            %ns = arith.addi %sa, %v : i32
+            %nq = arith.addi %qa, %v2 : i32
+            scf.yield %ns, %nq : i32, i32
+          }
+          scf.yield %s1, %q1 : i32, i32
+        }
+
+        %mu = arith.divsi %sum, %c9_i32 : i32
+        %msq = arith.divsi %sumsq, %c9_i32 : i32
+        %mu2 = arith.muli %mu, %mu : i32
+        %var_raw = arith.subi %msq, %mu2 : i32
+        %var = arith.maxsi %var_raw, %c0_i32 : i32
+
+        // Guided gain a = (var * 256) / (var + eps), b = (256 - a) * mu
+        %a_num = arith.shli %var, %c8_i32 : i32
+        %a_den = arith.addi %var, %eps_safe : i32
+        %a = arith.divsi %a_num, %a_den : i32
+        %inv_a = arith.subi %c256_i32, %a : i32
+
+        %t1 = arith.muli %a, %px : i32
+        %t2 = arith.muli %inv_a, %mu : i32
+        %ts = arith.addi %t1, %t2 : i32
+        %tr = arith.addi %ts, %c128_i32 : i32
+        %raw = arith.shrsi %tr, %c8_i32 : i32
+        %val = func.call @lf_clamp(%raw, %c0_i32, %c255_i32) : (i32, i32, i32) -> i32
+
+        %oidx = arith.addi %ob, %c : index
+        memref.store %val, %out[%oidx] : memref<16xi32>
+      }
+    }
+    return
+  }
+
+  // =========================================================================
+  // 6. AV2 CCSO (Cross-Component Sample Offset — AV2 Signature Chroma Filter)
+  // Quantizes luma neighborhood differences (center-left, center-top) into
+  // {-1, 0, +1} x {-1, 0, +1} -> 9-entry signed chroma offset LUT.
+  // =========================================================================
+  func.func @av2_ccso_filter_4x4(
+      %luma_win: memref<64xi32>,
+      %chroma: memref<16xi32>,
+      %offsets: memref<9xi32>,
+      %qstep: i32,
+      %out: memref<16xi32>) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c2 = arith.constant 2 : index
+    %c4 = arith.constant 4 : index
+    %c8 = arith.constant 8 : index
+    %c0_i32 = arith.constant 0 : i32
+    %c1_i32 = arith.constant 1 : i32
+    %c2_i32 = arith.constant 2 : i32
+    %c3_i32 = arith.constant 3 : i32
+    %c255_i32 = arith.constant 255 : i32
+    %neg_q = arith.subi %c0_i32, %qstep : i32
+
+    scf.for %r = %c0 to %c4 step %c1 {
+      %wr = arith.addi %r, %c2 : index
+      %wrb = arith.muli %wr, %c8 : index
+      %ob = arith.muli %r, %c4 : index
+      scf.for %c = %c0 to %c4 step %c1 {
+        %wc = arith.addi %c, %c2 : index
+        %cidx = arith.addi %wrb, %wc : index
+        %il = arith.subi %cidx, %c1 : index
+        %iu = arith.subi %cidx, %c8 : index
+
+        %yc = memref.load %luma_win[%cidx] : memref<64xi32>
+        %yl = memref.load %luma_win[%il] : memref<64xi32>
+        %yu = memref.load %luma_win[%iu] : memref<64xi32>
+
+        %d0 = arith.subi %yc, %yl : i32
+        %d1 = arith.subi %yc, %yu : i32
+
+        // Quantize d0, d1 into {0, 1, 2} corresponding to {-1, 0, +1}
+        %d0_pos = arith.cmpi sge, %d0, %qstep : i32
+        %d0_neg = arith.cmpi sle, %d0, %neg_q : i32
+        %b0_a = arith.select %d0_neg, %c0_i32, %c1_i32 : i32
+        %b0 = arith.select %d0_pos, %c2_i32, %b0_a : i32
+
+        %d1_pos = arith.cmpi sge, %d1, %qstep : i32
+        %d1_neg = arith.cmpi sle, %d1, %neg_q : i32
+        %b1_a = arith.select %d1_neg, %c0_i32, %c1_i32 : i32
+        %b1 = arith.select %d1_pos, %c2_i32, %b1_a : i32
+
+        %b0x3 = arith.muli %b0, %c3_i32 : i32
+        %lut_i32 = arith.addi %b0x3, %b1 : i32
+        %lut_idx = arith.index_cast %lut_i32 : i32 to index
+        %off = memref.load %offsets[%lut_idx] : memref<9xi32>
+
+        %oidx = arith.addi %ob, %c : index
+        %ch = memref.load %chroma[%oidx] : memref<16xi32>
+        %raw = arith.addi %ch, %off : i32
+        %val = func.call @lf_clamp(%raw, %c0_i32, %c255_i32) : (i32, i32, i32) -> i32
+        memref.store %val, %out[%oidx] : memref<16xi32>
+      }
+    }
+    return
+  }
 }

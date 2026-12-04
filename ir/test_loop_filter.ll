@@ -6,8 +6,11 @@ declare i32 @puts(ptr)
 declare void @av2_deblock_4x4(ptr, i32, i32)
 declare void @av2_cdef_filter_4x4(ptr, i32, i32, ptr)
 declare void @av2_lr_wiener_4x4(ptr, ptr, ptr, ptr)
+declare i32 @av2_cdef_find_dir_4x4(ptr)
+declare void @av2_lr_sgr_4x4(ptr, i32, ptr)
+declare void @av2_ccso_filter_4x4(ptr, ptr, ptr, i32, ptr)
 
-@.str.pass = private unnamed_addr constant [67 x i8] c"[PASS] test_loop_filter: Deblock, CDEF, and Wiener LR verified OK!\00"
+@.str.pass = private unnamed_addr constant [76 x i8] c"[PASS] test_loop_filter: Deblock, CDEF+Dir, Wiener LR, SGR LR, and CCSO OK!\00"
 @.str.fail = private unnamed_addr constant [42 x i8] c"[FAIL] test_loop_filter: filter check bad\00"
 
 define i32 @main() {
@@ -77,7 +80,34 @@ lr_run:
   call void @av2_lr_wiener_4x4(ptr %lr_in, ptr %taps, ptr %taps, ptr %lr_out)
   %lr0 = load i32, ptr %lr_out, align 4
   %ok_lr = icmp eq i32 %lr0, 120
-  br i1 %ok_lr, label %pass, label %fail
+  br i1 %ok_lr, label %test_dir_sgr_ccso, label %fail
+
+test_dir_sgr_ccso:
+  ; 4. CDEF direction search on vertical stripes (edge has identical rows -> vertical dir=1)
+  %dir = call i32 @av2_cdef_find_dir_4x4(ptr %edge)
+  %ok_dir = icmp eq i32 %dir, 1
+  br i1 %ok_dir, label %test_sgr, label %fail
+
+test_sgr:
+  ; 5. SGR restoration on cdef_in (108 impulse surrounded by 100s, eps=64 -> smoothed < 108)
+  call void @av2_lr_sgr_4x4(ptr %cdef_in, i32 64, ptr %cdef_out)
+  %sgr0 = load i32, ptr %cdef_out, align 4
+  %ok_s1 = icmp slt i32 %sgr0, 108
+  %ok_s2 = icmp sge i32 %sgr0, 100
+  %ok_sgr = and i1 %ok_s1, %ok_s2
+  br i1 %ok_sgr, label %test_ccso, label %fail
+
+test_ccso:
+  ; 6. AV2 CCSO: luma at (2,2)=108 vs left=100, top=100 -> d0=8>=4 (+1->2), d1=8>=4 (+1->2)
+  ; LUT index = 2*3 + 2 = 8 -> offset[8] = +5 -> chroma 128 + 5 = 133
+  %offsets = alloca [9 x i32], align 16
+  %chroma = alloca [16 x i32], align 16
+  store [9 x i32] [i32 0, i32 0, i32 0, i32 0, i32 0, i32 0, i32 0, i32 0, i32 5], ptr %offsets, align 16
+  store i32 128, ptr %chroma, align 4
+  call void @av2_ccso_filter_4x4(ptr %cdef_in, ptr %chroma, ptr %offsets, i32 4, ptr %lr_out)
+  %cc0 = load i32, ptr %lr_out, align 4
+  %ok_cc = icmp eq i32 %cc0, 133
+  br i1 %ok_cc, label %pass, label %fail
 
 pass:
   %_p = call i32 @puts(ptr @.str.pass)

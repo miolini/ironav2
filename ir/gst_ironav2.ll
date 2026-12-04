@@ -1025,6 +1025,16 @@ define internal i32 @gst_ironav2_enc_stop(ptr %enc) {
 }
 
 define internal i32 @gst_ironav2_enc_set_format(ptr %enc, ptr %state) {
+  ; Store negotiated width/height from GstVideoCodecState->info (+24/+28)
+  %st = call ptr @enc_priv(ptr %enc)
+  %p_sw = getelementptr inbounds i8, ptr %state, i64 24
+  %p_sh = getelementptr inbounds i8, ptr %state, i64 28
+  %sw = load i32, ptr %p_sw, align 4
+  %sh = load i32, ptr %p_sh, align 4
+  %p_w = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 1
+  %p_h = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 2
+  store i32 %sw, ptr %p_w, align 4
+  store i32 %sh, ptr %p_h, align 4
   ; Negotiate video/x-av2 output caps with downstream
   %caps = call ptr @gst_caps_from_string(ptr @.str.caps_av2_out)
   %out_st = call ptr @gst_video_encoder_set_output_state(ptr %enc, ptr %caps, ptr %state)
@@ -1039,7 +1049,7 @@ fail:
 
 define internal i32 @gst_ironav2_enc_handle_frame(ptr %enc, ptr %frame) {
 entry:
-  ; GstVideoCodecFrame: input_buffer at offset 80, output_buffer at offset 88 (GStreamer 1.x 64-bit ABI)
+  ; GstVideoCodecFrame: input_buffer at offset 56, output_buffer at offset 64 (GStreamer 1.x 64-bit ABI)
   %st = call ptr @enc_priv(ptr %enc)
   %p_w = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 1
   %p_h = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 2
@@ -1049,7 +1059,7 @@ entry:
   %h_z = icmp sle i32 %h0, 0
   %w = select i1 %w_z, i32 320, i32 %w0
   %h = select i1 %h_z, i32 240, i32 %h0
-  %p_ib = getelementptr inbounds i8, ptr %frame, i64 80
+  %p_ib = getelementptr inbounds i8, ptr %frame, i64 56
   %ibuf = load ptr, ptr %p_ib, align 8
   %has_ib = icmp ne ptr %ibuf, null
   br i1 %has_ib, label %map_in, label %finish
@@ -1091,7 +1101,7 @@ do_encode:
   %valid_n = icmp sgt i64 %nbytes, 0
   %sz_set = select i1 %valid_n, i64 %nbytes, i64 0
   call void @gst_buffer_set_size(ptr %obuf, i64 %sz_set)
-  %p_ob = getelementptr inbounds i8, ptr %frame, i64 88
+  %p_ob = getelementptr inbounds i8, ptr %frame, i64 64
   store ptr %obuf, ptr %p_ob, align 8
   br label %unmap_in
 
@@ -1118,14 +1128,34 @@ define internal i32 @gst_ironav2_dec_stop(ptr %dec) {
 }
 
 define internal i32 @gst_ironav2_dec_set_format(ptr %dec, ptr %state) {
-  ; Output state configured on first decoded frame once sequence header dimensions are known
+  %st = call ptr @dec_priv(ptr %dec)
+  %p_sw = getelementptr inbounds i8, ptr %state, i64 24
+  %p_sh = getelementptr inbounds i8, ptr %state, i64 28
+  %sw0 = load i32, ptr %p_sw, align 4
+  %sh0 = load i32, ptr %p_sh, align 4
+  %sw_ok = icmp sgt i32 %sw0, 0
+  %sh_ok = icmp sgt i32 %sh0, 0
+  %sw = select i1 %sw_ok, i32 %sw0, i32 320
+  %sh = select i1 %sh_ok, i32 %sh0, i32 240
+  %p_w = getelementptr inbounds %IronAv2GstDecState, ptr %st, i32 0, i32 1
+  %p_h = getelementptr inbounds %IronAv2GstDecState, ptr %st, i32 0, i32 2
+  store i32 %sw, ptr %p_w, align 4
+  store i32 %sh, ptr %p_h, align 4
+  ; GST_VIDEO_FORMAT_I420 = 2
+  %out_st = call ptr @gst_video_decoder_set_output_state(ptr %dec, i32 2, i32 %sw, i32 %sh, ptr %state)
+  %ok = icmp ne ptr %out_st, null
+  br i1 %ok, label %unref, label %fail
+unref:
+  call void @gst_video_codec_state_unref(ptr %out_st)
   ret i32 1
+fail:
+  ret i32 0
 }
 
 define internal i32 @gst_ironav2_dec_handle_frame(ptr %dec, ptr %frame) {
 entry:
   %st = call ptr @dec_priv(ptr %dec)
-  %p_ib = getelementptr inbounds i8, ptr %frame, i64 80
+  %p_ib = getelementptr inbounds i8, ptr %frame, i64 56
   %ibuf = load ptr, ptr %p_ib, align 8
   %has_ib = icmp ne ptr %ibuf, null
   br i1 %has_ib, label %map_in, label %finish
@@ -1147,7 +1177,7 @@ alloc_out:
   br i1 %aok, label %map_out, label %unmap_in
 
 map_out:
-  %p_ob = getelementptr inbounds i8, ptr %frame, i64 88
+  %p_ob = getelementptr inbounds i8, ptr %frame, i64 64
   %obuf = load ptr, ptr %p_ob, align 8
   %omok = call i32 @gst_buffer_map(ptr %obuf, ptr %omap, i32 2)
   %om_ok = icmp ne i32 %omok, 0
@@ -1228,7 +1258,7 @@ entry:
   %p_start = getelementptr inbounds ptr, ptr %vbase, i64 2
   %p_stop  = getelementptr inbounds ptr, ptr %vbase, i64 3
   %p_sfmt  = getelementptr inbounds ptr, ptr %vbase, i64 4
-  %p_hf    = getelementptr inbounds ptr, ptr %vbase, i64 7
+  %p_hf    = getelementptr inbounds ptr, ptr %vbase, i64 5
   store ptr @gst_ironav2_enc_start,        ptr %p_start, align 8
   store ptr @gst_ironav2_enc_stop,         ptr %p_stop,  align 8
   store ptr @gst_ironav2_enc_set_format,   ptr %p_sfmt,  align 8

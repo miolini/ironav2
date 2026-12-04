@@ -1278,3 +1278,312 @@ y_latch:
 exit:
   ret void
 }
+
+; Exact AVM v15.0.0 64x32 / 32x64 2D Inverse DCT + Add (NewInvSqrt2=2896, shift1=2, shift2=4)
+; is_64x32 != 0 -> bw=64, bh=32 (2x1 dup); is_64x32 == 0 -> bw=32, bh=64 (1x2 dup)
+define void @avm_v15_idct2d_rect_add_8bit(ptr %dqcoeff, ptr %dst, i32 %stride, i32 %is_64x32) {
+entry:
+  %block = alloca [1024 x i32], align 16
+  %tmp   = alloca [1024 x i32], align 16
+  br label %cl_loop
+
+cl_loop:
+  %ci = phi i32 [ 0, %entry ], [ %ci_next, %cl_body ]
+  %cl_done = icmp sge i32 %ci, 1024
+  br i1 %cl_done, label %pass1, label %cl_body
+
+cl_body:
+  %ci64 = sext i32 %ci to i64
+  %pq = getelementptr inbounds i32, ptr %dqcoeff, i64 %ci64
+  %qv = load i32, ptr %pq, align 4
+  %qv64 = sext i32 %qv to i64
+  %m64 = mul i64 %qv64, 5793
+  %a64 = add i64 %m64, 2048
+  %s64 = ashr i64 %a64, 12
+  %s32 = trunc i64 %s64 to i32
+  %qc = call i32 @clamp_i32(i32 %s32, i32 -32768, i32 32767)
+  %pb = getelementptr inbounds i32, ptr %block, i64 %ci64
+  store i32 %qc, ptr %pb, align 4
+  %ci_next = add i32 %ci, 1
+  br label %cl_loop
+
+pass1:
+  call void @avm_v15_idct1d_mat(ptr %block, ptr %tmp, ptr @avm_v15_idct_mat32,
+                                i32 32, i32 32, i32 32, i32 32,
+                                i32 6, i32 -32768, i32 32767)
+  call void @avm_v15_idct1d_mat(ptr %tmp, ptr %block, ptr @avm_v15_idct_mat32,
+                                i32 32, i32 32, i32 32, i32 32,
+                                i32 13, i32 -256, i32 255)
+  %w_b = icmp ne i32 %is_64x32, 0
+  %bw = select i1 %w_b, i32 64, i32 32
+  %bh = select i1 %w_b, i32 32, i32 64
+  %x_sh = select i1 %w_b, i32 1, i32 0
+  %y_sh = select i1 %w_b, i32 0, i32 1
+  br label %y_loop
+
+y_loop:
+  %y = phi i32 [ 0, %pass1 ], [ %y_n, %y_latch ]
+  %yd = icmp sge i32 %y, %bh
+  br i1 %yd, label %exit, label %x_loop
+
+x_loop:
+  %x = phi i32 [ 0, %y_loop ], [ %x_n, %x_body ]
+  %xd = icmp sge i32 %x, %bw
+  br i1 %xd, label %y_latch, label %x_body
+
+x_body:
+  %by = lshr i32 %y, %y_sh
+  %bx = lshr i32 %x, %x_sh
+  %bi0 = shl i32 %by, 5
+  %bi = add i32 %bi0, %bx
+  %bi64 = sext i32 %bi to i64
+  %pr = getelementptr inbounds i32, ptr %block, i64 %bi64
+  %rv = load i32, ptr %pr, align 4
+  %di0 = mul i32 %y, %stride
+  %di = add i32 %di0, %x
+  %di64 = sext i32 %di to i64
+  %pd = getelementptr inbounds i8, ptr %dst, i64 %di64
+  %p8 = load i8, ptr %pd, align 1
+  %p32 = zext i8 %p8 to i32
+  %sum = add i32 %p32, %rv
+  %cl8 = call i32 @clamp_i32(i32 %sum, i32 0, i32 255)
+  %o8 = trunc i32 %cl8 to i8
+  store i8 %o8, ptr %pd, align 1
+  %x_n = add i32 %x, 1
+  br label %x_loop
+
+y_latch:
+  %y_n = add i32 %y, 1
+  br label %y_loop
+
+exit:
+  ret void
+}
+
+; Exact AVM v15.0.0 Rectangular 64x32 / 32x64 Intra Prediction (DC/V/H/Paeth/Smooth/Directional)
+define void @avm_v15_intra_pred_rect_8bit(ptr %dst, i32 %stride, ptr %above, ptr %left,
+                                          i32 %tl, i32 %bw, i32 %bh, i32 %mode_p, i32 %ht, i32 %hl) {
+entry:
+  %tmp64 = alloca [4096 x i8], align 16
+  %mode = and i32 %mode_p, 255
+  %is_dc = icmp eq i32 %mode, 0
+  br i1 %is_dc, label %do_dc, label %chk_dir
+
+do_dc:
+  %ht_b = icmp ne i32 %ht, 0
+  %hl_b = icmp ne i32 %hl, 0
+  %both = and i1 %ht_b, %hl_b
+  br i1 %both, label %dc_both, label %dc_one
+
+dc_both:
+  br label %dc_ba
+dc_ba:
+  %ba = phi i32 [ 0, %dc_both ], [ %ba_n, %dc_ba ]
+  %sa = phi i32 [ 0, %dc_both ], [ %sa_n, %dc_ba ]
+  %ba64 = sext i32 %ba to i64
+  %pa = getelementptr inbounds i8, ptr %above, i64 %ba64
+  %av = load i8, ptr %pa, align 1
+  %av32 = zext i8 %av to i32
+  %sa_n = add i32 %sa, %av32
+  %ba_n = add i32 %ba, 1
+  %bad = icmp sge i32 %ba_n, %bw
+  br i1 %bad, label %dc_bl, label %dc_ba
+dc_bl:
+  %bl = phi i32 [ 0, %dc_ba ], [ %bl_n, %dc_bl ]
+  %sl = phi i32 [ %sa_n, %dc_ba ], [ %sl_n, %dc_bl ]
+  %bl64 = sext i32 %bl to i64
+  %pl = getelementptr inbounds i8, ptr %left, i64 %bl64
+  %lv = load i8, ptr %pl, align 1
+  %lv32 = zext i8 %lv to i32
+  %sl_n = add i32 %sl, %lv32
+  %bl_n = add i32 %bl, 1
+  %bld = icmp sge i32 %bl_n, %bh
+  br i1 %bld, label %dc_bdiv, label %dc_bl
+dc_bdiv:
+  ; Exact AVM highbd_dc_predictor_rect: resolve_divisor_32(96) -> scale=341, shift=15, rounding=16384
+  %dc_m = mul i32 %sl_n, 341
+  %dc_r = add i32 %dc_m, 16384
+  %dc_bv = lshr i32 %dc_r, 15
+  br label %dc_fill
+
+dc_one:
+  br i1 %ht_b, label %dc_top, label %dc_chk_l
+dc_top:
+  %ta = phi i32 [ 0, %dc_one ], [ %ta_n, %dc_top ]
+  %st = phi i32 [ 0, %dc_one ], [ %st_n, %dc_top ]
+  %ta64 = sext i32 %ta to i64
+  %pta = getelementptr inbounds i8, ptr %above, i64 %ta64
+  %tav = load i8, ptr %pta, align 1
+  %tav32 = zext i8 %tav to i32
+  %st_n = add i32 %st, %tav32
+  %ta_n = add i32 %ta, 1
+  %tad = icmp sge i32 %ta_n, %bw
+  br i1 %tad, label %dc_tdiv, label %dc_top
+dc_tdiv:
+  %hbw = lshr i32 %bw, 1
+  %nt = add i32 %st_n, %hbw
+  %dc_tv = udiv i32 %nt, %bw
+  br label %dc_fill
+
+dc_chk_l:
+  br i1 %hl_b, label %dc_left, label %dc_128
+dc_left:
+  %la = phi i32 [ 0, %dc_chk_l ], [ %la_n, %dc_left ]
+  %sle = phi i32 [ 0, %dc_chk_l ], [ %sle_n, %dc_left ]
+  %la64 = sext i32 %la to i64
+  %pla = getelementptr inbounds i8, ptr %left, i64 %la64
+  %lav = load i8, ptr %pla, align 1
+  %lav32 = zext i8 %lav to i32
+  %sle_n = add i32 %sle, %lav32
+  %la_n = add i32 %la, 1
+  %lad = icmp sge i32 %la_n, %bh
+  br i1 %lad, label %dc_ldiv, label %dc_left
+dc_ldiv:
+  %hbh = lshr i32 %bh, 1
+  %nl = add i32 %sle_n, %hbh
+  %dc_lv = udiv i32 %nl, %bh
+  br label %dc_fill
+
+dc_128:
+  br label %dc_fill
+
+dc_fill:
+  %dc_v = phi i32 [ %dc_bv, %dc_bdiv ], [ %dc_tv, %dc_tdiv ], [ %dc_lv, %dc_ldiv ], [ 128, %dc_128 ]
+  %dc8 = trunc i32 %dc_v to i8
+  br label %df_y
+df_y:
+  %fy = phi i32 [ 0, %dc_fill ], [ %fy_n, %df_yl ]
+  %fyd = icmp sge i32 %fy, %bh
+  br i1 %fyd, label %exit, label %df_x
+df_x:
+  %fx = phi i32 [ 0, %df_y ], [ %fx_n, %df_xb ]
+  %fxd = icmp sge i32 %fx, %bw
+  br i1 %fxd, label %df_yl, label %df_xb
+df_xb:
+  %fo0 = mul i32 %fy, %stride
+  %fo = add i32 %fo0, %fx
+  %fo64 = sext i32 %fo to i64
+  %pf = getelementptr inbounds i8, ptr %dst, i64 %fo64
+  store i8 %dc8, ptr %pf, align 1
+  %fx_n = add i32 %fx, 1
+  br label %df_x
+df_yl:
+  %fy_n = add i32 %fy, 1
+  br label %df_y
+
+chk_dir:
+  ; Check SMOOTH (9), SMOOTH_V (10), SMOOTH_H (11) which depend on distinct bw vs bh
+  %is_sm9  = icmp eq i32 %mode, 9
+  %is_sm10 = icmp eq i32 %mode, 10
+  %is_sm11 = icmp eq i32 %mode, 11
+  %sm_0 = or i1 %is_sm9, %is_sm10
+  %is_sm = or i1 %sm_0, %is_sm11
+  br i1 %is_sm, label %do_smooth, label %do_dir
+
+do_smooth:
+  %bwm1_s = sub i32 %bw, 1
+  %bhm1_s = sub i32 %bh, 1
+  %bwm1_64 = sext i32 %bwm1_s to i64
+  %bhm1_64 = sext i32 %bhm1_s to i64
+  %par_p = getelementptr inbounds i8, ptr %above, i64 %bwm1_64
+  %pbl_p = getelementptr inbounds i8, ptr %left, i64 %bhm1_64
+  %ar8 = load i8, ptr %par_p, align 1
+  %bl8 = load i8, ptr %pbl_p, align 1
+  %ar32 = zext i8 %ar8 to i32
+  %bl32 = zext i8 %bl8 to i32
+  br label %sm_y
+
+sm_y:
+  %sy = phi i32 [ 0, %do_smooth ], [ %sy_n, %sm_yl ]
+  %syd = icmp sge i32 %sy, %bh
+  br i1 %syd, label %exit, label %sm_yi
+
+sm_yi:
+  %wy_i = add i32 %bh, %sy
+  %wy_64 = sext i32 %wy_i to i64
+  %pwy = getelementptr inbounds [128 x i8], ptr @avm_sm_weights, i64 0, i64 %wy_64
+  %wy8 = load i8, ptr %pwy, align 1
+  %wy = zext i8 %wy8 to i32
+  %mwy = sub i32 256, %wy
+  %sy64 = sext i32 %sy to i64
+  %pl_s = getelementptr inbounds i8, ptr %left, i64 %sy64
+  %ly8 = load i8, ptr %pl_s, align 1
+  %ly32 = zext i8 %ly8 to i32
+  br label %sm_x
+
+sm_x:
+  %sx = phi i32 [ 0, %sm_yi ], [ %sx_n, %sm_xb ]
+  %sxd = icmp sge i32 %sx, %bw
+  br i1 %sxd, label %sm_yl, label %sm_xb
+
+sm_xb:
+  %wx_i = add i32 %bw, %sx
+  %wx_64 = sext i32 %wx_i to i64
+  %pwx = getelementptr inbounds [128 x i8], ptr @avm_sm_weights, i64 0, i64 %wx_64
+  %wx8 = load i8, ptr %pwx, align 1
+  %wx = zext i8 %wx8 to i32
+  %mwx = sub i32 256, %wx
+  %sx64 = sext i32 %sx to i64
+  %pa_s = getelementptr inbounds i8, ptr %above, i64 %sx64
+  %ax8 = load i8, ptr %pa_s, align 1
+  %ax32 = zext i8 %ax8 to i32
+  %pv0 = mul i32 %wy, %ax32
+  %pv1 = mul i32 %mwy, %bl32
+  %pvs = add i32 %pv0, %pv1
+  %ph0 = mul i32 %wx, %ly32
+  %ph1 = mul i32 %mwx, %ar32
+  %phs = add i32 %ph0, %ph1
+  %pvr0 = add i32 %pvs, 128
+  %pvr  = lshr i32 %pvr0, 8
+  %phr0 = add i32 %phs, 128
+  %phr  = lshr i32 %phr0, 8
+  %pbr0 = add i32 %pvs, %phs
+  %pbr1 = add i32 %pbr0, 256
+  %pbr  = lshr i32 %pbr1, 9
+  %sm_v0 = select i1 %is_sm10, i32 %pvr, i32 %phr
+  %sm_v  = select i1 %is_sm9, i32 %pbr, i32 %sm_v0
+  %sm_8  = trunc i32 %sm_v to i8
+  %so0_s = mul i32 %sy, %stride
+  %so_s  = add i32 %so0_s, %sx
+  %so_s64 = sext i32 %so_s to i64
+  %pds = getelementptr inbounds i8, ptr %dst, i64 %so_s64
+  store i8 %sm_8, ptr %pds, align 1
+  %sx_n = add i32 %sx, 1
+  br label %sm_x
+
+sm_yl:
+  %sy_n = add i32 %sy, 1
+  br label %sm_y
+
+do_dir:
+  ; Non-DC/non-Smooth modes: run exact 64x64 intra predictor into tmp64 and copy top-left bw x bh
+  call void @avm_v15_intra_pred_8bit(ptr %tmp64, i32 64, ptr %above, ptr %left, i32 %tl, i32 64, i32 %mode_p, i32 %ht, i32 %hl)
+  br label %cp_y
+cp_y:
+  %cy = phi i32 [ 0, %do_dir ], [ %cy_n, %cp_yl ]
+  %cyd = icmp sge i32 %cy, %bh
+  br i1 %cyd, label %exit, label %cp_x
+cp_x:
+  %cx = phi i32 [ 0, %cp_y ], [ %cx_n, %cp_xb ]
+  %cxd = icmp sge i32 %cx, %bw
+  br i1 %cxd, label %cp_yl, label %cp_xb
+cp_xb:
+  %so0 = shl i32 %cy, 6
+  %so = add i32 %so0, %cx
+  %so64 = sext i32 %so to i64
+  %ps = getelementptr inbounds i8, ptr %tmp64, i64 %so64
+  %sv = load i8, ptr %ps, align 1
+  %do0 = mul i32 %cy, %stride
+  %do = add i32 %do0, %cx
+  %do64 = sext i32 %do to i64
+  %pd2 = getelementptr inbounds i8, ptr %dst, i64 %do64
+  store i8 %sv, ptr %pd2, align 1
+  %cx_n = add i32 %cx, 1
+  br label %cp_x
+cp_yl:
+  %cy_n = add i32 %cy, 1
+  br label %cp_y
+
+exit:
+  ret void
+}

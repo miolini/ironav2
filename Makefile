@@ -162,7 +162,7 @@ wasm: dirs $(WASM_IR_BCS) $(WASM_MLIR_BCS)
 	@$(LLVM_LINK) $(WASM_IR_BCS) $(WASM_MLIR_BCS) -o $(BUILD_DIR)/wasm/ironav2.bc
 	@$(OPT) -mtriple=wasm32-unknown-unknown -passes='default<O2>' $(BUILD_DIR)/wasm/ironav2.bc -o $(BUILD_DIR)/wasm/ironav2.opt.bc
 	@$(LLC) -mtriple=wasm32-unknown-unknown -mattr=+simd128 -O2 -filetype=obj $(BUILD_DIR)/wasm/ironav2.opt.bc -o $(BUILD_DIR)/wasm/ironav2.o
-	@$(WASM_LD) --no-entry --strip-all \
+	@$(WASM_LD) --no-entry --strip-all -z stack-size=262144 \
 		--export=ironav2_wasm_alloc \
 		--export=ironav2_wasm_reset_io \
 		--export=ironav2_wasm_probe_obu \

@@ -878,4 +878,17 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `make wasm`: built `164 KB` standalone `build/wasm/ironav2.wasm` (`wasm32-unknown-unknown +simd128`).
   - Node.js WebAssembly verification on 30-frame 1920×1080 `/tmp/street_30f_500k.mp4`: **`diffs=0/93,312,000 == avmdec`** in **869.2 ms (34.5 fps 1T WASM)**!
 - **Next**:
-  - Deploy `ironav2.wasm` to `/Users/mio/work/ironav2.github.io`, wire real `av02` MP4 playback + active GPU renderer (`WebGPU → WebGL2 → WebGL → Canvas2D`), encode all 5 original videos across `5k/50k/500k/5000k` at 100% original resolution, and visually verify every stream + live browser playback.
+  - Deploy `ironav2.wasm` to `/Users/mio/work/ironav2.github.io`, wire real `av02` MP4 playback + active GPU renderer (`WebGPU -> WebGL2 -> WebGL -> Canvas2D`), encode all 5 original videos across `5k/50k/500k/5000k` at 100% original resolution, and visually verify every stream + live browser playback.
+
+### Milestone 84: Bit-Exact 128x128 & 256x256 AV2 Superblocks (`0/93,312,000` diffs on 1080p == `avmdec`) in Pure LLVM 23 IR
+- **Completed**:
+  - Extended [ir/avm_v15_core_intra.ll](file:///Users/mio/work/ironav2/ir/avm_v15_core_intra.ll) (`%AvmCoreCtx`): expanded per-SB-row neighbor arrays (`left_part[64]`, `left_ymode[64]`, `left_ent[192]`, `is_mi_coded[4096]`), added dynamic `sb_mi_mask` (15/31/63), exact 6-bit `partition_context_lookup`, exact `bsize_map` (`128x128 -> 6`, `256x256 -> 9`, `64x128 -> 4`, `128x64 -> 5`, `128x256 -> 7`, `256x128 -> 8`) and `SQUARE_SPLIT_CTX_MODE` (`+4` for `256x256`), intra frame 256x256 -> 128x128 clamp, exact `get_txb_ctx` sub-TX skip contexts for luma (`(min(a,4)+min(l,4)+3)>>1`) and V chroma (`+3`), boundary rectangular leaf signaling (`128x64`, `64x128`, `256x128`, `128x256`), and 128x128-quadrant 64x64 tiling (`@avm_v15_intra_recon_64`).
+  - Extended [ir/avm_v15_recon_txfm.ll](file:///Users/mio/work/ironav2/ir/avm_v15_recon_txfm.ll) with exact 64x32 and 32x64 rectangular chroma intra prediction (`@avm_v15_intra_pred_rect_8bit`, including `resolve_divisor_32(96)` `scale=341, shift=15` DC rounding and rectangular `SMOOTH`/`SMOOTH_V`/`SMOOTH_H`) and rectangular 64x32/32x64 inverse DCT (`@avm_v15_idct2d_rect_add_8bit` with `NewSqrt2 = 5793`).
+  - Extended [ir/avm_v15_core_inter.ll](file:///Users/mio/work/ironav2/ir/avm_v15_core_inter.ll) with dynamic `seq_hdr[9]` superblock loop (`64/128/256`, clamped to `128` on KEY frames), exact `has_top_right` (`bw_mi <= 16`) and `has_bottom_left` (`bh_mi <= 16`) limits in `@avm_setup_ref_mv_list`, rectangular boundary MI grid filling (`@avm_mi_fill_rect`), and 64x64 tiled inter MC + TXB for 128x128/256x256/boundary-rect blocks.
+  - Updated [Makefile](file:///Users/mio/work/ironav2/Makefile) `wasm-ld` stack size to 256 KB (`-z stack-size=262144`) for 128x128/256x256 WASM decoding.
+- **Verification**:
+  - `make verify && make test`: 67 `.ll` + 11 `.mlir` verified, 34/34 native tests passing.
+  - 30-frame 1920x1080 `--sb-size=128` I+P `av02` MP4: `diffs=0/93,312,000 == avmdec` (100% bit-exact).
+  - 30-frame 1920x1080 `--sb-size=256` I+P `av02` MP4: `diffs=0/93,312,000 == avmdec` (100% bit-exact).
+- **Next**:
+  - Add bit-exact AV2 in-loop deblocking (`--enable-deblocking=1`), rebuild `ironav2.wasm`, update encoder defaults to non-realtime max-PSNR CBR without frame dropping, and re-encode + verify all 20 demo streams.

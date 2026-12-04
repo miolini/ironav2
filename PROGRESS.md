@@ -70,6 +70,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M62**: Final 7-Target Backend Compilation Matrix (28 modules), 25/25 Native Test Suite & Zero-High-Level-Language Audit (`44 .ll` + `11 .mlir`)
 - [x] **M63**: Full Real AVM v15.0.0 Sequence Header Tool-Flag Parser (`sbsz=128`, `sdp`, `ext_part`, `MRL`, `CfL`, `masked_comp`, `MFMV`, `order_hint_n_bits`, `ref_frames=8`) (`ir/avm_v15_seq_fh.ll`, `ir/test_avm_v15_conformance.ll`)
 - [x] **M64**: Expanded Real AVM v15.0.0 Q15 CDF Bank (`part_split[8]`, `rst_switchable[2]`, `rst_pc_wiener`, `eob_bin_16[3]`, `eob_bin_64[3]`) + Full 7-Target (29-module) & 26/26 Native Test Verification (`ir/avm_cdf_v15.ll`, `ir/test_avm_cdf_v15.ll`)
+- [x] **M65**: Polished `README.md` with badges & full architecture/target documentation, added BSD 2-Clause `LICENSE`, and published `miolini/ironav2` to GitHub
 
 ---
 
@@ -650,3 +651,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Ported real AVM v15.0.0 trained Q15 inverse CDFs for `part_split[8]`, `rst_switchable[2]`, `rst_pc_wiener`, `eob_bin_16[3]`, and `eob_bin_64[3]` from `dav2d/src/cdf.c` into `ir/avm_cdf_v15.ll` and verified bit-exact MSAC roundtrips in `ir/test_avm_cdf_v15.ll`.
   - Verified `make verify && make test && make targets`: **46 `.ll` + 11 `.mlir` modules**, **26/26 native ARM64 tests passed**, **7/7 hardware targets (29 modules)** compiled cleanly, **0** C/C++/Rust/Go/Python/ASM codec files.
+
+### M65 — Polished README, BSD 2-Clause License & GitHub Publication
+- **Date**: 2026-12-04
+- **Status**: Complete
+- **Files**: `README.md`, `LICENSE`, `PROGRESS.md`
+- **Summary**:
+  - Redesigned `README.md` with shields.io badges, full AV2 tool coverage highlights, architecture diagram, 7-target hardware matrix, repository layout, quick-start commands, and verification summary.
+  - Added BSD 2-Clause `LICENSE` (`Copyright (c) 2026, miolini`).
+  - Published repository to `https://github.com/miolini/ironav2` via `gh repo create`.

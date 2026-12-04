@@ -58,6 +58,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M50**: Full AV2 Level-Map `TXB` Entropy Coding (`txb_skip`, `eob_pt`, `base_eob`, `base`, `coeff_br`, Exp-Golomb, DC/AC signs) over AV2-Exact 15-bit MSAC (`ir/txb_msac.ll`, `ir/test_txb_msac.ll`)
 - [x] **M51**: AV2 Segmentation Map (`SEG_ID`, 8 segments × feature masks), Per-Superblock `delta_q`/`delta_lf`, and `OBU_METADATA` / `OBU_TILE_LIST` Framing (`ir/segmentation.ll`, `ir/test_segmentation.ll`)
 - [x] **M52**: Full 23-Field AV2 / AVM v15.0.0 Frame Header Codec (`%Av2SpecFrameHdr`, `coded_lossless` derivation, byte-aligned tile offset) in pure LLVM IR (`ir/av2_spec_obu.ll`, `ir/test_av2_spec_obu.ll`)
+- [x] **M53**: AV2 Default Q15 CDF Context Tables & 8-Slot `primary_ref_frame` Context Bank (`ir/cdf_tables.ll`, `ir/test_cdf_tables.ll`)
 
 ---
 
@@ -542,3 +543,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Implemented `%Av2SpecFrameHdr`, `@av2_spec_write_frame_hdr_full`, and `@av2_spec_parse_frame_hdr_full` in `ir/av2_spec_obu.ll`, covering frame type, `show_immediate`/`show_implicit`, `frame_size_override`, `coded_frame_offset`, `base_q_idx`, signed 7-bit `ydc/udc/uac_delta`, derived `coded_lossless`, `seg_enabled`, `qm_enabled`, `delta_q`, `lf_level_v/h`, `cdef_damping/bits`, `lr_type[3]`, `tx_mode`, and exact byte-aligned MSAC tile offset.
   - Verified natively via `ir/test_av2_spec_obu.ll` alongside real AVM v15.0.0 `.obu` sequence/frame parsing (21/21 native tests pass).
+
+### M53 — AV2 Default Q15 CDF Context Tables & 8-Slot Frame Context Bank (Pure LLVM IR)
+- **Date**: 2026-12-04
+- **Status**: Complete
+- **Files**: `ir/cdf_tables.ll`, `ir/test_cdf_tables.ll`
+- **Summary**:
+  - Implemented `%Av2FrameContext` (partition, intra mode, inter mode, DRL, `tx_size`, `tx_type`, quantizer-aware `skip`, `seg_id`, `palette`, and full level-map `TXB` Q15 inverse CDFs) and `%Av2CdfBank` (8 DPB context slots with `primary_ref_frame` restore and `refresh_flags` bitmask persistence per AV2 Section 7.21).
+  - Verified natively via `ir/test_cdf_tables.ll`: `[PASS] test_cdf_tables: AV2 default Q15 CDFs & 8-slot primary_ref bank OK!` (22/22 native tests pass).

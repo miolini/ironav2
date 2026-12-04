@@ -19,6 +19,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M11**: Pure LLVM IR + MLIR Performance Benchmark Suite (`ir/bench_ironav2.ll`, `scripts/benchmark.sh`) vs. libaom, SVT-AV1, dav1d, and AVM (AV2 reference)
 - [x] **M12**: AV2 8x8 DCT-II, FlipADST, IST (Intra Secondary Transform), and 8x8 Quantization/Dequantization in pure MLIR
 - [x] **M13**: AV2 56-Angle Directional Intra, SMOOTH_V/SMOOTH_H, and Recursive Filter Intra in pure MLIR
+- [x] **M14**: AV2 Affine Warped Motion Compensation and OPFL (Optical Flow Refinement) in pure MLIR
 
 ---
 
@@ -166,3 +167,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Added full 56-angle directional intra predictor (`av2_intra_directional_4x4`) with Q6 fixed-point slope projection and 6-bit sub-pixel interpolation.
   - Added AV2 Recursive Filter Intra (`av2_intra_filter_recursive_4x4`) computing causal 2D autoregressive predictions from reconstructed sub-block neighbors.
   - Verified natively via `ir/test_intra_pred.ll`: `[PASS] test_intra_pred: DC/V/H/Smooth-VH/Paeth/56-Angle/FilterIntra/CfL all verified`.
+
+### M14 — AV2 Affine Warped Motion & Optical Flow Refinement (OPFL) (Pure MLIR)
+- **Date**: 2026-12-03
+- **Status**: Complete
+- **Files**: `mlir/inter_pred.mlir`, `ir/test_inter_pred.ll`
+- **Summary**:
+  - Added 6-parameter affine Warped Motion Compensation (`av2_inter_warp_affine_4x4`) with Q6 fixed-point shear/zoom/rotation coordinates and 2D sub-pixel bilinear resampling.
+  - Added AV2 Optical Flow Refinement (`av2_inter_opfl_refine_4x4`), computing spatial gradients `(gx, gy)`, temporal difference `dt = p1 - p0`, regularized 2x2 structure tensor velocity `(vx, vy)`, and per-pixel compound prediction refinement.
+  - Verified natively via `ir/test_inter_pred.ll`: `[PASS] test_inter_pred: 8-tap MC, compound, OBMC, Warped Motion, OPFL, SAD OK`.

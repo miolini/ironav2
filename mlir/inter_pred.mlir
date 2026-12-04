@@ -236,4 +236,219 @@ module {
     }
     return %sad : i32
   }
+
+  // =========================================================================
+  // AV2 Affine Warped Motion Compensation (6-param shear/zoom/rotation)
+  // ref_win: 12x12 reference window (origin at (3,3)), affine params in Q6.
+  // =========================================================================
+  func.func @av2_inter_warp_affine_4x4(
+      %ref_win: memref<144xi32>,
+      %alpha_q6: i32, %beta_q6: i32, %gamma_q6: i32, %delta_q6: i32,
+      %out: memref<16xi32>) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c4 = arith.constant 4 : index
+    %c12 = arith.constant 12 : index
+    %c0_i32 = arith.constant 0 : i32
+    %c3_i32 = arith.constant 3 : i32
+    %c6_i32 = arith.constant 6 : i32
+    %c10_i32 = arith.constant 10 : i32
+    %c12_i32 = arith.constant 12 : i32
+    %c63_i32 = arith.constant 63 : i32
+    %c64_i32 = arith.constant 64 : i32
+    %c2048 = arith.constant 2048 : i32
+
+    scf.for %r = %c0 to %c4 step %c1 {
+      %r_i32 = arith.index_cast %r : index to i32
+      %rb = arith.muli %r, %c4 : index
+      scf.for %c = %c0 to %c4 step %c1 {
+        %c_i32 = arith.index_cast %c : index to i32
+
+        %cx = arith.addi %c_i32, %c3_i32 : i32
+        %ry = arith.addi %r_i32, %c3_i32 : i32
+        %cx_q6 = arith.shli %cx, %c6_i32 : i32
+        %ry_q6 = arith.shli %ry, %c6_i32 : i32
+
+        %dx1 = arith.muli %c_i32, %alpha_q6 : i32
+        %dx2 = arith.muli %r_i32, %beta_q6 : i32
+        %dx = arith.addi %dx1, %dx2 : i32
+        %xq6 = arith.addi %cx_q6, %dx : i32
+
+        %dy1 = arith.muli %c_i32, %gamma_q6 : i32
+        %dy2 = arith.muli %r_i32, %delta_q6 : i32
+        %dy = arith.addi %dy1, %dy2 : i32
+        %yq6 = arith.addi %ry_q6, %dy : i32
+
+        %ix_raw = arith.shrsi %xq6, %c6_i32 : i32
+        %iy_raw = arith.shrsi %yq6, %c6_i32 : i32
+        %fx = arith.andi %xq6, %c63_i32 : i32
+        %fy = arith.andi %yq6, %c63_i32 : i32
+
+        %ix0 = arith.maxsi %ix_raw, %c0_i32 : i32
+        %ix = arith.minsi %ix0, %c10_i32 : i32
+        %iy0 = arith.maxsi %iy_raw, %c0_i32 : i32
+        %iy = arith.minsi %iy0, %c10_i32 : i32
+
+        %ix_idx = arith.index_cast %ix : i32 to index
+        %iy_idx = arith.index_cast %iy : i32 to index
+        %ix1_idx = arith.addi %ix_idx, %c1 : index
+        %iy1_idx = arith.addi %iy_idx, %c1 : index
+
+        %row0 = arith.muli %iy_idx, %c12 : index
+        %row1 = arith.muli %iy1_idx, %c12 : index
+        %i00 = arith.addi %row0, %ix_idx : index
+        %i01 = arith.addi %row0, %ix1_idx : index
+        %i10 = arith.addi %row1, %ix_idx : index
+        %i11 = arith.addi %row1, %ix1_idx : index
+
+        %p00 = memref.load %ref_win[%i00] : memref<144xi32>
+        %p01 = memref.load %ref_win[%i01] : memref<144xi32>
+        %p10 = memref.load %ref_win[%i10] : memref<144xi32>
+        %p11 = memref.load %ref_win[%i11] : memref<144xi32>
+
+        %wx0 = arith.subi %c64_i32, %fx : i32
+        %wy0 = arith.subi %c64_i32, %fy : i32
+        %t0a = arith.muli %wx0, %p00 : i32
+        %t0b = arith.muli %fx, %p01 : i32
+        %t0 = arith.addi %t0a, %t0b : i32
+        %t1a = arith.muli %wx0, %p10 : i32
+        %t1b = arith.muli %fx, %p11 : i32
+        %t1 = arith.addi %t1a, %t1b : i32
+
+        %v0 = arith.muli %wy0, %t0 : i32
+        %v1 = arith.muli %fy, %t1 : i32
+        %vsum = arith.addi %v0, %v1 : i32
+        %vrnd = arith.addi %vsum, %c2048 : i32
+        %vraw = arith.shrsi %vrnd, %c12_i32 : i32
+        %val = func.call @clamp_u8_inter(%vraw) : (i32) -> i32
+
+        %oidx = arith.addi %rb, %c : index
+        memref.store %val, %out[%oidx] : memref<16xi32>
+      }
+    }
+    return
+  }
+
+  // =========================================================================
+  // AV2 Optical Flow Refinement (OPFL) for Bi-Predicted 4x4 Blocks
+  // Solves regularized 2x2 gradient flow (vx, vy) from p0 and p1 and refines
+  // the compound prediction per pixel.
+  // =========================================================================
+  func.func @av2_inter_opfl_refine_4x4(
+      %p0: memref<16xi32>, %p1: memref<16xi32>, %out: memref<16xi32>) {
+    %gx_arr = memref.alloca() : memref<16xi32>
+    %gy_arr = memref.alloca() : memref<16xi32>
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c3 = arith.constant 3 : index
+    %c4 = arith.constant 4 : index
+    %c0_i32 = arith.constant 0 : i32
+    %c1_i32 = arith.constant 1 : i32
+    %c3_i32 = arith.constant 3 : i32
+    %c4_i32 = arith.constant 4 : i32
+    %c8_i32 = arith.constant 8 : i32
+    %c16_i32 = arith.constant 16 : i32
+    %cm16_i32 = arith.constant -16 : i32
+
+    // Pass 1: Compute spatial gradients and accumulate 2x2 flow tensor
+    %s_gx2, %s_gy2, %s_gxdt, %s_gydt = scf.for %r = %c0 to %c4 step %c1
+        iter_args(%a0 = %c0_i32, %a1 = %c0_i32, %a2 = %c0_i32, %a3 = %c0_i32)
+        -> (i32, i32, i32, i32) {
+      %rb = arith.muli %r, %c4 : index
+      %r_up = arith.cmpi ugt, %r, %c0 : index
+      %rm1 = arith.subi %r, %c1 : index
+      %ru = arith.select %r_up, %rm1, %c0 : index
+      %r_dn = arith.cmpi ult, %r, %c3 : index
+      %rp1 = arith.addi %r, %c1 : index
+      %rd = arith.select %r_dn, %rp1, %c3 : index
+      %rub = arith.muli %ru, %c4 : index
+      %rdb = arith.muli %rd, %c4 : index
+
+      %b0, %b1, %b2, %b3 = scf.for %c = %c0 to %c4 step %c1
+          iter_args(%x0 = %a0, %x1 = %a1, %x2 = %a2, %x3 = %a3)
+          -> (i32, i32, i32, i32) {
+        %c_l = arith.cmpi ugt, %c, %c0 : index
+        %cm1 = arith.subi %c, %c1 : index
+        %cl = arith.select %c_l, %cm1, %c0 : index
+        %c_r = arith.cmpi ult, %c, %c3 : index
+        %cp1 = arith.addi %c, %c1 : index
+        %cr = arith.select %c_r, %cp1, %c3 : index
+
+        %idx = arith.addi %rb, %c : index
+        %il = arith.addi %rb, %cl : index
+        %ir = arith.addi %rb, %cr : index
+        %iu = arith.addi %rub, %c : index
+        %id = arith.addi %rdb, %c : index
+
+        %p0_l = memref.load %p0[%il] : memref<16xi32>
+        %p0_r = memref.load %p0[%ir] : memref<16xi32>
+        %p1_l = memref.load %p1[%il] : memref<16xi32>
+        %p1_r = memref.load %p1[%ir] : memref<16xi32>
+        %gx0 = arith.subi %p0_r, %p0_l : i32
+        %gx1 = arith.subi %p1_r, %p1_l : i32
+        %gx_sum = arith.addi %gx0, %gx1 : i32
+        %gx = arith.shrsi %gx_sum, %c1_i32 : i32
+        memref.store %gx, %gx_arr[%idx] : memref<16xi32>
+
+        %p0_u = memref.load %p0[%iu] : memref<16xi32>
+        %p0_d = memref.load %p0[%id] : memref<16xi32>
+        %p1_u = memref.load %p1[%iu] : memref<16xi32>
+        %p1_d = memref.load %p1[%id] : memref<16xi32>
+        %gy0 = arith.subi %p0_d, %p0_u : i32
+        %gy1 = arith.subi %p1_d, %p1_u : i32
+        %gy_sum = arith.addi %gy0, %gy1 : i32
+        %gy = arith.shrsi %gy_sum, %c1_i32 : i32
+        memref.store %gy, %gy_arr[%idx] : memref<16xi32>
+
+        %v0 = memref.load %p0[%idx] : memref<16xi32>
+        %v1 = memref.load %p1[%idx] : memref<16xi32>
+        %dt = arith.subi %v1, %v0 : i32
+
+        %gx2 = arith.muli %gx, %gx : i32
+        %gy2 = arith.muli %gy, %gy : i32
+        %gxdt = arith.muli %gx, %dt : i32
+        %gydt = arith.muli %gy, %dt : i32
+        %nx0 = arith.addi %x0, %gx2 : i32
+        %nx1 = arith.addi %x1, %gy2 : i32
+        %nx2 = arith.addi %x2, %gxdt : i32
+        %nx3 = arith.addi %x3, %gydt : i32
+        scf.yield %nx0, %nx1, %nx2, %nx3 : i32, i32, i32, i32
+      }
+      scf.yield %b0, %b1, %b2, %b3 : i32, i32, i32, i32
+    }
+
+    // Solve regularized flow (vx, vy) in Q3 clamped to [-16, 16]
+    %den_x = arith.addi %s_gx2, %c16_i32 : i32
+    %den_y = arith.addi %s_gy2, %c16_i32 : i32
+    %num_x = arith.shli %s_gxdt, %c3_i32 : i32
+    %num_y = arith.shli %s_gydt, %c3_i32 : i32
+    %vx_raw = arith.divsi %num_x, %den_x : i32
+    %vy_raw = arith.divsi %num_y, %den_y : i32
+    %vx0 = arith.maxsi %vx_raw, %cm16_i32 : i32
+    %vx = arith.minsi %vx0, %c16_i32 : i32
+    %vy0 = arith.maxsi %vy_raw, %cm16_i32 : i32
+    %vy = arith.minsi %vy0, %c16_i32 : i32
+
+    // Pass 2: Apply per-pixel OPFL refinement
+    %c16 = arith.constant 16 : index
+    scf.for %i = %c0 to %c16 step %c1 {
+      %v0 = memref.load %p0[%i] : memref<16xi32>
+      %v1 = memref.load %p1[%i] : memref<16xi32>
+      %gx = memref.load %gx_arr[%i] : memref<16xi32>
+      %gy = memref.load %gy_arr[%i] : memref<16xi32>
+      %avg0 = arith.addi %v0, %v1 : i32
+      %avg1 = arith.addi %avg0, %c1_i32 : i32
+      %avg = arith.shrsi %avg1, %c1_i32 : i32
+
+      %fx = arith.muli %vx, %gx : i32
+      %fy = arith.muli %vy, %gy : i32
+      %fs = arith.addi %fx, %fy : i32
+      %fr = arith.addi %fs, %c8_i32 : i32
+      %delta = arith.shrsi %fr, %c4_i32 : i32
+      %raw = arith.addi %avg, %delta : i32
+      %val = func.call @clamp_u8_inter(%raw) : (i32) -> i32
+      memref.store %val, %out[%i] : memref<16xi32>
+    }
+    return
+  }
 }

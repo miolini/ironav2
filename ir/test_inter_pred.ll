@@ -6,8 +6,10 @@ declare void @av2_inter_mc_8tap_4x4(ptr, i32, i32, ptr)
 declare void @av2_inter_compound_blend_4x4(ptr, ptr, i32, ptr)
 declare void @av2_inter_obmc_blend_4x4(ptr, ptr, ptr)
 declare i32 @av2_sad_4x4(ptr, ptr)
+declare void @av2_inter_warp_affine_4x4(ptr, i32, i32, i32, i32, ptr)
+declare void @av2_inter_opfl_refine_4x4(ptr, ptr, ptr)
 
-@.str.pass = private unnamed_addr constant [67 x i8] c"[PASS] test_inter_pred: 8-tap MC, compound blend, OBMC, SAD passed\00"
+@.str.pass = private unnamed_addr constant [78 x i8] c"[PASS] test_inter_pred: 8-tap MC, compound, OBMC, Warped Motion, OPFL, SAD OK\00"
 @.str.fail = private unnamed_addr constant [43 x i8] c"[FAIL] test_inter_pred: verification error\00"
 
 define i32 @main() {
@@ -72,7 +74,26 @@ test_sad:
   ; 5. SAD between p0 (48,64,80,96...) and p1 (56,72,88,104...) = 16 * 8 = 128
   %sad = call i32 @av2_sad_4x4(ptr %p0, ptr %p1)
   %ok5 = icmp eq i32 %sad, 128
-  br i1 %ok5, label %pass, label %fail
+  br i1 %ok5, label %test_warp, label %fail
+
+test_warp:
+  ; 6. Affine Warped Motion: alpha_q6 = 32 (1.5x horizontal zoom) at (r=0, c=1):
+  ; x = 3 + 1 + 0.5 = 4.5 -> 4.5 * 16 = 72
+  call void @av2_inter_warp_affine_4x4(ptr %ref, i32 32, i32 0, i32 0, i32 0, ptr %out)
+  %pw1 = getelementptr inbounds [16 x i32], ptr %out, i32 0, i32 1
+  %vw1 = load i32, ptr %pw1, align 4
+  %ok6 = icmp eq i32 %vw1, 72
+  br i1 %ok6, label %test_opfl, label %fail
+
+test_opfl:
+  ; 7. AV2 OPFL Optical Flow Refinement on shifted ramp (p0 vs p1):
+  ; Refined output stays bounded and shifts smoothly in [48, 80]
+  call void @av2_inter_opfl_refine_4x4(ptr %p0, ptr %p1, ptr %out)
+  %vop = load i32, ptr %out, align 4
+  %op_lo = icmp sge i32 %vop, 48
+  %op_hi = icmp sle i32 %vop, 80
+  %ok7 = and i1 %op_lo, %op_hi
+  br i1 %ok7, label %pass, label %fail
 
 pass:
   %_p = call i32 @puts(ptr @.str.pass)

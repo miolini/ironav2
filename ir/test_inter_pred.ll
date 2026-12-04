@@ -8,8 +8,10 @@ declare void @av2_inter_obmc_blend_4x4(ptr, ptr, ptr)
 declare i32 @av2_sad_4x4(ptr, ptr)
 declare void @av2_inter_warp_affine_4x4(ptr, i32, i32, i32, i32, ptr)
 declare void @av2_inter_opfl_refine_4x4(ptr, ptr, ptr)
+declare void @av2_interintra_blend_4x4(ptr, ptr, ptr, ptr)
+declare void @av2_inter_diffwtd_blend_4x4(ptr, ptr, ptr)
 
-@.str.pass = private unnamed_addr constant [78 x i8] c"[PASS] test_inter_pred: 8-tap MC, compound, OBMC, Warped Motion, OPFL, SAD OK\00"
+@.str.pass = private unnamed_addr constant [91 x i8] c"[PASS] test_inter_pred: 8-tap MC, compound, OBMC, Warp, OPFL, InterIntra, DiffWtd, SAD OK!\00"
 @.str.fail = private unnamed_addr constant [43 x i8] c"[FAIL] test_inter_pred: verification error\00"
 
 define i32 @main() {
@@ -93,7 +95,23 @@ test_opfl:
   %op_lo = icmp sge i32 %vop, 48
   %op_hi = icmp sle i32 %vop, 80
   %ok7 = and i1 %op_lo, %op_hi
-  br i1 %ok7, label %pass, label %fail
+  br i1 %ok7, label %test_ii_dw, label %fail
+
+test_ii_dw:
+  ; 8. Inter-Intra blend: mask=32 (50/50) of p0[0]=48 and p1[0]=56 -> 52
+  %mask = alloca [16 x i32], align 16
+  store i32 32, ptr %mask, align 4
+  call void @av2_interintra_blend_4x4(ptr %p0, ptr %p1, ptr %mask, ptr %out)
+  %vii = load i32, ptr %out, align 4
+  %ok8 = icmp eq i32 %vii, 52
+  br i1 %ok8, label %test_dw, label %fail
+
+test_dw:
+  ; 9. DIFFWTD_COMP: p0[0]=48, p1[0]=56 -> |d|=8, mask=38 -> (38*48 + 26*56 + 32)>>6 = 51
+  call void @av2_inter_diffwtd_blend_4x4(ptr %p0, ptr %p1, ptr %out)
+  %vdw = load i32, ptr %out, align 4
+  %ok9 = icmp eq i32 %vdw, 51
+  br i1 %ok9, label %pass, label %fail
 
 pass:
   %_p = call i32 @puts(ptr @.str.pass)

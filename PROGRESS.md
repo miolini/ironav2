@@ -35,6 +35,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M27**: AV2 Perceptual Quantization Matrices (`OBU_QM`) & Segment Delta-Q in pure MLIR (`mlir/quant.mlir`)
 - [x] **M28**: AV2 Rectangular 8x4 2D Separable DCT-II Transform in pure MLIR (`mlir/transforms.mlir`)
 - [x] **M29**: AV2 8-Slot Decoded Picture Buffer (DPB), `refresh_frame_flags` & `order_hint` Reference Manager in pure LLVM IR (`ir/dpb.ll`, `ir/test_dpb.ll`)
+- [x] **M30**: AV2 Inter-Intra Compound & Difference-Modulated (`DIFFWTD_COMP`) Masking in pure MLIR (`mlir/inter_pred.mlir`)
 
 ---
 
@@ -326,3 +327,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
     - 25/25 `.ll` + 10/10 `.mlir` modules verified cleanly.
     - 15/15 native ARM64 tests passed, including `[PASS] test_dpb: AV2 8-slot DPB, refresh_flags & order_hint refs OK!`.
     - All 7 target backends (`arm64`, `x86_64`, `nvidia`, `amd`, `intel`, `metal`, `tenstorrent`) compiled cleanly across all 18 lowered modules.
+
+### M30 — AV2 Inter-Intra & Difference-Modulated Compound Masking (Pure MLIR)
+- **Date**: 2026-12-03
+- **Status**: Complete
+- **Files**: `mlir/inter_pred.mlir`, `ir/test_inter_pred.ll`
+- **Summary**:
+  - Added AV2 Inter-Intra masked blending (`av2_interintra_blend_4x4`, 6-bit per-pixel masks in `[0..64]`) and AV2 Difference-Modulated Compound (`av2_inter_diffwtd_blend_4x4`, `mask = clamp(38 + (|p0-p1| >> 4), 0, 64)`).
+  - Verified natively via `ir/test_inter_pred.ll`: `[PASS] test_inter_pred: 8-tap MC, compound, OBMC, Warp, OPFL, InterIntra, DiffWtd, SAD OK!`.

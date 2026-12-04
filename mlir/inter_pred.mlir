@@ -451,4 +451,72 @@ module {
     }
     return
   }
+
+  // =========================================================================
+  // AV2 Inter-Intra Compound Blending (per-pixel 6-bit mask in [0..64])
+  // out[i] = (mask[i] * intra_p[i] + (64 - mask[i]) * inter_p[i] + 32) >> 6
+  // =========================================================================
+  func.func @av2_interintra_blend_4x4(
+      %inter_p: memref<16xi32>, %intra_p: memref<16xi32>,
+      %mask: memref<16xi32>, %out: memref<16xi32>) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c16 = arith.constant 16 : index
+    %c6 = arith.constant 6 : i32
+    %c32 = arith.constant 32 : i32
+    %c64 = arith.constant 64 : i32
+
+    scf.for %i = %c0 to %c16 step %c1 {
+      %m = memref.load %mask[%i] : memref<16xi32>
+      %im = arith.subi %c64, %m : i32
+      %vi = memref.load %intra_p[%i] : memref<16xi32>
+      %ve = memref.load %inter_p[%i] : memref<16xi32>
+      %p1 = arith.muli %m, %vi : i32
+      %p2 = arith.muli %im, %ve : i32
+      %s = arith.addi %p1, %p2 : i32
+      %sr = arith.addi %s, %c32 : i32
+      %val = arith.shrsi %sr, %c6 : i32
+      memref.store %val, %out[%i] : memref<16xi32>
+    }
+    return
+  }
+
+  // =========================================================================
+  // AV2 Difference-Modulated Compound Blending (DIFFWTD_COMP)
+  // mask[i] = clamp(38 + (|p0[i] - p1[i]| >> 4), 0, 64)
+  // out[i]  = (mask[i] * p0[i] + (64 - mask[i]) * p1[i] + 32) >> 6
+  // =========================================================================
+  func.func @av2_inter_diffwtd_blend_4x4(
+      %p0: memref<16xi32>, %p1: memref<16xi32>, %out: memref<16xi32>) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c16 = arith.constant 16 : index
+    %c0_i32 = arith.constant 0 : i32
+    %c4_i32 = arith.constant 4 : i32
+    %c6_i32 = arith.constant 6 : i32
+    %c32_i32 = arith.constant 32 : i32
+    %c38_i32 = arith.constant 38 : i32
+    %c64_i32 = arith.constant 64 : i32
+
+    scf.for %i = %c0 to %c16 step %c1 {
+      %v0 = memref.load %p0[%i] : memref<16xi32>
+      %v1 = memref.load %p1[%i] : memref<16xi32>
+      %d = arith.subi %v0, %v1 : i32
+      %neg = arith.cmpi slt, %d, %c0_i32 : i32
+      %nd = arith.subi %c0_i32, %d : i32
+      %ad = arith.select %neg, %nd, %d : i32
+      %ad_s = arith.shrsi %ad, %c4_i32 : i32
+      %m_raw = arith.addi %c38_i32, %ad_s : i32
+      %m = arith.minsi %m_raw, %c64_i32 : i32
+      %im = arith.subi %c64_i32, %m : i32
+
+      %a0 = arith.muli %m, %v0 : i32
+      %a1 = arith.muli %im, %v1 : i32
+      %s = arith.addi %a0, %a1 : i32
+      %sr = arith.addi %s, %c32_i32 : i32
+      %val = arith.shrsi %sr, %c6_i32 : i32
+      memref.store %val, %out[%i] : memref<16xi32>
+    }
+    return
+  }
 }

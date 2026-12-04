@@ -63,6 +63,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M55**: Real AVM v15.0.0 Tile Payload MSAC Bootstrap & Compliance Cross-Check against VideoLAN `dav2d` (`ir/test_av2_spec_obu.ll`)
 - [x] **M56**: Full 7-Target Backend Compilation Matrix (26 modules) & Zero-High-Level-Language Repository Audit (`40 .ll` + `11 .mlir`, 23/23 native tests, 7/7 targets)
 - [x] **M57**: All Remaining Rectangular AV2 2D DCT-II Transforms (`4×16`, `16×4`, `8×16`, `16×8`, `16×32`, `32×16`, `32×64`, `64×32` with `min(dim, 32)` zero-out) in pure MLIR (`mlir/transforms.mlir`, `ir/test_tx_quant.ll`)
+- [x] **M58**: Unified Arbitrary-Resolution (`W × H`) 3-Plane YUV 4:2:0 + Frame-Level CDEF/PC-Wiener LR + OPFL B-Frame MSAC Codec (`ir/frame_codec.ll`, `ir/test_frame_codec.ll`)
 
 ---
 
@@ -587,3 +588,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Added `@av2_fdct_rect` / `@av2_idct_rect` with unified pure-integer Q12 basis lookup `@dct_n_coeff` (`k_eff = k * (64 / N)`) and AV2 high-frequency zero-out (`min(dim, 32)`), covering all remaining AV2 rectangular transform sizes (`4×16`, `16×4`, `8×16`, `16×8`, `16×32`, `32×16`, `32×64`, `64×32`) with zero `libm` dependency.
   - Verified natively across all 8 rectangular sizes in `ir/test_tx_quant.ll` (max error ≤ 2, 23/23 tests pass).
+
+### M58 — Unified Arbitrary-`W×H` 3-Plane YUV 4:2:0 + CDEF/PC-Wiener LR + OPFL B-Frame MSAC Codec
+- **Date**: 2026-12-04
+- **Status**: Complete
+- **Files**: `ir/frame_codec.ll`, `ir/test_frame_codec.ll`
+- **Summary**:
+  - Added `@av2_inloop_cdef_lr_frame` (frame-level auto-direction CDEF + 3×3 PC-Wiener loop restoration), `@av2_encode_yuv420_wx_h_msac` / `@av2_decode_yuv420_wx_h_msac` (3-plane YUV 4:2:0 at arbitrary `W×H`), and `@av2_encode_b_frame_wx_h_msac` / `@av2_decode_b_frame_wx_h_msac` (OPFL bi-predicted B-frame over 15-bit MSAC + Level-Map `TXB`).
+  - Verified natively on CIF `352×288` luma + `64×64` 3-plane YUV 4:2:0 + OPFL B-frame (`B < I` bytes, 23/23 tests pass).

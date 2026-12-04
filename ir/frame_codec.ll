@@ -52,6 +52,10 @@ declare i32 @av2_qindex_to_step(i32)
 declare void @av2_quantize4x4(ptr, ptr, i32, i32)
 declare void @av2_dequantize4x4(ptr, ptr, i32, i32)
 declare void @av2_deblock_4x4(ptr, i32, i32)
+declare i32 @av2_cdef_find_dir_4x4(ptr)
+declare void @av2_cdef_filter_4x4(ptr, i32, i32, ptr)
+declare void @av2_lr_pc_wiener_4x4(ptr, ptr, ptr)
+declare void @av2_inter_opfl_refine_4x4(ptr, ptr, ptr)
 declare i32 @av2_sad_4x4(ptr, ptr)
 
 define internal i32 @fc_clamp255(i32 %v) {
@@ -549,4 +553,296 @@ post_lf:
 
 err:
   ret i32 -1
+}
+
+; ============================================================================
+; Frame-Level In-Loop CDEF (Auto-Dir) + 3x3 PC-Wiener Loop Restoration
+; ============================================================================
+define internal void @fc_load_win8x8(ptr %img, i32 %w, i32 %h, i32 %bx, i32 %by, ptr %win) {
+entry:
+  %x0 = shl i32 %bx, 2
+  %y0 = shl i32 %by, 2
+  %wm1 = sub i32 %w, 1
+  %hm1 = sub i32 %h, 1
+  br label %rl
+rl:
+  %r = phi i32 [ 0, %entry ], [ %rn, %re ]
+  %ry0 = add i32 %y0, %r
+  %ry1 = sub i32 %ry0, 2
+  %ryl = icmp slt i32 %ry1, 0
+  %ry2 = select i1 %ryl, i32 0, i32 %ry1
+  %ryh = icmp sgt i32 %ry2, %hm1
+  %ry = select i1 %ryh, i32 %hm1, i32 %ry2
+  %ryb = mul i32 %ry, %w
+  %rb = shl i32 %r, 3
+  br label %cl
+cl:
+  %c = phi i32 [ 0, %rl ], [ %cn, %cl ]
+  %rx0 = add i32 %x0, %c
+  %rx1 = sub i32 %rx0, 2
+  %rxl = icmp slt i32 %rx1, 0
+  %rx2 = select i1 %rxl, i32 0, i32 %rx1
+  %rxh = icmp sgt i32 %rx2, %wm1
+  %rx = select i1 %rxh, i32 %wm1, i32 %rx2
+  %si = add i32 %ryb, %rx
+  %di = add i32 %rb, %c
+  %ps = getelementptr inbounds i32, ptr %img, i32 %si
+  %pd = getelementptr inbounds i32, ptr %win, i32 %di
+  %v = load i32, ptr %ps, align 4
+  store i32 %v, ptr %pd, align 4
+  %cn = add i32 %c, 1
+  %cc = icmp slt i32 %cn, 8
+  br i1 %cc, label %cl, label %re
+re:
+  %rn = add i32 %r, 1
+  %rc = icmp slt i32 %rn, 8
+  br i1 %rc, label %rl, label %done
+done:
+  ret void
+}
+
+define void @av2_inloop_cdef_lr_frame(ptr %img, i32 %w, i32 %h, i32 %cdef_str) {
+entry:
+  %w64 = zext i32 %w to i64
+  %h64 = zext i32 %h to i64
+  %npix = mul i64 %w64, %h64
+  %nbytes = shl i64 %npix, 2
+  %tmp_frame = call ptr @malloc(i64 %nbytes)
+  %win = alloca [64 x i32], align 16
+  %blk = alloca [16 x i32], align 16
+  %out_blk = alloca [16 x i32], align 16
+  %pcw = alloca [9 x i32], align 16
+  ; Gentle AV2 PC-Wiener restoration kernel (sum = 128)
+  store [9 x i32] [i32 4, i32 8, i32 4, i32 8, i32 80, i32 8, i32 4, i32 8, i32 4], ptr %pcw, align 16
+  %nbx = lshr i32 %w, 2
+  %nby = lshr i32 %h, 2
+  br label %cby
+cby:
+  %by = phi i32 [ 0, %entry ], [ %byn, %cby_e ]
+  br label %cbx
+cbx:
+  %bx = phi i32 [ 0, %cby ], [ %bxn, %cbx_e ]
+  call void @fc_load_blk(ptr %img, i32 %w, i32 %bx, i32 %by, ptr %blk)
+  call void @fc_load_win8x8(ptr %img, i32 %w, i32 %h, i32 %bx, i32 %by, ptr %win)
+  %dir = call i32 @av2_cdef_find_dir_4x4(ptr %blk)
+  call void @av2_cdef_filter_4x4(ptr %win, i32 %cdef_str, i32 %dir, ptr %out_blk)
+  call void @fc_store_blk(ptr %tmp_frame, i32 %w, i32 %bx, i32 %by, ptr %out_blk)
+  br label %cbx_e
+cbx_e:
+  %bxn = add i32 %bx, 1
+  %bxc = icmp slt i32 %bxn, %nbx
+  br i1 %bxc, label %cbx, label %cby_e
+cby_e:
+  %byn = add i32 %by, 1
+  %byc = icmp slt i32 %byn, %nby
+  br i1 %byc, label %cby, label %lr_start
+
+lr_start:
+  br label %lby
+lby:
+  %y = phi i32 [ 0, %lr_start ], [ %yn, %lby_e ]
+  br label %lbx
+lbx:
+  %x = phi i32 [ 0, %lby ], [ %xn, %lbx_e ]
+  call void @fc_load_win8x8(ptr %tmp_frame, i32 %w, i32 %h, i32 %x, i32 %y, ptr %win)
+  call void @av2_lr_pc_wiener_4x4(ptr %win, ptr %pcw, ptr %out_blk)
+  call void @fc_store_blk(ptr %img, i32 %w, i32 %x, i32 %y, ptr %out_blk)
+  br label %lbx_e
+lbx_e:
+  %xn = add i32 %x, 1
+  %xc = icmp slt i32 %xn, %nbx
+  br i1 %xc, label %lbx, label %lby_e
+lby_e:
+  %yn = add i32 %y, 1
+  %yc = icmp slt i32 %yn, %nby
+  br i1 %yc, label %lby, label %done
+done:
+  call void @free(ptr %tmp_frame)
+  ret void
+}
+
+; ============================================================================
+; Unified Arbitrary-W x H 3-Plane YUV 4:2:0 MSAC Encoder & Decoder
+; Packs 3 sequential OBU frames (Y: WxH, U: W/2xH/2, V: W/2xH/2) + CDEF/LR
+; ============================================================================
+define i64 @av2_encode_yuv420_wx_h_msac(
+    ptr %y_in, ptr %u_in, ptr %v_in,
+    i32 %w, i32 %h, i32 %base_q, ptr %out_buf, i64 %cap) {
+entry:
+  %cw = lshr i32 %w, 1
+  %ch = lshr i32 %h, 1
+  ; Prefix 3x i64 byte lengths (24 bytes) followed by Y, U, V OBU streams
+  %p_y = getelementptr inbounds i8, ptr %out_buf, i64 24
+  %cap_y = sub i64 %cap, 24
+  %ly = call i64 @av2_encode_frame_wx_h_msac(ptr %y_in, i32 %w, i32 %h, i32 %base_q, i32 8, ptr %p_y, i64 %cap_y)
+  %off_u = add i64 24, %ly
+  %p_u = getelementptr inbounds i8, ptr %out_buf, i64 %off_u
+  %cap_u = sub i64 %cap, %off_u
+  %lu = call i64 @av2_encode_frame_wx_h_msac(ptr %u_in, i32 %cw, i32 %ch, i32 %base_q, i32 4, ptr %p_u, i64 %cap_u)
+  %off_v = add i64 %off_u, %lu
+  %p_v = getelementptr inbounds i8, ptr %out_buf, i64 %off_v
+  %cap_v = sub i64 %cap, %off_v
+  %lv = call i64 @av2_encode_frame_wx_h_msac(ptr %v_in, i32 %cw, i32 %ch, i32 %base_q, i32 4, ptr %p_v, i64 %cap_v)
+
+  %h0 = getelementptr inbounds i64, ptr %out_buf, i64 0
+  %h1 = getelementptr inbounds i64, ptr %out_buf, i64 1
+  %h2 = getelementptr inbounds i64, ptr %out_buf, i64 2
+  store i64 %ly, ptr %h0, align 8
+  store i64 %lu, ptr %h1, align 8
+  store i64 %lv, ptr %h2, align 8
+  %tot = add i64 %off_v, %lv
+  ret i64 %tot
+}
+
+define i32 @av2_decode_yuv420_wx_h_msac(
+    ptr %in_buf, ptr %y_out, ptr %u_out, ptr %v_out, ptr %out_w, ptr %out_h) {
+entry:
+  %h0 = getelementptr inbounds i64, ptr %in_buf, i64 0
+  %h1 = getelementptr inbounds i64, ptr %in_buf, i64 1
+  %h2 = getelementptr inbounds i64, ptr %in_buf, i64 2
+  %ly = load i64, ptr %h0, align 8
+  %lu = load i64, ptr %h1, align 8
+  %lv = load i64, ptr %h2, align 8
+  %cw = alloca i32, align 4
+  %ch = alloca i32, align 4
+
+  %p_y = getelementptr inbounds i8, ptr %in_buf, i64 24
+  %rc_y = call i32 @av2_decode_frame_wx_h_msac(ptr %p_y, i64 %ly, ptr %y_out, ptr %out_w, ptr %out_h)
+  %off_u = add i64 24, %ly
+  %p_u = getelementptr inbounds i8, ptr %in_buf, i64 %off_u
+  %rc_u = call i32 @av2_decode_frame_wx_h_msac(ptr %p_u, i64 %lu, ptr %u_out, ptr %cw, ptr %ch)
+  %off_v = add i64 %off_u, %lu
+  %p_v = getelementptr inbounds i8, ptr %in_buf, i64 %off_v
+  %rc_v = call i32 @av2_decode_frame_wx_h_msac(ptr %p_v, i64 %lv, ptr %v_out, ptr %cw, ptr %ch)
+
+  %w = load i32, ptr %out_w, align 4
+  %h = load i32, ptr %out_h, align 4
+  call void @av2_inloop_cdef_lr_frame(ptr %y_out, i32 %w, i32 %h, i32 8)
+
+  %s1 = or i32 %rc_y, %rc_u
+  %s2 = or i32 %s1, %rc_v
+  ret i32 %s2
+}
+
+; ============================================================================
+; Arbitrary-W x H Bi-Predicted OPFL B-Frame Encoder & Decoder over 15-bit MSAC
+; ============================================================================
+define i64 @av2_encode_b_frame_wx_h_msac(
+    ptr %src_y, ptr %ref0, ptr %ref1,
+    i32 %w, i32 %h, i32 %base_q, ptr %out_buf, i64 %cap) {
+entry:
+  %ctx = alloca %Av2FrameContext, align 8
+  %enc = alloca %Av2MsacEnc, align 8
+  %src_blk = alloca [16 x i32], align 16
+  %p0_blk = alloca [16 x i32], align 16
+  %p1_blk = alloca [16 x i32], align 16
+  %pred_blk = alloca [16 x i32], align 16
+  %res_blk = alloca [16 x i32], align 16
+  %coeff = alloca [16 x i32], align 16
+  %qcoeff = alloca [16 x i32], align 16
+
+  call void @av2_cdf_ctx_init_default(ptr %ctx, i32 %base_q)
+  call void @av2_msac_enc_init(ptr %enc, ptr %out_buf, i64 %cap, i32 0)
+  %p_txb = getelementptr inbounds %Av2FrameContext, ptr %ctx, i32 0, i32 9
+  %qstep = call i32 @av2_qindex_to_step(i32 %base_q)
+  %nbx = lshr i32 %w, 2
+  %nby = lshr i32 %h, 2
+  br label %by_l
+by_l:
+  %by = phi i32 [ 0, %entry ], [ %byn, %by_e ]
+  br label %bx_l
+bx_l:
+  %bx = phi i32 [ 0, %by_l ], [ %bxn, %bx_e ]
+  call void @fc_load_blk(ptr %src_y, i32 %w, i32 %bx, i32 %by, ptr %src_blk)
+  call void @fc_load_blk(ptr %ref0, i32 %w, i32 %bx, i32 %by, ptr %p0_blk)
+  call void @fc_load_blk(ptr %ref1, i32 %w, i32 %bx, i32 %by, ptr %p1_blk)
+  call void @av2_inter_opfl_refine_4x4(ptr %p0_blk, ptr %p1_blk, ptr %pred_blk)
+  br label %sub_l
+sub_l:
+  %i = phi i32 [ 0, %bx_l ], [ %in, %sub_l ]
+  %ps = getelementptr inbounds [16 x i32], ptr %src_blk, i32 0, i32 %i
+  %pp = getelementptr inbounds [16 x i32], ptr %pred_blk, i32 0, i32 %i
+  %pr = getelementptr inbounds [16 x i32], ptr %res_blk, i32 0, i32 %i
+  %vs = load i32, ptr %ps, align 4
+  %vp = load i32, ptr %pp, align 4
+  %vr = sub i32 %vs, %vp
+  store i32 %vr, ptr %pr, align 4
+  %in = add i32 %i, 1
+  %sc = icmp slt i32 %in, 16
+  br i1 %sc, label %sub_l, label %tx_l
+tx_l:
+  call void @av2_fdct4x4(ptr %res_blk, ptr %coeff)
+  call void @av2_quantize4x4(ptr %coeff, ptr %qcoeff, i32 %qstep, i32 %qstep)
+  call void @av2_txb_msac_encode_4x4(ptr %enc, ptr %qcoeff, ptr %p_txb)
+  br label %bx_e
+bx_e:
+  %bxn = add i32 %bx, 1
+  %bxc = icmp slt i32 %bxn, %nbx
+  br i1 %bxc, label %bx_l, label %by_e
+by_e:
+  %byn = add i32 %by, 1
+  %byc = icmp slt i32 %byn, %nby
+  br i1 %byc, label %by_l, label %fin
+fin:
+  %tot = call i64 @av2_msac_enc_finish(ptr %enc)
+  ret i64 %tot
+}
+
+define i32 @av2_decode_b_frame_wx_h_msac(
+    ptr %in_buf, i64 %in_len, ptr %ref0, ptr %ref1,
+    i32 %w, i32 %h, i32 %base_q, ptr %out_y) {
+entry:
+  %ctx = alloca %Av2FrameContext, align 8
+  %dec = alloca %Av2Msac, align 8
+  %p0_blk = alloca [16 x i32], align 16
+  %p1_blk = alloca [16 x i32], align 16
+  %pred_blk = alloca [16 x i32], align 16
+  %qcoeff = alloca [16 x i32], align 16
+  %dqcoeff = alloca [16 x i32], align 16
+  %inv_res = alloca [16 x i32], align 16
+  %rec_blk = alloca [16 x i32], align 16
+
+  call void @av2_cdf_ctx_init_default(ptr %ctx, i32 %base_q)
+  call void @av2_msac_init(ptr %dec, ptr %in_buf, i64 %in_len, i32 0)
+  %p_txb = getelementptr inbounds %Av2FrameContext, ptr %ctx, i32 0, i32 9
+  %qstep = call i32 @av2_qindex_to_step(i32 %base_q)
+  %nbx = lshr i32 %w, 2
+  %nby = lshr i32 %h, 2
+  br label %by_l
+by_l:
+  %by = phi i32 [ 0, %entry ], [ %byn, %by_e ]
+  br label %bx_l
+bx_l:
+  %bx = phi i32 [ 0, %by_l ], [ %bxn, %bx_e ]
+  call void @fc_load_blk(ptr %ref0, i32 %w, i32 %bx, i32 %by, ptr %p0_blk)
+  call void @fc_load_blk(ptr %ref1, i32 %w, i32 %bx, i32 %by, ptr %p1_blk)
+  call void @av2_inter_opfl_refine_4x4(ptr %p0_blk, ptr %p1_blk, ptr %pred_blk)
+  call void @av2_txb_msac_decode_4x4(ptr %dec, ptr %qcoeff, ptr %p_txb)
+  call void @av2_dequantize4x4(ptr %qcoeff, ptr %dqcoeff, i32 %qstep, i32 %qstep)
+  call void @av2_idct4x4(ptr %dqcoeff, ptr %inv_res)
+  br label %add_l
+add_l:
+  %i = phi i32 [ 0, %bx_l ], [ %in, %add_l ]
+  %pp = getelementptr inbounds [16 x i32], ptr %pred_blk, i32 0, i32 %i
+  %pr = getelementptr inbounds [16 x i32], ptr %inv_res, i32 0, i32 %i
+  %po = getelementptr inbounds [16 x i32], ptr %rec_blk, i32 0, i32 %i
+  %vp = load i32, ptr %pp, align 4
+  %vr = load i32, ptr %pr, align 4
+  %vs = add i32 %vp, %vr
+  %vc = call i32 @fc_clamp255(i32 %vs)
+  store i32 %vc, ptr %po, align 4
+  %in = add i32 %i, 1
+  %ac = icmp slt i32 %in, 16
+  br i1 %ac, label %add_l, label %bx_e
+bx_e:
+  call void @fc_store_blk(ptr %out_y, i32 %w, i32 %bx, i32 %by, ptr %rec_blk)
+  %bxn = add i32 %bx, 1
+  %bxc = icmp slt i32 %bxn, %nbx
+  br i1 %bxc, label %bx_l, label %by_e
+by_e:
+  %byn = add i32 %by, 1
+  %byc = icmp slt i32 %byn, %nby
+  br i1 %byc, label %by_l, label %done
+done:
+  ret i32 0
 }

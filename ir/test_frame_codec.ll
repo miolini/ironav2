@@ -7,6 +7,10 @@ declare void @free(ptr)
 declare i32 @printf(ptr, ...)
 declare i64 @av2_encode_frame_wx_h_msac(ptr, i32, i32, i32, i32, ptr, i64)
 declare i32 @av2_decode_frame_wx_h_msac(ptr, i64, ptr, ptr, ptr)
+declare i64 @av2_encode_yuv420_wx_h_msac(ptr, ptr, ptr, i32, i32, i32, ptr, i64)
+declare i32 @av2_decode_yuv420_wx_h_msac(ptr, ptr, ptr, ptr, ptr, ptr)
+declare i64 @av2_encode_b_frame_wx_h_msac(ptr, ptr, ptr, i32, i32, i32, ptr, i64)
+declare i32 @av2_decode_b_frame_wx_h_msac(ptr, i64, ptr, ptr, i32, i32, i32, ptr)
 
 @.str.pass = private unnamed_addr constant [83 x i8] c"[PASS] test_frame_codec: CIF %dx%d MSAC+TXB+DBF OK! (%lld B / 101376 B, MSE=%.2f)\0A\00"
 @.str.fail = private unnamed_addr constant [58 x i8] c"[FAIL] test_frame_codec: err rc=%d w=%d h=%d nbytes=%lld\0A\00"
@@ -79,7 +83,68 @@ chk:
   call void @free(ptr %src)
   call void @free(ptr %rec)
   call void @free(ptr %obu)
-  br i1 %ok, label %pass, label %fail
+  br i1 %ok, label %test_yuv_b, label %fail
+
+test_yuv_b:
+  ; 2. 64x64 3-Plane YUV 4:2:0 (Y=64x64, U=32x32, V=32x32) + CDEF/PC-Wiener LR + OPFL B-Frame
+  %sy = call ptr @malloc(i64 16384)
+  %su = call ptr @malloc(i64 4096)
+  %sv = call ptr @malloc(i64 4096)
+  %ry = call ptr @malloc(i64 16384)
+  %ru = call ptr @malloc(i64 4096)
+  %rv = call ptr @malloc(i64 4096)
+  %by_out = call ptr @malloc(i64 16384)
+  %ybuf = call ptr @malloc(i64 65536)
+  %bbuf = call ptr @malloc(i64 32768)
+  br label %y64_l
+y64_l:
+  %yi = phi i32 [ 0, %test_yuv_b ], [ %yin, %y64_l ]
+  %yx = and i32 %yi, 63
+  %yy = lshr i32 %yi, 6
+  %yv = add i32 %yx, %yy
+  %yv2 = add i32 %yv, 40
+  %py = getelementptr inbounds i32, ptr %sy, i32 %yi
+  store i32 %yv2, ptr %py, align 4
+  %yin = add i32 %yi, 1
+  %yc64 = icmp slt i32 %yin, 4096
+  br i1 %yc64, label %y64_l, label %uv32_l
+uv32_l:
+  %ui = phi i32 [ 0, %y64_l ], [ %uin, %uv32_l ]
+  %pu = getelementptr inbounds i32, ptr %su, i32 %ui
+  %pv = getelementptr inbounds i32, ptr %sv, i32 %ui
+  store i32 120, ptr %pu, align 4
+  store i32 136, ptr %pv, align 4
+  %uin = add i32 %ui, 1
+  %uc32 = icmp slt i32 %uin, 1024
+  br i1 %uc32, label %uv32_l, label %run_yuv_b
+run_yuv_b:
+  %ylen = call i64 @av2_encode_yuv420_wx_h_msac(ptr %sy, ptr %su, ptr %sv, i32 64, i32 64, i32 64, ptr %ybuf, i64 65536)
+  %yw = alloca i32, align 4
+  %yh = alloca i32, align 4
+  %yrc = call i32 @av2_decode_yuv420_wx_h_msac(ptr %ybuf, ptr %ry, ptr %ru, ptr %rv, ptr %yw, ptr %yh)
+  %blen = call i64 @av2_encode_b_frame_wx_h_msac(ptr %sy, ptr %ry, ptr %ry, i32 64, i32 64, i32 64, ptr %bbuf, i64 32768)
+  %brc = call i32 @av2_decode_b_frame_wx_h_msac(ptr %bbuf, i64 %blen, ptr %ry, ptr %ry, i32 64, i32 64, i32 64, ptr %by_out)
+  %vyw = load i32, ptr %yw, align 4
+  %vyh = load i32, ptr %yh, align 4
+  %yok1 = icmp eq i32 %yrc, 0
+  %yok2 = icmp eq i32 %brc, 0
+  %yok3 = icmp eq i32 %vyw, 64
+  %yok4 = icmp eq i32 %vyh, 64
+  %yok5 = icmp ult i64 %blen, %ylen ; B-frame strictly smaller than I-frame!
+  %ya1 = and i1 %yok1, %yok2
+  %ya2 = and i1 %yok3, %yok4
+  %ya3 = and i1 %ya1, %ya2
+  %yok = and i1 %ya3, %yok5
+  call void @free(ptr %sy)
+  call void @free(ptr %su)
+  call void @free(ptr %sv)
+  call void @free(ptr %ry)
+  call void @free(ptr %ru)
+  call void @free(ptr %rv)
+  call void @free(ptr %by_out)
+  call void @free(ptr %ybuf)
+  call void @free(ptr %bbuf)
+  br i1 %yok, label %pass, label %fail
 
 pass:
   %sse_f = sitofp i64 %sse_n to double

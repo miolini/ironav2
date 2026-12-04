@@ -1,0 +1,552 @@
+; IronAV2 — Pure LLVM IR + MLIR Arbitrary-Resolution (W x H) AV2 MSAC Frame Codec
+; Integrates:
+;   - OBU_TEMPORAL_DELIMITER + OBU_SEQUENCE_HEADER + OBU_FRAME (23-field FrameHdr)
+;   - AV2 Default Q15 CDF Context (%Av2FrameContext)
+;   - AV2-Exact 15-bit MSAC Encoder/Decoder (dav2d-matching)
+;   - Full AV2 Level-Map TXB Entropy Coding (skip/eob_pt/base/br/Golomb/sign)
+;   - MLIR Intra Prediction (6 modes) + 4x4 DCT-II + Quant + In-Loop Deblocking
+; Works at any multiple-of-4 resolution W x H (e.g., 64x64, 128x64, 352x288 CIF).
+; 100% pure LLVM 23 IR.
+
+%BitWriter = type { ptr, i64, i64, i64, i32 }
+%BitReader = type { ptr, i64, i64 }
+%Av2SeqHeader = type { i32, i32, i32, i32, i32, i32 }
+%Av2SpecFrameHdr = type {
+  i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32,
+  i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32
+}
+%Av2Msac = type { ptr, ptr, i64, i32, i32, i32 }
+%Av2MsacEnc = type { i64, i32, i32, ptr, i64, i64, i32 }
+%Av2TxbCdfs = type { [3 x i16], [6 x i16], [4 x i16], [5 x i16], [5 x i16], [3 x i16] }
+%Av2FrameContext = type {
+  [4 x [9 x i16]], [7 x i16], [5 x i16], [3 x i16],
+  [5 x i16], [5 x i16], [3 x i16], [9 x i16], [3 x i16], %Av2TxbCdfs
+}
+
+declare ptr @malloc(i64)
+declare void @free(ptr)
+declare void @av2_bw_init(ptr, ptr, i64)
+declare void @av2_bw_write_bits(ptr, i64, i32)
+declare i64 @av2_bw_bytes_written(ptr)
+declare void @av2_br_init(ptr, ptr, i64)
+declare i64 @av2_br_read_bits(ptr, i32)
+declare void @av2_write_temporal_delimiter(ptr)
+declare void @av2_write_seq_header_obu(ptr, ptr)
+declare i32 @av2_read_seq_header_payload(ptr, ptr)
+declare void @av2_obu_write_header(ptr, i32, i64)
+declare i32 @av2_obu_read_header(ptr, ptr, ptr)
+declare void @av2_spec_write_frame_hdr_full(ptr, ptr)
+declare i32 @av2_spec_parse_frame_hdr_full(ptr, ptr)
+declare void @av2_cdf_ctx_init_default(ptr, i32)
+declare void @av2_msac_enc_init(ptr, ptr, i64, i32)
+declare void @av2_msac_encode_symbol_adapt(ptr, i32, ptr, i32)
+declare i64 @av2_msac_enc_finish(ptr)
+declare void @av2_msac_init(ptr, ptr, i64, i32)
+declare i32 @av2_msac_decode_symbol_adapt(ptr, ptr, i32)
+declare void @av2_txb_msac_encode_4x4(ptr, ptr, ptr)
+declare void @av2_txb_msac_decode_4x4(ptr, ptr, ptr)
+declare void @av2_intra_predict_4x4(i32, ptr, ptr, i32, ptr)
+declare void @av2_fdct4x4(ptr, ptr)
+declare void @av2_idct4x4(ptr, ptr)
+declare i32 @av2_qindex_to_step(i32)
+declare void @av2_quantize4x4(ptr, ptr, i32, i32)
+declare void @av2_dequantize4x4(ptr, ptr, i32, i32)
+declare void @av2_deblock_4x4(ptr, i32, i32)
+declare i32 @av2_sad_4x4(ptr, ptr)
+
+define internal i32 @fc_clamp255(i32 %v) {
+entry:
+  %lt0 = icmp slt i32 %v, 0
+  %v1 = select i1 %lt0, i32 0, i32 %v
+  %gt = icmp sgt i32 %v1, 255
+  %v2 = select i1 %gt, i32 255, i32 %v1
+  ret i32 %v2
+}
+
+define internal void @fc_load_blk(ptr %img, i32 %stride, i32 %bx, i32 %by, ptr %blk) {
+entry:
+  %x0 = shl i32 %bx, 2
+  %y0 = shl i32 %by, 2
+  br label %rl
+rl:
+  %r = phi i32 [ 0, %entry ], [ %rn, %re ]
+  %y = add i32 %y0, %r
+  %yb = mul i32 %y, %stride
+  %rb = shl i32 %r, 2
+  br label %cl
+cl:
+  %c = phi i32 [ 0, %rl ], [ %cn, %cl ]
+  %x = add i32 %x0, %c
+  %si = add i32 %yb, %x
+  %di = add i32 %rb, %c
+  %ps = getelementptr inbounds i32, ptr %img, i32 %si
+  %pd = getelementptr inbounds i32, ptr %blk, i32 %di
+  %v = load i32, ptr %ps, align 4
+  store i32 %v, ptr %pd, align 4
+  %cn = add i32 %c, 1
+  %cc = icmp slt i32 %cn, 4
+  br i1 %cc, label %cl, label %re
+re:
+  %rn = add i32 %r, 1
+  %rc = icmp slt i32 %rn, 4
+  br i1 %rc, label %rl, label %done
+done:
+  ret void
+}
+
+define internal void @fc_store_blk(ptr %img, i32 %stride, i32 %bx, i32 %by, ptr %blk) {
+entry:
+  %x0 = shl i32 %bx, 2
+  %y0 = shl i32 %by, 2
+  br label %rl
+rl:
+  %r = phi i32 [ 0, %entry ], [ %rn, %re ]
+  %y = add i32 %y0, %r
+  %yb = mul i32 %y, %stride
+  %rb = shl i32 %r, 2
+  br label %cl
+cl:
+  %c = phi i32 [ 0, %rl ], [ %cn, %cl ]
+  %x = add i32 %x0, %c
+  %di = add i32 %yb, %x
+  %si = add i32 %rb, %c
+  %ps = getelementptr inbounds i32, ptr %blk, i32 %si
+  %pd = getelementptr inbounds i32, ptr %img, i32 %di
+  %v = load i32, ptr %ps, align 4
+  store i32 %v, ptr %pd, align 4
+  %cn = add i32 %c, 1
+  %cc = icmp slt i32 %cn, 4
+  br i1 %cc, label %cl, label %re
+re:
+  %rn = add i32 %r, 1
+  %rc = icmp slt i32 %rn, 4
+  br i1 %rc, label %rl, label %done
+done:
+  ret void
+}
+
+define internal i32 @fc_get_neighbors(ptr %img, i32 %stride, i32 %bx, i32 %by, ptr %top, ptr %left) {
+entry:
+  %x0 = shl i32 %bx, 2
+  %y0 = shl i32 %by, 2
+  %has_t = icmp sgt i32 %by, 0
+  %has_l = icmp sgt i32 %bx, 0
+  br label %i_l
+i_l:
+  %i = phi i32 [ 0, %entry ], [ %in, %i_next ]
+  %pt = getelementptr inbounds i32, ptr %top, i32 %i
+  %pl = getelementptr inbounds i32, ptr %left, i32 %i
+  br i1 %has_t, label %lt, label %dt
+lt:
+  %ym1 = sub i32 %y0, 1
+  %tyb = mul i32 %ym1, %stride
+  %tx = add i32 %x0, %i
+  %ti = add i32 %tyb, %tx
+  %pts = getelementptr inbounds i32, ptr %img, i32 %ti
+  %tv = load i32, ptr %pts, align 4
+  store i32 %tv, ptr %pt, align 4
+  br label %chk_l
+dt:
+  store i32 128, ptr %pt, align 4
+  br label %chk_l
+chk_l:
+  br i1 %has_l, label %ll, label %dl
+ll:
+  %ly = add i32 %y0, %i
+  %lyb = mul i32 %ly, %stride
+  %xm1 = sub i32 %x0, 1
+  %li = add i32 %lyb, %xm1
+  %pls = getelementptr inbounds i32, ptr %img, i32 %li
+  %lv = load i32, ptr %pls, align 4
+  store i32 %lv, ptr %pl, align 4
+  br label %i_next
+dl:
+  store i32 128, ptr %pl, align 4
+  br label %i_next
+i_next:
+  %in = add i32 %i, 1
+  %ic = icmp slt i32 %in, 4
+  br i1 %ic, label %i_l, label %tl_chk
+tl_chk:
+  %both = and i1 %has_t, %has_l
+  br i1 %both, label %load_tl, label %def_tl
+load_tl:
+  %tly = sub i32 %y0, 1
+  %tlx = sub i32 %x0, 1
+  %tlyb = mul i32 %tly, %stride
+  %tli = add i32 %tlyb, %tlx
+  %ptl = getelementptr inbounds i32, ptr %img, i32 %tli
+  %tlv = load i32, ptr %ptl, align 4
+  ret i32 %tlv
+def_tl:
+  ret i32 128
+}
+
+; In-loop vertical 4x4 boundary deblocking pass across arbitrary W x H frame
+define internal void @fc_deblock_frame(ptr %img, i32 %w, i32 %h, i32 %lf_level) {
+entry:
+  %do_db = icmp sgt i32 %lf_level, 0
+  br i1 %do_db, label %go, label %done
+go:
+  %edge = alloca [16 x i32], align 16
+  %nbx = lshr i32 %w, 2
+  %nby = lshr i32 %h, 2
+  %blimit = shl i32 %lf_level, 1
+  %has_e = icmp sgt i32 %nbx, 1
+  br i1 %has_e, label %by_l, label %done
+by_l:
+  %by = phi i32 [ 0, %go ], [ %byn, %by_e ]
+  %y0 = shl i32 %by, 2
+  br label %bx_l
+bx_l:
+  %bx = phi i32 [ 1, %by_l ], [ %bxn, %bx_e ]
+  %x0 = shl i32 %bx, 2
+  %xs = sub i32 %x0, 2
+  ; Load 4x4 window straddling vertical edge x0 (cols x0-2..x0+1)
+  br label %ld_r
+ld_r:
+  %r = phi i32 [ 0, %bx_l ], [ %rn, %ld_re ]
+  %y = add i32 %y0, %r
+  %yb = mul i32 %y, %w
+  %rb = shl i32 %r, 2
+  br label %ld_c
+ld_c:
+  %c = phi i32 [ 0, %ld_r ], [ %cn, %ld_c ]
+  %x = add i32 %xs, %c
+  %si = add i32 %yb, %x
+  %di = add i32 %rb, %c
+  %ps = getelementptr inbounds i32, ptr %img, i32 %si
+  %pe = getelementptr inbounds [16 x i32], ptr %edge, i32 0, i32 %di
+  %v = load i32, ptr %ps, align 4
+  store i32 %v, ptr %pe, align 4
+  %cn = add i32 %c, 1
+  %cc = icmp slt i32 %cn, 4
+  br i1 %cc, label %ld_c, label %ld_re
+ld_re:
+  %rn = add i32 %r, 1
+  %rc = icmp slt i32 %rn, 4
+  br i1 %rc, label %ld_r, label %run_db
+run_db:
+  call void @av2_deblock_4x4(ptr %edge, i32 %lf_level, i32 %blimit)
+  br label %st_r
+st_r:
+  %sr = phi i32 [ 0, %run_db ], [ %srn, %st_re ]
+  %sy = add i32 %y0, %sr
+  %syb = mul i32 %sy, %w
+  %srb = shl i32 %sr, 2
+  br label %st_c
+st_c:
+  %sc = phi i32 [ 0, %st_r ], [ %scn, %st_c ]
+  %sx = add i32 %xs, %sc
+  %sdi = add i32 %syb, %sx
+  %ssi = add i32 %srb, %sc
+  %spe = getelementptr inbounds [16 x i32], ptr %edge, i32 0, i32 %ssi
+  %spd = getelementptr inbounds i32, ptr %img, i32 %sdi
+  %sv = load i32, ptr %spe, align 4
+  store i32 %sv, ptr %spd, align 4
+  %scn = add i32 %sc, 1
+  %scc = icmp slt i32 %scn, 4
+  br i1 %scc, label %st_c, label %st_re
+st_re:
+  %srn = add i32 %sr, 1
+  %src = icmp slt i32 %srn, 4
+  br i1 %src, label %st_r, label %bx_e
+bx_e:
+  %bxn = add i32 %bx, 1
+  %bxc = icmp slt i32 %bxn, %nbx
+  br i1 %bxc, label %bx_l, label %by_e
+by_e:
+  %byn = add i32 %by, 1
+  %byc = icmp slt i32 %byn, %nby
+  br i1 %byc, label %by_l, label %done
+done:
+  ret void
+}
+
+; ============================================================================
+; Arbitrary-Resolution (W x H) AV2 MSAC Keyframe Encoder -> OBU Bitstream
+; ============================================================================
+define i64 @av2_encode_frame_wx_h_msac(
+    ptr %src_y, i32 %w, i32 %h, i32 %base_q_idx, i32 %lf_level,
+    ptr %out_obu, i64 %cap) {
+entry:
+  %bw = alloca %BitWriter, align 8
+  %seq = alloca %Av2SeqHeader, align 4
+  %fh = alloca %Av2SpecFrameHdr, align 4
+  %ctx = alloca %Av2FrameContext, align 8
+  %enc = alloca %Av2MsacEnc, align 8
+
+  %w64 = zext i32 %w to i64
+  %h64 = zext i32 %h to i64
+  %npix = mul i64 %w64, %h64
+  %rec_bytes = shl i64 %npix, 2
+  %recon = call ptr @malloc(i64 %rec_bytes)
+  %tile_buf = call ptr @malloc(i64 %cap)
+
+  %top = alloca [4 x i32], align 16
+  %left = alloca [4 x i32], align 16
+  %src_blk = alloca [16 x i32], align 16
+  %cand = alloca [16 x i32], align 16
+  %best_pred = alloca [16 x i32], align 16
+  %res_blk = alloca [16 x i32], align 16
+  %coeff = alloca [16 x i32], align 16
+  %qcoeff = alloca [16 x i32], align 16
+  %dqcoeff = alloca [16 x i32], align 16
+  %inv_res = alloca [16 x i32], align 16
+  %rec_blk = alloca [16 x i32], align 16
+
+  call void @av2_cdf_ctx_init_default(ptr %ctx, i32 %base_q_idx)
+  call void @av2_msac_enc_init(ptr %enc, ptr %tile_buf, i64 %cap, i32 0)
+  %p_icdf = getelementptr inbounds %Av2FrameContext, ptr %ctx, i32 0, i32 1, i32 0
+  %p_txb = getelementptr inbounds %Av2FrameContext, ptr %ctx, i32 0, i32 9
+  %qstep = call i32 @av2_qindex_to_step(i32 %base_q_idx)
+  %nbx = lshr i32 %w, 2
+  %nby = lshr i32 %h, 2
+  br label %by_l
+
+by_l:
+  %by = phi i32 [ 0, %entry ], [ %byn, %by_e ]
+  br label %bx_l
+
+bx_l:
+  %bx = phi i32 [ 0, %by_l ], [ %bxn, %bx_e ]
+  call void @fc_load_blk(ptr %src_y, i32 %w, i32 %bx, i32 %by, ptr %src_blk)
+  %tl = call i32 @fc_get_neighbors(ptr %recon, i32 %w, i32 %bx, i32 %by, ptr %top, ptr %left)
+  br label %m_l
+
+m_l:
+  %m = phi i32 [ 0, %bx_l ], [ %mn, %m_e ]
+  %bm = phi i32 [ 0, %bx_l ], [ %bm_n, %m_e ]
+  %bs = phi i32 [ 2147483647, %bx_l ], [ %bs_n, %m_e ]
+  call void @av2_intra_predict_4x4(i32 %m, ptr %top, ptr %left, i32 %tl, ptr %cand)
+  %sad = call i32 @av2_sad_4x4(ptr %src_blk, ptr %cand)
+  %bet = icmp slt i32 %sad, %bs
+  %bm_n = select i1 %bet, i32 %m, i32 %bm
+  %bs_n = select i1 %bet, i32 %sad, i32 %bs
+  %mn = add i32 %m, 1
+  %mc = icmp slt i32 %mn, 6
+  br i1 %mc, label %m_e, label %m_done
+
+m_e:
+  br label %m_l
+
+m_done:
+  call void @av2_intra_predict_4x4(i32 %bm_n, ptr %top, ptr %left, i32 %tl, ptr %best_pred)
+  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %bm_n, ptr %p_icdf, i32 5)
+  br label %sub_l
+
+sub_l:
+  %si = phi i32 [ 0, %m_done ], [ %sin, %sub_l ]
+  %ps = getelementptr inbounds [16 x i32], ptr %src_blk, i32 0, i32 %si
+  %pp = getelementptr inbounds [16 x i32], ptr %best_pred, i32 0, i32 %si
+  %pr = getelementptr inbounds [16 x i32], ptr %res_blk, i32 0, i32 %si
+  %vs = load i32, ptr %ps, align 4
+  %vp = load i32, ptr %pp, align 4
+  %vr = sub i32 %vs, %vp
+  store i32 %vr, ptr %pr, align 4
+  %sin = add i32 %si, 1
+  %sc = icmp slt i32 %sin, 16
+  br i1 %sc, label %sub_l, label %tx_l
+
+tx_l:
+  call void @av2_fdct4x4(ptr %res_blk, ptr %coeff)
+  call void @av2_quantize4x4(ptr %coeff, ptr %qcoeff, i32 %qstep, i32 %qstep)
+  call void @av2_txb_msac_encode_4x4(ptr %enc, ptr %qcoeff, ptr %p_txb)
+  call void @av2_dequantize4x4(ptr %qcoeff, ptr %dqcoeff, i32 %qstep, i32 %qstep)
+  call void @av2_idct4x4(ptr %dqcoeff, ptr %inv_res)
+  br label %add_l
+
+add_l:
+  %ai = phi i32 [ 0, %tx_l ], [ %ain, %add_l ]
+  %pap = getelementptr inbounds [16 x i32], ptr %best_pred, i32 0, i32 %ai
+  %par = getelementptr inbounds [16 x i32], ptr %inv_res, i32 0, i32 %ai
+  %pao = getelementptr inbounds [16 x i32], ptr %rec_blk, i32 0, i32 %ai
+  %vap = load i32, ptr %pap, align 4
+  %var = load i32, ptr %par, align 4
+  %vsum = add i32 %vap, %var
+  %vcl = call i32 @fc_clamp255(i32 %vsum)
+  store i32 %vcl, ptr %pao, align 4
+  %ain = add i32 %ai, 1
+  %ac = icmp slt i32 %ain, 16
+  br i1 %ac, label %add_l, label %bx_e
+
+bx_e:
+  call void @fc_store_blk(ptr %recon, i32 %w, i32 %bx, i32 %by, ptr %rec_blk)
+  %bxn = add i32 %bx, 1
+  %bxc = icmp slt i32 %bxn, %nbx
+  br i1 %bxc, label %bx_l, label %by_e
+
+by_e:
+  %byn = add i32 %by, 1
+  %byc = icmp slt i32 %byn, %nby
+  br i1 %byc, label %by_l, label %pack
+
+pack:
+  %tbytes = call i64 @av2_msac_enc_finish(ptr %enc)
+  call void @av2_bw_init(ptr %bw, ptr %out_obu, i64 %cap)
+  call void @av2_write_temporal_delimiter(ptr %bw)
+  ; Write Sequence Header with W x H
+  store %Av2SeqHeader { i32 0, i32 0, i32 0, i32 8, i32 1, i32 64 }, ptr %seq, align 4
+  %psw = getelementptr inbounds %Av2SeqHeader, ptr %seq, i32 0, i32 1
+  %psh = getelementptr inbounds %Av2SeqHeader, ptr %seq, i32 0, i32 2
+  store i32 %w, ptr %psw, align 4
+  store i32 %h, ptr %psh, align 4
+  call void @av2_write_seq_header_obu(ptr %bw, ptr %seq)
+
+  ; OBU_FRAME (type=6, payload = 9-byte full FrameHdr + tbytes)
+  %fpay = add i64 %tbytes, 9
+  call void @av2_obu_write_header(ptr %bw, i32 6, i64 %fpay)
+  store %Av2SpecFrameHdr {
+    i32 0, i32 1, i32 0, i32 0, i32 0,
+    i32 0, i32 0, i32 0, i32 0, i32 0,
+    i32 0, i32 0, i32 0, i32 0,
+    i32 0, i32 0, i32 4, i32 0,
+    i32 0, i32 0, i32 0, i32 0, i32 0
+  }, ptr %fh, align 4
+  %pfq = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 5
+  %pfl = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 14
+  store i32 %base_q_idx, ptr %pfq, align 4
+  store i32 %lf_level, ptr %pfl, align 4
+  call void @av2_spec_write_frame_hdr_full(ptr %bw, ptr %fh)
+  br label %cp_l
+
+cp_l:
+  %ti = phi i64 [ 0, %pack ], [ %tin, %cp_l ]
+  %ptb = getelementptr inbounds i8, ptr %tile_buf, i64 %ti
+  %b8 = load i8, ptr %ptb, align 1
+  %b64 = zext i8 %b8 to i64
+  call void @av2_bw_write_bits(ptr %bw, i64 %b64, i32 8)
+  %tin = add i64 %ti, 1
+  %tc = icmp ult i64 %tin, %tbytes
+  br i1 %tc, label %cp_l, label %fin
+
+fin:
+  call void @free(ptr %recon)
+  call void @free(ptr %tile_buf)
+  %tot = call i64 @av2_bw_bytes_written(ptr %bw)
+  ret i64 %tot
+}
+
+; ============================================================================
+; Arbitrary-Resolution (W x H) AV2 MSAC Keyframe Decoder <- OBU Bitstream
+; ============================================================================
+define i32 @av2_decode_frame_wx_h_msac(
+    ptr %in_obu, i64 %in_len, ptr %out_y, ptr %out_w, ptr %out_h) {
+entry:
+  %br = alloca %BitReader, align 8
+  %seq = alloca %Av2SeqHeader, align 4
+  %fh = alloca %Av2SpecFrameHdr, align 4
+  %ctx = alloca %Av2FrameContext, align 8
+  %dec = alloca %Av2Msac, align 8
+  %ot = alloca i32, align 4
+  %os = alloca i64, align 8
+
+  %top = alloca [4 x i32], align 16
+  %left = alloca [4 x i32], align 16
+  %pred_blk = alloca [16 x i32], align 16
+  %qcoeff = alloca [16 x i32], align 16
+  %dqcoeff = alloca [16 x i32], align 16
+  %inv_res = alloca [16 x i32], align 16
+  %rec_blk = alloca [16 x i32], align 16
+
+  call void @av2_br_init(ptr %br, ptr %in_obu, i64 %in_len)
+  %s1 = call i32 @av2_obu_read_header(ptr %br, ptr %ot, ptr %os)
+  %ok1 = icmp eq i32 %s1, 0
+  br i1 %ok1, label %r_seq, label %err
+
+r_seq:
+  %s2 = call i32 @av2_obu_read_header(ptr %br, ptr %ot, ptr %os)
+  %ok2 = icmp eq i32 %s2, 0
+  br i1 %ok2, label %p_seq, label %err
+
+p_seq:
+  %_rs = call i32 @av2_read_seq_header_payload(ptr %br, ptr %seq)
+  %psw = getelementptr inbounds %Av2SeqHeader, ptr %seq, i32 0, i32 1
+  %psh = getelementptr inbounds %Av2SeqHeader, ptr %seq, i32 0, i32 2
+  %w = load i32, ptr %psw, align 4
+  %h = load i32, ptr %psh, align 4
+  store i32 %w, ptr %out_w, align 4
+  store i32 %h, ptr %out_h, align 4
+
+  %s3 = call i32 @av2_obu_read_header(ptr %br, ptr %ot, ptr %os)
+  %ok3 = icmp eq i32 %s3, 0
+  br i1 %ok3, label %p_fh, label %err
+
+p_fh:
+  %_rf = call i32 @av2_spec_parse_frame_hdr_full(ptr %br, ptr %fh)
+  %fsz = load i64, ptr %os, align 8
+  %tlen = sub i64 %fsz, 9
+  %tile_buf = call ptr @malloc(i64 %tlen)
+  br label %rt_l
+
+rt_l:
+  %ti = phi i64 [ 0, %p_fh ], [ %tin, %rt_l ]
+  %b64 = call i64 @av2_br_read_bits(ptr %br, i32 8)
+  %b8 = trunc i64 %b64 to i8
+  %ptb = getelementptr inbounds i8, ptr %tile_buf, i64 %ti
+  store i8 %b8, ptr %ptb, align 1
+  %tin = add i64 %ti, 1
+  %tc = icmp ult i64 %tin, %tlen
+  br i1 %tc, label %rt_l, label %d_go
+
+d_go:
+  %pfq = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 5
+  %pfl = getelementptr inbounds %Av2SpecFrameHdr, ptr %fh, i32 0, i32 14
+  %bq = load i32, ptr %pfq, align 4
+  %lfl = load i32, ptr %pfl, align 4
+  %qstep = call i32 @av2_qindex_to_step(i32 %bq)
+  call void @av2_cdf_ctx_init_default(ptr %ctx, i32 %bq)
+  call void @av2_msac_init(ptr %dec, ptr %tile_buf, i64 %tlen, i32 0)
+  %p_icdf = getelementptr inbounds %Av2FrameContext, ptr %ctx, i32 0, i32 1, i32 0
+  %p_txb = getelementptr inbounds %Av2FrameContext, ptr %ctx, i32 0, i32 9
+  %nbx = lshr i32 %w, 2
+  %nby = lshr i32 %h, 2
+  br label %by_l
+
+by_l:
+  %by = phi i32 [ 0, %d_go ], [ %byn, %by_e ]
+  br label %bx_l
+
+bx_l:
+  %bx = phi i32 [ 0, %by_l ], [ %bxn, %bx_e ]
+  %tl = call i32 @fc_get_neighbors(ptr %out_y, i32 %w, i32 %bx, i32 %by, ptr %top, ptr %left)
+  %mode = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_icdf, i32 5)
+  call void @av2_intra_predict_4x4(i32 %mode, ptr %top, ptr %left, i32 %tl, ptr %pred_blk)
+  call void @av2_txb_msac_decode_4x4(ptr %dec, ptr %qcoeff, ptr %p_txb)
+  call void @av2_dequantize4x4(ptr %qcoeff, ptr %dqcoeff, i32 %qstep, i32 %qstep)
+  call void @av2_idct4x4(ptr %dqcoeff, ptr %inv_res)
+  br label %rec_l
+
+rec_l:
+  %ai = phi i32 [ 0, %bx_l ], [ %ain, %rec_l ]
+  %pp = getelementptr inbounds [16 x i32], ptr %pred_blk, i32 0, i32 %ai
+  %pr = getelementptr inbounds [16 x i32], ptr %inv_res, i32 0, i32 %ai
+  %po = getelementptr inbounds [16 x i32], ptr %rec_blk, i32 0, i32 %ai
+  %vp = load i32, ptr %pp, align 4
+  %vr = load i32, ptr %pr, align 4
+  %vs = add i32 %vp, %vr
+  %vc = call i32 @fc_clamp255(i32 %vs)
+  store i32 %vc, ptr %po, align 4
+  %ain = add i32 %ai, 1
+  %ac = icmp slt i32 %ain, 16
+  br i1 %ac, label %rec_l, label %bx_e
+
+bx_e:
+  call void @fc_store_blk(ptr %out_y, i32 %w, i32 %bx, i32 %by, ptr %rec_blk)
+  %bxn = add i32 %bx, 1
+  %bxc = icmp slt i32 %bxn, %nbx
+  br i1 %bxc, label %bx_l, label %by_e
+
+by_e:
+  %byn = add i32 %by, 1
+  %byc = icmp slt i32 %byn, %nby
+  br i1 %byc, label %by_l, label %post_lf
+
+post_lf:
+  call void @free(ptr %tile_buf)
+  call void @fc_deblock_frame(ptr %out_y, i32 %w, i32 %h, i32 %lfl)
+  ret i32 0
+
+err:
+  ret i32 -1
+}

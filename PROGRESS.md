@@ -59,6 +59,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M51**: AV2 Segmentation Map (`SEG_ID`, 8 segments × feature masks), Per-Superblock `delta_q`/`delta_lf`, and `OBU_METADATA` / `OBU_TILE_LIST` Framing (`ir/segmentation.ll`, `ir/test_segmentation.ll`)
 - [x] **M52**: Full 23-Field AV2 / AVM v15.0.0 Frame Header Codec (`%Av2SpecFrameHdr`, `coded_lossless` derivation, byte-aligned tile offset) in pure LLVM IR (`ir/av2_spec_obu.ll`, `ir/test_av2_spec_obu.ll`)
 - [x] **M53**: AV2 Default Q15 CDF Context Tables & 8-Slot `primary_ref_frame` Context Bank (`ir/cdf_tables.ll`, `ir/test_cdf_tables.ll`)
+- [x] **M54**: Arbitrary-Resolution (`W × H`) Pure LLVM IR + MLIR AV2 MSAC + Level-Map `TXB` + In-Loop Deblocking Frame Codec (`ir/frame_codec.ll`, `ir/test_frame_codec.ll`, verified on full CIF `352×288`)
 
 ---
 
@@ -551,3 +552,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Implemented `%Av2FrameContext` (partition, intra mode, inter mode, DRL, `tx_size`, `tx_type`, quantizer-aware `skip`, `seg_id`, `palette`, and full level-map `TXB` Q15 inverse CDFs) and `%Av2CdfBank` (8 DPB context slots with `primary_ref_frame` restore and `refresh_flags` bitmask persistence per AV2 Section 7.21).
   - Verified natively via `ir/test_cdf_tables.ll`: `[PASS] test_cdf_tables: AV2 default Q15 CDFs & 8-slot primary_ref bank OK!` (22/22 native tests pass).
+
+### M54 — Arbitrary-Resolution (`W × H`) AV2 MSAC + Level-Map `TXB` + Deblocking Frame Codec (Pure LLVM IR + MLIR)
+- **Date**: 2026-12-04
+- **Status**: Complete
+- **Files**: `ir/frame_codec.ll`, `ir/test_frame_codec.ll`
+- **Summary**:
+  - Built `@av2_encode_frame_wx_h_msac` and `@av2_decode_frame_wx_h_msac` in pure LLVM 23 IR driving arbitrary `W × H` resolutions with OBU framing, 23-field `%Av2SpecFrameHdr`, AV2 default Q15 `%Av2FrameContext`, AV2-exact 15-bit MSAC (`ir/msac.ll`), full level-map `TXB` (`ir/txb_msac.ll`), MLIR 6-mode intra prediction, 4×4 DCT-II, quantization, and frame-level in-loop deblocking.
+  - Verified natively on full CIF `352×288` (`101,376` pixels / `6,336` blocks): `[PASS] test_frame_codec: CIF 352x288 MSAC+TXB+DBF OK! (12257 B / 101376 B, MSE=0.09)` (8.27× compression, 58.6 dB PSNR, 23/23 native tests pass).

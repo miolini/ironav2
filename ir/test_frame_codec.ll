@@ -1,0 +1,93 @@
+; IronAV2 — Pure LLVM IR End-to-End Test for Arbitrary-Resolution (W x H) MSAC AV2 Codec
+; Encodes & decodes a full CIF 352x288 (101,376 px, 6,336 4x4 blocks) frame using
+; AV2-exact 15-bit MSAC + Level-Map TXB + 23-field FrameHdr + In-Loop Deblocking!
+
+declare ptr @malloc(i64)
+declare void @free(ptr)
+declare i32 @printf(ptr, ...)
+declare i64 @av2_encode_frame_wx_h_msac(ptr, i32, i32, i32, i32, ptr, i64)
+declare i32 @av2_decode_frame_wx_h_msac(ptr, i64, ptr, ptr, ptr)
+
+@.str.pass = private unnamed_addr constant [83 x i8] c"[PASS] test_frame_codec: CIF %dx%d MSAC+TXB+DBF OK! (%lld B / 101376 B, MSE=%.2f)\0A\00"
+@.str.fail = private unnamed_addr constant [58 x i8] c"[FAIL] test_frame_codec: err rc=%d w=%d h=%d nbytes=%lld\0A\00"
+
+define i32 @main() {
+entry:
+  ; CIF 352 x 288 = 101,376 pixels
+  %src = call ptr @malloc(i64 405504)
+  %rec = call ptr @malloc(i64 405504)
+  %obu = call ptr @malloc(i64 262144)
+  %dw = alloca i32, align 4
+  %dh = alloca i32, align 4
+  br label %init_y
+
+init_y:
+  %y = phi i32 [ 0, %entry ], [ %yn, %init_ye ]
+  %yb = mul i32 %y, 352
+  br label %init_x
+
+init_x:
+  %x = phi i32 [ 0, %init_y ], [ %xn, %init_x ]
+  %xs = lshr i32 %x, 1
+  %ys = lshr i32 %y, 2
+  %sum = add i32 %xs, %ys
+  %val = add i32 %sum, 16
+  %idx = add i32 %yb, %x
+  %ps = getelementptr inbounds i32, ptr %src, i32 %idx
+  store i32 %val, ptr %ps, align 4
+  %xn = add i32 %x, 1
+  %xc = icmp slt i32 %xn, 352
+  br i1 %xc, label %init_x, label %init_ye
+
+init_ye:
+  %yn = add i32 %y, 1
+  %yc = icmp slt i32 %yn, 288
+  br i1 %yc, label %init_y, label %run
+
+run:
+  %nbytes = call i64 @av2_encode_frame_wx_h_msac(ptr %src, i32 352, i32 288, i32 64, i32 8, ptr %obu, i64 262144)
+  %rc = call i32 @av2_decode_frame_wx_h_msac(ptr %obu, i64 %nbytes, ptr %rec, ptr %dw, ptr %dh)
+  br label %sse_l
+
+sse_l:
+  %i = phi i32 [ 0, %run ], [ %in, %sse_l ]
+  %sse = phi i64 [ 0, %run ], [ %sse_n, %sse_l ]
+  %p1 = getelementptr inbounds i32, ptr %src, i32 %i
+  %p2 = getelementptr inbounds i32, ptr %rec, i32 %i
+  %v1 = load i32, ptr %p1, align 4
+  %v2 = load i32, ptr %p2, align 4
+  %d = sub i32 %v1, %v2
+  %d64 = sext i32 %d to i64
+  %d2 = mul i64 %d64, %d64
+  %sse_n = add i64 %sse, %d2
+  %in = add i32 %i, 1
+  %sc = icmp slt i32 %in, 101376
+  br i1 %sc, label %sse_l, label %chk
+
+chk:
+  %w = load i32, ptr %dw, align 4
+  %h = load i32, ptr %dh, align 4
+  %ok1 = icmp eq i32 %rc, 0
+  %ok2 = icmp eq i32 %w, 352
+  %ok3 = icmp eq i32 %h, 288
+  %ok4 = icmp ult i64 %nbytes, 30000 ; > 3.3x compression on CIF!
+  %ok5 = icmp ult i64 %sse_n, 2000000 ; MSE < 20
+  %a12 = and i1 %ok1, %ok2
+  %a34 = and i1 %ok3, %ok4
+  %a14 = and i1 %a12, %a34
+  %ok = and i1 %a14, %ok5
+  call void @free(ptr %src)
+  call void @free(ptr %rec)
+  call void @free(ptr %obu)
+  br i1 %ok, label %pass, label %fail
+
+pass:
+  %sse_f = sitofp i64 %sse_n to double
+  %mse = fdiv double %sse_f, 101376.0
+  %_p = call i32 (ptr, ...) @printf(ptr @.str.pass, i32 %w, i32 %h, i64 %nbytes, double %mse)
+  ret i32 0
+
+fail:
+  %_f = call i32 (ptr, ...) @printf(ptr @.str.fail, i32 %rc, i32 %w, i32 %h, i64 %nbytes)
+  ret i32 1
+}

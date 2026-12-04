@@ -420,4 +420,279 @@ module {
     }
     return
   }
+
+  // =========================================================================
+  // AV2 Wide 14-Tap Flat-Region Deblocking Filter (Spec Section 7.14.6.4)
+  // Operates in-place on 14 samples across a block edge:
+  //   line[0..6] = p6..p0 (left), line[7..13] = q0..q6 (right)
+  // Checks boundary limit and left/right flatness thresholds before applying
+  // the 16-weight symmetric 12-sample wide flat filter.
+  // =========================================================================
+  func.func @av2_deblock_flat_14tap(
+      %line: memref<14xi32>, %blimit: i32, %flat_thresh: i32) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c2 = arith.constant 2 : index
+    %c3 = arith.constant 3 : index
+    %c4 = arith.constant 4 : index
+    %c5 = arith.constant 5 : index
+    %c6 = arith.constant 6 : index
+    %c7 = arith.constant 7 : index
+    %c8 = arith.constant 8 : index
+    %c9 = arith.constant 9 : index
+    %c10 = arith.constant 10 : index
+    %c11 = arith.constant 11 : index
+    %c12 = arith.constant 12 : index
+    %c13 = arith.constant 13 : index
+    %c14 = arith.constant 14 : index
+    %c2_i32 = arith.constant 2 : i32
+    %c3_i32 = arith.constant 3 : i32
+    %c4_i32 = arith.constant 4 : i32
+    %c5_i32 = arith.constant 5 : i32
+    %c7_i32 = arith.constant 7 : i32
+    %c8_i32 = arith.constant 8 : i32
+    %true = arith.constant true
+
+    %p6 = memref.load %line[%c0] : memref<14xi32>
+    %p5 = memref.load %line[%c1] : memref<14xi32>
+    %p4 = memref.load %line[%c2] : memref<14xi32>
+    %p3 = memref.load %line[%c3] : memref<14xi32>
+    %p2 = memref.load %line[%c4] : memref<14xi32>
+    %p1 = memref.load %line[%c5] : memref<14xi32>
+    %p0 = memref.load %line[%c6] : memref<14xi32>
+    %q0 = memref.load %line[%c7] : memref<14xi32>
+    %q1 = memref.load %line[%c8] : memref<14xi32>
+    %q2 = memref.load %line[%c9] : memref<14xi32>
+    %q3 = memref.load %line[%c10] : memref<14xi32>
+    %q4 = memref.load %line[%c11] : memref<14xi32>
+    %q5 = memref.load %line[%c12] : memref<14xi32>
+    %q6 = memref.load %line[%c13] : memref<14xi32>
+
+    %edge_d = arith.subi %p0, %q0 : i32
+    %edge_ad = func.call @lf_abs(%edge_d) : (i32) -> i32
+    %edge_ok = arith.cmpi sle, %edge_ad, %blimit : i32
+
+    %l_flat = scf.for %i = %c0 to %c6 step %c1 iter_args(%ok = %true) -> (i1) {
+      %v = memref.load %line[%i] : memref<14xi32>
+      %d = arith.subi %v, %p0 : i32
+      %ad = func.call @lf_abs(%d) : (i32) -> i32
+      %c_ok = arith.cmpi sle, %ad, %flat_thresh : i32
+      %nok = arith.andi %ok, %c_ok : i1
+      scf.yield %nok : i1
+    }
+
+    %r_flat = scf.for %i = %c8 to %c14 step %c1 iter_args(%ok = %true) -> (i1) {
+      %v = memref.load %line[%i] : memref<14xi32>
+      %d = arith.subi %v, %q0 : i32
+      %ad = func.call @lf_abs(%d) : (i32) -> i32
+      %c_ok = arith.cmpi sle, %ad, %flat_thresh : i32
+      %nok = arith.andi %ok, %c_ok : i1
+      scf.yield %nok : i1
+    }
+
+    %f1 = arith.andi %edge_ok, %l_flat : i1
+    %do_flt = arith.andi %f1, %r_flat : i1
+
+    scf.if %do_flt {
+      // op5 = (7*p6 + 2*p5 + 2*p4 + p3 + p2 + p1 + p0 + q0 + 8) >> 4
+      %s5_0 = arith.muli %p6, %c7_i32 : i32
+      %s5_1 = arith.muli %p5, %c2_i32 : i32
+      %s5_2 = arith.muli %p4, %c2_i32 : i32
+      %s5_a = arith.addi %s5_0, %s5_1 : i32
+      %s5_b = arith.addi %s5_a, %s5_2 : i32
+      %s5_c = arith.addi %s5_b, %p3 : i32
+      %s5_d = arith.addi %s5_c, %p2 : i32
+      %s5_e = arith.addi %s5_d, %p1 : i32
+      %s5_f = arith.addi %s5_e, %p0 : i32
+      %s5_g = arith.addi %s5_f, %q0 : i32
+      %s5_r = arith.addi %s5_g, %c8_i32 : i32
+      %op5 = arith.shrsi %s5_r, %c4_i32 : i32
+
+      // op4 = (5*p6 + 2*p5 + 2*p4 + 2*p3 + p2 + p1 + p0 + q0 + q1 + 8) >> 4
+      %s4_0 = arith.muli %p6, %c5_i32 : i32
+      %s4_3 = arith.muli %p3, %c2_i32 : i32
+      %s4_a = arith.addi %s4_0, %s5_1 : i32
+      %s4_b = arith.addi %s4_a, %s5_2 : i32
+      %s4_c = arith.addi %s4_b, %s4_3 : i32
+      %s4_d = arith.addi %s4_c, %p2 : i32
+      %s4_e = arith.addi %s4_d, %p1 : i32
+      %s4_f = arith.addi %s4_e, %p0 : i32
+      %s4_g = arith.addi %s4_f, %q0 : i32
+      %s4_h = arith.addi %s4_g, %q1 : i32
+      %s4_r = arith.addi %s4_h, %c8_i32 : i32
+      %op4 = arith.shrsi %s4_r, %c4_i32 : i32
+
+      // op3 = (4*p6 + p5 + 2*p4 + 2*p3 + 2*p2 + p1 + p0 + q0 + q1 + q2 + 8) >> 4
+      %s3_0 = arith.muli %p6, %c4_i32 : i32
+      %s3_2 = arith.muli %p2, %c2_i32 : i32
+      %s3_a = arith.addi %s3_0, %p5 : i32
+      %s3_b = arith.addi %s3_a, %s5_2 : i32
+      %s3_c = arith.addi %s3_b, %s4_3 : i32
+      %s3_d = arith.addi %s3_c, %s3_2 : i32
+      %s3_e = arith.addi %s3_d, %p1 : i32
+      %s3_f = arith.addi %s3_e, %p0 : i32
+      %s3_g = arith.addi %s3_f, %q0 : i32
+      %s3_h = arith.addi %s3_g, %q1 : i32
+      %s3_i = arith.addi %s3_h, %q2 : i32
+      %s3_r = arith.addi %s3_i, %c8_i32 : i32
+      %op3 = arith.shrsi %s3_r, %c4_i32 : i32
+
+      // op2 = (3*p6 + p5 + p4 + 2*p3 + 2*p2 + 2*p1 + p0 + q0 + q1 + q2 + q3 + 8) >> 4
+      %s2_0 = arith.muli %p6, %c3_i32 : i32
+      %s2_1 = arith.muli %p1, %c2_i32 : i32
+      %s2_a = arith.addi %s2_0, %p5 : i32
+      %s2_b = arith.addi %s2_a, %p4 : i32
+      %s2_c = arith.addi %s2_b, %s4_3 : i32
+      %s2_d = arith.addi %s2_c, %s3_2 : i32
+      %s2_e = arith.addi %s2_d, %s2_1 : i32
+      %s2_f = arith.addi %s2_e, %p0 : i32
+      %s2_g = arith.addi %s2_f, %q0 : i32
+      %s2_h = arith.addi %s2_g, %q1 : i32
+      %s2_i = arith.addi %s2_h, %q2 : i32
+      %s2_j = arith.addi %s2_i, %q3 : i32
+      %s2_r = arith.addi %s2_j, %c8_i32 : i32
+      %op2 = arith.shrsi %s2_r, %c4_i32 : i32
+
+      // op1 = (2*p6 + p5 + p4 + p3 + 2*p2 + 2*p1 + 2*p0 + q0 + q1 + q2 + q3 + q4 + 8) >> 4
+      %s1_0 = arith.muli %p6, %c2_i32 : i32
+      %s1_p0 = arith.muli %p0, %c2_i32 : i32
+      %s1_a = arith.addi %s1_0, %p5 : i32
+      %s1_b = arith.addi %s1_a, %p4 : i32
+      %s1_c = arith.addi %s1_b, %p3 : i32
+      %s1_d = arith.addi %s1_c, %s3_2 : i32
+      %s1_e = arith.addi %s1_d, %s2_1 : i32
+      %s1_f = arith.addi %s1_e, %s1_p0 : i32
+      %s1_g = arith.addi %s1_f, %q0 : i32
+      %s1_h = arith.addi %s1_g, %q1 : i32
+      %s1_i = arith.addi %s1_h, %q2 : i32
+      %s1_j = arith.addi %s1_i, %q3 : i32
+      %s1_k = arith.addi %s1_j, %q4 : i32
+      %s1_r = arith.addi %s1_k, %c8_i32 : i32
+      %op1 = arith.shrsi %s1_r, %c4_i32 : i32
+
+      // op0 = (p6 + p5 + p4 + p3 + p2 + 2*p1 + 2*p0 + 2*q0 + q1 + q2 + q3 + q4 + q5 + 8) >> 4
+      %q0_2 = arith.muli %q0, %c2_i32 : i32
+      %s0_a = arith.addi %p6, %p5 : i32
+      %s0_b = arith.addi %s0_a, %p4 : i32
+      %s0_c = arith.addi %s0_b, %p3 : i32
+      %s0_d = arith.addi %s0_c, %p2 : i32
+      %s0_e = arith.addi %s0_d, %s2_1 : i32
+      %s0_f = arith.addi %s0_e, %s1_p0 : i32
+      %s0_g = arith.addi %s0_f, %q0_2 : i32
+      %s0_h = arith.addi %s0_g, %q1 : i32
+      %s0_i = arith.addi %s0_h, %q2 : i32
+      %s0_j = arith.addi %s0_i, %q3 : i32
+      %s0_k = arith.addi %s0_j, %q4 : i32
+      %s0_l = arith.addi %s0_k, %q5 : i32
+      %s0_r = arith.addi %s0_l, %c8_i32 : i32
+      %op0 = arith.shrsi %s0_r, %c4_i32 : i32
+
+      // Symmetric q0..q5
+      %q1_2 = arith.muli %q1, %c2_i32 : i32
+      %q2_2 = arith.muli %q2, %c2_i32 : i32
+      %q3_2 = arith.muli %q3, %c2_i32 : i32
+      %q4_2 = arith.muli %q4, %c2_i32 : i32
+      %q5_2 = arith.muli %q5, %c2_i32 : i32
+
+      // oq0
+      %t0_a = arith.addi %q6, %q5 : i32
+      %t0_b = arith.addi %t0_a, %q4 : i32
+      %t0_c = arith.addi %t0_b, %q3 : i32
+      %t0_d = arith.addi %t0_c, %q2 : i32
+      %t0_e = arith.addi %t0_d, %q1_2 : i32
+      %t0_f = arith.addi %t0_e, %q0_2 : i32
+      %t0_g = arith.addi %t0_f, %s1_p0 : i32
+      %t0_h = arith.addi %t0_g, %p1 : i32
+      %t0_i = arith.addi %t0_h, %p2 : i32
+      %t0_j = arith.addi %t0_i, %p3 : i32
+      %t0_k = arith.addi %t0_j, %p4 : i32
+      %t0_l = arith.addi %t0_k, %p5 : i32
+      %t0_r = arith.addi %t0_l, %c8_i32 : i32
+      %oq0 = arith.shrsi %t0_r, %c4_i32 : i32
+
+      // oq1
+      %t1_0 = arith.muli %q6, %c2_i32 : i32
+      %t1_a = arith.addi %t1_0, %q5 : i32
+      %t1_b = arith.addi %t1_a, %q4 : i32
+      %t1_c = arith.addi %t1_b, %q3 : i32
+      %t1_d = arith.addi %t1_c, %q2_2 : i32
+      %t1_e = arith.addi %t1_d, %q1_2 : i32
+      %t1_f = arith.addi %t1_e, %q0_2 : i32
+      %t1_g = arith.addi %t1_f, %p0 : i32
+      %t1_h = arith.addi %t1_g, %p1 : i32
+      %t1_i = arith.addi %t1_h, %p2 : i32
+      %t1_j = arith.addi %t1_i, %p3 : i32
+      %t1_k = arith.addi %t1_j, %p4 : i32
+      %t1_r = arith.addi %t1_k, %c8_i32 : i32
+      %oq1 = arith.shrsi %t1_r, %c4_i32 : i32
+
+      // oq2
+      %t2_0 = arith.muli %q6, %c3_i32 : i32
+      %t2_a = arith.addi %t2_0, %q5 : i32
+      %t2_b = arith.addi %t2_a, %q4 : i32
+      %t2_c = arith.addi %t2_b, %q3_2 : i32
+      %t2_d = arith.addi %t2_c, %q2_2 : i32
+      %t2_e = arith.addi %t2_d, %q1_2 : i32
+      %t2_f = arith.addi %t2_e, %q0 : i32
+      %t2_g = arith.addi %t2_f, %p0 : i32
+      %t2_h = arith.addi %t2_g, %p1 : i32
+      %t2_i = arith.addi %t2_h, %p2 : i32
+      %t2_j = arith.addi %t2_i, %p3 : i32
+      %t2_r = arith.addi %t2_j, %c8_i32 : i32
+      %oq2 = arith.shrsi %t2_r, %c4_i32 : i32
+
+      // oq3
+      %t3_0 = arith.muli %q6, %c4_i32 : i32
+      %t3_a = arith.addi %t3_0, %q5 : i32
+      %t3_b = arith.addi %t3_a, %q4_2 : i32
+      %t3_c = arith.addi %t3_b, %q3_2 : i32
+      %t3_d = arith.addi %t3_c, %q2_2 : i32
+      %t3_e = arith.addi %t3_d, %q1 : i32
+      %t3_f = arith.addi %t3_e, %q0 : i32
+      %t3_g = arith.addi %t3_f, %p0 : i32
+      %t3_h = arith.addi %t3_g, %p1 : i32
+      %t3_i = arith.addi %t3_h, %p2 : i32
+      %t3_r = arith.addi %t3_i, %c8_i32 : i32
+      %oq3 = arith.shrsi %t3_r, %c4_i32 : i32
+
+      // oq4
+      %t4_0 = arith.muli %q6, %c5_i32 : i32
+      %t4_a = arith.addi %t4_0, %q5_2 : i32
+      %t4_b = arith.addi %t4_a, %q4_2 : i32
+      %t4_c = arith.addi %t4_b, %q3_2 : i32
+      %t4_d = arith.addi %t4_c, %q2 : i32
+      %t4_e = arith.addi %t4_d, %q1 : i32
+      %t4_f = arith.addi %t4_e, %q0 : i32
+      %t4_g = arith.addi %t4_f, %p0 : i32
+      %t4_h = arith.addi %t4_g, %p1 : i32
+      %t4_r = arith.addi %t4_h, %c8_i32 : i32
+      %oq4 = arith.shrsi %t4_r, %c4_i32 : i32
+
+      // oq5
+      %t5_0 = arith.muli %q6, %c7_i32 : i32
+      %t5_a = arith.addi %t5_0, %q5_2 : i32
+      %t5_b = arith.addi %t5_a, %q4_2 : i32
+      %t5_c = arith.addi %t5_b, %q3 : i32
+      %t5_d = arith.addi %t5_c, %q2 : i32
+      %t5_e = arith.addi %t5_d, %q1 : i32
+      %t5_f = arith.addi %t5_e, %q0 : i32
+      %t5_g = arith.addi %t5_f, %p0 : i32
+      %t5_r = arith.addi %t5_g, %c8_i32 : i32
+      %oq5 = arith.shrsi %t5_r, %c4_i32 : i32
+
+      memref.store %op5, %line[%c1] : memref<14xi32>
+      memref.store %op4, %line[%c2] : memref<14xi32>
+      memref.store %op3, %line[%c3] : memref<14xi32>
+      memref.store %op2, %line[%c4] : memref<14xi32>
+      memref.store %op1, %line[%c5] : memref<14xi32>
+      memref.store %op0, %line[%c6] : memref<14xi32>
+      memref.store %oq0, %line[%c7] : memref<14xi32>
+      memref.store %oq1, %line[%c8] : memref<14xi32>
+      memref.store %oq2, %line[%c9] : memref<14xi32>
+      memref.store %oq3, %line[%c10] : memref<14xi32>
+      memref.store %oq4, %line[%c11] : memref<14xi32>
+      memref.store %oq5, %line[%c12] : memref<14xi32>
+    }
+    return
+  }
 }

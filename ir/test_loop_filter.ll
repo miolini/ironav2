@@ -9,6 +9,7 @@ declare void @av2_lr_wiener_4x4(ptr, ptr, ptr, ptr)
 declare i32 @av2_cdef_find_dir_4x4(ptr)
 declare void @av2_lr_sgr_4x4(ptr, i32, ptr)
 declare void @av2_ccso_filter_4x4(ptr, ptr, ptr, i32, ptr)
+declare void @av2_deblock_flat_14tap(ptr, i32, i32)
 
 @.str.pass = private unnamed_addr constant [76 x i8] c"[PASS] test_loop_filter: Deblock, CDEF+Dir, Wiener LR, SGR LR, and CCSO OK!\00"
 @.str.fail = private unnamed_addr constant [42 x i8] c"[FAIL] test_loop_filter: filter check bad\00"
@@ -107,7 +108,24 @@ test_ccso:
   call void @av2_ccso_filter_4x4(ptr %cdef_in, ptr %chroma, ptr %offsets, i32 4, ptr %lr_out)
   %cc0 = load i32, ptr %lr_out, align 4
   %ok_cc = icmp eq i32 %cc0, 133
-  br i1 %ok_cc, label %pass, label %fail
+  br i1 %ok_cc, label %test_flat14, label %fail
+
+test_flat14:
+  ; 7. AV2 14-tap wide flat-region deblocking: [100x7 | 116x7] -> p0=107, q0=109
+  %f14 = alloca [14 x i32], align 16
+  store [14 x i32] [
+    i32 100, i32 100, i32 100, i32 100, i32 100, i32 100, i32 100,
+    i32 116, i32 116, i32 116, i32 116, i32 116, i32 116, i32 116
+  ], ptr %f14, align 16
+  call void @av2_deblock_flat_14tap(ptr %f14, i32 20, i32 2)
+  %pf6 = getelementptr inbounds [14 x i32], ptr %f14, i32 0, i32 6
+  %pf7 = getelementptr inbounds [14 x i32], ptr %f14, i32 0, i32 7
+  %vf6 = load i32, ptr %pf6, align 4
+  %vf7 = load i32, ptr %pf7, align 4
+  %ok_f6 = icmp eq i32 %vf6, 107
+  %ok_f7 = icmp eq i32 %vf7, 109
+  %ok_f14 = and i1 %ok_f6, %ok_f7
+  br i1 %ok_f14, label %pass, label %fail
 
 pass:
   %_p = call i32 @puts(ptr @.str.pass)

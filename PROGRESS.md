@@ -49,6 +49,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M41**: 3-Frame Hierarchical B-Frame GOP (`I0 -> P2 -> B1`) with AV2 OPFL Optical Flow Refinement in pure LLVM IR + MLIR (`ir/codec_pipeline.ll`, `ir/test_e2e.ll`)
 - [x] **M42**: AV2 Directional Wedge Compound Masks (`WEDGE_COMP`, 8 orientations + sign inversion) in pure MLIR (`mlir/inter_pred.mlir`, `ir/test_inter_pred.ll`)
 - [x] **M43**: AV2 Multi-Reference Line Intra Prediction (`MRL`, lines 0..3) & Intra Edge Reference Smoothing (`[1,2,1]>>2`) in pure MLIR (`mlir/intra_pred.mlir`, `ir/test_intra_pred.ll`)
+- [x] **M44**: AV2 Wide 14-Tap Flat-Region Deblocking Filter (`filter14`, Section 7.14.6.4) in pure MLIR (`mlir/loop_filter.mlir`, `ir/test_loop_filter.ll`)
 
 ---
 
@@ -459,3 +460,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Implemented `@av2_intra_edge_smooth_4` (`[1, 2, 1] >> 2` rounded causal edge reference smoothing filter) and `@av2_intra_mrl_predict_4x4` (AV2 Multi-Reference Line selector across reference lines `0..3` dispatching intra prediction) in pure MLIR.
   - Verified natively via `ir/test_intra_pred.ll` (exact `[100, ..., 128]` edge smoothing and exact `line_idx = 2` MRL vertical prediction `[200..230]`).
+
+### M44 — AV2 Wide 14-Tap Flat-Region Deblocking Filter (`filter14`) (Pure MLIR)
+- **Date**: 2026-12-04
+- **Status**: Complete
+- **Files**: `mlir/loop_filter.mlir`, `ir/test_loop_filter.ll`
+- **Summary**:
+  - Implemented `@av2_deblock_flat_14tap` in pure MLIR following AV1/AV2 Section 7.14.6.4 (`filter14`): checks boundary step `|p0 - q0| <= blimit` and left/right flatness (`|pi - p0| <= flat_thresh`, `|qi - q0| <= flat_thresh`) across the 14-sample window before applying the 16-weight symmetric 12-sample wide flat filter.
+  - Verified natively via `ir/test_loop_filter.ll` (exact `p0 = 107`, `q0 = 109` on `[100×7 | 116×7]` step edge).

@@ -14,12 +14,11 @@
 ; 100% pure LLVM 23 IR.
 
 %Av2Msac = type { ptr, ptr, i64, i32, i32, i32 }
-%Av2MsacEnc = type { ptr, i64, i64, i32, i32, i32, i32, i32 }
-%Av2TxbCdf = type { [3 x [16 x i16]], [16 x [4 x i16]], [16 x [4 x i16]], [2 x i16] }
+%Av2MsacEnc = type { i64, i32, i32, ptr, i64, i64, i32 }
+%Av2TxbCdfs = type { [3 x i16], [6 x i16], [4 x i16], [5 x i16], [5 x i16], [3 x i16] }
 %Av2FrameContext = type {
-  [4 x [16 x i16]], [16 x [8 x i16]], [4 x [16 x i16]], [4 x [4 x i16]],
-  [4 x [4 x i16]], [2 x [4 x i16]], [2 x [16 x i16]], [4 x [8 x i16]],
-  [4 x [16 x i16]], %Av2TxbCdf, i32, i32
+  [4 x [9 x i16]], [7 x i16], [5 x i16], [3 x i16],
+  [5 x i16], [5 x i16], [3 x i16], [9 x i16], [3 x i16], %Av2TxbCdfs
 }
 
 ; Adaptive CDF bank for quadtree coding:
@@ -32,12 +31,12 @@
 
 declare void @av2_msac_enc_init(ptr, ptr, i64, i32)
 declare void @av2_msac_encode_symbol_adapt(ptr, i32, ptr, i32)
-declare void @av2_msac_encode_bool(ptr, i32, i32)
+declare void @av2_msac_encode_bool_equi(ptr, i32)
 declare i64 @av2_msac_enc_finish(ptr)
 
 declare void @av2_msac_init(ptr, ptr, i64, i32)
 declare i32 @av2_msac_decode_symbol_adapt(ptr, ptr, i32)
-declare i32 @av2_msac_decode_bool(ptr, i32)
+declare i32 @av2_msac_decode_bool_equi(ptr)
 
 declare void @av2_cdf_ctx_init_default(ptr, i32)
 declare void @av2_txb_msac_encode_4x4(ptr, ptr, ptr)
@@ -97,8 +96,10 @@ dl:
   %pm1 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 1, i32 %d, i32 1
   %pm2 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 1, i32 %d, i32 2
   %pm3 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 1, i32 %d, i32 3
+  %is_leaf_d = icmp eq i32 %d, 6
+  %pm1_v = select i1 %is_leaf_d, i16 0, i16 8192
   store i16 24576, ptr %pm0, align 2
-  store i16 28672, ptr %pm1, align 2
+  store i16 %pm1_v, ptr %pm1, align 2
   store i16 0, ptr %pm2, align 2
   store i16 0, ptr %pm3, align 2
 
@@ -136,14 +137,14 @@ entry:
   %is_z = icmp eq i32 %val, 0
   br i1 %is_z, label %emit_z, label %emit_nz
 emit_z:
-  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 0, ptr %p_nz, i32 2)
+  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 0, ptr %p_nz, i32 1)
   ret void
 emit_nz:
-  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 1, ptr %p_nz, i32 2)
+  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 1, ptr %p_nz, i32 1)
   %p_sg = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 3
   %is_neg = icmp slt i32 %val, 0
   %sg = zext i1 %is_neg to i32
-  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %sg, ptr %p_sg, i32 2)
+  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %sg, ptr %p_sg, i32 1)
   %av = call i32 @qt_abs(i32 %val)
   %m0 = sub i32 %av, 1
   %p_mg = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 4
@@ -154,10 +155,10 @@ ul:
   %is_done = icmp eq i32 %rem, 0
   br i1 %is_done, label %u_stop, label %u_more
 u_stop:
-  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 0, ptr %p_mg, i32 2)
+  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 0, ptr %p_mg, i32 1)
   ret void
 u_more:
-  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 1, ptr %p_mg, i32 2)
+  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 1, ptr %p_mg, i32 1)
   %rem_n = sub i32 %rem, 1
   %kn = add i32 %k, 1
   %at_cap = icmp eq i32 %kn, 12
@@ -171,7 +172,7 @@ bl:
   %bi = phi i32 [ 7, %emit_bits ], [ %bin, %bl ]
   %sh = lshr i32 %rem_n, %bi
   %bit = and i32 %sh, 1
-  call void @av2_msac_encode_bool(ptr %enc, i32 %bit, i32 16384)
+  call void @av2_msac_encode_bool_equi(ptr %enc, i32 %bit)
   %bin = sub i32 %bi, 1
   %bc = icmp sge i32 %bin, 0
   br i1 %bc, label %bl, label %done
@@ -182,19 +183,19 @@ done:
 define internal i32 @qt_dec_sint(ptr %dec, ptr %bank) {
 entry:
   %p_nz = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 2
-  %nz = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_nz, i32 2)
+  %nz = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_nz, i32 1)
   %is_z = icmp eq i32 %nz, 0
   br i1 %is_z, label %ret_z, label %dec_nz
 ret_z:
   ret i32 0
 dec_nz:
   %p_sg = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 3
-  %sg = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_sg, i32 2)
+  %sg = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_sg, i32 1)
   %p_mg = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 4
   br label %ul
 ul:
   %k = phi i32 [ 0, %dec_nz ], [ %kn, %u_cont ]
-  %sym = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_mg, i32 2)
+  %sym = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_mg, i32 1)
   %is_stop = icmp eq i32 %sym, 0
   br i1 %is_stop, label %finish_mag, label %u_more
 u_more:
@@ -208,7 +209,7 @@ dec_bits:
 bl:
   %bi = phi i32 [ 7, %dec_bits ], [ %bin, %bl ]
   %acc = phi i32 [ 0, %dec_bits ], [ %acc_n, %bl ]
-  %bit = call i32 @av2_msac_decode_bool(ptr %dec, i32 16384)
+  %bit = call i32 @av2_msac_decode_bool_equi(ptr %dec)
   %acc_s = shl i32 %acc, 1
   %acc_n = or i32 %acc_s, %bit
   %bin = sub i32 %bi, 1
@@ -423,7 +424,7 @@ decide_split:
   br i1 %do_sp, label %emit_split, label %emit_nosplit
 
 emit_split:
-  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 1, ptr %p_sp, i32 2)
+  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 1, ptr %p_sp, i32 1)
   %hsz = lshr i32 %sz, 1
   %nd = add i32 %depth, 1
   %xh = add i32 %x, %hsz
@@ -435,7 +436,7 @@ emit_split:
   ret void
 
 emit_nosplit:
-  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 0, ptr %p_sp, i32 2)
+  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 0, ptr %p_sp, i32 1)
   br label %do_leaf
 
 do_leaf:
@@ -553,7 +554,7 @@ chk_sp:
 
 dec_sp:
   %p_sp = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 0, i32 %depth
-  %sp = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_sp, i32 2)
+  %sp = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_sp, i32 1)
   %is_sp = icmp ne i32 %sp, 0
   br i1 %is_sp, label %recurse, label %do_leaf
 
@@ -687,7 +688,7 @@ decide:
   %mean_diff = sdiv i32 %sdiff_x, %cnt_x
   %p_pm = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 1, i32 %depth
   %can_split = icmp sgt i32 %sz, 4
-  %nsyms = select i1 %can_split, i32 3, i32 2
+  %nsyms = select i1 %can_split, i32 2, i32 1
   %do_skip = icmp sle i32 %mean_sad, %skip_th
   br i1 %do_skip, label %emit_skip, label %chk_split
 
@@ -735,7 +736,7 @@ dec_sp:
   br i1 %do_sp, label %emit_split, label %emit_leaf
 
 emit_split:
-  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 2, ptr %p_pm, i32 3)
+  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 2, ptr %p_pm, i32 2) ; ternary
   %hsz = lshr i32 %sz, 1
   %nd = add i32 %depth, 1
   %xh = add i32 %x, %hsz
@@ -859,7 +860,7 @@ ret_now:
 dec_mode:
   %p_pm = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 1, i32 %depth
   %can_split = icmp sgt i32 %sz, 4
-  %nsyms = select i1 %can_split, i32 3, i32 2
+  %nsyms = select i1 %can_split, i32 2, i32 1
   %mode = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_pm, i32 %nsyms)
   %is_skip = icmp eq i32 %mode, 0
   br i1 %is_skip, label %ret_now, label %chk_sp
@@ -941,6 +942,8 @@ define internal void @qt_enc_plane(
     ptr %src, ptr %ref_io, i32 %w, i32 %h, i32 %root_sz,
     i32 %is_inter, i32 %qstep, i32 %split_th, i32 %skip_th) {
 entry:
+  %is128 = icmp eq i32 %root_sz, 128
+  %d0 = select i1 %is128, i32 1, i32 0
   br label %yl
 yl:
   %y = phi i32 [ 0, %entry ], [ %yn, %ye ]
@@ -950,10 +953,10 @@ xl:
   %is_p = icmp ne i32 %is_inter, 0
   br i1 %is_p, label %do_p, label %do_i
 do_i:
-  call void @qt_enc_i_node(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %src, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %root_sz, i32 0, i32 %qstep, i32 %split_th)
+  call void @qt_enc_i_node(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %src, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %root_sz, i32 %d0, i32 %qstep, i32 %split_th)
   br label %xe
 do_p:
-  call void @qt_enc_p_node(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %src, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %root_sz, i32 0, i32 %qstep, i32 %split_th, i32 %skip_th)
+  call void @qt_enc_p_node(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %src, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %root_sz, i32 %d0, i32 %qstep, i32 %split_th, i32 %skip_th)
   br label %xe
 xe:
   %xn = add i32 %x, %root_sz
@@ -972,6 +975,8 @@ define internal void @qt_dec_plane(
     ptr %ref_io, i32 %w, i32 %h, i32 %root_sz,
     i32 %is_inter, i32 %qstep) {
 entry:
+  %is128 = icmp eq i32 %root_sz, 128
+  %d0 = select i1 %is128, i32 1, i32 0
   br label %yl
 yl:
   %y = phi i32 [ 0, %entry ], [ %yn, %ye ]
@@ -981,10 +986,10 @@ xl:
   %is_p = icmp ne i32 %is_inter, 0
   br i1 %is_p, label %do_p, label %do_i
 do_i:
-  call void @qt_dec_i_node(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %root_sz, i32 0, i32 %qstep)
+  call void @qt_dec_i_node(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %root_sz, i32 %d0, i32 %qstep)
   br label %xe
 do_p:
-  call void @qt_dec_p_node(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %root_sz, i32 0, i32 %qstep)
+  call void @qt_dec_p_node(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %root_sz, i32 %d0, i32 %qstep)
   br label %xe
 xe:
   %xn = add i32 %x, %root_sz

@@ -153,7 +153,7 @@ wasm: dirs $(WASM_IR_BCS) $(WASM_MLIR_BCS)
 	@mkdir -p $(BUILD_DIR)/wasm
 	@echo "[WASM-LTO] Linking pure LLVM IR + MLIR -> wasm32-unknown-unknown (+simd128)"
 	@$(LLVM_LINK) $(WASM_IR_BCS) $(WASM_MLIR_BCS) -o $(BUILD_DIR)/wasm/ironav2.bc
-	@$(OPT) -passes='default<O2>' $(BUILD_DIR)/wasm/ironav2.bc -o $(BUILD_DIR)/wasm/ironav2.opt.bc
+	@$(OPT) -mtriple=wasm32-unknown-unknown -passes='default<O2>' $(BUILD_DIR)/wasm/ironav2.bc -o $(BUILD_DIR)/wasm/ironav2.opt.bc
 	@$(LLC) -mtriple=wasm32-unknown-unknown -mattr=+simd128 -O2 -filetype=obj $(BUILD_DIR)/wasm/ironav2.opt.bc -o $(BUILD_DIR)/wasm/ironav2.o
 	@$(WASM_LD) --no-entry --strip-all \
 		--export=ironav2_wasm_alloc \

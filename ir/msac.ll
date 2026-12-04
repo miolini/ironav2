@@ -30,8 +30,8 @@ entry:
   %p_dif = getelementptr inbounds %Av2Msac, ptr %s, i32 0, i32 2
   %p_cnt = getelementptr inbounds %Av2Msac, ptr %s, i32 0, i32 4
 
-  %pos0 = load ptr, ptr %p_pos, align 8
-  %end = load ptr, ptr %p_end, align 8
+  %pos0 = load ptr, ptr %p_pos, align 4
+  %end = load ptr, ptr %p_end, align 4
   %dif0 = load i64, ptr %p_dif, align 8
   %cnt0 = load i32, ptr %p_cnt, align 4
   %c0 = sub i32 40, %cnt0
@@ -62,7 +62,7 @@ done:
   %pos_f = phi ptr [ %pos, %loop ], [ %pos_n, %done_step ]
   %dif_f = phi i64 [ %dif, %loop ], [ %dif_n, %done_step ]
   %c_f = phi i32 [ %c, %loop ], [ %c_n, %done_step ]
-  store ptr %pos_f, ptr %p_pos, align 8
+  store ptr %pos_f, ptr %p_pos, align 4
   store i64 %dif_f, ptr %p_dif, align 8
   %cnt_f = sub i32 40, %c_f
   store i32 %cnt_f, ptr %p_cnt, align 4
@@ -129,8 +129,8 @@ entry:
   %p_upd = getelementptr inbounds %Av2Msac, ptr %s, i32 0, i32 5
 
   %end = getelementptr inbounds i8, ptr %data, i64 %sz
-  store ptr %data, ptr %p_pos, align 8
-  store ptr %end, ptr %p_end, align 8
+  store ptr %data, ptr %p_pos, align 4
+  store ptr %end, ptr %p_end, align 4
   store i64 9223372036854775807, ptr %p_dif, align 8 ; (~0ULL) >> 1
   store i32 32768, ptr %p_rng, align 4               ; 0x8000
   store i32 -15, ptr %p_cnt, align 4

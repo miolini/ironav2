@@ -813,3 +813,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Verification**:
   - `make verify && make test && make targets && make wasm`: 56 `.ll` + 11 `.mlir` verified, 29/29 native ARM64 tests passing, 7/7 hardware targets verified, 30 KB `ironav2.wasm`.
   - Node.js `ironav2.wasm` decode audit: **20/20 native-resolution streams (`2,688` frames) decoded cleanly with 0 errors** (10,634–306,775 fps 1T).
+
+### Milestone 78 — Fixed `wasm32` LTO Pointer Layout (`-mtriple=wasm32-unknown-unknown`) & Quadtree MSAC/CDF Exactness
+- **Root Causes Fixed**:
+  - [Makefile](file:///Users/mio/work/ironav2/Makefile): Added `-mtriple=wasm32-unknown-unknown` to `opt -passes='default<O2>'` in the `wasm` target so LLVM optimizes `%Av2Msac` struct pointer offsets for 32-bit `wasm32` pointers rather than 64-bit host pointers.
+  - [ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll) & [ir/msac.ll](file:///Users/mio/work/ironav2/ir/msac.ll): Fixed `%Av2MsacEnc` / `%Av2FrameContext` struct layouts, descending Q15 `pmode_cdf` initialization, `n_symbols = outcomes - 1` MSAC convention, `bool_equi` tail coding, and `align 4` on `wasm32` pointer loads/stores.
+  - Added [ir/test_quadtree.ll](file:///Users/mio/work/ironav2/ir/test_quadtree.ll): bit-exact `diff_enc_dec = 0`, `mse_src = 0.00` native ARM64 regression test.
+- **Verification**:
+  - `make verify && make test && make wasm`: **57 `.ll` + 11 `.mlir` verified**, **30/30 native ARM64 tests passing**, **33 KB `ironav2.wasm`**.
+  - PSNR & decode speed audit across all 20 native-resolution streams (`street`, `dogs`, `horse` 4K60, `stones`, `water` × `{5k, 50k, 500k, 5000k}`): monotonically increasing PSNR (`17.7–25.7 dB` across 5k..5000k, `46.35 dB` on 64×64 crop) at **0.3–4.5 ms/frame** in `ironav2.wasm`.

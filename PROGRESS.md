@@ -71,6 +71,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M63**: Full Real AVM v15.0.0 Sequence Header Tool-Flag Parser (`sbsz=128`, `sdp`, `ext_part`, `MRL`, `CfL`, `masked_comp`, `MFMV`, `order_hint_n_bits`, `ref_frames=8`) (`ir/avm_v15_seq_fh.ll`, `ir/test_avm_v15_conformance.ll`)
 - [x] **M64**: Expanded Real AVM v15.0.0 Q15 CDF Bank (`part_split[8]`, `rst_switchable[2]`, `rst_pc_wiener`, `eob_bin_16[3]`, `eob_bin_64[3]`) + Full 7-Target (29-module) & 26/26 Native Test Verification (`ir/avm_cdf_v15.ll`, `ir/test_avm_cdf_v15.ll`)
 - [x] **M65**: Polished `README.md` with badges & full architecture/target documentation, added BSD 2-Clause `LICENSE`, and published `miolini/ironav2` to GitHub
+- [x] **M66**: Pure LLVM IR Apple M2 Pro Metal GPU Benchmark (`ir/bench_metal_gpu.ll`) comparing CPU-Only vs. CPU + 19-Core Metal GPU against `dav2d cf399e2`
 
 ---
 
@@ -660,3 +661,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Redesigned `README.md` with shields.io badges, full AV2 tool coverage highlights, architecture diagram, 7-target hardware matrix, repository layout, quick-start commands, and verification summary.
   - Added BSD 2-Clause `LICENSE` (`Copyright (c) 2026, miolini`).
   - Published repository to `https://github.com/miolini/ironav2` via `gh repo create`.
+
+### M66 — Pure LLVM IR Apple M2 Pro Metal GPU Benchmark vs. `dav2d`
+- **Date**: 2026-12-04
+- **Status**: Complete
+- **Files**: `ir/bench_metal_gpu.ll`, `PROGRESS.md`
+- **Summary**:
+  - Built `ir/bench_metal_gpu.ll` dispatching real Metal compute kernels (`av2_gpu_idct_deblock`) on the 19-core Apple M2 Pro GPU directly from pure LLVM 23 IR via `MTLCreateSystemDefaultDevice` + non-variadic ARM64 `objc_msgSend` and zero-copy Unified Memory (`MTLResourceStorageModeShared`).
+  - Measured live head-to-head CPU-only vs. CPU + Metal GPU throughput against `dav2d cf399e2` (`1,964.21 MPix/s` / `947.25 fps` @ 1080p Metal GPU Dequant+IDCT; `72.26 MPix/s` AsyncGOP CPU+GPU CIF decode vs. `10.27–21.68 MPix/s` `dav2d`).

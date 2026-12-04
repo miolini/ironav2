@@ -30,6 +30,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M22**: Full AV2 / AVM v15.0.0 OBU Bitstream Scanner (`av2_spec_scan_obu_stream`) verified to exact EOF on official 10-frame AVM v15.0.0 `.obu` file
 - [x] **M23**: AV2 16x16 2D Separable DCT-II & 16x16 Quantization/Dequantization in pure MLIR (`mlir/transforms.mlir`, `mlir/quant.mlir`)
 - [x] **M24**: AV2 Film Grain Synthesis (`OBU_FGM`: LFSR PRNG, 2D AR grain filter, intensity LUT) in pure MLIR (`mlir/film_grain.mlir`)
+- [x] **M25**: AV2 Screen Content Coding (IntraBC & 8-Color Palette Mode) in pure MLIR (`mlir/scc.mlir`, `ir/test_scc.ll`)
 
 ---
 
@@ -275,3 +276,14 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Implemented AV2's exact 16-bit LFSR PRNG (`av2_fgm_prng_step`, taps 0, 1, 3, 12), causal 2D autoregressive grain correlation filter (`av2_fgm_gen_ar_grain_16x16`), and intensity-dependent piecewise scaling LUT application (`av2_fgm_apply_luma_16x16`) in pure MLIR.
   - Verified natively via `ir/test_film_grain.ll`: `[PASS] test_film_grain: AV2 LFSR PRNG, 2D AR grain & LUT apply OK!`.
+
+### M25 — AV2 Screen Content Coding: IntraBC & Palette Mode (Pure MLIR)
+- **Date**: 2026-12-03
+- **Status**: Complete
+- **Files**: `mlir/scc.mlir`, `ir/test_scc.ll`
+- **Summary**:
+  - Implemented AV2 Intra Block Copy (`av2_scc_intrablock_copy_4x4`) copying displaced 4x4 blocks via Block Vectors `(bv_x, bv_y)` from causal reconstructed pixels, and AV2 8-Color Palette Mode reconstruction (`av2_scc_palette_reconstruct_4x4`) in pure MLIR.
+  - Full verification (`make verify && make test && make targets`) passed:
+    - 22/22 `.ll` + 9/9 `.mlir` modules verified cleanly.
+    - 13/13 native ARM64 tests passed, including `[PASS] test_scc: AV2 IntraBC & 8-color Palette Mode verified`.
+    - All 7 target backends (`arm64`, `x86_64`, `nvidia`, `amd`, `intel`, `metal`, `tenstorrent`) compiled cleanly across all 16 lowered modules.

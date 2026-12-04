@@ -31,6 +31,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M23**: AV2 16x16 2D Separable DCT-II & 16x16 Quantization/Dequantization in pure MLIR (`mlir/transforms.mlir`, `mlir/quant.mlir`)
 - [x] **M24**: AV2 Film Grain Synthesis (`OBU_FGM`: LFSR PRNG, 2D AR grain filter, intensity LUT) in pure MLIR (`mlir/film_grain.mlir`)
 - [x] **M25**: AV2 Screen Content Coding (IntraBC & 8-Color Palette Mode) in pure MLIR (`mlir/scc.mlir`, `ir/test_scc.ll`)
+- [x] **M26**: AV2 In-Loop Super-Resolution (Superres) Horizontal Upscaler in pure MLIR (`mlir/superres.mlir`, `ir/test_superres.ll`)
 
 ---
 
@@ -287,3 +288,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
     - 22/22 `.ll` + 9/9 `.mlir` modules verified cleanly.
     - 13/13 native ARM64 tests passed, including `[PASS] test_scc: AV2 IntraBC & 8-color Palette Mode verified`.
     - All 7 target backends (`arm64`, `x86_64`, `nvidia`, `amd`, `intel`, `metal`, `tenstorrent`) compiled cleanly across all 16 lowered modules.
+
+### M26 — AV2 In-Loop Super-Resolution (Superres) Upscaler (Pure MLIR)
+- **Date**: 2026-12-03
+- **Status**: Complete
+- **Files**: `mlir/superres.mlir`, `ir/test_superres.ll`
+- **Summary**:
+  - Implemented AV2 horizontal Super-Resolution upscaling (`av2_superres_upscale_row`) using Q4 fractional phase stepping and 128-normalized 4-tap Lanczos/Catmull-Rom filter kernels with 7-bit rounded normalization and 8-bit clamping.
+  - Verified natively via `ir/test_superres.ll` on 2:1 (16 -> 32 pixel) upscaling: `[PASS] test_superres: AV2 2:1 Super-Resolution upscaler checked`.

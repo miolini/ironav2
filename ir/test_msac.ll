@@ -13,6 +13,11 @@ declare i32 @av2_msac_decode_symbol_adapt(ptr, ptr, i32)
 declare void @av2_msac_enc_init(ptr, ptr, i64, i32)
 declare void @av2_msac_encode_symbol_adapt(ptr, i32, ptr, i32)
 declare i64 @av2_msac_enc_finish(ptr)
+declare i32 @av2_msac_decode_bool_equi(ptr)
+declare void @av2_msac_encode_bool_equi(ptr, i32)
+declare void @av2_msac_encode_bool(ptr, i32, i32)
+declare void @av2_msac_encode_ns(ptr, i32, i32)
+declare i32 @av2_msac_decode_ns(ptr, i32)
 
 @.str.pass = private unnamed_addr constant [85 x i8] c"[PASS] test_msac: AV2-exact 15-bit MSAC Enc<->Dec (64 adaptive 4-ary syms) verified!\00"
 @.str.fail = private unnamed_addr constant [38 x i8] c"[FAIL] test_msac: MSAC mismatch found\00"
@@ -71,7 +76,19 @@ rt_enc:
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %esym, ptr %cdf_e, i32 3)
   %ei_n = add i32 %ei, 1
   %ec = icmp slt i32 %ei_n, 64
-  br i1 %ec, label %rt_enc, label %rt_dec_init
+  br i1 %ec, label %rt_enc, label %rt_enc_extra
+
+rt_enc_extra:
+  ; Append fixed-prob bools (prob=10000), equiprobable bools, and ns(n) values
+  call void @av2_msac_encode_bool(ptr %enc, i32 1, i32 10000)
+  call void @av2_msac_encode_bool(ptr %enc, i32 0, i32 24000)
+  call void @av2_msac_encode_bool_equi(ptr %enc, i32 1)
+  call void @av2_msac_encode_bool_equi(ptr %enc, i32 0)
+  call void @av2_msac_encode_ns(ptr %enc, i32 0, i32 5)
+  call void @av2_msac_encode_ns(ptr %enc, i32 4, i32 5)
+  call void @av2_msac_encode_ns(ptr %enc, i32 11, i32 13)
+  call void @av2_msac_encode_ns(ptr %enc, i32 18, i32 19)
+  br label %rt_dec_init
 
 rt_dec_init:
   %elen = call i64 @av2_msac_enc_finish(ptr %enc)
@@ -88,7 +105,33 @@ rt_dec:
 rt_ok:
   %di_n = add i32 %di, 1
   %dc = icmp slt i32 %di_n, 64
-  br i1 %dc, label %rt_dec, label %pass
+  br i1 %dc, label %rt_dec, label %rt_dec_extra
+
+rt_dec_extra:
+  %gb0 = call i32 @av2_msac_decode_bool(ptr %s, i32 10000)
+  %gb1 = call i32 @av2_msac_decode_bool(ptr %s, i32 24000)
+  %ge0 = call i32 @av2_msac_decode_bool_equi(ptr %s)
+  %ge1 = call i32 @av2_msac_decode_bool_equi(ptr %s)
+  %gn0 = call i32 @av2_msac_decode_ns(ptr %s, i32 5)
+  %gn1 = call i32 @av2_msac_decode_ns(ptr %s, i32 5)
+  %gn2 = call i32 @av2_msac_decode_ns(ptr %s, i32 13)
+  %gn3 = call i32 @av2_msac_decode_ns(ptr %s, i32 19)
+  %c0 = icmp eq i32 %gb0, 1
+  %c1 = icmp eq i32 %gb1, 0
+  %c2 = icmp eq i32 %ge0, 1
+  %c3 = icmp eq i32 %ge1, 0
+  %c4 = icmp eq i32 %gn0, 0
+  %c5 = icmp eq i32 %gn1, 4
+  %c6 = icmp eq i32 %gn2, 11
+  %c7 = icmp eq i32 %gn3, 18
+  %a01 = and i1 %c0, %c1
+  %a23 = and i1 %c2, %c3
+  %a45 = and i1 %c4, %c5
+  %a67 = and i1 %c6, %c7
+  %a03 = and i1 %a01, %a23
+  %a47 = and i1 %a45, %a67
+  %all_ok = and i1 %a03, %a47
+  br i1 %all_ok, label %pass, label %fail
 
 pass:
   %_p = call i32 @puts(ptr @.str.pass)

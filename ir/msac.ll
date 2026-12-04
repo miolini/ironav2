@@ -558,7 +558,7 @@ entry:
   %cnt0 = load i32, ptr %p_cnt, align 4
   ; Shift out remaining bits (add 0x7FFF to place final value strictly inside [low, low+rng))
   %low_r = add i64 %low0, 32767
-  %rem = sub i32 7, %cnt0
+  %rem = sub i32 8, %cnt0
   %rem64 = zext i32 %rem to i64
   %low_sh = shl i64 %low_r, %rem64
   ; Emit 3 bytes (bits 23..16, 15..8, 7..0)
@@ -576,4 +576,157 @@ entry:
 
   %pos = load i64, ptr %p_pos, align 8
   ret i64 %pos
+}
+
+; ============================================================================
+; AV2-Exact MSAC Equiprobable Bool, Fixed-Prob Bool, and Non-Symmetric ns(n)
+; Matches dav2d_msac_decode_bool_equi / dav2d_msac_decode_bool / Spec 4.10.7
+; ============================================================================
+
+define i32 @av2_msac_decode_bool_equi(ptr %s) {
+entry:
+  %p_dif = getelementptr inbounds %Av2Msac, ptr %s, i32 0, i32 2
+  %p_rng = getelementptr inbounds %Av2Msac, ptr %s, i32 0, i32 3
+  %r = load i32, ptr %p_rng, align 4
+  %dif = load i64, ptr %p_dif, align 8
+
+  %r_hi = and i32 %r, 65280
+  %v = lshr i32 %r_hi, 1
+  %v64 = zext i32 %v to i64
+  %vw = shl i64 %v64, 48
+  %ge = icmp uge i64 %dif, %vw
+  %dif_sub = sub i64 %dif, %vw
+  %dif_new = select i1 %ge, i64 %dif_sub, i64 %dif
+  %rmv = sub i32 %r, %v
+  %rng_new = select i1 %ge, i32 %rmv, i32 %v
+  call void @msac_norm(ptr %s, i64 %dif_new, i32 %rng_new)
+  %bit = select i1 %ge, i32 0, i32 1
+  ret i32 %bit
+}
+
+define void @av2_msac_encode_bool_equi(ptr %e, i32 %bit) {
+entry:
+  %p_low = getelementptr inbounds %Av2MsacEnc, ptr %e, i32 0, i32 0
+  %p_rng = getelementptr inbounds %Av2MsacEnc, ptr %e, i32 0, i32 1
+  %low = load i64, ptr %p_low, align 8
+  %r = load i32, ptr %p_rng, align 4
+
+  %r_hi = and i32 %r, 65280
+  %v = lshr i32 %r_hi, 1
+  %rmv = sub i32 %r, %v
+  %is0 = icmp eq i32 %bit, 0
+  %delta = select i1 %is0, i32 0, i32 %rmv
+  %delta64 = zext i32 %delta to i64
+  %low_new = add i64 %low, %delta64
+  %rng_new = select i1 %is0, i32 %rmv, i32 %v
+  call void @msac_enc_norm(ptr %e, i64 %low_new, i32 %rng_new)
+  ret void
+}
+
+define void @av2_msac_encode_bool(ptr %e, i32 %bit, i32 %f) {
+entry:
+  %p_low = getelementptr inbounds %Av2MsacEnc, ptr %e, i32 0, i32 0
+  %p_rng = getelementptr inbounds %Av2MsacEnc, ptr %e, i32 0, i32 1
+  %low = load i64, ptr %p_low, align 8
+  %r = load i32, ptr %p_rng, align 4
+
+  %f1 = lshr i32 %f, 7
+  %f2 = shl i32 %f1, 4
+  %p = add i32 %f2, 8
+  %r8 = lshr i32 %r, 8
+  %rp = mul i32 %r8, %p
+  %rp7 = lshr i32 %rp, 7
+  %v = shl i32 %rp7, 3
+
+  %rmv = sub i32 %r, %v
+  %is0 = icmp eq i32 %bit, 0
+  %delta = select i1 %is0, i32 0, i32 %rmv
+  %delta64 = zext i32 %delta to i64
+  %low_new = add i64 %low, %delta64
+  %rng_new = select i1 %is0, i32 %rmv, i32 %v
+  call void @msac_enc_norm(ptr %e, i64 %low_new, i32 %rng_new)
+  ret void
+}
+
+define void @av2_msac_encode_ns(ptr %e, i32 %val, i32 %n) {
+entry:
+  %lt2 = icmp ule i32 %n, 1
+  br i1 %lt2, label %done, label %calc
+
+calc:
+  %lz = call i32 @llvm.ctlz.i32(i32 %n, i1 true)
+  %w = sub i32 32, %lz
+  %wm1 = sub i32 %w, 1
+  %one_sh = shl i32 1, %w
+  %m = sub i32 %one_sh, %n
+  %is_short = icmp ult i32 %val, %m
+  %val_pm = add i32 %val, %m
+  %prefix = select i1 %is_short, i32 %val, i32 0
+  %v_long = lshr i32 %val_pm, 1
+  %code = select i1 %is_short, i32 %prefix, i32 %v_long
+  %has_bits = icmp sgt i32 %wm1, 0
+  br i1 %has_bits, label %bit_loop, label %extra_chk
+
+bit_loop:
+  %bi = phi i32 [ %wm1, %calc ], [ %bi_m1, %bit_loop ]
+  %bi_m1 = sub i32 %bi, 1
+  %sh = lshr i32 %code, %bi_m1
+  %bit = and i32 %sh, 1
+  call void @av2_msac_encode_bool_equi(ptr %e, i32 %bit)
+  %cont = icmp sgt i32 %bi_m1, 0
+  br i1 %cont, label %bit_loop, label %extra_chk
+
+extra_chk:
+  br i1 %is_short, label %done, label %emit_extra
+
+emit_extra:
+  %ebit = and i32 %val_pm, 1
+  call void @av2_msac_encode_bool_equi(ptr %e, i32 %ebit)
+  br label %done
+
+done:
+  ret void
+}
+
+define i32 @av2_msac_decode_ns(ptr %s, i32 %n) {
+entry:
+  %lt2 = icmp ule i32 %n, 1
+  br i1 %lt2, label %ret0, label %calc
+
+ret0:
+  ret i32 0
+
+calc:
+  %lz = call i32 @llvm.ctlz.i32(i32 %n, i1 true)
+  %w = sub i32 32, %lz
+  %wm1 = sub i32 %w, 1
+  %one_sh = shl i32 1, %w
+  %m = sub i32 %one_sh, %n
+  %has_bits = icmp sgt i32 %wm1, 0
+  br i1 %has_bits, label %bit_loop, label %check_m
+
+bit_loop:
+  %bi = phi i32 [ 0, %calc ], [ %bi_n, %bit_loop ]
+  %acc = phi i32 [ 0, %calc ], [ %acc_n, %bit_loop ]
+  %bit = call i32 @av2_msac_decode_bool_equi(ptr %s)
+  %acc_sh = shl i32 %acc, 1
+  %acc_n = or i32 %acc_sh, %bit
+  %bi_n = add i32 %bi, 1
+  %cont = icmp slt i32 %bi_n, %wm1
+  br i1 %cont, label %bit_loop, label %check_m
+
+check_m:
+  %v = phi i32 [ 0, %calc ], [ %acc_n, %bit_loop ]
+  %is_short = icmp ult i32 %v, %m
+  br i1 %is_short, label %ret_short, label %read_extra
+
+ret_short:
+  ret i32 %v
+
+read_extra:
+  %ebit = call i32 @av2_msac_decode_bool_equi(ptr %s)
+  %v2 = shl i32 %v, 1
+  %v2_m = sub i32 %v2, %m
+  %res = add i32 %v2_m, %ebit
+  ret i32 %res
 }

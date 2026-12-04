@@ -2174,4 +2174,170 @@ module {
     }
     return
   }
+
+  // =========================================================================
+  // General AV2 Rectangular 2D DCT-II (Covers 4x16, 16x4, 8x16, 16x8,
+  // 16x32, 32x16, 32x64, 64x32 — all W, H in {4, 8, 16, 32, 64})
+  // Applies AV2 high-frequency zero-out: keeps kw = min(w, 32), kh = min(h, 32).
+  // =========================================================================
+  func.func private @dct_n_coeff(
+      %tab: memref<33xi32>, %n_size: i32, %k: i32, %n: i32) -> i32 {
+    %c64 = arith.constant 64 : i32
+    %step = arith.divsi %c64, %n_size : i32
+    %k_eff = arith.muli %k, %step : i32
+    %w = func.call @dct64_coeff(%tab, %k_eff, %n) : (memref<33xi32>, i32, i32) -> i32
+    return %w : i32
+  }
+
+  func.func @av2_fdct_rect(
+      %in: memref<4096xi32>, %out: memref<4096xi32>, %w: i32, %h: i32) {
+    %tab = memref.alloca() : memref<33xi32>
+    %tmp = memref.alloca() : memref<2048xi32>
+    func.call @fill_cos64_tab(%tab) : (memref<33xi32>) -> ()
+
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c0_i32 = arith.constant 0 : i32
+    %c2_i32 = arith.constant 2 : i32
+    %c32_i32 = arith.constant 32 : i32
+
+    %w_gt32 = arith.cmpi sgt, %w, %c32_i32 : i32
+    %kw_i32 = arith.select %w_gt32, %c32_i32, %w : i32
+    %h_gt32 = arith.cmpi sgt, %h, %c32_i32 : i32
+    %kh_i32 = arith.select %h_gt32, %c32_i32, %h : i32
+
+    %wi = arith.index_cast %w : i32 to index
+    %hi = arith.index_cast %h : i32 to index
+    %kwi = arith.index_cast %kw_i32 : i32 to index
+    %khi = arith.index_cast %kh_i32 : i32 to index
+    %wh = arith.muli %wi, %hi : index
+
+    // Zero output (enforces AV2 high-frequency zero-out outside kw x kh)
+    scf.for %z = %c0 to %wh step %c1 {
+      memref.store %c0_i32, %out[%z] : memref<4096xi32>
+    }
+
+    // Row pass: h rows x kw kept cols
+    scf.for %r = %c0 to %hi step %c1 {
+      %rb_w = arith.muli %r, %wi : index
+      %rb_kw = arith.muli %r, %kwi : index
+      scf.for %k = %c0 to %kwi step %c1 {
+        %k_i32 = arith.index_cast %k : index to i32
+        %sum = scf.for %n = %c0 to %wi step %c1 iter_args(%acc = %c0_i32) -> (i32) {
+          %n_i32 = arith.index_cast %n : index to i32
+          %iidx = arith.addi %rb_w, %n : index
+          %v = memref.load %in[%iidx] : memref<4096xi32>
+          %vs = arith.shli %v, %c2_i32 : i32
+          %cw = func.call @dct_n_coeff(%tab, %w, %k_i32, %n_i32)
+              : (memref<33xi32>, i32, i32, i32) -> i32
+          %p = arith.muli %vs, %cw : i32
+          %na = arith.addi %acc, %p : i32
+          scf.yield %na : i32
+        }
+        %y = func.call @round_shift12(%sum) : (i32) -> i32
+        %tidx = arith.addi %rb_kw, %k : index
+        memref.store %y, %tmp[%tidx] : memref<2048xi32>
+      }
+    }
+
+    // Column pass: kw cols x kh kept rows
+    scf.for %c = %c0 to %kwi step %c1 {
+      scf.for %k = %c0 to %khi step %c1 {
+        %k_i32 = arith.index_cast %k : index to i32
+        %sum = scf.for %n = %c0 to %hi step %c1 iter_args(%acc = %c0_i32) -> (i32) {
+          %n_i32 = arith.index_cast %n : index to i32
+          %nb = arith.muli %n, %kwi : index
+          %iidx = arith.addi %nb, %c : index
+          %v = memref.load %tmp[%iidx] : memref<2048xi32>
+          %cw = func.call @dct_n_coeff(%tab, %h, %k_i32, %n_i32)
+              : (memref<33xi32>, i32, i32, i32) -> i32
+          %p = arith.muli %v, %cw : i32
+          %na = arith.addi %acc, %p : i32
+          scf.yield %na : i32
+        }
+        %y = func.call @round_shift12(%sum) : (i32) -> i32
+        %kb = arith.muli %k, %wi : index
+        %oidx = arith.addi %kb, %c : index
+        memref.store %y, %out[%oidx] : memref<4096xi32>
+      }
+    }
+    return
+  }
+
+  func.func @av2_idct_rect(
+      %in: memref<4096xi32>, %out: memref<4096xi32>, %w: i32, %h: i32) {
+    %tab = memref.alloca() : memref<33xi32>
+    %tmp = memref.alloca() : memref<2048xi32>
+    func.call @fill_cos64_tab(%tab) : (memref<33xi32>) -> ()
+
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c0_i32 = arith.constant 0 : i32
+    %c1_i32 = arith.constant 1 : i32
+    %c32_i32 = arith.constant 32 : i32
+
+    %w_gt32 = arith.cmpi sgt, %w, %c32_i32 : i32
+    %kw_i32 = arith.select %w_gt32, %c32_i32, %w : i32
+    %h_gt32 = arith.cmpi sgt, %h, %c32_i32 : i32
+    %kh_i32 = arith.select %h_gt32, %c32_i32, %h : i32
+
+    %wi = arith.index_cast %w : i32 to index
+    %hi = arith.index_cast %h : i32 to index
+    %kwi = arith.index_cast %kw_i32 : i32 to index
+    %khi = arith.index_cast %kh_i32 : i32 to index
+
+    // Compute exact normalization divisor: w * h (rounded division via half = (w*h)/2)
+    %wh_i32 = arith.muli %w, %h : i32
+    %half = arith.shrsi %wh_i32, %c1_i32 : i32
+    %neg_half = arith.subi %c0_i32, %half : i32
+
+    // Column pass: kw non-zero cols -> h spatial rows
+    scf.for %c = %c0 to %kwi step %c1 {
+      scf.for %n = %c0 to %hi step %c1 {
+        %n_i32 = arith.index_cast %n : index to i32
+        %sum = scf.for %k = %c0 to %khi step %c1 iter_args(%acc = %c0_i32) -> (i32) {
+          %k_i32 = arith.index_cast %k : index to i32
+          %kb = arith.muli %k, %wi : index
+          %iidx = arith.addi %kb, %c : index
+          %v = memref.load %in[%iidx] : memref<4096xi32>
+          %cw = func.call @dct_n_coeff(%tab, %h, %k_i32, %n_i32)
+              : (memref<33xi32>, i32, i32, i32) -> i32
+          %p = arith.muli %v, %cw : i32
+          %na = arith.addi %acc, %p : i32
+          scf.yield %na : i32
+        }
+        %x = func.call @round_shift12(%sum) : (i32) -> i32
+        %nb = arith.muli %n, %kwi : index
+        %tidx = arith.addi %nb, %c : index
+        memref.store %x, %tmp[%tidx] : memref<2048xi32>
+      }
+    }
+
+    // Row pass: h spatial rows x w spatial cols
+    scf.for %r = %c0 to %hi step %c1 {
+      %rb_kw = arith.muli %r, %kwi : index
+      %rb_w = arith.muli %r, %wi : index
+      scf.for %n = %c0 to %wi step %c1 {
+        %n_i32 = arith.index_cast %n : index to i32
+        %sum = scf.for %k = %c0 to %kwi step %c1 iter_args(%acc = %c0_i32) -> (i32) {
+          %k_i32 = arith.index_cast %k : index to i32
+          %tidx = arith.addi %rb_kw, %k : index
+          %v = memref.load %tmp[%tidx] : memref<2048xi32>
+          %cw = func.call @dct_n_coeff(%tab, %w, %k_i32, %n_i32)
+              : (memref<33xi32>, i32, i32, i32) -> i32
+          %p = arith.muli %v, %cw : i32
+          %na = arith.addi %acc, %p : i32
+          scf.yield %na : i32
+        }
+        %x1 = func.call @round_shift12(%sum) : (i32) -> i32
+        %is_neg = arith.cmpi slt, %x1, %c0_i32 : i32
+        %bias = arith.select %is_neg, %neg_half, %half : i32
+        %xr = arith.addi %x1, %bias : i32
+        %x = arith.divsi %xr, %wh_i32 : i32
+        %oidx = arith.addi %rb_w, %n : index
+        memref.store %x, %out[%oidx] : memref<4096xi32>
+      }
+    }
+    return
+  }
 }

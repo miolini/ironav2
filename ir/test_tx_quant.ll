@@ -27,6 +27,8 @@ declare void @av2_fdct4x8(ptr, ptr)
 declare void @av2_idct4x8(ptr, ptr)
 declare void @av2_fdct64x64(ptr, ptr)
 declare void @av2_idct64x64(ptr, ptr)
+declare void @av2_fdct_rect(ptr, ptr, i32, i32)
+declare void @av2_idct_rect(ptr, ptr, i32, i32)
 declare void @av2_fist4x4(ptr, ptr)
 declare void @av2_iist4x4(ptr, ptr)
 declare i32 @av2_qindex_to_step(i32)
@@ -409,7 +411,53 @@ run64:
   %ad64 = call i32 @abs_i32(i32 %d64)
   %ok_64v = icmp sle i32 %ad64, 2
   %ok_64 = and i1 %ok_hf64, %ok_64v
-  br i1 %ok_64, label %pass, label %fail
+  br i1 %ok_64, label %test_all_rects, label %fail
+
+test_all_rects:
+  ; 15. All 8 remaining AV2 rectangular DCT-II sizes: 4x16, 16x4, 8x16, 16x8, 16x32, 32x16, 32x64, 64x32
+  %rw = alloca [8 x i32], align 16
+  %rh = alloca [8 x i32], align 16
+  store [8 x i32] [i32 4, i32 16, i32 8, i32 16, i32 16, i32 32, i32 32, i32 64], ptr %rw, align 16
+  store [8 x i32] [i32 16, i32 4, i32 16, i32 8, i32 32, i32 16, i32 64, i32 32], ptr %rh, align 16
+  br label %rect_l
+
+rect_l:
+  %rj = phi i32 [ 0, %test_all_rects ], [ %rj_n, %rect_ok ]
+  %prw = getelementptr inbounds [8 x i32], ptr %rw, i32 0, i32 %rj
+  %prh = getelementptr inbounds [8 x i32], ptr %rh, i32 0, i32 %rj
+  %vw = load i32, ptr %prw, align 4
+  %vh = load i32, ptr %prh, align 4
+  %vwh = mul i32 %vw, %vh
+  br label %rfill_l
+
+rfill_l:
+  %rf = phi i32 [ 0, %rect_l ], [ %rf_n, %rfill_l ]
+  %rfy = udiv i32 %rf, %vw
+  %rfx = urem i32 %rf, %vw
+  %rfv = add i32 %rfx, %rfy
+  %prf = getelementptr inbounds [4096 x i32], ptr %in64, i32 0, i32 %rf
+  store i32 %rfv, ptr %prf, align 4
+  %rf_n = add i32 %rf, 1
+  %rfc = icmp slt i32 %rf_n, %vwh
+  br i1 %rfc, label %rfill_l, label %rrun
+
+rrun:
+  call void @av2_fdct_rect(ptr %in64, ptr %c64, i32 %vw, i32 %vh)
+  call void @av2_idct_rect(ptr %c64, ptr %out64, i32 %vw, i32 %vh)
+  ; Check pixel index 17 roundtrip error <= 2
+  %prs = getelementptr inbounds [4096 x i32], ptr %in64, i32 0, i32 17
+  %prr = getelementptr inbounds [4096 x i32], ptr %out64, i32 0, i32 17
+  %vrs = load i32, ptr %prs, align 4
+  %vrr = load i32, ptr %prr, align 4
+  %dr = sub i32 %vrs, %vrr
+  %adr = call i32 @abs_i32(i32 %dr)
+  %okr = icmp sle i32 %adr, 2
+  br i1 %okr, label %rect_ok, label %fail
+
+rect_ok:
+  %rj_n = add i32 %rj, 1
+  %rcont = icmp slt i32 %rj_n, 8
+  br i1 %rcont, label %rect_l, label %pass
 
 pass:
   %_p = call i32 @puts(ptr @.str.pass)

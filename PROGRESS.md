@@ -62,6 +62,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M54**: Arbitrary-Resolution (`W × H`) Pure LLVM IR + MLIR AV2 MSAC + Level-Map `TXB` + In-Loop Deblocking Frame Codec (`ir/frame_codec.ll`, `ir/test_frame_codec.ll`, verified on full CIF `352×288`)
 - [x] **M55**: Real AVM v15.0.0 Tile Payload MSAC Bootstrap & Compliance Cross-Check against VideoLAN `dav2d` (`ir/test_av2_spec_obu.ll`)
 - [x] **M56**: Full 7-Target Backend Compilation Matrix (26 modules) & Zero-High-Level-Language Repository Audit (`40 .ll` + `11 .mlir`, 23/23 native tests, 7/7 targets)
+- [x] **M57**: All Remaining Rectangular AV2 2D DCT-II Transforms (`4×16`, `16×4`, `8×16`, `16×8`, `16×32`, `32×16`, `32×64`, `64×32` with `min(dim, 32)` zero-out) in pure MLIR (`mlir/transforms.mlir`, `ir/test_tx_quant.ll`)
 
 ---
 
@@ -578,3 +579,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Verified `make verify && make test && make targets`: all 40 `.ll` + 11 `.mlir` modules verified cleanly, **23/23 native ARM64 tests passed**, and **7/7 hardware targets** (`arm64`, `x86_64`, `nvidia`, `amd`, `intel`, `metal`, `tenstorrent`) compiled all 26 core/kernel modules without error.
   - Confirmed via `git ls-files` audit that the tracked repository contains strictly `40 .ll`, `11 .mlir`, `3 .md`, `2 .sh`, `1 Makefile`, and `1 .gitignore` — **zero** C/C++/Rust/Go/Python/ASM codec files.
+
+### M57 — Complete AV2 Rectangular 2D DCT-II Transform Matrix (Pure MLIR)
+- **Date**: 2026-12-04
+- **Status**: Complete
+- **Files**: `mlir/transforms.mlir`, `ir/test_tx_quant.ll`
+- **Summary**:
+  - Added `@av2_fdct_rect` / `@av2_idct_rect` with unified pure-integer Q12 basis lookup `@dct_n_coeff` (`k_eff = k * (64 / N)`) and AV2 high-frequency zero-out (`min(dim, 32)`), covering all remaining AV2 rectangular transform sizes (`4×16`, `16×4`, `8×16`, `16×8`, `16×32`, `32×16`, `32×64`, `64×32`) with zero `libm` dependency.
+  - Verified natively across all 8 rectangular sizes in `ir/test_tx_quant.ll` (max error ≤ 2, 23/23 tests pass).

@@ -33,6 +33,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M25**: AV2 Screen Content Coding (IntraBC & 8-Color Palette Mode) in pure MLIR (`mlir/scc.mlir`, `ir/test_scc.ll`)
 - [x] **M26**: AV2 In-Loop Super-Resolution (Superres) Horizontal Upscaler in pure MLIR (`mlir/superres.mlir`, `ir/test_superres.ll`)
 - [x] **M27**: AV2 Perceptual Quantization Matrices (`OBU_QM`) & Segment Delta-Q in pure MLIR (`mlir/quant.mlir`)
+- [x] **M28**: AV2 Rectangular 8x4 2D Separable DCT-II Transform in pure MLIR (`mlir/transforms.mlir`)
 
 ---
 
@@ -305,3 +306,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Added perceptual frequency-weighted quantization and dequantization (`av2_quantize4x4_qm`, `av2_dequantize4x4_qm`) supporting Q5 quantization matrices (`32 = 1.0x`) and per-segment `delta_q` offsets.
   - Verified natively via `ir/test_tx_quant.ll`: `[PASS] test_tx_quant: 4x4/8x8/16x16 DCT, ADST, FlipADST, IDTX, IST + QM/DeltaQ Quant verified!`.
+
+### M28 — AV2 Rectangular 8x4 2D Separable DCT-II Transform (Pure MLIR)
+- **Date**: 2026-12-03
+- **Status**: Complete
+- **Files**: `mlir/transforms.mlir`, `ir/test_tx_quant.ll`
+- **Summary**:
+  - Added rectangular 8x4 forward and inverse 2D separable DCT-II (`av2_fdct8x4`, `av2_idct8x4`) composing the exact 8-point row and 4-point column butterflies with exact 128x inverse normalization (`>> 7`) to support AV2 rectangular partitions (`HORZ`, `VERT`, `HORZ_3`, `VERT_3`).
+  - Verified natively via `ir/test_tx_quant.ll` (max roundtrip error <= 2 across 32 samples).

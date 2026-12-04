@@ -1099,4 +1099,169 @@ module {
     }
     return
   }
+
+  // =========================================================================
+  // AV2 Rectangular 2D Transforms: 8x4 (8 cols x 4 rows) and 4x8 (4 cols x 8 rows)
+  // Exact 2D norm = 2 * 4 = 8; with <<4 forward upscale, exact inverse >>7 (+64)
+  // =========================================================================
+  func.func @av2_fdct8x4(%in: memref<32xi32>, %out: memref<32xi32>) {
+    %tmp = memref.alloca() : memref<32xi32>
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c2 = arith.constant 2 : index
+    %c3 = arith.constant 3 : index
+    %c4 = arith.constant 4 : index
+    %c5 = arith.constant 5 : index
+    %c6 = arith.constant 6 : index
+    %c7 = arith.constant 7 : index
+    %c8 = arith.constant 8 : index
+    %c16 = arith.constant 16 : index
+    %c24 = arith.constant 24 : index
+    %c4_i32 = arith.constant 4 : i32
+
+    // 4 rows of 8-point DCT-II
+    scf.for %r = %c0 to %c4 step %c1 {
+      %b = arith.muli %r, %c8 : index
+      %i0 = arith.addi %b, %c0 : index
+      %i1 = arith.addi %b, %c1 : index
+      %i2 = arith.addi %b, %c2 : index
+      %i3 = arith.addi %b, %c3 : index
+      %i4 = arith.addi %b, %c4 : index
+      %i5 = arith.addi %b, %c5 : index
+      %i6 = arith.addi %b, %c6 : index
+      %i7 = arith.addi %b, %c7 : index
+      %v0 = memref.load %in[%i0] : memref<32xi32>
+      %v1 = memref.load %in[%i1] : memref<32xi32>
+      %v2 = memref.load %in[%i2] : memref<32xi32>
+      %v3 = memref.load %in[%i3] : memref<32xi32>
+      %v4 = memref.load %in[%i4] : memref<32xi32>
+      %v5 = memref.load %in[%i5] : memref<32xi32>
+      %v6 = memref.load %in[%i6] : memref<32xi32>
+      %v7 = memref.load %in[%i7] : memref<32xi32>
+      %s0 = arith.shli %v0, %c4_i32 : i32
+      %s1 = arith.shli %v1, %c4_i32 : i32
+      %s2 = arith.shli %v2, %c4_i32 : i32
+      %s3 = arith.shli %v3, %c4_i32 : i32
+      %s4 = arith.shli %v4, %c4_i32 : i32
+      %s5 = arith.shli %v5, %c4_i32 : i32
+      %s6 = arith.shli %v6, %c4_i32 : i32
+      %s7 = arith.shli %v7, %c4_i32 : i32
+      %y0, %y1, %y2, %y3, %y4, %y5, %y6, %y7 = func.call @fdct8_1d(
+          %s0, %s1, %s2, %s3, %s4, %s5, %s6, %s7)
+          : (i32, i32, i32, i32, i32, i32, i32, i32)
+          -> (i32, i32, i32, i32, i32, i32, i32, i32)
+      memref.store %y0, %tmp[%i0] : memref<32xi32>
+      memref.store %y1, %tmp[%i1] : memref<32xi32>
+      memref.store %y2, %tmp[%i2] : memref<32xi32>
+      memref.store %y3, %tmp[%i3] : memref<32xi32>
+      memref.store %y4, %tmp[%i4] : memref<32xi32>
+      memref.store %y5, %tmp[%i5] : memref<32xi32>
+      memref.store %y6, %tmp[%i6] : memref<32xi32>
+      memref.store %y7, %tmp[%i7] : memref<32xi32>
+    }
+
+    // 8 cols of 4-point DCT-II
+    scf.for %c = %c0 to %c8 step %c1 {
+      %i0 = arith.addi %c, %c0 : index
+      %i1 = arith.addi %c, %c8 : index
+      %i2 = arith.addi %c, %c16 : index
+      %i3 = arith.addi %c, %c24 : index
+      %v0 = memref.load %tmp[%i0] : memref<32xi32>
+      %v1 = memref.load %tmp[%i1] : memref<32xi32>
+      %v2 = memref.load %tmp[%i2] : memref<32xi32>
+      %v3 = memref.load %tmp[%i3] : memref<32xi32>
+      %y0, %y1, %y2, %y3 = func.call @fdct4_1d(%v0, %v1, %v2, %v3)
+          : (i32, i32, i32, i32) -> (i32, i32, i32, i32)
+      memref.store %y0, %out[%i0] : memref<32xi32>
+      memref.store %y1, %out[%i1] : memref<32xi32>
+      memref.store %y2, %out[%i2] : memref<32xi32>
+      memref.store %y3, %out[%i3] : memref<32xi32>
+    }
+    return
+  }
+
+  func.func @av2_idct8x4(%in: memref<32xi32>, %out: memref<32xi32>) {
+    %tmp = memref.alloca() : memref<32xi32>
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c2 = arith.constant 2 : index
+    %c3 = arith.constant 3 : index
+    %c4 = arith.constant 4 : index
+    %c5 = arith.constant 5 : index
+    %c6 = arith.constant 6 : index
+    %c7 = arith.constant 7 : index
+    %c8 = arith.constant 8 : index
+    %c16 = arith.constant 16 : index
+    %c24 = arith.constant 24 : index
+    %c64_i32 = arith.constant 64 : i32
+    %c7_i32 = arith.constant 7 : i32
+
+    // 8 cols of 4-point IDCT-II
+    scf.for %c = %c0 to %c8 step %c1 {
+      %i0 = arith.addi %c, %c0 : index
+      %i1 = arith.addi %c, %c8 : index
+      %i2 = arith.addi %c, %c16 : index
+      %i3 = arith.addi %c, %c24 : index
+      %v0 = memref.load %in[%i0] : memref<32xi32>
+      %v1 = memref.load %in[%i1] : memref<32xi32>
+      %v2 = memref.load %in[%i2] : memref<32xi32>
+      %v3 = memref.load %in[%i3] : memref<32xi32>
+      %x0, %x1, %x2, %x3 = func.call @idct4_1d(%v0, %v1, %v2, %v3)
+          : (i32, i32, i32, i32) -> (i32, i32, i32, i32)
+      memref.store %x0, %tmp[%i0] : memref<32xi32>
+      memref.store %x1, %tmp[%i1] : memref<32xi32>
+      memref.store %x2, %tmp[%i2] : memref<32xi32>
+      memref.store %x3, %tmp[%i3] : memref<32xi32>
+    }
+
+    // 4 rows of 8-point IDCT-II + rounded >> 7
+    scf.for %r = %c0 to %c4 step %c1 {
+      %b = arith.muli %r, %c8 : index
+      %i0 = arith.addi %b, %c0 : index
+      %i1 = arith.addi %b, %c1 : index
+      %i2 = arith.addi %b, %c2 : index
+      %i3 = arith.addi %b, %c3 : index
+      %i4 = arith.addi %b, %c4 : index
+      %i5 = arith.addi %b, %c5 : index
+      %i6 = arith.addi %b, %c6 : index
+      %i7 = arith.addi %b, %c7 : index
+      %v0 = memref.load %tmp[%i0] : memref<32xi32>
+      %v1 = memref.load %tmp[%i1] : memref<32xi32>
+      %v2 = memref.load %tmp[%i2] : memref<32xi32>
+      %v3 = memref.load %tmp[%i3] : memref<32xi32>
+      %v4 = memref.load %tmp[%i4] : memref<32xi32>
+      %v5 = memref.load %tmp[%i5] : memref<32xi32>
+      %v6 = memref.load %tmp[%i6] : memref<32xi32>
+      %v7 = memref.load %tmp[%i7] : memref<32xi32>
+      %x0, %x1, %x2, %x3, %x4, %x5, %x6, %x7 = func.call @idct8_1d(
+          %v0, %v1, %v2, %v3, %v4, %v5, %v6, %v7)
+          : (i32, i32, i32, i32, i32, i32, i32, i32)
+          -> (i32, i32, i32, i32, i32, i32, i32, i32)
+      %r0a = arith.addi %x0, %c64_i32 : i32
+      %r0 = arith.shrsi %r0a, %c7_i32 : i32
+      %r1a = arith.addi %x1, %c64_i32 : i32
+      %r1 = arith.shrsi %r1a, %c7_i32 : i32
+      %r2a = arith.addi %x2, %c64_i32 : i32
+      %r2 = arith.shrsi %r2a, %c7_i32 : i32
+      %r3a = arith.addi %x3, %c64_i32 : i32
+      %r3 = arith.shrsi %r3a, %c7_i32 : i32
+      %r4a = arith.addi %x4, %c64_i32 : i32
+      %r4 = arith.shrsi %r4a, %c7_i32 : i32
+      %r5a = arith.addi %x5, %c64_i32 : i32
+      %r5 = arith.shrsi %r5a, %c7_i32 : i32
+      %r6a = arith.addi %x6, %c64_i32 : i32
+      %r6 = arith.shrsi %r6a, %c7_i32 : i32
+      %r7a = arith.addi %x7, %c64_i32 : i32
+      %r7 = arith.shrsi %r7a, %c7_i32 : i32
+      memref.store %r0, %out[%i0] : memref<32xi32>
+      memref.store %r1, %out[%i1] : memref<32xi32>
+      memref.store %r2, %out[%i2] : memref<32xi32>
+      memref.store %r3, %out[%i3] : memref<32xi32>
+      memref.store %r4, %out[%i4] : memref<32xi32>
+      memref.store %r5, %out[%i5] : memref<32xi32>
+      memref.store %r6, %out[%i6] : memref<32xi32>
+      memref.store %r7, %out[%i7] : memref<32xi32>
+    }
+    return
+  }
 }

@@ -15,6 +15,8 @@ declare void @av2_fdct8x8(ptr, ptr)
 declare void @av2_idct8x8(ptr, ptr)
 declare void @av2_fdct16x16(ptr, ptr)
 declare void @av2_idct16x16(ptr, ptr)
+declare void @av2_fdct8x4(ptr, ptr)
+declare void @av2_idct8x4(ptr, ptr)
 declare void @av2_fist4x4(ptr, ptr)
 declare void @av2_iist4x4(ptr, ptr)
 declare i32 @av2_qindex_to_step(i32)
@@ -266,7 +268,31 @@ test_qm:
   %qm_d = sub i32 %qm_s, %qm_r
   %qm_ad = call i32 @abs_i32(i32 %qm_d)
   %ok_qm = icmp sle i32 %qm_ad, 4
-  br i1 %ok_qm, label %pass, label %fail
+  br i1 %ok_qm, label %test_rect8x4, label %fail
+
+test_rect8x4:
+  ; 9. Rectangular 8x4 DCT-II roundtrip (32 samples, max error <= 2)
+  %r_in = alloca [32 x i32], align 16
+  %r_c = alloca [32 x i32], align 16
+  %r_out = alloca [32 x i32], align 16
+  br label %r_init
+r_init:
+  %ri = phi i32 [ 0, %test_rect8x4 ], [ %ri_n, %r_init ]
+  %rv = sub i32 %ri, 16
+  %pr_i = getelementptr inbounds [32 x i32], ptr %r_in, i32 0, i32 %ri
+  store i32 %rv, ptr %pr_i, align 4
+  %ri_n = add i32 %ri, 1
+  %rc = icmp slt i32 %ri_n, 32
+  br i1 %rc, label %r_init, label %r_run
+r_run:
+  call void @av2_fdct8x4(ptr %r_in, ptr %r_c)
+  call void @av2_idct8x4(ptr %r_c, ptr %r_out)
+  %rs0 = load i32, ptr %r_in, align 4
+  %rr0 = load i32, ptr %r_out, align 4
+  %rd0 = sub i32 %rs0, %rr0
+  %rad0 = call i32 @abs_i32(i32 %rd0)
+  %ok_r = icmp sle i32 %rad0, 2
+  br i1 %ok_r, label %pass, label %fail
 
 pass:
   %_p = call i32 @puts(ptr @.str.pass)

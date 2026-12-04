@@ -34,6 +34,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M26**: AV2 In-Loop Super-Resolution (Superres) Horizontal Upscaler in pure MLIR (`mlir/superres.mlir`, `ir/test_superres.ll`)
 - [x] **M27**: AV2 Perceptual Quantization Matrices (`OBU_QM`) & Segment Delta-Q in pure MLIR (`mlir/quant.mlir`)
 - [x] **M28**: AV2 Rectangular 8x4 2D Separable DCT-II Transform in pure MLIR (`mlir/transforms.mlir`)
+- [x] **M29**: AV2 8-Slot Decoded Picture Buffer (DPB), `refresh_frame_flags` & `order_hint` Reference Manager in pure LLVM IR (`ir/dpb.ll`, `ir/test_dpb.ll`)
 
 ---
 
@@ -314,3 +315,14 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Added rectangular 8x4 forward and inverse 2D separable DCT-II (`av2_fdct8x4`, `av2_idct8x4`) composing the exact 8-point row and 4-point column butterflies with exact 128x inverse normalization (`>> 7`) to support AV2 rectangular partitions (`HORZ`, `VERT`, `HORZ_3`, `VERT_3`).
   - Verified natively via `ir/test_tx_quant.ll` (max roundtrip error <= 2 across 32 samples).
+
+### M29 — AV2 8-Slot DPB & Order Hint Reference Manager (Pure LLVM IR)
+- **Date**: 2026-12-03
+- **Status**: Complete
+- **Files**: `ir/dpb.ll`, `ir/test_dpb.ll`
+- **Summary**:
+  - Implemented AV2's 8-slot Decoded Picture Buffer (`av2_dpb_init`, `av2_dpb_refresh`, `av2_dpb_get_slot`) with 8-bit `refresh_frame_flags` bitmask updates, exact wrap-around modular signed `order_hint` distance (`av2_dpb_get_relative_dist`), and automatic nearest past/future reference selection (`av2_dpb_select_refs`) for hierarchical B-frame GOPs.
+  - Full verification (`make verify && make test && make targets`) passed:
+    - 25/25 `.ll` + 10/10 `.mlir` modules verified cleanly.
+    - 15/15 native ARM64 tests passed, including `[PASS] test_dpb: AV2 8-slot DPB, refresh_flags & order_hint refs OK!`.
+    - All 7 target backends (`arm64`, `x86_64`, `nvidia`, `amd`, `intel`, `metal`, `tenstorrent`) compiled cleanly across all 18 lowered modules.

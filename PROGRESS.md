@@ -22,6 +22,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M14**: AV2 Affine Warped Motion Compensation and OPFL (Optical Flow Refinement) in pure MLIR
 - [x] **M15**: AV2 CDEF Direction Search, Self-Guided Restoration (SGR), and Cross-Component Sample Offset (CCSO) in pure MLIR
 - [x] **M16**: AV2 EOB (End-of-Block) + Diagonal Zigzag Transform Block (`TXB4x4`) Entropy Coding in pure LLVM IR
+- [x] **M17**: End-to-End AV2 2-Frame GOP (Intra I-Frame + Inter P-Frame ME/MC + EOB/Zigzag) Pipeline in pure LLVM IR + MLIR
 
 ---
 
@@ -197,3 +198,13 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Added AV2 diagonal zigzag scan table (`@av2_scan_4x4`) and EOB-terminated 4x4 transform block entropy coder (`av2_ec_encode_txb4x4`, `av2_ec_decode_txb4x4`) using a 17-ary adaptive EOB CDF (`eob in 0..16`) + adaptive 4-ary magnitude token CDF.
   - Skips trailing zero coefficients completely (`eob == 0` encodes in a single symbol), matching AV2's sparse transform block coding structure.
   - Verified natively via `ir/test_entropy.ll`: `[PASS] test_entropy: 256 adaptive symbols, literals & EOB/zigzag TXB4x4 OK!`.
+
+### M17 — End-to-End AV2 2-Frame GOP (I-Frame + Inter P-Frame ME/MC + EOB/Zigzag)
+- **Date**: 2026-12-03
+- **Status**: Complete
+- **Files**: `ir/codec_pipeline.ll`, `ir/test_e2e.ll`
+- **Summary**:
+  - Upgraded `av2_encode_frame_16x16` and `av2_decode_frame_16x16` to use AV2 EOB + diagonal zigzag `TXB4x4` entropy coding (`av2_ec_encode_txb4x4`, `av2_ec_decode_txb4x4`).
+  - Added full Inter P-frame encoder (`av2_encode_inter_frame_16x16`) and decoder (`av2_decode_inter_frame_16x16`) with 25-point integer motion estimation (`[-2,+2] x [-2,+2]`), adaptive 5-symbol MV CDF coding, clamped motion compensation against reconstructed reference frames, and `OBU_FRAME` (`frame_type = 1`) framing.
+  - Verified full 2-frame GOP natively via `ir/test_e2e.ll`: `[PASS] test_e2e: AV2 2-frame GOP (I=195 B SSE=26 | P=39 B SSE=19) encode->OBU->decode OK` (P-frame achieves 6.6x compression at 59.4 dB PSNR).
+  - Verified all 7 hardware targets (`arm64`, `x86_64`, `nvidia`, `amd`, `intel`, `metal`, `tenstorrent`) via `make targets`.

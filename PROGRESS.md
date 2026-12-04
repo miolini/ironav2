@@ -10,7 +10,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M2**: Multi-target build & verification harness (`Makefile`, `scripts/build_targets.sh`)
 - [x] **M3**: AV2 Bitstream Reader/Writer & OBU Layer in pure LLVM IR (`ir/bitstream.ll`, `ir/obu.ll`) + native test
 - [x] **M4**: AV2 Multi-Symbol Arithmetic Entropy Coder (`EcEnc`/`EcDec`, 15-bit CDF adaptation) in pure LLVM IR (`ir/entropy.ll`) + roundtrip test
-- [ ] **M5**: AV2 2D Transforms (DCT-II, ADST, FlipADST, Identity) & Quantization/Dequantization in pure MLIR (`mlir/transforms.mlir`, `mlir/quant.mlir`) + roundtrip test
+- [x] **M5**: AV2 2D Transforms (DCT-II, ADST, FlipADST, Identity) & Quantization/Dequantization in pure MLIR (`mlir/transforms.mlir`, `mlir/quant.mlir`) + roundtrip test
 - [ ] **M6**: AV2 Intra Prediction (DC, V, H, Smooth, Paeth, Directional, Recursive, CfL) in pure MLIR (`mlir/intra_pred.mlir`) + native test
 - [ ] **M7**: AV2 Inter Prediction & Motion Compensation (8-tap/6-tap sub-pel MC, compound blend, warped) in pure MLIR (`mlir/inter_pred.mlir`) + native test
 - [ ] **M8**: AV2 In-Loop Filters (Deblocking, CDEF, Loop Restoration Wiener & SGR) in pure MLIR (`mlir/loop_filter.mlir`) + native test
@@ -57,3 +57,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Implemented AV2 15-bit CDF multi-symbol range coder (`Av2EcEnc`, `Av2EcDec`) in 100% pure LLVM 23 IR with carry-propagating byte renormalization, boolean coding, and multi-bit literal coding.
   - Implemented Daala/AV2-style adaptive CDF update (`av2_cdf_update`) with dynamic adaptation rate schedule (`rate = 4 + (cnt > 15) + (cnt > 31)`) and minimum probability floor clamping to prevent zero-interval collapse.
   - Verified natively on ARM64 via `ir/test_entropy.ll`: 256 skewed 8-ary symbols + 16-bit literal `0xABCD` compressed below 72 bytes (from 96 raw bytes) and decoded with 100% bit-exact fidelity.
+
+### M5 — AV2 2D Transforms & Quantization Kernels (Pure MLIR)
+- **Date**: 2026-12-03
+- **Status**: Complete
+- **Files**: `mlir/transforms.mlir`, `mlir/quant.mlir`, `ir/test_tx_quant.ll`
+- **Summary**:
+  - Implemented 2D separable 4x4 integer butterfly transforms in pure MLIR (`mlir/transforms.mlir`): forward/inverse DCT-II (12-bit AOM constants `2896, 3784, 1567`), forward/inverse ADST (`1321, 2482, 3344, 3803`), and exact Identity transform (IDTX).
+  - Implemented AV2 quantizer step curve (`av2_qindex_to_step`), deadzone forward quantization (`av2_quantize4x4`), and inverse dequantization (`av2_dequantize4x4`) in pure MLIR (`mlir/quant.mlir`).
+  - Verified MLIR -> LLVM IR bare-pointer lowering and native ARM64 execution via `ir/test_tx_quant.ll`: `[PASS] test_tx_quant: 4x4 DCT/ADST/IDTX + Quant/Dequant roundtrips`.

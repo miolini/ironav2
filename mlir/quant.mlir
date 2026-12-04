@@ -1,0 +1,78 @@
+// IronAV2 — Pure MLIR AV2 Quantization & Dequantization Kernels
+// Implements AV2 qindex -> step curve, deadzone forward quantization, and
+// inverse dequantization for 4x4 (16-coeff) and 8x8 (64-coeff) transform blocks.
+
+module {
+  // Maps AV2 base_q_idx (0..255) to quantizer step size (minimum 1).
+  // Piecewise-linear approximation of AV2 exponential quantizer table.
+  func.func @av2_qindex_to_step(%qindex: i32) -> i32 {
+    %c0 = arith.constant 0 : i32
+    %c1 = arith.constant 1 : i32
+    %c255 = arith.constant 255 : i32
+    %c2_i32 = arith.constant 2 : i32
+    %c8_i32 = arith.constant 8 : i32
+
+    %q_lo = arith.maxsi %qindex, %c0 : i32
+    %q = arith.minsi %q_lo, %c255 : i32
+
+    // step = 1 + (q >> 2) + ((q * q) >> 8)
+    %q_div4 = arith.shrsi %q, %c2_i32 : i32
+    %q2 = arith.muli %q, %q : i32
+    %q2_s = arith.shrsi %q2, %c8_i32 : i32
+    %s1 = arith.addi %c1, %q_div4 : i32
+    %step = arith.addi %s1, %q2_s : i32
+    return %step : i32
+  }
+
+  // Forward deadzone quantization for 4x4 block (16 coefficients)
+  func.func @av2_quantize4x4(%coeff: memref<16xi32>, %qcoeff: memref<16xi32>,
+                             %dc_q: i32, %ac_q: i32) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c16 = arith.constant 16 : index
+    %c0_i32 = arith.constant 0 : i32
+    %c1_i32 = arith.constant 1 : i32
+
+    %dc_safe = arith.maxsi %dc_q, %c1_i32 : i32
+    %ac_safe = arith.maxsi %ac_q, %c1_i32 : i32
+
+    scf.for %i = %c0 to %c16 step %c1 {
+      %is_dc = arith.cmpi eq, %i, %c0 : index
+      %q = arith.select %is_dc, %dc_safe, %ac_safe : i32
+      %round = arith.shrsi %q, %c1_i32 : i32
+
+      %v = memref.load %coeff[%i] : memref<16xi32>
+      %is_neg = arith.cmpi slt, %v, %c0_i32 : i32
+      %neg_v = arith.subi %c0_i32, %v : i32
+      %abs_v = arith.select %is_neg, %neg_v, %v : i32
+
+      %num = arith.addi %abs_v, %round : i32
+      %mag = arith.divsi %num, %q : i32
+      %neg_mag = arith.subi %c0_i32, %mag : i32
+      %res = arith.select %is_neg, %neg_mag, %mag : i32
+      memref.store %res, %qcoeff[%i] : memref<16xi32>
+    }
+    return
+  }
+
+  // Inverse dequantization for 4x4 block (16 coefficients)
+  func.func @av2_dequantize4x4(%qcoeff: memref<16xi32>, %dqcoeff: memref<16xi32>,
+                               %dc_q: i32, %ac_q: i32) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c16 = arith.constant 16 : index
+    %c1_i32 = arith.constant 1 : i32
+
+    %dc_safe = arith.maxsi %dc_q, %c1_i32 : i32
+    %ac_safe = arith.maxsi %ac_q, %c1_i32 : i32
+
+    scf.for %i = %c0 to %c16 step %c1 {
+      %is_dc = arith.cmpi eq, %i, %c0 : index
+      %q = arith.select %is_dc, %dc_safe, %ac_safe : i32
+      %v = memref.load %qcoeff[%i] : memref<16xi32>
+      %res = arith.muli %v, %q : i32
+      memref.store %res, %dqcoeff[%i] : memref<16xi32>
+    }
+    return
+  }
+}

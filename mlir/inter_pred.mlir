@@ -519,4 +519,106 @@ module {
     }
     return
   }
+
+  // =========================================================================
+  // AV2 Frame-Level Global Motion (6-parameter matrix in Q6: [tx, ty, a, b, c, d])
+  // Supports IDENTITY, TRANSLATION, ROTZOOM, and AFFINE global motion models.
+  // =========================================================================
+  func.func @av2_global_motion_project_4x4(
+      %ref_win: memref<144xi32>, %gm_params: memref<6xi32>,
+      %out: memref<16xi32>) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c2 = arith.constant 2 : index
+    %c3 = arith.constant 3 : index
+    %c4 = arith.constant 4 : index
+    %c5 = arith.constant 5 : index
+    %c12 = arith.constant 12 : index
+    %c0_i32 = arith.constant 0 : i32
+    %c3_i32 = arith.constant 3 : i32
+    %c6_i32 = arith.constant 6 : i32
+    %c10_i32 = arith.constant 10 : i32
+    %c12_i32 = arith.constant 12 : i32
+    %c63_i32 = arith.constant 63 : i32
+    %c64_i32 = arith.constant 64 : i32
+    %c2048 = arith.constant 2048 : i32
+
+    %tx = memref.load %gm_params[%c0] : memref<6xi32>
+    %ty = memref.load %gm_params[%c1] : memref<6xi32>
+    %a  = memref.load %gm_params[%c2] : memref<6xi32>
+    %b  = memref.load %gm_params[%c3] : memref<6xi32>
+    %g  = memref.load %gm_params[%c4] : memref<6xi32>
+    %d  = memref.load %gm_params[%c5] : memref<6xi32>
+
+    scf.for %r = %c0 to %c4 step %c1 {
+      %r_i32 = arith.index_cast %r : index to i32
+      %rb = arith.muli %r, %c4 : index
+      scf.for %c = %c0 to %c4 step %c1 {
+        %c_i32 = arith.index_cast %c : index to i32
+        %cx = arith.addi %c_i32, %c3_i32 : i32
+        %ry = arith.addi %r_i32, %c3_i32 : i32
+        %cx_q6 = arith.shli %cx, %c6_i32 : i32
+        %ry_q6 = arith.shli %ry, %c6_i32 : i32
+
+        %dx1 = arith.muli %c_i32, %a : i32
+        %dx2 = arith.muli %r_i32, %b : i32
+        %dx3 = arith.addi %dx1, %dx2 : i32
+        %dx4 = arith.addi %dx3, %tx : i32
+        %xq6 = arith.addi %cx_q6, %dx4 : i32
+
+        %dy1 = arith.muli %c_i32, %g : i32
+        %dy2 = arith.muli %r_i32, %d : i32
+        %dy3 = arith.addi %dy1, %dy2 : i32
+        %dy4 = arith.addi %dy3, %ty : i32
+        %yq6 = arith.addi %ry_q6, %dy4 : i32
+
+        %ix_raw = arith.shrsi %xq6, %c6_i32 : i32
+        %iy_raw = arith.shrsi %yq6, %c6_i32 : i32
+        %fx = arith.andi %xq6, %c63_i32 : i32
+        %fy = arith.andi %yq6, %c63_i32 : i32
+
+        %ix0 = arith.maxsi %ix_raw, %c0_i32 : i32
+        %ix = arith.minsi %ix0, %c10_i32 : i32
+        %iy0 = arith.maxsi %iy_raw, %c0_i32 : i32
+        %iy = arith.minsi %iy0, %c10_i32 : i32
+
+        %ix_idx = arith.index_cast %ix : i32 to index
+        %iy_idx = arith.index_cast %iy : i32 to index
+        %ix1_idx = arith.addi %ix_idx, %c1 : index
+        %iy1_idx = arith.addi %iy_idx, %c1 : index
+
+        %row0 = arith.muli %iy_idx, %c12 : index
+        %row1 = arith.muli %iy1_idx, %c12 : index
+        %i00 = arith.addi %row0, %ix_idx : index
+        %i01 = arith.addi %row0, %ix1_idx : index
+        %i10 = arith.addi %row1, %ix_idx : index
+        %i11 = arith.addi %row1, %ix1_idx : index
+
+        %p00 = memref.load %ref_win[%i00] : memref<144xi32>
+        %p01 = memref.load %ref_win[%i01] : memref<144xi32>
+        %p10 = memref.load %ref_win[%i10] : memref<144xi32>
+        %p11 = memref.load %ref_win[%i11] : memref<144xi32>
+
+        %wx0 = arith.subi %c64_i32, %fx : i32
+        %wy0 = arith.subi %c64_i32, %fy : i32
+        %t0a = arith.muli %wx0, %p00 : i32
+        %t0b = arith.muli %fx, %p01 : i32
+        %t0 = arith.addi %t0a, %t0b : i32
+        %t1a = arith.muli %wx0, %p10 : i32
+        %t1b = arith.muli %fx, %p11 : i32
+        %t1 = arith.addi %t1a, %t1b : i32
+
+        %v0 = arith.muli %wy0, %t0 : i32
+        %v1 = arith.muli %fy, %t1 : i32
+        %vsum = arith.addi %v0, %v1 : i32
+        %vrnd = arith.addi %vsum, %c2048 : i32
+        %vraw = arith.shrsi %vrnd, %c12_i32 : i32
+        %val = func.call @clamp_u8_inter(%vraw) : (i32) -> i32
+
+        %oidx = arith.addi %rb, %c : index
+        memref.store %val, %out[%oidx] : memref<16xi32>
+      }
+    }
+    return
+  }
 }

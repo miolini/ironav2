@@ -10,6 +10,7 @@ declare void @av2_inter_warp_affine_4x4(ptr, i32, i32, i32, i32, ptr)
 declare void @av2_inter_opfl_refine_4x4(ptr, ptr, ptr)
 declare void @av2_interintra_blend_4x4(ptr, ptr, ptr, ptr)
 declare void @av2_inter_diffwtd_blend_4x4(ptr, ptr, ptr)
+declare void @av2_global_motion_project_4x4(ptr, ptr, ptr)
 
 @.str.pass = private unnamed_addr constant [91 x i8] c"[PASS] test_inter_pred: 8-tap MC, compound, OBMC, Warp, OPFL, InterIntra, DiffWtd, SAD OK!\00"
 @.str.fail = private unnamed_addr constant [43 x i8] c"[FAIL] test_inter_pred: verification error\00"
@@ -111,7 +112,16 @@ test_dw:
   call void @av2_inter_diffwtd_blend_4x4(ptr %p0, ptr %p1, ptr %out)
   %vdw = load i32, ptr %out, align 4
   %ok9 = icmp eq i32 %vdw, 51
-  br i1 %ok9, label %pass, label %fail
+  br i1 %ok9, label %test_gm, label %fail
+
+test_gm:
+  ; 10. Global Motion: translation tx=+64 (+1.0 px) on horizontal ramp -> origin (3,3) -> (4,3) = 64
+  %gm = alloca [6 x i32], align 16
+  store [6 x i32] [i32 64, i32 0, i32 0, i32 0, i32 0, i32 0], ptr %gm, align 16
+  call void @av2_global_motion_project_4x4(ptr %ref, ptr %gm, ptr %out)
+  %vgm = load i32, ptr %out, align 4
+  %ok10 = icmp eq i32 %vgm, 64
+  br i1 %ok10, label %pass, label %fail
 
 pass:
   %_p = call i32 @puts(ptr @.str.pass)

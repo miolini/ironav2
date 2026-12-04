@@ -41,6 +41,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M33**: AV2 Uniform Tile Grid Calculator & Multi-Tile `OBU_TILE_GROUP` Framing in pure LLVM IR (`ir/tile.ll`, `ir/test_tile.ll`)
 - [x] **M34**: Real AV2 / AVM v15.0.0 Frame Header Preamble Parser (`av2_spec_parse_frame_hdr_preamble`) verified on live AVM v15.0.0 keyframes
 - [x] **M35**: AV2 8/10/12-bit High-Bit-Depth (HBD) Reconstruction, Scaled Deblocking & HBD CfL in pure MLIR (`mlir/hbd.mlir`, `ir/test_hbd.ll`)
+- [x] **M36**: AV2 6-Parameter Global Motion Projection (`av2_global_motion_project_4x4`) in pure MLIR (`mlir/inter_pred.mlir`)
 
 ---
 
@@ -383,3 +384,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Implemented bitdepth-parameterized (`bd in {8, 10, 12}`) reconstruction (`av2_hbd_reconstruct_4x4`), HBD-scaled 4-tap deblocking (`av2_hbd_deblock_4x4` scaling `limit`/`blimit`/`f` by `1 << (bd - 8)`), and HBD Chroma-from-Luma (`av2_hbd_cfl_4x4`) in pure MLIR.
   - Verified natively at 12-bit (`[0..4095]`) via `ir/test_hbd.ll`: `[PASS] test_hbd: AV2 12-bit HBD recon, deblock & CfL verified OK!`.
+
+### M36 — AV2 6-Parameter Global Motion Projection (Pure MLIR)
+- **Date**: 2026-12-04
+- **Status**: Complete
+- **Files**: `mlir/inter_pred.mlir`, `ir/test_inter_pred.ll`
+- **Summary**:
+  - Added frame-level 6-parameter Global Motion projection (`av2_global_motion_project_4x4`) accepting Q6 `[tx, ty, alpha, beta, gamma, delta]` matrices (`IDENTITY`, `TRANSLATION`, `ROTZOOM`, `AFFINE`) with 12-bit sub-pixel bilinear resampling.
+  - Verified natively via `ir/test_inter_pred.ll` (exact +1.0px global translation on horizontal ramp).

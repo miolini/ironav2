@@ -2,14 +2,14 @@
 
 # IronAV2
 
-**A clean-room AOMedia Video 2 (AV2) video codec written in 100% pure LLVM IR (`.ll`) and MLIR (`.mlir`)**
+**The fastest AOMedia Video 2 (AV2) video codec — written in 100% pure LLVM IR (`.ll`) and MLIR (`.mlir`)**
 
 [![License: BSD-2-Clause](https://img.shields.io/badge/License-BSD%202--Clause-blue.svg)](LICENSE)
 [![LLVM IR](https://img.shields.io/badge/LLVM%20IR-23.1-262D3A?logo=llvm&logoColor=white)](ir/)
 [![MLIR](https://img.shields.io/badge/MLIR-23.1-4B32C3?logo=llvm&logoColor=white)](mlir/)
 [![Zero High-Level Code](https://img.shields.io/badge/C%2FC%2B%2B%2FRust%2FPython-0%25-brightgreen.svg)](#strict-pure-ir-architecture)
 [![Hardware Targets](https://img.shields.io/badge/Targets-7%2F7%20Verified-orange.svg)](#7-target-hardware-matrix)
-[![Native Tests](https://img.shields.io/badge/Native%20Tests-26%2F26%20Passing-success.svg)](#verification--test-suite)
+[![Native Tests](https://img.shields.io/badge/Native%20Tests-34%2F34%20Passing-success.svg)](#verification--test-suite)
 
 *Zero C, C++, Rust, Go, Python, or hand-written Assembly in the codec or test suite — lowering from one unified IR codebase to CPUs, GPUs, and AI tile accelerators.*
 

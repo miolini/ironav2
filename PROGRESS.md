@@ -37,6 +37,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M29**: AV2 8-Slot Decoded Picture Buffer (DPB), `refresh_frame_flags` & `order_hint` Reference Manager in pure LLVM IR (`ir/dpb.ll`, `ir/test_dpb.ll`)
 - [x] **M30**: AV2 Inter-Intra Compound & Difference-Modulated (`DIFFWTD_COMP`) Masking in pure MLIR (`mlir/inter_pred.mlir`)
 - [x] **M31**: AV2 32x32 2D Separable DCT-II (with AV2 Top-Left 16x16 High-Freq Zero-Out) in pure MLIR (`mlir/transforms.mlir`)
+- [x] **M32**: AV2 Dynamic Reference List (DRL) MV Prediction & Temporal MFMV Projection in pure LLVM IR (`ir/mv_pred.ll`, `ir/test_mv_pred.ll`)
 
 ---
 
@@ -344,3 +345,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Added exact 32x32 Forward & Inverse 2D DCT-II (`av2_fdct32x32`, `av2_idct32x32`) using a 33-entry 12-bit quarter-wave cosine table (`cos(m*pi/64)*4096`) with AV2's high-frequency zero-out rule (retaining top-left 16x16 coefficients, zeroing `k >= 16`) and exact 4096x inverse normalization (`>> 12`).
   - Verified natively via `ir/test_tx_quant.ll` (asserting exact zero-out at `(16,16)` and smooth 32x32 reconstruction error <= 2).
+
+### M32 — AV2 Dynamic Reference List (DRL) & Temporal MFMV Projection (Pure LLVM IR)
+- **Date**: 2026-12-03
+- **Status**: Complete
+- **Files**: `ir/mv_pred.ll`, `ir/test_mv_pred.ll`
+- **Summary**:
+  - Implemented AV2 temporal Motion Field MV projection (`av2_mv_project_temporal`, scaling reference MVs by `cur_dist / ref_dist` with 1/8-pel clamping to `[-4096, 4095]`), deduplicated DRL insertion (`av2_drl_add_candidate`), and 4-entry DRL candidate builder (`av2_drl_build`).
+  - Verified natively via `ir/test_mv_pred.ll`: `[PASS] test_mv_pred: AV2 DRL dedup & temporal MFMV projection OK!`.

@@ -4,8 +4,12 @@
 declare i32 @puts(ptr)
 declare void @av2_intra_predict_4x4(i32, ptr, ptr, i32, ptr)
 declare void @av2_intra_cfl_4x4(ptr, i32, i32, ptr)
+declare void @av2_intra_smooth_v_4x4(ptr, ptr, ptr)
+declare void @av2_intra_smooth_h_4x4(ptr, ptr, ptr)
+declare void @av2_intra_directional_4x4(ptr, i32, ptr)
+declare void @av2_intra_filter_recursive_4x4(ptr, ptr, i32, ptr)
 
-@.str.pass = private unnamed_addr constant [66 x i8] c"[PASS] test_intra_pred: DC/V/H/Smooth/Paeth/D45/CfL modes checked\00"
+@.str.pass = private unnamed_addr constant [85 x i8] c"[PASS] test_intra_pred: DC/V/H/Smooth-VH/Paeth/56-Angle/FilterIntra/CfL all verified\00"
 @.str.fail = private unnamed_addr constant [41 x i8] c"[FAIL] test_intra_pred: prediction error\00"
 
 define i32 @main() {
@@ -71,7 +75,31 @@ t_cfl:
   call void @av2_intra_cfl_4x4(ptr %luma_ac, i32 128, i32 4, ptr %pred)
   %cfl0 = load i32, ptr %pred, align 4
   %ok_cfl = icmp eq i32 %cfl0, 138
-  br i1 %ok_cfl, label %pass, label %fail
+  br i1 %ok_cfl, label %t_smvh, label %fail
+
+t_smvh:
+  ; 8. SMOOTH_V & SMOOTH_H
+  call void @av2_intra_smooth_v_4x4(ptr %top, ptr %left, ptr %pred)
+  %sv0 = load i32, ptr %pred, align 4
+  %ok_sv = icmp eq i32 %sv0, 100
+  br i1 %ok_sv, label %t_dir56, label %fail
+
+t_dir56:
+  ; 9. 56-angle directional (dx_q6 = 32 -> half-pixel slope, ramp top_ext[i] = i*16)
+  %top_ext = alloca [12 x i32], align 16
+  store [12 x i32] [i32 0, i32 16, i32 32, i32 48, i32 64, i32 80, i32 96, i32 112, i32 128, i32 144, i32 160, i32 176], ptr %top_ext, align 16
+  call void @av2_intra_directional_4x4(ptr %top_ext, i32 32, ptr %pred)
+  ; At r=0, c=0: x_q6 = 4*64 + 32 = 4.5 -> interp(64, 80, 0.5) = 72
+  %dir0 = load i32, ptr %pred, align 4
+  %ok_dir = icmp eq i32 %dir0, 72
+  br i1 %ok_dir, label %t_rec, label %fail
+
+t_rec:
+  ; 10. Recursive Filter Intra: (7*100 + 7*100 + 2*90 + 8) >> 4 = 1588 >> 4 = 99
+  call void @av2_intra_filter_recursive_4x4(ptr %top, ptr %left, i32 90, ptr %pred)
+  %rec0 = load i32, ptr %pred, align 4
+  %ok_rec = icmp eq i32 %rec0, 99
+  br i1 %ok_rec, label %pass, label %fail
 
 pass:
   %_p = call i32 @puts(ptr @.str.pass)

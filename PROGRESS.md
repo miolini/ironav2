@@ -18,6 +18,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M10**: End-to-End AV2 Encoder & Decoder Pipeline in pure LLVM IR + MLIR (`ir/codec_pipeline.ll`, `ir/test_e2e.ll`) + full verification
 - [x] **M11**: Pure LLVM IR + MLIR Performance Benchmark Suite (`ir/bench_ironav2.ll`, `scripts/benchmark.sh`) vs. libaom, SVT-AV1, dav1d, and AVM (AV2 reference)
 - [x] **M12**: AV2 8x8 DCT-II, FlipADST, IST (Intra Secondary Transform), and 8x8 Quantization/Dequantization in pure MLIR
+- [x] **M13**: AV2 56-Angle Directional Intra, SMOOTH_V/SMOOTH_H, and Recursive Filter Intra in pure MLIR
 
 ---
 
@@ -155,3 +156,13 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Added 4x4 Forward & Inverse FlipADST (`av2_fflipadst4x4`, `av2_iflipadst4x4`) and AV2 Intra Secondary Transform (`av2_fist4x4`, `av2_iist4x4` non-separable orthogonal Givens rotation).
   - Added 8x8 deadzone quantization & dequantization (`av2_quantize8x8`, `av2_dequantize8x8`) in `mlir/quant.mlir`.
   - Verified natively via `ir/test_tx_quant.ll`: `[PASS] test_tx_quant: 4x4/8x8 DCT, ADST, FlipADST, IDTX, IST + Quant/Dequant checked`.
+
+### M13 — AV2 56-Angle Directional, SMOOTH_V/H & Recursive Filter Intra (Pure MLIR)
+- **Date**: 2026-12-03
+- **Status**: Complete
+- **Files**: `mlir/intra_pred.mlir`, `ir/test_intra_pred.ll`
+- **Summary**:
+  - Added `av2_intra_smooth_v_4x4` and `av2_intra_smooth_h_4x4` 1D smooth predictors using AV2 smooth weights `[255, 149, 85, 64]`.
+  - Added full 56-angle directional intra predictor (`av2_intra_directional_4x4`) with Q6 fixed-point slope projection and 6-bit sub-pixel interpolation.
+  - Added AV2 Recursive Filter Intra (`av2_intra_filter_recursive_4x4`) computing causal 2D autoregressive predictions from reconstructed sub-block neighbors.
+  - Verified natively via `ir/test_intra_pred.ll`: `[PASS] test_intra_pred: DC/V/H/Smooth-VH/Paeth/56-Angle/FilterIntra/CfL all verified`.

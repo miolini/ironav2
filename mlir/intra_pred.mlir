@@ -246,4 +246,220 @@ module {
     }
     return
   }
+
+  // =========================================================================
+  // AV2 SMOOTH_V_PRED & SMOOTH_H_PRED (1D directional smooth interpolation)
+  // =========================================================================
+  func.func @av2_intra_smooth_v_4x4(%top: memref<4xi32>, %left: memref<4xi32>,
+                                    %pred: memref<16xi32>) {
+    %w = memref.alloca() : memref<4xi32>
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c2 = arith.constant 2 : index
+    %c3 = arith.constant 3 : index
+    %c4 = arith.constant 4 : index
+    %w0 = arith.constant 255 : i32
+    %w1 = arith.constant 149 : i32
+    %w2 = arith.constant 85 : i32
+    %w3 = arith.constant 64 : i32
+    memref.store %w0, %w[%c0] : memref<4xi32>
+    memref.store %w1, %w[%c1] : memref<4xi32>
+    memref.store %w2, %w[%c2] : memref<4xi32>
+    memref.store %w3, %w[%c3] : memref<4xi32>
+
+    %below = memref.load %left[%c3] : memref<4xi32>
+    %c256 = arith.constant 256 : i32
+    %c128 = arith.constant 128 : i32
+    %c8 = arith.constant 8 : i32
+    scf.for %r = %c0 to %c4 step %c1 {
+      %wr = memref.load %w[%r] : memref<4xi32>
+      %iwr = arith.subi %c256, %wr : i32
+      %rb = arith.muli %r, %c4 : index
+      scf.for %c = %c0 to %c4 step %c1 {
+        %t = memref.load %top[%c] : memref<4xi32>
+        %p1 = arith.muli %wr, %t : i32
+        %p2 = arith.muli %iwr, %below : i32
+        %s = arith.addi %p1, %p2 : i32
+        %sr = arith.addi %s, %c128 : i32
+        %val = arith.shrsi %sr, %c8 : i32
+        %idx = arith.addi %rb, %c : index
+        memref.store %val, %pred[%idx] : memref<16xi32>
+      }
+    }
+    return
+  }
+
+  func.func @av2_intra_smooth_h_4x4(%top: memref<4xi32>, %left: memref<4xi32>,
+                                    %pred: memref<16xi32>) {
+    %w = memref.alloca() : memref<4xi32>
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c2 = arith.constant 2 : index
+    %c3 = arith.constant 3 : index
+    %c4 = arith.constant 4 : index
+    %w0 = arith.constant 255 : i32
+    %w1 = arith.constant 149 : i32
+    %w2 = arith.constant 85 : i32
+    %w3 = arith.constant 64 : i32
+    memref.store %w0, %w[%c0] : memref<4xi32>
+    memref.store %w1, %w[%c1] : memref<4xi32>
+    memref.store %w2, %w[%c2] : memref<4xi32>
+    memref.store %w3, %w[%c3] : memref<4xi32>
+
+    %right = memref.load %top[%c3] : memref<4xi32>
+    %c256 = arith.constant 256 : i32
+    %c128 = arith.constant 128 : i32
+    %c8 = arith.constant 8 : i32
+    scf.for %r = %c0 to %c4 step %c1 {
+      %l = memref.load %left[%r] : memref<4xi32>
+      %rb = arith.muli %r, %c4 : index
+      scf.for %c = %c0 to %c4 step %c1 {
+        %wc = memref.load %w[%c] : memref<4xi32>
+        %iwc = arith.subi %c256, %wc : i32
+        %p1 = arith.muli %wc, %l : i32
+        %p2 = arith.muli %iwc, %right : i32
+        %s = arith.addi %p1, %p2 : i32
+        %sr = arith.addi %s, %c128 : i32
+        %val = arith.shrsi %sr, %c8 : i32
+        %idx = arith.addi %rb, %c : index
+        memref.store %val, %pred[%idx] : memref<16xi32>
+      }
+    }
+    return
+  }
+
+  // =========================================================================
+  // AV2 Full 56-Angle Directional Intra Predictor (Q6 fixed-point slope dx)
+  // top_ext[0..11] holds extended above reference (origin at index 4 -> top[0]).
+  // For any angle in 45..135 deg, dx in [-64, +64] (Q6) projects pixel (r,c)
+  // to x_q6 = (c + 4)*64 + (r + 1)*dx with 6-bit sub-pixel interpolation.
+  // =========================================================================
+  func.func @av2_intra_directional_4x4(%top_ext: memref<12xi32>, %dx_q6: i32,
+                                       %pred: memref<16xi32>) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c4 = arith.constant 4 : index
+    %c0_i32 = arith.constant 0 : i32
+    %c1_i32 = arith.constant 1 : i32
+    %c10_i32 = arith.constant 10 : i32
+    %c4_i32 = arith.constant 4 : i32
+    %c6_i32 = arith.constant 6 : i32
+    %c32_i32 = arith.constant 32 : i32
+    %c63_i32 = arith.constant 63 : i32
+    %c64_i32 = arith.constant 64 : i32
+
+    scf.for %r = %c0 to %c4 step %c1 {
+      %r_i32 = arith.index_cast %r : index to i32
+      %r1 = arith.addi %r_i32, %c1_i32 : i32
+      %r_shift = arith.muli %r1, %dx_q6 : i32
+      %rb = arith.muli %r, %c4 : index
+      scf.for %c = %c0 to %c4 step %c1 {
+        %c_i32 = arith.index_cast %c : index to i32
+        %c_off = arith.addi %c_i32, %c4_i32 : i32
+        %c_q6 = arith.shli %c_off, %c6_i32 : i32
+        %x_q6 = arith.addi %c_q6, %r_shift : i32
+
+        %base_raw = arith.shrsi %x_q6, %c6_i32 : i32
+        %frac = arith.andi %x_q6, %c63_i32 : i32
+        %base_lo = arith.maxsi %base_raw, %c0_i32 : i32
+        %base = arith.minsi %base_lo, %c10_i32 : i32
+        %b_idx = arith.index_cast %base : i32 to index
+        %b1_idx = arith.addi %b_idx, %c1 : index
+
+        %p0 = memref.load %top_ext[%b_idx] : memref<12xi32>
+        %p1 = memref.load %top_ext[%b1_idx] : memref<12xi32>
+        %w0 = arith.subi %c64_i32, %frac : i32
+        %a0 = arith.muli %w0, %p0 : i32
+        %a1 = arith.muli %frac, %p1 : i32
+        %sum = arith.addi %a0, %a1 : i32
+        %sr = arith.addi %sum, %c32_i32 : i32
+        %val = arith.shrsi %sr, %c6_i32 : i32
+
+        %oidx = arith.addi %rb, %c : index
+        memref.store %val, %pred[%oidx] : memref<16xi32>
+      }
+    }
+    return
+  }
+
+  // =========================================================================
+  // AV2 Recursive Filter Intra (2x2 recursive 2D AR predictor)
+  // Computes each pixel from its causal (left, top, top-left) neighbors using
+  // 4-bit AV2 recursive filter taps (w_l=7, w_t=7, w_tl=2, sum=16 -> >>4).
+  // =========================================================================
+  func.func @av2_intra_filter_recursive_4x4(%top: memref<4xi32>, %left: memref<4xi32>,
+                                            %top_left: i32, %pred: memref<16xi32>) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c4 = arith.constant 4 : index
+    %c7 = arith.constant 7 : i32
+    %c2 = arith.constant 2 : i32
+    %c8 = arith.constant 8 : i32
+    %c4_i32 = arith.constant 4 : i32
+
+    scf.for %r = %c0 to %c4 step %c1 {
+      %rb = arith.muli %r, %c4 : index
+      %is_r0 = arith.cmpi eq, %r, %c0 : index
+      %rm1 = arith.subi %r, %c1 : index
+      %rm1b = arith.muli %rm1, %c4 : index
+      scf.for %c = %c0 to %c4 step %c1 {
+        %is_c0 = arith.cmpi eq, %c, %c0 : index
+        %cm1 = arith.subi %c, %c1 : index
+
+        // Causal left neighbor: left[r] if c==0 else pred[r, c-1]
+        %l_val = scf.if %is_c0 -> (i32) {
+          %lv = memref.load %left[%r] : memref<4xi32>
+          scf.yield %lv : i32
+        } else {
+          %li = arith.addi %rb, %cm1 : index
+          %lv = memref.load %pred[%li] : memref<16xi32>
+          scf.yield %lv : i32
+        }
+
+        // Causal top neighbor: top[c] if r==0 else pred[r-1, c]
+        %t_val = scf.if %is_r0 -> (i32) {
+          %tv = memref.load %top[%c] : memref<4xi32>
+          scf.yield %tv : i32
+        } else {
+          %ti = arith.addi %rm1b, %c : index
+          %tv = memref.load %pred[%ti] : memref<16xi32>
+          scf.yield %tv : i32
+        }
+
+        // Causal top-left neighbor
+        %both0 = arith.andi %is_r0, %is_c0 : i1
+        %tl_val = scf.if %both0 -> (i32) {
+          scf.yield %top_left : i32
+        } else {
+          %tl_inner = scf.if %is_r0 -> (i32) {
+            %v = memref.load %top[%cm1] : memref<4xi32>
+            scf.yield %v : i32
+          } else {
+            %tl_i2 = scf.if %is_c0 -> (i32) {
+              %v = memref.load %left[%rm1] : memref<4xi32>
+              scf.yield %v : i32
+            } else {
+              %tli = arith.addi %rm1b, %cm1 : index
+              %v = memref.load %pred[%tli] : memref<16xi32>
+              scf.yield %v : i32
+            }
+            scf.yield %tl_i2 : i32
+          }
+          scf.yield %tl_inner : i32
+        }
+
+        %p1 = arith.muli %c7, %l_val : i32
+        %p2 = arith.muli %c7, %t_val : i32
+        %p3 = arith.muli %c2, %tl_val : i32
+        %s1 = arith.addi %p1, %p2 : i32
+        %s2 = arith.addi %s1, %p3 : i32
+        %sr = arith.addi %s2, %c8 : i32
+        %raw = arith.shrsi %sr, %c4_i32 : i32
+        %val = func.call @clamp_u8(%raw) : (i32) -> i32
+        %idx = arith.addi %rb, %c : index
+        memref.store %val, %pred[%idx] : memref<16xi32>
+      }
+    }
+    return
+  }
 }

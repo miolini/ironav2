@@ -29,6 +29,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M21**: Multi-Plane 10-bit YUV 4:2:0 AV2 Codec Pipeline (`ir/yuv420_10bit.ll`, `ir/test_yuv420_10bit.ll`) in pure LLVM IR + MLIR
 - [x] **M22**: Full AV2 / AVM v15.0.0 OBU Bitstream Scanner (`av2_spec_scan_obu_stream`) verified to exact EOF on official 10-frame AVM v15.0.0 `.obu` file
 - [x] **M23**: AV2 16x16 2D Separable DCT-II & 16x16 Quantization/Dequantization in pure MLIR (`mlir/transforms.mlir`, `mlir/quant.mlir`)
+- [x] **M24**: AV2 Film Grain Synthesis (`OBU_FGM`: LFSR PRNG, 2D AR grain filter, intensity LUT) in pure MLIR (`mlir/film_grain.mlir`)
 
 ---
 
@@ -266,3 +267,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Added exact 16x16 Forward & Inverse DCT-II (`av2_fdct16x16`, `av2_idct16x16`) using a symmetric 12-bit cosine table (`cos(m*pi/32)*4096`, `m=0..16`) with exact 1024x 2D normalization (`>> 10`).
   - Added 16x16 deadzone quantization and dequantization (`av2_quantize16x16`, `av2_dequantize16x16`) in `mlir/quant.mlir`.
   - Verified natively via `ir/test_tx_quant.ll`: `[PASS] test_tx_quant: 4x4/8x8/16x16 DCT, ADST, FlipADST, IDTX, IST + Quant/Dequant checked` (max error <= 2 across all 256 samples).
+
+### M24 — AV2 Film Grain Synthesis (`OBU_FGM`) (Pure MLIR)
+- **Date**: 2026-12-03
+- **Status**: Complete
+- **Files**: `mlir/film_grain.mlir`, `ir/test_film_grain.ll`
+- **Summary**:
+  - Implemented AV2's exact 16-bit LFSR PRNG (`av2_fgm_prng_step`, taps 0, 1, 3, 12), causal 2D autoregressive grain correlation filter (`av2_fgm_gen_ar_grain_16x16`), and intensity-dependent piecewise scaling LUT application (`av2_fgm_apply_luma_16x16`) in pure MLIR.
+  - Verified natively via `ir/test_film_grain.ll`: `[PASS] test_film_grain: AV2 LFSR PRNG, 2D AR grain & LUT apply OK!`.

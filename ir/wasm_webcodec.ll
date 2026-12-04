@@ -320,6 +320,105 @@ fail:
   ret i32 -1
 }
 
+; Pack i32 plane [0..255] into tight u8 plane for zero-overhead WebGPU/WebGL2/WebGL texture upload
+define internal void @wc_pack_i32_to_u8(ptr %src, ptr %dst, i32 %n) alwaysinline {
+entry:
+  %ok = icmp sgt i32 %n, 0
+  br i1 %ok, label %loop, label %done
+loop:
+  %i = phi i32 [ 0, %entry ], [ %in, %loop ]
+  %ps = getelementptr inbounds i32, ptr %src, i32 %i
+  %pd = getelementptr inbounds i8, ptr %dst, i32 %i
+  %v = load i32, ptr %ps, align 4
+  %c = call i32 @wc_clamp255(i32 %v)
+  %b = trunc i32 %c to i8
+  store i8 %b, ptr %pd, align 1
+  %in = add i32 %i, 1
+  %cont = icmp slt i32 %in, %n
+  br i1 %cont, label %loop, label %done
+done:
+  ret void
+}
+
+; Universal 3-plane YUV 4:2:0 AV2 OBU decoder -> tight 8-bit Y, U, V planes for GPU shaders
+; (WebGPU r8unorm / WebGL2 R8 / WebGL LUMINANCE: zero CPU YUV->RGB, 2.67x less memory bandwidth)
+define i32 @ironav2_wasm_decode_yuv420_planes(
+    ptr %in_buf, ptr %out_y8, ptr %out_u8, ptr %out_v8,
+    ptr %out_w, ptr %out_h, i32 %apply_cdef_lr) {
+entry:
+  call void @wasm_reset_scratch()
+
+  %h0 = getelementptr inbounds i64, ptr %in_buf, i64 0
+  %h1 = getelementptr inbounds i64, ptr %in_buf, i64 1
+  %h2 = getelementptr inbounds i64, ptr %in_buf, i64 2
+  %ly = load i64, ptr %h0, align 8
+  %lu = load i64, ptr %h1, align 8
+  %lv = load i64, ptr %h2, align 8
+
+  %p_y = getelementptr inbounds i8, ptr %in_buf, i64 24
+  %ly32 = trunc i64 %ly to i32
+  %prc = call i32 @ironav2_wasm_probe_obu(ptr %p_y, i32 %ly32, ptr %out_w, ptr %out_h)
+  %pok = icmp eq i32 %prc, 0
+  br i1 %pok, label %alloc_planes, label %fail
+
+alloc_planes:
+  %pw = load i32, ptr %out_w, align 4
+  %ph = load i32, ptr %out_h, align 4
+  %w64 = zext i32 %pw to i64
+  %h64 = zext i32 %ph to i64
+  %npix = mul i64 %w64, %h64
+  %y_bytes = shl i64 %npix, 2
+  %c_bytes = lshr i64 %y_bytes, 2
+
+  %y_buf = call ptr @malloc(i64 %y_bytes)
+  %u_buf = call ptr @malloc(i64 %c_bytes)
+  %v_buf = call ptr @malloc(i64 %c_bytes)
+  %ok_y = icmp ne ptr %y_buf, null
+  %ok_u = icmp ne ptr %u_buf, null
+  %ok_v = icmp ne ptr %v_buf, null
+  %ok_yu = and i1 %ok_y, %ok_u
+  %ok_all = and i1 %ok_yu, %ok_v
+  br i1 %ok_all, label %decode_planes, label %fail
+
+decode_planes:
+  %cw = alloca i32, align 4
+  %ch = alloca i32, align 4
+
+  %rc_y = call i32 @av2_decode_frame_wx_h_msac(ptr %p_y, i64 %ly, ptr %y_buf, ptr %out_w, ptr %out_h)
+  %off_u = add i64 24, %ly
+  %p_u = getelementptr inbounds i8, ptr %in_buf, i64 %off_u
+  %rc_u = call i32 @av2_decode_frame_wx_h_msac(ptr %p_u, i64 %lu, ptr %u_buf, ptr %cw, ptr %ch)
+  %off_v = add i64 %off_u, %lu
+  %p_v = getelementptr inbounds i8, ptr %in_buf, i64 %off_v
+  %rc_v = call i32 @av2_decode_frame_wx_h_msac(ptr %p_v, i64 %lv, ptr %v_buf, ptr %cw, ptr %ch)
+
+  %err1 = or i32 %rc_y, %rc_u
+  %err2 = or i32 %err1, %rc_v
+  %ok = icmp eq i32 %err2, 0
+  br i1 %ok, label %post_dec, label %fail
+
+post_dec:
+  %w = load i32, ptr %out_w, align 4
+  %h = load i32, ptr %out_h, align 4
+  %do_cdef = icmp ne i32 %apply_cdef_lr, 0
+  br i1 %do_cdef, label %run_cdef, label %pack_planes
+
+run_cdef:
+  call void @av2_inloop_cdef_lr_frame(ptr %y_buf, i32 %w, i32 %h, i32 8)
+  br label %pack_planes
+
+pack_planes:
+  %yn32 = mul i32 %w, %h
+  %cn32 = lshr i32 %yn32, 2
+  call void @wc_pack_i32_to_u8(ptr %y_buf, ptr %out_y8, i32 %yn32)
+  call void @wc_pack_i32_to_u8(ptr %u_buf, ptr %out_u8, i32 %cn32)
+  call void @wc_pack_i32_to_u8(ptr %v_buf, ptr %out_v8, i32 %cn32)
+  ret i32 0
+
+fail:
+  ret i32 -1
+}
+
 ; Universal single-plane raw AV2 .obu frame decoder -> RGBA8888 (arbitrary W x H)
 define i32 @ironav2_wasm_decode_obu_rgba(
     ptr %in_obu, i32 %in_len, ptr %out_rgba, ptr %out_w, ptr %out_h, i32 %apply_cdef_lr) {

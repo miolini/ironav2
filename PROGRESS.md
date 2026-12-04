@@ -138,4 +138,9 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
       - `libaom aomdec` 3.15.2: `111.08 MPix/s` (53.57 fps)
       - `SVT-AV1` v4.2.0 (preset 8): `40.95 MPix/s` (19.75 fps)
       - `dav1d` v1.5.4: `186.00 MPix/s` (89.70 fps)
+      - `dav2d` `cf399e2` (VideoLAN AV2 decoder, built locally in Release mode with ARM64 NEON/DOTPROD/I8MM/SVE ASM, averaged over 20 runs on official AVM AV2 `.obu` bitstreams):
+        - 8-bit 4:2:0 (`avm.bus.352x288.l17`, 1T): `19.21 MPix/s` (`9.26 fps` 1080p equiv, `189.5` native fps)
+        - 8-bit 4:2:0 (`avm.bus.352x288.l17`, 4T): `28.75 MPix/s` (`13.86 fps` 1080p equiv, `283.6` native fps)
+        - 8-bit 4:2:0 (`avm-v15.0.0-bus.352x288.l10.deltaq1`, 1T): `12.63 MPix/s` (`6.09 fps` 1080p equiv)
+        - 10-bit 4:2:2 (`avm.flower.352x288.l10.422.10bit.tools`, 1T): `10.61 MPix/s` (`5.12 fps` 1080p equiv)
       - `AVM` (`avmenc`/`avmdec`, official AV2 reference): not installed locally; published AOMedia targets are ~5x slower encode (~0.5–1 fps 1080p 1T) and ~2x slower decode (~25–30 fps 1080p 1T) relative to libaom AV1.

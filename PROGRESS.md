@@ -28,6 +28,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M20**: AV2 Recursive Superblock Partition Tree (`NONE`, `HORZ`, `VERT`, `SPLIT`, `HORZ_3`, `VERT_3`) in pure LLVM IR (`ir/partition.ll`)
 - [x] **M21**: Multi-Plane 10-bit YUV 4:2:0 AV2 Codec Pipeline (`ir/yuv420_10bit.ll`, `ir/test_yuv420_10bit.ll`) in pure LLVM IR + MLIR
 - [x] **M22**: Full AV2 / AVM v15.0.0 OBU Bitstream Scanner (`av2_spec_scan_obu_stream`) verified to exact EOF on official 10-frame AVM v15.0.0 `.obu` file
+- [x] **M23**: AV2 16x16 2D Separable DCT-II & 16x16 Quantization/Dequantization in pure MLIR (`mlir/transforms.mlir`, `mlir/quant.mlir`)
 
 ---
 
@@ -256,3 +257,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Added `av2_spec_scan_obu_stream` in 100% pure LLVM 23 IR walking complete AV2 Section-5 `.obu` streams from byte 0 to exact EOF, validating every OBU length/header and tallying `OBU_SEQ_HDR`, `OBU_TD`, and frame/tile OBUs.
   - Verified natively against `avm-v15.0.0-bus.352x288.l10.deltaq1.obu`: `[PASS] test_av2_spec_obu: REAL AVM v15.0.0 OBUs (352x288 8bit, 352x288 10bit, scanned 22 OBUs/10 frames)!`.
+
+### M23 — AV2 16x16 2D Separable DCT-II & 16x16 Quantization (Pure MLIR)
+- **Date**: 2026-12-03
+- **Status**: Complete
+- **Files**: `mlir/transforms.mlir`, `mlir/quant.mlir`, `ir/test_tx_quant.ll`
+- **Summary**:
+  - Added exact 16x16 Forward & Inverse DCT-II (`av2_fdct16x16`, `av2_idct16x16`) using a symmetric 12-bit cosine table (`cos(m*pi/32)*4096`, `m=0..16`) with exact 1024x 2D normalization (`>> 10`).
+  - Added 16x16 deadzone quantization and dequantization (`av2_quantize16x16`, `av2_dequantize16x16`) in `mlir/quant.mlir`.
+  - Verified natively via `ir/test_tx_quant.ll`: `[PASS] test_tx_quant: 4x4/8x8/16x16 DCT, ADST, FlipADST, IDTX, IST + Quant/Dequant checked` (max error <= 2 across all 256 samples).

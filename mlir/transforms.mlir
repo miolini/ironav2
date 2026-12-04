@@ -890,4 +890,213 @@ module {
     }
     return
   }
+
+  // =========================================================================
+  // 2D 16x16 Forward & Inverse DCT-II (exact 12-bit AOM/AV2 cosine table)
+  // cos_tab[m] = round(4096 * cos(m * pi / 32)) for m in 0..16
+  // Row squared norm = 8.0 -> 2D roundtrip with <<4 upscale = exact >>10
+  // =========================================================================
+  func.func private @fill_cos32_tab(%tab: memref<17xi32>) {
+    %i0 = arith.constant 0 : index
+    %i1 = arith.constant 1 : index
+    %i2 = arith.constant 2 : index
+    %i3 = arith.constant 3 : index
+    %i4 = arith.constant 4 : index
+    %i5 = arith.constant 5 : index
+    %i6 = arith.constant 6 : index
+    %i7 = arith.constant 7 : index
+    %i8 = arith.constant 8 : index
+    %i9 = arith.constant 9 : index
+    %i10 = arith.constant 10 : index
+    %i11 = arith.constant 11 : index
+    %i12 = arith.constant 12 : index
+    %i13 = arith.constant 13 : index
+    %i14 = arith.constant 14 : index
+    %i15 = arith.constant 15 : index
+    %i16 = arith.constant 16 : index
+
+    %v0 = arith.constant 4096 : i32
+    %v1 = arith.constant 4076 : i32
+    %v2 = arith.constant 4017 : i32
+    %v3 = arith.constant 3920 : i32
+    %v4 = arith.constant 3784 : i32
+    %v5 = arith.constant 3612 : i32
+    %v6 = arith.constant 3406 : i32
+    %v7 = arith.constant 3166 : i32
+    %v8 = arith.constant 2896 : i32
+    %v9 = arith.constant 2598 : i32
+    %v10 = arith.constant 2276 : i32
+    %v11 = arith.constant 1931 : i32
+    %v12 = arith.constant 1567 : i32
+    %v13 = arith.constant 1189 : i32
+    %v14 = arith.constant 799 : i32
+    %v15 = arith.constant 401 : i32
+    %v16 = arith.constant 0 : i32
+
+    memref.store %v0, %tab[%i0] : memref<17xi32>
+    memref.store %v1, %tab[%i1] : memref<17xi32>
+    memref.store %v2, %tab[%i2] : memref<17xi32>
+    memref.store %v3, %tab[%i3] : memref<17xi32>
+    memref.store %v4, %tab[%i4] : memref<17xi32>
+    memref.store %v5, %tab[%i5] : memref<17xi32>
+    memref.store %v6, %tab[%i6] : memref<17xi32>
+    memref.store %v7, %tab[%i7] : memref<17xi32>
+    memref.store %v8, %tab[%i8] : memref<17xi32>
+    memref.store %v9, %tab[%i9] : memref<17xi32>
+    memref.store %v10, %tab[%i10] : memref<17xi32>
+    memref.store %v11, %tab[%i11] : memref<17xi32>
+    memref.store %v12, %tab[%i12] : memref<17xi32>
+    memref.store %v13, %tab[%i13] : memref<17xi32>
+    memref.store %v14, %tab[%i14] : memref<17xi32>
+    memref.store %v15, %tab[%i15] : memref<17xi32>
+    memref.store %v16, %tab[%i16] : memref<17xi32>
+    return
+  }
+
+  // Exact DCT-16 basis entry C[k, n] in Q12 (k=0 -> 2896, k>0 -> 4096*cos((2n+1)k*pi/32))
+  func.func private @dct16_coeff(%tab: memref<17xi32>, %k: i32, %n: i32) -> i32 {
+    %c0 = arith.constant 0 : i32
+    %c1 = arith.constant 1 : i32
+    %c16 = arith.constant 16 : i32
+    %c32 = arith.constant 32 : i32
+    %c63 = arith.constant 63 : i32
+    %c64 = arith.constant 64 : i32
+    %c2896 = arith.constant 2896 : i32
+
+    %is_dc = arith.cmpi eq, %k, %c0 : i32
+    %res = scf.if %is_dc -> (i32) {
+      scf.yield %c2896 : i32
+    } else {
+      %n2 = arith.shli %n, %c1 : i32
+      %n2p1 = arith.addi %n2, %c1 : i32
+      %ang = arith.muli %n2p1, %k : i32
+      %m64 = arith.andi %ang, %c63 : i32
+      // Fold [0..63] to [0..32] using cos(2pi - x) = cos(x)
+      %gt32 = arith.cmpi sgt, %m64, %c32 : i32
+      %m32_alt = arith.subi %c64, %m64 : i32
+      %m32 = arith.select %gt32, %m32_alt, %m64 : i32
+      // Fold [0..32] to [0..16] using cos(pi - x) = -cos(x)
+      %gt16 = arith.cmpi sgt, %m32, %c16 : i32
+      %m16_alt = arith.subi %c32, %m32 : i32
+      %m16 = arith.select %gt16, %m16_alt, %m32 : i32
+      %idx = arith.index_cast %m16 : i32 to index
+      %mag = memref.load %tab[%idx] : memref<17xi32>
+      %nmag = arith.subi %c0, %mag : i32
+      %val = arith.select %gt16, %nmag, %mag : i32
+      scf.yield %val : i32
+    }
+    return %res : i32
+  }
+
+  func.func @av2_fdct16x16(%in: memref<256xi32>, %out: memref<256xi32>) {
+    %tab = memref.alloca() : memref<17xi32>
+    %tmp = memref.alloca() : memref<256xi32>
+    func.call @fill_cos32_tab(%tab) : (memref<17xi32>) -> ()
+
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c16 = arith.constant 16 : index
+    %c0_i32 = arith.constant 0 : i32
+    %c4_i32 = arith.constant 4 : i32
+
+    // Row pass (upscale input by 16 for precision)
+    scf.for %r = %c0 to %c16 step %c1 {
+      %rb = arith.muli %r, %c16 : index
+      scf.for %k = %c0 to %c16 step %c1 {
+        %k_i32 = arith.index_cast %k : index to i32
+        %sum = scf.for %n = %c0 to %c16 step %c1 iter_args(%acc = %c0_i32) -> (i32) {
+          %n_i32 = arith.index_cast %n : index to i32
+          %iidx = arith.addi %rb, %n : index
+          %v = memref.load %in[%iidx] : memref<256xi32>
+          %vs = arith.shli %v, %c4_i32 : i32
+          %w = func.call @dct16_coeff(%tab, %k_i32, %n_i32) : (memref<17xi32>, i32, i32) -> i32
+          %p = arith.muli %vs, %w : i32
+          %na = arith.addi %acc, %p : i32
+          scf.yield %na : i32
+        }
+        %y = func.call @round_shift12(%sum) : (i32) -> i32
+        %oidx = arith.addi %rb, %k : index
+        memref.store %y, %tmp[%oidx] : memref<256xi32>
+      }
+    }
+
+    // Column pass
+    scf.for %c = %c0 to %c16 step %c1 {
+      scf.for %k = %c0 to %c16 step %c1 {
+        %k_i32 = arith.index_cast %k : index to i32
+        %sum = scf.for %n = %c0 to %c16 step %c1 iter_args(%acc = %c0_i32) -> (i32) {
+          %n_i32 = arith.index_cast %n : index to i32
+          %nb = arith.muli %n, %c16 : index
+          %iidx = arith.addi %nb, %c : index
+          %v = memref.load %tmp[%iidx] : memref<256xi32>
+          %w = func.call @dct16_coeff(%tab, %k_i32, %n_i32) : (memref<17xi32>, i32, i32) -> i32
+          %p = arith.muli %v, %w : i32
+          %na = arith.addi %acc, %p : i32
+          scf.yield %na : i32
+        }
+        %y = func.call @round_shift12(%sum) : (i32) -> i32
+        %kb = arith.muli %k, %c16 : index
+        %oidx = arith.addi %kb, %c : index
+        memref.store %y, %out[%oidx] : memref<256xi32>
+      }
+    }
+    return
+  }
+
+  func.func @av2_idct16x16(%in: memref<256xi32>, %out: memref<256xi32>) {
+    %tab = memref.alloca() : memref<17xi32>
+    %tmp = memref.alloca() : memref<256xi32>
+    func.call @fill_cos32_tab(%tab) : (memref<17xi32>) -> ()
+
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c16 = arith.constant 16 : index
+    %c0_i32 = arith.constant 0 : i32
+    %c512_i32 = arith.constant 512 : i32
+    %c10_i32 = arith.constant 10 : i32
+
+    // Column pass (transpose: C^T[n, k] = C[k, n])
+    scf.for %c = %c0 to %c16 step %c1 {
+      scf.for %n = %c0 to %c16 step %c1 {
+        %n_i32 = arith.index_cast %n : index to i32
+        %sum = scf.for %k = %c0 to %c16 step %c1 iter_args(%acc = %c0_i32) -> (i32) {
+          %k_i32 = arith.index_cast %k : index to i32
+          %kb = arith.muli %k, %c16 : index
+          %iidx = arith.addi %kb, %c : index
+          %v = memref.load %in[%iidx] : memref<256xi32>
+          %w = func.call @dct16_coeff(%tab, %k_i32, %n_i32) : (memref<17xi32>, i32, i32) -> i32
+          %p = arith.muli %v, %w : i32
+          %na = arith.addi %acc, %p : i32
+          scf.yield %na : i32
+        }
+        %x = func.call @round_shift12(%sum) : (i32) -> i32
+        %nb = arith.muli %n, %c16 : index
+        %oidx = arith.addi %nb, %c : index
+        memref.store %x, %tmp[%oidx] : memref<256xi32>
+      }
+    }
+
+    // Row pass + rounded >> 10 (exact 1024x 2D norm)
+    scf.for %r = %c0 to %c16 step %c1 {
+      %rb = arith.muli %r, %c16 : index
+      scf.for %n = %c0 to %c16 step %c1 {
+        %n_i32 = arith.index_cast %n : index to i32
+        %sum = scf.for %k = %c0 to %c16 step %c1 iter_args(%acc = %c0_i32) -> (i32) {
+          %k_i32 = arith.index_cast %k : index to i32
+          %iidx = arith.addi %rb, %k : index
+          %v = memref.load %tmp[%iidx] : memref<256xi32>
+          %w = func.call @dct16_coeff(%tab, %k_i32, %n_i32) : (memref<17xi32>, i32, i32) -> i32
+          %p = arith.muli %v, %w : i32
+          %na = arith.addi %acc, %p : i32
+          scf.yield %na : i32
+        }
+        %x = func.call @round_shift12(%sum) : (i32) -> i32
+        %xr = arith.addi %x, %c512_i32 : i32
+        %val = arith.shrsi %xr, %c10_i32 : i32
+        %oidx = arith.addi %rb, %n : index
+        memref.store %val, %out[%oidx] : memref<256xi32>
+      }
+    }
+    return
+  }
 }

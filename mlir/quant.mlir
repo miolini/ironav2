@@ -125,4 +125,52 @@ module {
     }
     return
   }
+
+  // Forward deadzone quantization for 16x16 block (256 coefficients)
+  func.func @av2_quantize16x16(%coeff: memref<256xi32>, %qcoeff: memref<256xi32>,
+                               %dc_q: i32, %ac_q: i32) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c256 = arith.constant 256 : index
+    %c0_i32 = arith.constant 0 : i32
+    %c1_i32 = arith.constant 1 : i32
+    %dc_safe = arith.maxsi %dc_q, %c1_i32 : i32
+    %ac_safe = arith.maxsi %ac_q, %c1_i32 : i32
+
+    scf.for %i = %c0 to %c256 step %c1 {
+      %is_dc = arith.cmpi eq, %i, %c0 : index
+      %q = arith.select %is_dc, %dc_safe, %ac_safe : i32
+      %round = arith.shrsi %q, %c1_i32 : i32
+      %v = memref.load %coeff[%i] : memref<256xi32>
+      %is_neg = arith.cmpi slt, %v, %c0_i32 : i32
+      %neg_v = arith.subi %c0_i32, %v : i32
+      %abs_v = arith.select %is_neg, %neg_v, %v : i32
+      %num = arith.addi %abs_v, %round : i32
+      %mag = arith.divsi %num, %q : i32
+      %neg_mag = arith.subi %c0_i32, %mag : i32
+      %res = arith.select %is_neg, %neg_mag, %mag : i32
+      memref.store %res, %qcoeff[%i] : memref<256xi32>
+    }
+    return
+  }
+
+  // Inverse dequantization for 16x16 block (256 coefficients)
+  func.func @av2_dequantize16x16(%qcoeff: memref<256xi32>, %dqcoeff: memref<256xi32>,
+                                 %dc_q: i32, %ac_q: i32) {
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c256 = arith.constant 256 : index
+    %c1_i32 = arith.constant 1 : i32
+    %dc_safe = arith.maxsi %dc_q, %c1_i32 : i32
+    %ac_safe = arith.maxsi %ac_q, %c1_i32 : i32
+
+    scf.for %i = %c0 to %c256 step %c1 {
+      %is_dc = arith.cmpi eq, %i, %c0 : index
+      %q = arith.select %is_dc, %dc_safe, %ac_safe : i32
+      %v = memref.load %qcoeff[%i] : memref<256xi32>
+      %res = arith.muli %v, %q : i32
+      memref.store %res, %dqcoeff[%i] : memref<256xi32>
+    }
+    return
+  }
 }

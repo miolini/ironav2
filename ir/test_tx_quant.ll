@@ -13,6 +13,8 @@ declare void @av2_fflipadst4x4(ptr, ptr)
 declare void @av2_iflipadst4x4(ptr, ptr)
 declare void @av2_fdct8x8(ptr, ptr)
 declare void @av2_idct8x8(ptr, ptr)
+declare void @av2_fdct16x16(ptr, ptr)
+declare void @av2_idct16x16(ptr, ptr)
 declare void @av2_fist4x4(ptr, ptr)
 declare void @av2_iist4x4(ptr, ptr)
 declare i32 @av2_qindex_to_step(i32)
@@ -20,8 +22,10 @@ declare void @av2_quantize4x4(ptr, ptr, i32, i32)
 declare void @av2_dequantize4x4(ptr, ptr, i32, i32)
 declare void @av2_quantize8x8(ptr, ptr, i32, i32)
 declare void @av2_dequantize8x8(ptr, ptr, i32, i32)
+declare void @av2_quantize16x16(ptr, ptr, i32, i32)
+declare void @av2_dequantize16x16(ptr, ptr, i32, i32)
 
-@.str.pass = private unnamed_addr constant [85 x i8] c"[PASS] test_tx_quant: 4x4/8x8 DCT, ADST, FlipADST, IDTX, IST + Quant/Dequant checked\00"
+@.str.pass = private unnamed_addr constant [91 x i8] c"[PASS] test_tx_quant: 4x4/8x8/16x16 DCT, ADST, FlipADST, IDTX, IST + Quant/Dequant checked\00"
 @.str.fail = private unnamed_addr constant [43 x i8] c"[FAIL] test_tx_quant: error exceeded bound\00"
 
 define internal i32 @abs_i32(i32 %x) {
@@ -203,7 +207,48 @@ check8:
 check8_ok:
   %v_next = add i32 %v, 1
   %v_cont = icmp slt i32 %v_next, 64
-  br i1 %v_cont, label %check8, label %pass
+  br i1 %v_cont, label %check8, label %test_dct16
+
+test_dct16:
+  ; 7. 16x16 DCT-II + 16x16 Quant/Dequant roundtrip (256 samples, max error <= 2)
+  %src16 = alloca [256 x i32], align 16
+  %c16 = alloca [256 x i32], align 16
+  %q16 = alloca [256 x i32], align 16
+  %dq16 = alloca [256 x i32], align 16
+  %rec16 = alloca [256 x i32], align 16
+  br label %init16
+
+init16:
+  %w = phi i32 [ 0, %test_dct16 ], [ %w_n, %init16 ]
+  %wv = sub i32 %w, 128
+  %pw = getelementptr inbounds [256 x i32], ptr %src16, i32 0, i32 %w
+  store i32 %wv, ptr %pw, align 4
+  %w_n = add i32 %w, 1
+  %wc = icmp slt i32 %w_n, 256
+  br i1 %wc, label %init16, label %run16
+
+run16:
+  call void @av2_fdct16x16(ptr %src16, ptr %c16)
+  call void @av2_quantize16x16(ptr %c16, ptr %q16, i32 1, i32 1)
+  call void @av2_dequantize16x16(ptr %q16, ptr %dq16, i32 1, i32 1)
+  call void @av2_idct16x16(ptr %dq16, ptr %rec16)
+  br label %check16
+
+check16:
+  %z = phi i32 [ 0, %run16 ], [ %z_n, %check16_ok ]
+  %ps16 = getelementptr inbounds [256 x i32], ptr %src16, i32 0, i32 %z
+  %pr16 = getelementptr inbounds [256 x i32], ptr %rec16, i32 0, i32 %z
+  %vs16 = load i32, ptr %ps16, align 4
+  %vr16 = load i32, ptr %pr16, align 4
+  %d16 = sub i32 %vs16, %vr16
+  %ad16 = call i32 @abs_i32(i32 %d16)
+  %ok16 = icmp sle i32 %ad16, 2
+  br i1 %ok16, label %check16_ok, label %fail
+
+check16_ok:
+  %z_n = add i32 %z, 1
+  %zc = icmp slt i32 %z_n, 256
+  br i1 %zc, label %check16, label %pass
 
 pass:
   %_p = call i32 @puts(ptr @.str.pass)

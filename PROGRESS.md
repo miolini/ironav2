@@ -38,6 +38,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M30**: AV2 Inter-Intra Compound & Difference-Modulated (`DIFFWTD_COMP`) Masking in pure MLIR (`mlir/inter_pred.mlir`)
 - [x] **M31**: AV2 32x32 2D Separable DCT-II (with AV2 Top-Left 16x16 High-Freq Zero-Out) in pure MLIR (`mlir/transforms.mlir`)
 - [x] **M32**: AV2 Dynamic Reference List (DRL) MV Prediction & Temporal MFMV Projection in pure LLVM IR (`ir/mv_pred.ll`, `ir/test_mv_pred.ll`)
+- [x] **M33**: AV2 Uniform Tile Grid Calculator & Multi-Tile `OBU_TILE_GROUP` Framing in pure LLVM IR (`ir/tile.ll`, `ir/test_tile.ll`)
 
 ---
 
@@ -353,3 +354,14 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Implemented AV2 temporal Motion Field MV projection (`av2_mv_project_temporal`, scaling reference MVs by `cur_dist / ref_dist` with 1/8-pel clamping to `[-4096, 4095]`), deduplicated DRL insertion (`av2_drl_add_candidate`), and 4-entry DRL candidate builder (`av2_drl_build`).
   - Verified natively via `ir/test_mv_pred.ll`: `[PASS] test_mv_pred: AV2 DRL dedup & temporal MFMV projection OK!`.
+
+### M33 — AV2 Uniform Tile Grid & Multi-Tile `OBU_TILE_GROUP` Framing (Pure LLVM IR)
+- **Date**: 2026-12-03
+- **Status**: Complete
+- **Files**: `ir/tile.ll`, `ir/test_tile.ll`
+- **Summary**:
+  - Implemented AV2 `av2_tile_log2`, uniform superblock tile grid distribution (`av2_calc_uniform_tile_starts`), and multi-tile `OBU_TILE_GROUP` packing/unpacking (`av2_tile_group_pack`, `av2_tile_group_unpack`) with 4-byte little-endian `tile_size_minus_1` headers for parallel multi-tile decoding.
+  - Full verification (`make verify && make test && make targets`) passed:
+    - 29/29 `.ll` + 10/10 `.mlir` modules verified cleanly.
+    - 17/17 native ARM64 tests passed, including `[PASS] test_tile: AV2 uniform tile grid & 4-tile OBU_TILE_GROUP OK`.
+    - All 7 target backends (`arm64`, `x86_64`, `nvidia`, `amd`, `intel`, `metal`, `tenstorrent`) compiled cleanly across all 20 lowered modules.

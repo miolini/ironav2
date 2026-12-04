@@ -1,0 +1,8 @@
+build/
+*.o
+*.bc
+*.s
+*.ptx
+*.spv
+*.out
+.DS_Store

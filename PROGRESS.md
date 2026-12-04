@@ -1,0 +1,32 @@
+# IronAV2 Progress Log
+
+Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM IR and MLIR across all 7 target backends (`arm64`, `x86_64`, `metal gpu`, `nvidia gpu`, `amd`, `intel`, `tenstorrent`).
+
+---
+
+## Milestone Checklist
+
+- [x] **M1**: Repository initialization, `AGENTS.md`, `README.md`, `PROGRESS.md`, `.gitignore`
+- [ ] **M2**: Multi-target build & verification harness (`Makefile`, `scripts/build_targets.sh`)
+- [ ] **M3**: AV2 Bitstream Reader/Writer & OBU Layer in pure LLVM IR (`ir/bitstream.ll`, `ir/obu.ll`) + native test
+- [ ] **M4**: AV2 Multi-Symbol Arithmetic Entropy Coder (`EcEnc`/`EcDec`, 15-bit CDF adaptation) in pure LLVM IR (`ir/entropy.ll`) + roundtrip test
+- [ ] **M5**: AV2 2D Transforms (DCT-II, ADST, FlipADST, Identity) & Quantization/Dequantization in pure MLIR (`mlir/transforms.mlir`, `mlir/quant.mlir`) + roundtrip test
+- [ ] **M6**: AV2 Intra Prediction (DC, V, H, Smooth, Paeth, Directional, Recursive, CfL) in pure MLIR (`mlir/intra_pred.mlir`) + native test
+- [ ] **M7**: AV2 Inter Prediction & Motion Compensation (8-tap/6-tap sub-pel MC, compound blend, warped) in pure MLIR (`mlir/inter_pred.mlir`) + native test
+- [ ] **M8**: AV2 In-Loop Filters (Deblocking, CDEF, Loop Restoration Wiener & SGR) in pure MLIR (`mlir/loop_filter.mlir`) + native test
+- [ ] **M9**: 7-Target GPU & Accelerator Lowering Pipelines (`mlir/targets/gpu_kernels.mlir`, `mlir/targets/tenstorrent.mlir`) + cross-compilation verification
+- [ ] **M10**: End-to-End AV2 Encoder & Decoder Pipeline in pure LLVM IR + MLIR (`ir/codec_pipeline.ll`, `ir/test_e2e.ll`) + full verification
+
+---
+
+## Detailed Log
+
+### M1 — Project Bootstrap & Architectural Constitution
+- **Date**: 2026-12-03
+- **Status**: Complete
+- **Files**: `AGENTS.md`, `README.md`, `PROGRESS.md`, `.gitignore`
+- **Summary**:
+  - Initialized git repository on `main`.
+  - Documented strict 100% pure LLVM IR + MLIR rules, bare-pointer ABI between LLVM IR and MLIR, directory layout, and all 7 target lowering paths in `AGENTS.md`.
+  - Authored `README.md` with architecture diagram and build/test targets.
+  - Verified host toolchain: Homebrew LLVM 23.1.4 (`mlir-opt`, `mlir-translate`, `llvm-as`, `opt`, `llc`, `clang-23`), `spirv-val`, `xcrun metal`, running on `arm64-apple-darwin` (Apple M2).

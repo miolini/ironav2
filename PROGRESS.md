@@ -43,6 +43,7 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - [x] **M35**: AV2 8/10/12-bit High-Bit-Depth (HBD) Reconstruction, Scaled Deblocking & HBD CfL in pure MLIR (`mlir/hbd.mlir`, `ir/test_hbd.ll`)
 - [x] **M36**: AV2 6-Parameter Global Motion Projection (`av2_global_motion_project_4x4`) in pure MLIR (`mlir/inter_pred.mlir`)
 - [x] **M37**: AV2 Lagrangian RDO Engine (`J = SSE + lambda * R`) & 4-Way Transform-Type Selector (`DCT`, `ADST`, `FlipADST`, `IDTX`) in pure LLVM IR (`ir/rdo.ll`, `ir/test_rdo.ll`)
+- [x] **M38**: AV2 Exact Reversible 4x4 Walsh-Hadamard Transform (`WHT4x4`) for Lossless Mode in pure MLIR (`mlir/transforms.mlir`)
 
 ---
 
@@ -404,3 +405,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
     - 32/32 `.ll` + 11/11 `.mlir` modules verified cleanly.
     - 19/19 native ARM64 tests passed, including `[PASS] test_rdo: AV2 Lagrangian RDO picked DCT(0) for flat, IDTX(3) imp!`.
     - All 7 target backends (`arm64`, `x86_64`, `nvidia`, `amd`, `intel`, `metal`, `tenstorrent`) compiled cleanly across all 22 lowered modules.
+
+### M38 — AV2 Exact Reversible 4x4 Walsh-Hadamard Transform (`WHT4x4`) (Pure MLIR)
+- **Date**: 2026-12-04
+- **Status**: Complete
+- **Files**: `mlir/transforms.mlir`, `ir/test_tx_quant.ll`
+- **Summary**:
+  - Added AV2's exact reversible integer lifting 4x4 Walsh-Hadamard Transform (`av2_fwht4x4`, `av2_iwht4x4`) used when `coded_lossless == 1` (`base_q_idx == 0`).
+  - Verified bit-exact 0-error roundtrip across all 16 samples via `ir/test_tx_quant.ll`.

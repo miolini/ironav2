@@ -1525,4 +1525,130 @@ module {
     }
     return
   }
+
+  // =========================================================================
+  // AV2 Exact Reversible 4x4 Walsh-Hadamard Transform (WHT4x4) for Lossless Mode
+  // Exact AOM/AV2 reversible lifting butterfly (zero rounding error: iwht(fwht(x)) == x)
+  // =========================================================================
+  func.func private @fwht4_1d(%x0: i32, %x1: i32, %x2: i32, %x3: i32)
+      -> (i32, i32, i32, i32) {
+    %c1 = arith.constant 1 : i32
+    %a0 = arith.addi %x0, %x1 : i32
+    %a3 = arith.subi %x2, %x3 : i32
+    %s1 = arith.subi %a0, %a3 : i32
+    %a4 = arith.shrsi %s1, %c1 : i32
+    %a1 = arith.subi %a4, %x1 : i32
+    %a2 = arith.subi %a4, %x2 : i32
+    %y0 = arith.subi %a0, %a2 : i32
+    %y3 = arith.addi %a3, %a1 : i32
+    return %y0, %a2, %y3, %a1 : i32, i32, i32, i32
+  }
+
+  func.func private @iwht4_1d(%y0: i32, %y1: i32, %y2: i32, %y3: i32)
+      -> (i32, i32, i32, i32) {
+    %c1 = arith.constant 1 : i32
+    %a0 = arith.addi %y0, %y1 : i32
+    %a3 = arith.subi %y2, %y3 : i32
+    %s1 = arith.subi %a0, %a3 : i32
+    %a4 = arith.shrsi %s1, %c1 : i32
+    %x1 = arith.subi %a4, %y3 : i32
+    %x2 = arith.subi %a4, %y1 : i32
+    %x0 = arith.subi %a0, %x1 : i32
+    %x3 = arith.subi %x2, %a3 : i32
+    return %x0, %x1, %x2, %x3 : i32, i32, i32, i32
+  }
+
+  func.func @av2_fwht4x4(%in: memref<16xi32>, %out: memref<16xi32>) {
+    %tmp = memref.alloca() : memref<16xi32>
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c2 = arith.constant 2 : index
+    %c3 = arith.constant 3 : index
+    %c4 = arith.constant 4 : index
+    %c8 = arith.constant 8 : index
+    %c12 = arith.constant 12 : index
+
+    scf.for %r = %c0 to %c4 step %c1 {
+      %b = arith.muli %r, %c4 : index
+      %i0 = arith.addi %b, %c0 : index
+      %i1 = arith.addi %b, %c1 : index
+      %i2 = arith.addi %b, %c2 : index
+      %i3 = arith.addi %b, %c3 : index
+      %v0 = memref.load %in[%i0] : memref<16xi32>
+      %v1 = memref.load %in[%i1] : memref<16xi32>
+      %v2 = memref.load %in[%i2] : memref<16xi32>
+      %v3 = memref.load %in[%i3] : memref<16xi32>
+      %y0, %y1, %y2, %y3 = func.call @fwht4_1d(%v0, %v1, %v2, %v3)
+          : (i32, i32, i32, i32) -> (i32, i32, i32, i32)
+      memref.store %y0, %tmp[%i0] : memref<16xi32>
+      memref.store %y1, %tmp[%i1] : memref<16xi32>
+      memref.store %y2, %tmp[%i2] : memref<16xi32>
+      memref.store %y3, %tmp[%i3] : memref<16xi32>
+    }
+
+    scf.for %c = %c0 to %c4 step %c1 {
+      %i0 = arith.addi %c, %c0 : index
+      %i1 = arith.addi %c, %c4 : index
+      %i2 = arith.addi %c, %c8 : index
+      %i3 = arith.addi %c, %c12 : index
+      %v0 = memref.load %tmp[%i0] : memref<16xi32>
+      %v1 = memref.load %tmp[%i1] : memref<16xi32>
+      %v2 = memref.load %tmp[%i2] : memref<16xi32>
+      %v3 = memref.load %tmp[%i3] : memref<16xi32>
+      %y0, %y1, %y2, %y3 = func.call @fwht4_1d(%v0, %v1, %v2, %v3)
+          : (i32, i32, i32, i32) -> (i32, i32, i32, i32)
+      memref.store %y0, %out[%i0] : memref<16xi32>
+      memref.store %y1, %out[%i1] : memref<16xi32>
+      memref.store %y2, %out[%i2] : memref<16xi32>
+      memref.store %y3, %out[%i3] : memref<16xi32>
+    }
+    return
+  }
+
+  func.func @av2_iwht4x4(%in: memref<16xi32>, %out: memref<16xi32>) {
+    %tmp = memref.alloca() : memref<16xi32>
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c2 = arith.constant 2 : index
+    %c3 = arith.constant 3 : index
+    %c4 = arith.constant 4 : index
+    %c8 = arith.constant 8 : index
+    %c12 = arith.constant 12 : index
+
+    scf.for %c = %c0 to %c4 step %c1 {
+      %i0 = arith.addi %c, %c0 : index
+      %i1 = arith.addi %c, %c4 : index
+      %i2 = arith.addi %c, %c8 : index
+      %i3 = arith.addi %c, %c12 : index
+      %v0 = memref.load %in[%i0] : memref<16xi32>
+      %v1 = memref.load %in[%i1] : memref<16xi32>
+      %v2 = memref.load %in[%i2] : memref<16xi32>
+      %v3 = memref.load %in[%i3] : memref<16xi32>
+      %x0, %x1, %x2, %x3 = func.call @iwht4_1d(%v0, %v1, %v2, %v3)
+          : (i32, i32, i32, i32) -> (i32, i32, i32, i32)
+      memref.store %x0, %tmp[%i0] : memref<16xi32>
+      memref.store %x1, %tmp[%i1] : memref<16xi32>
+      memref.store %x2, %tmp[%i2] : memref<16xi32>
+      memref.store %x3, %tmp[%i3] : memref<16xi32>
+    }
+
+    scf.for %r = %c0 to %c4 step %c1 {
+      %b = arith.muli %r, %c4 : index
+      %i0 = arith.addi %b, %c0 : index
+      %i1 = arith.addi %b, %c1 : index
+      %i2 = arith.addi %b, %c2 : index
+      %i3 = arith.addi %b, %c3 : index
+      %v0 = memref.load %tmp[%i0] : memref<16xi32>
+      %v1 = memref.load %tmp[%i1] : memref<16xi32>
+      %v2 = memref.load %tmp[%i2] : memref<16xi32>
+      %v3 = memref.load %tmp[%i3] : memref<16xi32>
+      %x0, %x1, %x2, %x3 = func.call @iwht4_1d(%v0, %v1, %v2, %v3)
+          : (i32, i32, i32, i32) -> (i32, i32, i32, i32)
+      memref.store %x0, %out[%i0] : memref<16xi32>
+      memref.store %x1, %out[%i1] : memref<16xi32>
+      memref.store %x2, %out[%i2] : memref<16xi32>
+      memref.store %x3, %out[%i3] : memref<16xi32>
+    }
+    return
+  }
 }

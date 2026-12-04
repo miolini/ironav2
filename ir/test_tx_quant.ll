@@ -19,6 +19,8 @@ declare void @av2_fdct8x4(ptr, ptr)
 declare void @av2_idct8x4(ptr, ptr)
 declare void @av2_fdct32x32(ptr, ptr)
 declare void @av2_idct32x32(ptr, ptr)
+declare void @av2_fwht4x4(ptr, ptr)
+declare void @av2_iwht4x4(ptr, ptr)
 declare void @av2_fist4x4(ptr, ptr)
 declare void @av2_iist4x4(ptr, ptr)
 declare i32 @av2_qindex_to_step(i32)
@@ -328,7 +330,25 @@ run32:
   %ad32 = call i32 @abs_i32(i32 %d32)
   %ok_32v = icmp sle i32 %ad32, 2
   %ok_32 = and i1 %ok_hf, %ok_32v
-  br i1 %ok_32, label %pass, label %fail
+  br i1 %ok_32, label %test_wht, label %fail
+
+test_wht:
+  ; 11. Exact Reversible Lossless 4x4 WHT: error == 0 on ALL 16 pixels!
+  call void @av2_fwht4x4(ptr %src, ptr %coeff)
+  call void @av2_iwht4x4(ptr %coeff, ptr %rec)
+  br label %wht_chk
+wht_chk:
+  %wi = phi i32 [ 0, %test_wht ], [ %wi_n, %wht_ok ]
+  %pws = getelementptr inbounds [16 x i32], ptr %src, i32 0, i32 %wi
+  %pwr = getelementptr inbounds [16 x i32], ptr %rec, i32 0, i32 %wi
+  %vws = load i32, ptr %pws, align 4
+  %vwr = load i32, ptr %pwr, align 4
+  %weq = icmp eq i32 %vws, %vwr
+  br i1 %weq, label %wht_ok, label %fail
+wht_ok:
+  %wi_n = add i32 %wi, 1
+  %wc_wht = icmp slt i32 %wi_n, 16
+  br i1 %wc_wht, label %wht_chk, label %pass
 
 pass:
   %_p = call i32 @puts(ptr @.str.pass)

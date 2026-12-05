@@ -1161,3 +1161,13 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - **GStreamer GPU decode**: **`65.7-69.2 fps`** (`+5.7 to +9.2 fps` above `60 fps` target)
   - **Quality**: **`PSNR = 28.39 dB`** (new record), **`SSIM = 0.8610-0.8612`**, **`VMAF = 56.80-56.87`** (`+13.42` above `libx264`)
   - `make test`: 35/35 native pure LLVM IR + MLIR tests passing.
+
+
+### Milestone 105: Dedicated `ref1` `MV_CLASS` CDF + `step=32..1` Post-GPU ME Refinement + `P2 -17 / B1 +3` (`VMAF 57.05-57.11`, `SSIM 0.8621`, `PSNR 28.43 dB`, `70.7 fps` GPU Decode)
+- **Completed**:
+  - **Dedicated `ref1` `MV_CLASS` CDF (`01b929c`)** ([ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll)): Separated `field 18 (mv_class_r1_cdf)` for `ref1` delta MV coding (`-2.0 kbps` bit-exact).
+  - **Post-GPU-Seed ME Refinement `step = 32..1` qpel (`6aa0a0a`, `e7b1c2b`)** ([ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll)): Widened `@qt_me_search` refinement after Apple Metal GPU 16x16 ME seeding from `step=8` (`±3.75 px`) to `step=32` (`±15.75 px`), saving **`-68.1 kbps`** total with zero decoder cost.
+  - **`P2 -17 / B1 +3` Anchor QP Reinvestment (`36bbf69`, `30b885c`)** ([ir/gst_ironav2.ll](file:///Users/mio/work/ironav2/ir/gst_ironav2.ll)): Reinvested ME + entropy savings into stronger `P2` anchors and `B1` frames, breaking **`57.11 VMAF`**, **`0.8621 SSIM`**, and **`28.43 dB PSNR`** at **`70.7 fps`** 1440p GPU decode.
+- **Verification (`water_2s.yuv` 2560x1440 60f @ `4956.4 kbps`, `threads=8`, Apple Metal GPU)**:
+  - **GStreamer GPU decode**: **`70.7 fps`** (`+10.7 fps` above `60 fps` target)
+  - **Quality**: **`VMAF = 57.05`** (`57.11` peak, `+13.73` above `libx264`), **`SSIM = 0.8621`** (new record), **`PSNR = 28.43 dB`** (new record)

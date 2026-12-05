@@ -447,22 +447,27 @@ chk_act:
   br i1 %is_act, label %spin_init, label %sleep_wait
 
 spin_init:
+  %at_bp = icmp sge i32 %h, %bp
+  %sp_wait_b = and i1 %has_b, %at_bp
   br label %spin_loop
 spin_loop:
   %sp_i = phi i32 [ 0, %spin_init ], [ %sp_n, %spin_next ]
+  %sp_bh = load atomic i32, ptr %p_bhead monotonic, align 4
+  %sp_bchg = icmp ne i32 %sp_bh, %bh
+  br i1 %sp_bchg, label %loop, label %spin_chk_work
+spin_chk_work:
+  br i1 %sp_wait_b, label %spin_has_b, label %spin_no_b
+spin_has_b:
+  ; Blocked at barrier bp (h >= bp): only wake when d >= bp (barrier ready) or bhead changed!
+  %sp_d = load atomic i32, ptr %p_done monotonic, align 4
+  %sp_brdy = icmp sge i32 %sp_d, %bp
+  br i1 %sp_brdy, label %loop, label %spin_chk
+spin_no_b:
+  ; Not blocked at barrier: wake when tail > h or a new barrier arrives
   %sp_t = load atomic i32, ptr %p_tail monotonic, align 4
   %sp_h = load atomic i32, ptr %p_head monotonic, align 4
-  %sp_bh = load atomic i32, ptr %p_bhead monotonic, align 4
-  %sp_bt = load atomic i32, ptr %p_btail monotonic, align 4
-  %sp_d  = load atomic i32, ptr %p_done monotonic, align 4
   %sp_w0 = icmp slt i32 %sp_h, %sp_t
-  %sp_b0 = icmp slt i32 %sp_bh, %sp_bt
-  %sp_bchg = icmp ne i32 %sp_bh, %bh
-  %sp_dchg = icmp ne i32 %sp_d, %sp_h
-  %sp_go0 = or i1 %sp_bchg, %sp_w0
-  %sp_go1 = and i1 %sp_b0, %sp_dchg
-  %sp_has = or i1 %sp_go0, %sp_go1
-  br i1 %sp_has, label %loop, label %spin_chk
+  br i1 %sp_w0, label %loop, label %spin_chk
 spin_chk:
   %sp_sh = load atomic i32, ptr %p_shut monotonic, align 4
   %sp_is_sh = icmp ne i32 %sp_sh, 0
@@ -545,7 +550,17 @@ chk:
 help:
   %did = call i32 @avm_mt_try_steal_one(ptr %pool)
   %did_nz = icmp ne i32 %did, 0
-  br i1 %did_nz, label %chk, label %do_y
+  br i1 %did_nz, label %chk, label %w_spin
+w_spin:
+  %wi = phi i32 [ 0, %help ], [ %wi_n, %w_spin_n ]
+  %fd_s = load atomic i32, ptr %p_fdone acquire, align 4
+  %inf_s = sub i32 %submitted, %fd_s
+  %ok_s = icmp slt i32 %inf_s, %max_inf
+  br i1 %ok_s, label %done, label %w_spin_n
+w_spin_n:
+  %wi_n = add nuw nsw i32 %wi, 1
+  %wi_d = icmp sge i32 %wi_n, 256
+  br i1 %wi_d, label %do_y, label %w_spin
 do_y:
   %_y = call i32 @sched_yield()
   br label %chk

@@ -107,6 +107,8 @@ declare i32 @llvm.vector.reduce.or.v8i32(<8 x i32>)
 declare i32 @llvm.vector.reduce.or.v4i32(<4 x i32>)
 declare <4 x i32> @llvm.vector.partial.reduce.add.v4i32.v16i32(<4 x i32>, <16 x i32>)
 declare <4 x i16> @llvm.abs.v4i16(<4 x i16>, i1 immarg)
+declare i32 @avm_mc_2d_h_6tap_i8mm(ptr, i32, ptr, i32, i32, ptr)
+declare i32 @avm_mc_h_6tap_i8mm(ptr, i32, ptr, i32, i32, i32, ptr)
 
 ; Clamp i32 to [lo, hi]
 define private i32 @clamp_i32(i32 %v, i32 %lo, i32 %hi) {
@@ -2056,6 +2058,10 @@ exit:
 ; Ultra-fast portable LLVM 23 USDOT 1D horizontal 8-tap/4-tap MC (lowers to ARM64 tbl.16b + usdot.4s!)
 define internal void @avm_mc_h_usdot(ptr %src_m3, i32 %src_stride, ptr %dst, i32 %dst_stride, i32 %bw, i32 %bh, ptr %xf) {
 entry:
+  %h_i8 = call i32 @avm_mc_h_6tap_i8mm(ptr %src_m3, i32 %src_stride, ptr %dst, i32 %dst_stride, i32 %bw, i32 %bh, ptr %xf)
+  %h_i8_ok = icmp ne i32 %h_i8, 0
+  br i1 %h_i8_ok, label %exit, label %usdot_go
+usdot_go:
   %f8_16 = load <8 x i16>, ptr %xf, align 2
   %f8_8 = trunc <8 x i16> %f8_16 to <8 x i8>
   %flo_8 = shufflevector <8 x i8> %f8_8, <8 x i8> poison, <16 x i32> <i32 0, i32 1, i32 2, i32 3, i32 0, i32 1, i32 2, i32 3, i32 0, i32 1, i32 2, i32 3, i32 0, i32 1, i32 2, i32 3>
@@ -3017,6 +3023,10 @@ exit:
 ; Ultra-fast portable LLVM 23 USDOT 2D horizontal 8-tap/4-tap MC (lowers to ARM64 tbl.16b + usdot.4s!)
 define internal void @avm_mc_2d_h_usdot(ptr %src_m3, i32 %src_stride, ptr %im_buf, i32 %bw, i32 %im_h, ptr %xf) {
 entry:
+  %h2_i8 = call i32 @avm_mc_2d_h_6tap_i8mm(ptr %src_m3, i32 %src_stride, ptr %im_buf, i32 %bw, i32 %im_h, ptr %xf)
+  %h2_i8_ok = icmp ne i32 %h2_i8, 0
+  br i1 %h2_i8_ok, label %exit, label %usdot2_go
+usdot2_go:
   %f8_16 = load <8 x i16>, ptr %xf, align 2
   %f8_8 = trunc <8 x i16> %f8_16 to <8 x i8>
   %flo_8 = shufflevector <8 x i8> %f8_8, <8 x i8> poison, <16 x i32> <i32 0, i32 1, i32 2, i32 3, i32 0, i32 1, i32 2, i32 3, i32 0, i32 1, i32 2, i32 3, i32 0, i32 1, i32 2, i32 3>

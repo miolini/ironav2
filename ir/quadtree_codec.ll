@@ -45,6 +45,7 @@ declare void @llvm.memcpy.p0.p0.i64(ptr noalias writeonly, ptr noalias readonly,
 
 declare void @av2_msac_enc_init(ptr, ptr, i64, i32)
 declare i32 @ironav2_metal_me_lookup(ptr, i32, i32, ptr, ptr)
+declare i32 @ironav2_metal_cdef_plane(ptr, i32, i32, i32)
 declare void @av2_msac_encode_symbol_adapt(ptr, i32, ptr, i32)
 declare void @av2_msac_encode_bool_equi(ptr, i32)
 declare i64 @av2_msac_enc_finish(ptr)
@@ -4260,7 +4261,11 @@ entry:
   %ok_h = icmp sge i32 %h, 4
   %ok1 = and i1 %ok_s, %ok_w
   %ok = and i1 %ok1, %ok_h
-  br i1 %ok, label %run, label %done
+  br i1 %ok, label %try_gpu, label %done
+try_gpu:
+  %g_cd = call i32 @ironav2_metal_cdef_plane(ptr %buf, i32 %w, i32 %h, i32 %s)
+  %g_ok = icmp ne i32 %g_cd, 0
+  br i1 %g_ok, label %done, label %run
 run:
   %w64 = zext i32 %w to i64
   %h64 = zext i32 %h to i64

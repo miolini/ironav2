@@ -14,3 +14,8 @@ define void @ironav2_metal_me_clear() {
 entry:
   ret void
 }
+
+define i32 @ironav2_metal_cdef_plane(ptr %buf, i32 %w, i32 %h, i32 %s) {
+entry:
+  ret i32 0
+}

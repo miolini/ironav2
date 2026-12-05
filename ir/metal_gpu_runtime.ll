@@ -10,6 +10,8 @@ declare ptr @objc_getClass(ptr)
 declare ptr @sel_registerName(ptr)
 declare ptr @objc_msgSend()
 declare ptr @getenv(ptr)
+declare i32 @pthread_mutex_lock(ptr)
+declare i32 @pthread_mutex_unlock(ptr)
 declare void @llvm.memcpy.p0.p0.i64(ptr noalias writeonly, ptr noalias readonly, i64, i1 immarg)
 
 @.env.nogpu = private unnamed_addr constant [15 x i8] c"IRONAV2_NO_GPU\00"
@@ -31,15 +33,18 @@ declare void @llvm.memcpy.p0.p0.i64(ptr noalias writeonly, ptr noalias readonly,
 @.sel.comm  = private unnamed_addr constant [7 x i8] c"commit\00"
 @.sel.wait  = private unnamed_addr constant [19 x i8] c"waitUntilCompleted\00"
 @.fn.me16   = private unnamed_addr constant [17 x i8] c"av2_gpu_me_16x16\00"
+@.fn.cdef   = private unnamed_addr constant [16 x i8] c"av2_gpu_cdef_u8\00"
 
-; Metal compute shader lowered 1:1 from mlir/targets/gpu_kernels.mlir (@av2_gpu_me_16x16)
-@.msl.me16 = private unnamed_addr constant [2353 x i8] c"#include <metal_stdlib>\0Ausing namespace metal;\0Akernel void av2_gpu_me_16x16(\0A  device const uchar* src [[buffer(0)]],\0A  device const uchar* ref [[buffer(1)]],\0A  device int* out_mv [[buffer(2)]],\0A  device const int* params [[buffer(3)]],\0A  uint gid [[thread_position_in_grid]])\0A{\0A  int w = params[0], h = params[1], bw = params[2], bh = params[3];\0A  int idx = int(gid);\0A  if (idx >= bw * bh) return;\0A  int x0 = (idx % bw) * 16, y0 = (idx / bw) * 16;\0A  int wm1 = w - 1, hm1 = h - 1;\0A  int bs = 1073741824, bdx = 0, bdy = 0;\0A  for (int dy = -24; dy <= 24; dy += 4) {\0A    for (int dx = -24; dx <= 24; dx += 4) {\0A      int sad = 0;\0A      for (int py = 0; py < 16; py += 2) {\0A        int sy = min(y0 + py, hm1);\0A        int ry = clamp(sy + dy, 0, hm1);\0A        int sr = sy * w, rr = ry * w;\0A        for (int px = 0; px < 16; px += 2) {\0A          int sx = min(x0 + px, wm1);\0A          int rx = clamp(sx + dx, 0, wm1);\0A          sad += abs(int(src[sr + sx]) - int(ref[rr + rx]));\0A        }\0A      }\0A      if (sad < bs) { bs = sad; bdx = dx; bdy = dy; }\0A    }\0A  }\0A  int ms = 1073741824, mdx = bdx, mdy = bdy;\0A  for (int oy = -2; oy <= 2; oy += 2) {\0A    int dy = bdy + oy;\0A    for (int ox = -2; ox <= 2; ox += 2) {\0A      int dx = bdx + ox;\0A      int sad = 0;\0A      for (int py = 0; py < 16; py += 2) {\0A        int sy = min(y0 + py, hm1);\0A        int ry = clamp(sy + dy, 0, hm1);\0A        int sr = sy * w, rr = ry * w;\0A        for (int px = 0; px < 16; px += 2) {\0A          int sx = min(x0 + px, wm1);\0A          int rx = clamp(sx + dx, 0, wm1);\0A          sad += abs(int(src[sr + sx]) - int(ref[rr + rx]));\0A        }\0A      }\0A      if (sad < ms) { ms = sad; mdx = dx; mdy = dy; }\0A    }\0A  }\0A  int fs = 1073741824, fdx = mdx, fdy = mdy;\0A  for (int oy = -1; oy <= 1; oy++) {\0A    int dy = mdy + oy;\0A    for (int ox = -1; ox <= 1; ox++) {\0A      int dx = mdx + ox;\0A      int sad = 0;\0A      for (int py = 0; py < 16; py++) {\0A        int sy = min(y0 + py, hm1);\0A        int ry = clamp(sy + dy, 0, hm1);\0A        int sr = sy * w, rr = ry * w;\0A        for (int px = 0; px < 16; px++) {\0A          int sx = min(x0 + px, wm1);\0A          int rx = clamp(sx + dx, 0, wm1);\0A          sad += abs(int(src[sr + sx]) - int(ref[rr + rx]));\0A        }\0A      }\0A      if (sad < fs) { fs = sad; fdx = dx; fdy = dy; }\0A    }\0A  }\0A  out_mv[idx * 2]     = fdx * 4;\0A  out_mv[idx * 2 + 1] = fdy * 4;\0A}\0A\00"
+; Metal compute shaders lowered 1:1 from mlir/targets/gpu_kernels.mlir (@av2_gpu_me_16x16 + @av2_gpu_cdef_u8)
+@.msl.me16 = private unnamed_addr constant [3367 x i8] c"#include <metal_stdlib>\0Ausing namespace metal;\0Akernel void av2_gpu_me_16x16(\0A  device const uchar* src [[buffer(0)]],\0A  device const uchar* ref [[buffer(1)]],\0A  device int* out_mv [[buffer(2)]],\0A  device const int* params [[buffer(3)]],\0A  uint gid [[thread_position_in_grid]])\0A{\0A  int w = params[0], h = params[1], bw = params[2], bh = params[3];\0A  int idx = int(gid);\0A  if (idx >= bw * bh) return;\0A  int x0 = (idx % bw) * 16, y0 = (idx / bw) * 16;\0A  int wm1 = w - 1, hm1 = h - 1;\0A  int bs = 1073741824, bdx = 0, bdy = 0;\0A  for (int dy = -24; dy <= 24; dy += 4) {\0A    for (int dx = -24; dx <= 24; dx += 4) {\0A      int sad = 0;\0A      for (int py = 0; py < 16; py += 2) {\0A        int sy = min(y0 + py, hm1);\0A        int ry = clamp(sy + dy, 0, hm1);\0A        int sr = sy * w, rr = ry * w;\0A        for (int px = 0; px < 16; px += 2) {\0A          int sx = min(x0 + px, wm1);\0A          int rx = clamp(sx + dx, 0, wm1);\0A          sad += abs(int(src[sr + sx]) - int(ref[rr + rx]));\0A        }\0A      }\0A      if (sad < bs) { bs = sad; bdx = dx; bdy = dy; }\0A    }\0A  }\0A  int ms = 1073741824, mdx = bdx, mdy = bdy;\0A  for (int oy = -2; oy <= 2; oy += 2) {\0A    int dy = bdy + oy;\0A    for (int ox = -2; ox <= 2; ox += 2) {\0A      int dx = bdx + ox;\0A      int sad = 0;\0A      for (int py = 0; py < 16; py += 2) {\0A        int sy = min(y0 + py, hm1);\0A        int ry = clamp(sy + dy, 0, hm1);\0A        int sr = sy * w, rr = ry * w;\0A        for (int px = 0; px < 16; px += 2) {\0A          int sx = min(x0 + px, wm1);\0A          int rx = clamp(sx + dx, 0, wm1);\0A          sad += abs(int(src[sr + sx]) - int(ref[rr + rx]));\0A        }\0A      }\0A      if (sad < ms) { ms = sad; mdx = dx; mdy = dy; }\0A    }\0A  }\0A  int fs = 1073741824, fdx = mdx, fdy = mdy;\0A  for (int oy = -1; oy <= 1; oy++) {\0A    int dy = mdy + oy;\0A    for (int ox = -1; ox <= 1; ox++) {\0A      int dx = mdx + ox;\0A      int sad = 0;\0A      for (int py = 0; py < 16; py++) {\0A        int sy = min(y0 + py, hm1);\0A        int ry = clamp(sy + dy, 0, hm1);\0A        int sr = sy * w, rr = ry * w;\0A        for (int px = 0; px < 16; px++) {\0A          int sx = min(x0 + px, wm1);\0A          int rx = clamp(sx + dx, 0, wm1);\0A          sad += abs(int(src[sr + sx]) - int(ref[rr + rx]));\0A        }\0A      }\0A      if (sad < fs) { fs = sad; fdx = dx; fdy = dy; }\0A    }\0A  }\0A  out_mv[idx * 2]     = fdx * 4;\0A  out_mv[idx * 2 + 1] = fdy * 4;\0A}\0Astatic inline int cdef_tap(int d, int s) {\0A  int ad = abs(d);\0A  int r = max(0, s - (ad >> 2));\0A  int m = min(ad, r);\0A  return d < 0 ? -m : m;\0A}\0Akernel void av2_gpu_cdef_u8(\0A  device const uchar* in [[buffer(0)]],\0A  device uchar* out [[buffer(1)]],\0A  device const int* params [[buffer(2)]],\0A  uint gid [[thread_position_in_grid]])\0A{\0A  int w = params[0], h = params[1], s = params[2];\0A  int idx = int(gid);\0A  if (idx >= w * h) return;\0A  int x = idx % w, y = idx / w;\0A  if (x == 0 || y == 0 || x == w - 1 || y == h - 1) { out[idx] = in[idx]; return; }\0A  int vc = int(in[idx]);\0A  int sc = cdef_tap(int(in[idx - 1]) - vc, s) + cdef_tap(int(in[idx + 1]) - vc, s)\0A         + cdef_tap(int(in[idx - w]) - vc, s) + cdef_tap(int(in[idx + w]) - vc, s);\0A  int sd = cdef_tap(int(in[idx - w - 1]) - vc, s) + cdef_tap(int(in[idx - w + 1]) - vc, s)\0A         + cdef_tap(int(in[idx + w - 1]) - vc, s) + cdef_tap(int(in[idx + w + 1]) - vc, s);\0A  int outv = clamp(vc + (((sc << 1) + sd + 8) >> 4), 0, 255);\0A  out[idx] = uchar(outv);\0A}\0A\00"
 
 ; Persistent Metal runtime state (0 = uninit, 1 = ready, -1 = unavailable)
+@g_mtl_mtx     = internal global { i64, [56 x i8] } { i64 850045863, [56 x i8] zeroinitializer }, align 8
 @g_mtl_state   = internal global i32 0, align 4
 @g_mtl_dev     = internal global ptr null, align 8
 @g_mtl_queue   = internal global ptr null, align 8
 @g_mtl_pso_me  = internal global ptr null, align 8
+@g_mtl_pso_cd  = internal global ptr null, align 8
 
 ; Cached Objective-C selectors
 @g_sel_buf     = internal global ptr null, align 8
@@ -143,7 +148,13 @@ init_pso:
 mk_pso:
   %pso = call ptr (ptr, ptr, ptr, ptr) @objc_msgSend(ptr %dev, ptr %sel_pso, ptr %fn, ptr %err_ptr)
   %pso_null = icmp eq ptr %pso, null
-  br i1 %pso_null, label %mark_fail, label %mk_q
+  br i1 %pso_null, label %mark_fail, label %mk_pso_cd
+mk_pso_cd:
+  %ns_cd = call ptr (ptr, ptr, ptr) @objc_msgSend(ptr %cls_ns, ptr %sel_utf8, ptr @.fn.cdef)
+  %fn_cd = call ptr (ptr, ptr, ptr) @objc_msgSend(ptr %lib, ptr %sel_fn, ptr %ns_cd)
+  %pso_cd = call ptr (ptr, ptr, ptr, ptr) @objc_msgSend(ptr %dev, ptr %sel_pso, ptr %fn_cd, ptr %err_ptr)
+  %pcd_null = icmp eq ptr %pso_cd, null
+  br i1 %pcd_null, label %mark_fail, label %mk_q
 mk_q:
   %queue = call ptr (ptr, ptr) @objc_msgSend(ptr %dev, ptr %sel_q)
   %q_null = icmp eq ptr %queue, null
@@ -151,9 +162,10 @@ mk_q:
 mk_params:
   %b_par = call ptr (ptr, ptr, i64, i64) @objc_msgSend(ptr %dev, ptr %sel_buf, i64 64, i64 0)
   %p_par = call ptr (ptr, ptr) @objc_msgSend(ptr %b_par, ptr %sel_cont)
-  store ptr %dev,   ptr @g_mtl_dev,    align 8
-  store ptr %queue, ptr @g_mtl_queue,  align 8
-  store ptr %pso,   ptr @g_mtl_pso_me, align 8
+  store ptr %dev,    ptr @g_mtl_dev,    align 8
+  store ptr %queue,  ptr @g_mtl_queue,  align 8
+  store ptr %pso,    ptr @g_mtl_pso_me, align 8
+  store ptr %pso_cd, ptr @g_mtl_pso_cd, align 8
   store ptr %b_par, ptr @g_buf_params, align 8
   store ptr %p_par, ptr @g_ptr_params, align 8
   store i32 1, ptr @g_mtl_state, align 4
@@ -390,4 +402,75 @@ define void @ironav2_metal_me_clear() {
 entry:
   store i32 0, ptr @g_me_valid, align 4
   ret void
+}
+
+; Thread-safe bit-exact 8-tap CDEF on Apple Metal GPU (used by both ironav2enc and ironav2dec)
+define i32 @ironav2_metal_cdef_plane(ptr %buf, i32 %w, i32 %h, i32 %s) {
+entry:
+  %w64 = zext i32 %w to i64
+  %h64 = zext i32 %h to i64
+  %npix = mul i64 %w64, %h64
+  %big = icmp uge i64 %npix, 65536
+  br i1 %big, label %do_lock, label %ret0
+do_lock:
+  %_lk = call i32 @pthread_mutex_lock(ptr @g_mtl_mtx)
+  %ok = call i32 @metal_init_once()
+  %ok_b = icmp ne i32 %ok, 0
+  br i1 %ok_b, label %run, label %unlock_0
+run:
+  %_eb = call i32 @metal_ensure_buffers(i64 %npix, i64 1024)
+  %p_in  = load ptr, ptr @g_ptr_src,  align 8
+  %p_out = load ptr, ptr @g_ptr_ref0, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %p_in, ptr align 1 %buf, i64 %npix, i1 false)
+
+  %p_par = load ptr, ptr @g_ptr_params, align 8
+  %pp1 = getelementptr inbounds i32, ptr %p_par, i64 1
+  %pp2 = getelementptr inbounds i32, ptr %p_par, i64 2
+  store i32 %w, ptr %p_par, align 4
+  store i32 %h, ptr %pp1,   align 4
+  store i32 %s, ptr %pp2,   align 4
+
+  %queue    = load ptr, ptr @g_mtl_queue,  align 8
+  %pso      = load ptr, ptr @g_mtl_pso_cd, align 8
+  %b_in     = load ptr, ptr @g_buf_src,    align 8
+  %b_out    = load ptr, ptr @g_buf_ref0,   align 8
+  %b_par    = load ptr, ptr @g_buf_params, align 8
+  %sel_cbuf = load ptr, ptr @g_sel_cbuf,   align 8
+  %sel_cenc = load ptr, ptr @g_sel_cenc,   align 8
+  %sel_setp = load ptr, ptr @g_sel_setp,   align 8
+  %sel_setb = load ptr, ptr @g_sel_setb,   align 8
+  %sel_disp = load ptr, ptr @g_sel_disp,   align 8
+  %sel_ende = load ptr, ptr @g_sel_ende,   align 8
+  %sel_comm = load ptr, ptr @g_sel_comm,   align 8
+  %sel_wait = load ptr, ptr @g_sel_wait,   align 8
+
+  %sz_grid = alloca %MTLSize, align 8
+  %sz_tpg  = alloca %MTLSize, align 8
+  %sg0 = getelementptr inbounds %MTLSize, ptr %sz_grid, i32 0, i32 0
+  %sg1 = getelementptr inbounds %MTLSize, ptr %sz_grid, i32 0, i32 1
+  %sg2 = getelementptr inbounds %MTLSize, ptr %sz_grid, i32 0, i32 2
+  store i64 %npix, ptr %sg0, align 8
+  store i64 1,     ptr %sg1, align 8
+  store i64 1,     ptr %sg2, align 8
+  store %MTLSize { i64 256, i64 1, i64 1 }, ptr %sz_tpg, align 8
+
+  %cbuf = call ptr (ptr, ptr) @objc_msgSend(ptr %queue, ptr %sel_cbuf)
+  %cenc = call ptr (ptr, ptr) @objc_msgSend(ptr %cbuf,  ptr %sel_cenc)
+  call void (ptr, ptr, ptr) @objc_msgSend(ptr %cenc, ptr %sel_setp, ptr %pso)
+  call void (ptr, ptr, ptr, i64, i64) @objc_msgSend(ptr %cenc, ptr %sel_setb, ptr %b_in,  i64 0, i64 0)
+  call void (ptr, ptr, ptr, i64, i64) @objc_msgSend(ptr %cenc, ptr %sel_setb, ptr %b_out, i64 0, i64 1)
+  call void (ptr, ptr, ptr, i64, i64) @objc_msgSend(ptr %cenc, ptr %sel_setb, ptr %b_par, i64 0, i64 2)
+  call void (ptr, ptr, ptr, ptr) @objc_msgSend(ptr %cenc, ptr %sel_disp, ptr %sz_grid, ptr %sz_tpg)
+  call void (ptr, ptr) @objc_msgSend(ptr %cenc, ptr %sel_ende)
+  call void (ptr, ptr) @objc_msgSend(ptr %cbuf, ptr %sel_comm)
+  call void (ptr, ptr) @objc_msgSend(ptr %cbuf, ptr %sel_wait)
+
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %buf, ptr align 1 %p_out, i64 %npix, i1 false)
+  %_ul1 = call i32 @pthread_mutex_unlock(ptr @g_mtl_mtx)
+  ret i32 1
+unlock_0:
+  %_ul0 = call i32 @pthread_mutex_unlock(ptr @g_mtl_mtx)
+  br label %ret0
+ret0:
+  ret i32 0
 }

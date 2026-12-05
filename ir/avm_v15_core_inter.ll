@@ -118,7 +118,9 @@ declare void @avm_v15_decode_block_intra(ptr, ptr, i32, i32, i32)
 declare i32 @avm_v15_decode_txb_ex(ptr, ptr, i32, i32, i32, i32, ptr, i32, ptr)
 declare void @avm_v15_clear_txb_ent(ptr, i32, i32, i32, i32)
 declare void @avm_v15_idct2d_add_8bit(ptr, ptr, i32, i32)
+declare void @avm_v15_idct2d_dc_add_8bit(i32, ptr, i32, i32)
 declare void @avm_v15_idct2d_rect_add_8bit(ptr, ptr, i32, i32)
+declare void @avm_v15_decode_block_intra_mt(ptr, ptr, i32, i32, i32, ptr)
 declare void @avm_v15_idtx2d_add_8bit(ptr, ptr, i32, i32)
 declare void @avm_v15_mc_8bit(ptr, i32, i32, i32, ptr, i32, i32, i32, i32, i32, i32, i32, i32)
 declare i32 @avm_v15_lpf_q_thresh(i32)
@@ -1638,8 +1640,21 @@ rd_ii:
 
 ; --- Intra block inside an Inter frame ---
 do_intra:
+  %p_mt_in = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 44
+  %mt_in = load ptr, ptr %p_mt_in, align 8
+  %has_mt_in = icmp ne ptr %mt_in, null
+  %in_bsl_d = and i32 %bsl, 255
+  %in_small = icmp slt i32 %in_bsl_d, 5
+  %in_async = and i1 %has_mt_in, %in_small
+  br i1 %in_async, label %do_intra_mt, label %do_intra_sync
+do_intra_mt:
+  call void @avm_v15_decode_block_intra_mt(ptr %core, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bsl, ptr %mt_in)
+  br label %do_intra_done
+do_intra_sync:
   call void @avm_mt_try_flush(ptr %ictx)
   call void @avm_v15_decode_block_intra(ptr %core, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bsl)
+  br label %do_intra_done
+do_intra_done:
   call void @avm_v15_mark_coded_rect(ptr %core, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi, i32 0)
   ; flags = mode=3(<<6) | ref=15(<<2) = 252
   call void @avm_mi_fill_rect(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi, i32 252, i32 0, i32 0)
@@ -2026,8 +2041,7 @@ bi_unit:
   %p_mt_b = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 44
   %mt_b = load ptr, ptr %p_mt_b, align 8
   %mt_b_ok = icmp ne ptr %mt_b, null
-  %by_async = and i1 %mt_b_ok, %by_inb
-  br i1 %by_async, label %bi_y_async, label %bi_y_sync
+  br i1 %mt_b_ok, label %bi_y_async, label %bi_y_sync
 
 bi_y_async:
   br i1 %is_sk_b, label %bi_ya_sk, label %bi_ya_tx
@@ -2048,7 +2062,7 @@ bi_ya_tx:
 bi_ya_enq:
   %ya_kind = phi i32 [ 0, %bi_ya_sk ], [ %ya_k1, %bi_ya_tx ]
   %ya_enq_fn = load ptr, ptr %mt_b, align 8
-  call void %ya_enq_fn(ptr %mt_b, ptr %ref_y, i32 %ys, i32 %fw, i32 %fh, ptr %by_dst, i32 %by_str, i32 64, i32 64, i32 %ux_i, i32 %uy_i, i32 %mv_r16, i32 %mv_c16, i32 %ifilt, i32 %ya_kind, i32 4, ptr %dq)
+  call void %ya_enq_fn(ptr %mt_b, ptr %ref_y, i32 %ys, i32 %fw, i32 %fh, ptr %by_fp, i32 %ys, i32 64, i32 64, i32 %ux_i, i32 %uy_i, i32 %mv_r16, i32 %mv_c16, i32 %ifilt, i32 %ya_kind, i32 4, ptr %dq)
   br label %bi_y_cp_d
 
 bi_y_sync:
@@ -2112,8 +2126,7 @@ bi_uv:
   %bu_dst = select i1 %buv_inb, ptr %bu_fp, ptr %blk_u
   %bv_dst = select i1 %buv_inb, ptr %bv_fp, ptr %blk_v
   %buv_str = select i1 %buv_inb, i32 %uvs, i32 %ucw_b
-  %buv_async = and i1 %mt_b_ok, %buv_inb
-  br i1 %buv_async, label %bi_uv_async, label %bi_uv_sync
+  br i1 %mt_b_ok, label %bi_uv_async, label %bi_uv_sync
 
 bi_uv_async:
   %uva_rk = select i1 %is_uri1, i32 3, i32 4
@@ -2123,8 +2136,8 @@ bi_uva_sk:
   call void @avm_v15_clear_txb_ent(ptr %core, i32 1, i32 %ucr_i, i32 %ucc_i, i32 4)
   call void @avm_v15_clear_txb_ent(ptr %core, i32 2, i32 %ucr_i, i32 %ucc_i, i32 4)
   %uva_fn_s = load ptr, ptr %mt_b, align 8
-  call void %uva_fn_s(ptr %mt_b, ptr %ref_u, i32 %uvs, i32 %uv_w, i32 %uv_h, ptr %bu_dst, i32 %buv_str, i32 %ucw_b, i32 %uch_b, i32 %ucx_i, i32 %ucy_i, i32 %mv_r, i32 %mv_c, i32 %ifilt, i32 0, i32 4, ptr null)
-  call void %uva_fn_s(ptr %mt_b, ptr %ref_v, i32 %uvs, i32 %uv_w, i32 %uv_h, ptr %bv_dst, i32 %buv_str, i32 %ucw_b, i32 %uch_b, i32 %ucx_i, i32 %ucy_i, i32 %mv_r, i32 %mv_c, i32 %ifilt, i32 0, i32 4, ptr null)
+  call void %uva_fn_s(ptr %mt_b, ptr %ref_u, i32 %uvs, i32 %uv_w, i32 %uv_h, ptr %bu_fp, i32 %uvs, i32 %ucw_b, i32 %uch_b, i32 %ucx_i, i32 %ucy_i, i32 %mv_r, i32 %mv_c, i32 %ifilt, i32 0, i32 4, ptr null)
+  call void %uva_fn_s(ptr %mt_b, ptr %ref_v, i32 %uvs, i32 %uv_w, i32 %uv_h, ptr %bv_fp, i32 %uvs, i32 %ucw_b, i32 %uch_b, i32 %ucx_i, i32 %ucy_i, i32 %mv_r, i32 %mv_c, i32 %ifilt, i32 0, i32 4, ptr null)
   br label %bi_c64_l
 bi_uva_tx:
   %eua_b = call i32 @avm_v15_decode_txb_ex(ptr %core, ptr %m, i32 1, i32 %ucr_i, i32 %ucc_i, i32 4, ptr %dq, i32 1, ptr null)
@@ -2135,14 +2148,14 @@ bi_uva_tx:
   %ua_tk = select i1 %ua_dc_ok, i32 5, i32 %uva_tk
   %ua_k = select i1 %hua_b, i32 %ua_tk, i32 0
   %uva_fn_t = load ptr, ptr %mt_b, align 8
-  call void %uva_fn_t(ptr %mt_b, ptr %ref_u, i32 %uvs, i32 %uv_w, i32 %uv_h, ptr %bu_dst, i32 %buv_str, i32 %ucw_b, i32 %uch_b, i32 %ucx_i, i32 %ucy_i, i32 %mv_r, i32 %mv_c, i32 %ifilt, i32 %ua_k, i32 4, ptr %dq)
+  call void %uva_fn_t(ptr %mt_b, ptr %ref_u, i32 %uvs, i32 %uv_w, i32 %uv_h, ptr %bu_fp, i32 %uvs, i32 %ucw_b, i32 %uch_b, i32 %ucx_i, i32 %ucy_i, i32 %mv_r, i32 %mv_c, i32 %ifilt, i32 %ua_k, i32 4, ptr %dq)
   %eva_b = call i32 @avm_v15_decode_txb_ex(ptr %core, ptr %m, i32 2, i32 %ucr_i, i32 %ucc_i, i32 4, ptr %dq, i32 %v_int_b, ptr null)
   %hva_b = icmp sgt i32 %eva_b, 0
   %va_dc = icmp eq i32 %eva_b, 1
   %va_dc_ok = and i1 %va_dc, %ua_sq
   %va_tk = select i1 %va_dc_ok, i32 5, i32 %uva_tk
   %va_k = select i1 %hva_b, i32 %va_tk, i32 0
-  call void %uva_fn_t(ptr %mt_b, ptr %ref_v, i32 %uvs, i32 %uv_w, i32 %uv_h, ptr %bv_dst, i32 %buv_str, i32 %ucw_b, i32 %uch_b, i32 %ucx_i, i32 %ucy_i, i32 %mv_r, i32 %mv_c, i32 %ifilt, i32 %va_k, i32 4, ptr %dq)
+  call void %uva_fn_t(ptr %mt_b, ptr %ref_v, i32 %uvs, i32 %uv_w, i32 %uv_h, ptr %bv_fp, i32 %uvs, i32 %ucw_b, i32 %uch_b, i32 %ucx_i, i32 %ucy_i, i32 %mv_r, i32 %mv_c, i32 %ifilt, i32 %va_k, i32 4, ptr %dq)
   br label %bi_c64_l
 
 bi_uv_sync:
@@ -2243,9 +2256,7 @@ small_inter:
   %p_mt_s = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 44
   %mt_s = load ptr, ptr %p_mt_s, align 8
   %mt_s_ok = icmp ne ptr %mt_s, null
-  %s_inb_both = and i1 %sy_inb, %suv_inb
-  %s_async = and i1 %mt_s_ok, %s_inb_both
-  br i1 %s_async, label %small_async, label %small_sync
+  br i1 %mt_s_ok, label %small_async, label %small_sync
 
 small_async:
   %cra = ashr i32 %mi_row, 1
@@ -2257,9 +2268,9 @@ sa_skip:
   call void @avm_v15_clear_txb_ent(ptr %core, i32 0, i32 %mi_row, i32 %mi_col, i32 %bsl)
   call void @avm_v15_clear_txb_ent(ptr %core, i32 1, i32 %cra, i32 %cca, i32 %c_bsl)
   call void @avm_v15_clear_txb_ent(ptr %core, i32 2, i32 %cra, i32 %cca, i32 %c_bsl)
-  call void %sa_fn(ptr %mt_s, ptr %ref_y, i32 %ys, i32 %fw, i32 %fh, ptr %sy_dst, i32 %sy_str, i32 %bw, i32 %bw, i32 %bx, i32 %by, i32 %mv_r16, i32 %mv_c16, i32 %ifilt, i32 0, i32 %bsl, ptr null)
-  call void %sa_fn(ptr %mt_s, ptr %ref_u, i32 %uvs, i32 %uv_w, i32 %uv_h, ptr %su_dst, i32 %suv_str, i32 %cbw, i32 %cbw, i32 %cbx, i32 %cby, i32 %mv_r, i32 %mv_c, i32 %ifilt, i32 0, i32 %c_bsl, ptr null)
-  call void %sa_fn(ptr %mt_s, ptr %ref_v, i32 %uvs, i32 %uv_w, i32 %uv_h, ptr %sv_dst, i32 %suv_str, i32 %cbw, i32 %cbw, i32 %cbx, i32 %cby, i32 %mv_r, i32 %mv_c, i32 %ifilt, i32 0, i32 %c_bsl, ptr null)
+  call void %sa_fn(ptr %mt_s, ptr %ref_y, i32 %ys, i32 %fw, i32 %fh, ptr %sy_fp, i32 %ys, i32 %bw, i32 %bw, i32 %bx, i32 %by, i32 %mv_r16, i32 %mv_c16, i32 %ifilt, i32 0, i32 %bsl, ptr null)
+  call void %sa_fn(ptr %mt_s, ptr %ref_u, i32 %uvs, i32 %uv_w, i32 %uv_h, ptr %su_fp, i32 %uvs, i32 %cbw, i32 %cbw, i32 %cbx, i32 %cby, i32 %mv_r, i32 %mv_c, i32 %ifilt, i32 0, i32 %c_bsl, ptr null)
+  call void %sa_fn(ptr %mt_s, ptr %ref_v, i32 %uvs, i32 %uv_w, i32 %uv_h, ptr %sv_fp, i32 %uvs, i32 %cbw, i32 %cbw, i32 %cbx, i32 %cby, i32 %mv_r, i32 %mv_c, i32 %ifilt, i32 0, i32 %c_bsl, ptr null)
   br label %sa_done
 sa_txb:
   %p_itxa = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 41, i64 0
@@ -2272,19 +2283,19 @@ sa_txb:
   %sa_yk_idct = select i1 %sa_ydc, i32 5, i32 1
   %sa_yk0 = select i1 %sa_uid, i32 2, i32 %sa_yk_idct
   %sa_yk = select i1 %hya, i32 %sa_yk0, i32 0
-  call void %sa_fn(ptr %mt_s, ptr %ref_y, i32 %ys, i32 %fw, i32 %fh, ptr %sy_dst, i32 %sy_str, i32 %bw, i32 %bw, i32 %bx, i32 %by, i32 %mv_r16, i32 %mv_c16, i32 %ifilt, i32 %sa_yk, i32 %bsl, ptr %dq)
+  call void %sa_fn(ptr %mt_s, ptr %ref_y, i32 %ys, i32 %fw, i32 %fh, ptr %sy_fp, i32 %ys, i32 %bw, i32 %bw, i32 %bx, i32 %by, i32 %mv_r16, i32 %mv_c16, i32 %ifilt, i32 %sa_yk, i32 %bsl, ptr %dq)
   %eua = call i32 @avm_v15_decode_txb_ex(ptr %core, ptr %m, i32 1, i32 %cra, i32 %cca, i32 %c_bsl, ptr %dq, i32 1, ptr null)
   %hua = icmp sgt i32 %eua, 0
   %sa_udc = icmp eq i32 %eua, 1
   %sa_uk0 = select i1 %sa_udc, i32 5, i32 1
   %sa_uk = select i1 %hua, i32 %sa_uk0, i32 0
-  call void %sa_fn(ptr %mt_s, ptr %ref_u, i32 %uvs, i32 %uv_w, i32 %uv_h, ptr %su_dst, i32 %suv_str, i32 %cbw, i32 %cbw, i32 %cbx, i32 %cby, i32 %mv_r, i32 %mv_c, i32 %ifilt, i32 %sa_uk, i32 %c_bsl, ptr %dq)
+  call void %sa_fn(ptr %mt_s, ptr %ref_u, i32 %uvs, i32 %uv_w, i32 %uv_h, ptr %su_fp, i32 %uvs, i32 %cbw, i32 %cbw, i32 %cbx, i32 %cby, i32 %mv_r, i32 %mv_c, i32 %ifilt, i32 %sa_uk, i32 %c_bsl, ptr %dq)
   %eva = call i32 @avm_v15_decode_txb_ex(ptr %core, ptr %m, i32 2, i32 %cra, i32 %cca, i32 %c_bsl, ptr %dq, i32 1, ptr null)
   %hva = icmp sgt i32 %eva, 0
   %sa_vdc = icmp eq i32 %eva, 1
   %sa_vk0 = select i1 %sa_vdc, i32 5, i32 1
   %sa_vk = select i1 %hva, i32 %sa_vk0, i32 0
-  call void %sa_fn(ptr %mt_s, ptr %ref_v, i32 %uvs, i32 %uv_w, i32 %uv_h, ptr %sv_dst, i32 %suv_str, i32 %cbw, i32 %cbw, i32 %cbx, i32 %cby, i32 %mv_r, i32 %mv_c, i32 %ifilt, i32 %sa_vk, i32 %c_bsl, ptr %dq)
+  call void %sa_fn(ptr %mt_s, ptr %ref_v, i32 %uvs, i32 %uv_w, i32 %uv_h, ptr %sv_fp, i32 %uvs, i32 %cbw, i32 %cbw, i32 %cbx, i32 %cby, i32 %mv_r, i32 %mv_c, i32 %ifilt, i32 %sa_vk, i32 %c_bsl, ptr %dq)
   br label %sa_done
 sa_done:
   call void @avm_v15_mark_coded_and_dc(ptr %core, i32 %mi_row, i32 %mi_col, i32 %bsl, i32 1)
@@ -2321,6 +2332,13 @@ idtx_y:
   call void @avm_v15_idtx2d_add_8bit(ptr %dq, ptr %sy_dst, i32 %sy_str, i32 %bsl)
   br label %txb_u
 idct_y:
+  %ey_dc = icmp eq i32 %ey, 1
+  br i1 %ey_dc, label %idct_y_dc, label %idct_y_full
+idct_y_dc:
+  %ydc0 = load i32, ptr %dq, align 16
+  call void @avm_v15_idct2d_dc_add_8bit(i32 %ydc0, ptr %sy_dst, i32 %sy_str, i32 %bsl)
+  br label %txb_u
+idct_y_full:
   call void @avm_v15_idct2d_add_8bit(ptr %dq, ptr %sy_dst, i32 %sy_str, i32 %bsl)
   br label %txb_u
 txb_u:
@@ -2328,6 +2346,13 @@ txb_u:
   %hu = icmp sgt i32 %eu, 0
   br i1 %hu, label %idct_u, label %txb_v
 idct_u:
+  %eu_dc = icmp eq i32 %eu, 1
+  br i1 %eu_dc, label %idct_u_dc, label %idct_u_full
+idct_u_dc:
+  %udc0 = load i32, ptr %dq, align 16
+  call void @avm_v15_idct2d_dc_add_8bit(i32 %udc0, ptr %su_dst, i32 %suv_str, i32 %c_bsl)
+  br label %txb_v
+idct_u_full:
   call void @avm_v15_idct2d_add_8bit(ptr %dq, ptr %su_dst, i32 %suv_str, i32 %c_bsl)
   br label %txb_v
 txb_v:
@@ -2335,6 +2360,13 @@ txb_v:
   %hv = icmp sgt i32 %ev, 0
   br i1 %hv, label %idct_v, label %write_out
 idct_v:
+  %ev_dc = icmp eq i32 %ev, 1
+  br i1 %ev_dc, label %idct_v_dc, label %idct_v_full
+idct_v_dc:
+  %vdc0 = load i32, ptr %dq, align 16
+  call void @avm_v15_idct2d_dc_add_8bit(i32 %vdc0, ptr %sv_dst, i32 %suv_str, i32 %c_bsl)
+  br label %write_out
+idct_v_full:
   call void @avm_v15_idct2d_add_8bit(ptr %dq, ptr %sv_dst, i32 %suv_str, i32 %c_bsl)
   br label %write_out
 

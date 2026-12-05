@@ -2893,6 +2893,142 @@ done:
   ret void
 }
 
+; Joint Compound SAD: sum |src - ((lbuf + gold(mv1) + 1) >> 1)|
+define internal i32 @qt_mc_sad_comp(
+    ptr %src, ptr %lbuf, ptr %gold, i32 %w, i32 %rh, i32 %y0,
+    i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy) {
+entry:
+  %wm1 = sub i32 %w, 1
+  %hm1 = sub i32 %rh, 1
+  %ix = ashr i32 %mvx, 2
+  %iy = ashr i32 %mvy, 2
+  %fx = and i32 %mvx, 3
+  %fy = and i32 %mvy, 3
+  %is_hx = icmp ne i32 %fx, 0
+  %is_hy = icmp ne i32 %fy, 0
+  %any_h = or i1 %is_hx, %is_hy
+  %big = icmp sge i32 %bw, 16
+  %st = select i1 %big, i32 2, i32 1
+  br label %yl
+yl:
+  %j = phi i32 [ 0, %entry ], [ %jn, %ye ]
+  %sad_y = phi i32 [ 0, %entry ], [ %sad_x, %ye ]
+  %sy = add i32 %y, %j
+  %ry_g = add i32 %sy, %y0
+  %ry0 = add i32 %ry_g, %iy
+  %ry = call i32 @qt_clamp(i32 %ry0, i32 0, i32 %hm1)
+  %srow = mul i32 %sy, %w
+  %rrow = mul i32 %ry, %w
+  %lrow = mul i32 %j, %bw
+  br label %xl
+xl:
+  %i = phi i32 [ 0, %yl ], [ %in, %xl_e ]
+  %sad_c = phi i32 [ %sad_y, %yl ], [ %sad_x, %xl_e ]
+  %sx = add i32 %x, %i
+  %rx0 = add i32 %sx, %ix
+  %si = add i32 %srow, %sx
+  %li = add i32 %lrow, %i
+  %ps = getelementptr inbounds i8, ptr %src, i32 %si
+  %pl = getelementptr inbounds i8, ptr %lbuf, i32 %li
+  %sb = load i8, ptr %ps, align 1
+  %lb = load i8, ptr %pl, align 1
+  %sv = zext i8 %sb to i32
+  %lv = zext i8 %lb to i32
+  br i1 %any_h, label %half_p, label %int_p
+int_p:
+  %rx = call i32 @qt_clamp(i32 %rx0, i32 0, i32 %wm1)
+  %ri = add i32 %rrow, %rx
+  %pr = getelementptr inbounds i8, ptr %gold, i32 %ri
+  %rb = load i8, ptr %pr, align 1
+  %rv0 = zext i8 %rb to i32
+  br label %xl_e
+half_p:
+  %rv_h = call i32 @qt_sample_hp(ptr %gold, i32 %w, i32 %wm1, i32 %hm1, i32 %rx0, i32 %ry0, i32 %fx, i32 %fy)
+  br label %xl_e
+xl_e:
+  %gv = phi i32 [ %rv0, %int_p ], [ %rv_h, %half_p ]
+  %sum_lg = add i32 %lv, %gv
+  %sum_r = add i32 %sum_lg, 1
+  %comp = lshr i32 %sum_r, 1
+  %df = sub i32 %sv, %comp
+  %adf = call i32 @qt_abs(i32 %df)
+  %sad_x = add i32 %sad_c, %adf
+  %in = add i32 %i, %st
+  %xc = icmp slt i32 %in, %bw
+  br i1 %xc, label %xl, label %ye
+ye:
+  %jn = add i32 %j, %st
+  %yc = icmp slt i32 %jn, %bh
+  br i1 %yc, label %yl, label %done
+done:
+  ret i32 %sad_x
+}
+
+; Joint Compound MV Refinement (step = 4, 2, 1 qpel) minimizing |src - (lbuf + gold(mv1))/2| + mv_cost
+define internal void @qt_me_refine_comp(
+    ptr %src, ptr %lbuf, ptr %gold, i32 %w, i32 %rh, i32 %y0,
+    i32 %x, i32 %y, i32 %bw, i32 %bh,
+    i32 %init_x, i32 %init_y, i32 %seed_x, i32 %seed_y, i32 %lam,
+    ptr %out_mvx, ptr %out_mvy) {
+entry:
+  %si_r = call i32 @qt_mc_sad_comp(ptr %src, ptr %lbuf, ptr %gold, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %init_x, i32 %init_y)
+  %ci = call i32 @qt_mv_cost(i32 %init_x, i32 %init_y, i32 %seed_x, i32 %seed_y, i32 %lam)
+  %is = add i32 %si_r, %ci
+  br label %step_l
+step_l:
+  %step = phi i32 [ 4, %entry ], [ %step_n, %step_l ]
+  %bx = phi i32 [ %init_x, %entry ], [ %bx4, %step_l ]
+  %by = phi i32 [ %init_y, %entry ], [ %by4, %step_l ]
+  %bs = phi i32 [ %is, %entry ], [ %bs4, %step_l ]
+  %x_l0 = sub i32 %bx, %step
+  %x_l = call i32 @qt_clamp(i32 %x_l0, i32 -124, i32 124)
+  %sl_r = call i32 @qt_mc_sad_comp(ptr %src, ptr %lbuf, ptr %gold, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %x_l, i32 %by)
+  %cl = call i32 @qt_mv_cost(i32 %x_l, i32 %by, i32 %seed_x, i32 %seed_y, i32 %lam)
+  %sl = add i32 %sl_r, %cl
+  %bl = icmp slt i32 %sl, %bs
+  %bx1 = select i1 %bl, i32 %x_l, i32 %bx
+  %by1 = select i1 %bl, i32 %by, i32 %by
+  %bs1 = select i1 %bl, i32 %sl, i32 %bs
+
+  %x_r0 = add i32 %bx, %step
+  %x_r = call i32 @qt_clamp(i32 %x_r0, i32 -124, i32 124)
+  %sr_r = call i32 @qt_mc_sad_comp(ptr %src, ptr %lbuf, ptr %gold, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %x_r, i32 %by)
+  %cr = call i32 @qt_mv_cost(i32 %x_r, i32 %by, i32 %seed_x, i32 %seed_y, i32 %lam)
+  %sr = add i32 %sr_r, %cr
+  %br_c = icmp slt i32 %sr, %bs1
+  %bx2 = select i1 %br_c, i32 %x_r, i32 %bx1
+  %by2 = select i1 %br_c, i32 %by, i32 %by1
+  %bs2 = select i1 %br_c, i32 %sr, i32 %bs1
+
+  %y_u0 = sub i32 %by, %step
+  %y_u = call i32 @qt_clamp(i32 %y_u0, i32 -124, i32 124)
+  %su_r = call i32 @qt_mc_sad_comp(ptr %src, ptr %lbuf, ptr %gold, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %bx, i32 %y_u)
+  %cu = call i32 @qt_mv_cost(i32 %bx, i32 %y_u, i32 %seed_x, i32 %seed_y, i32 %lam)
+  %su = add i32 %su_r, %cu
+  %bu = icmp slt i32 %su, %bs2
+  %bx3 = select i1 %bu, i32 %bx, i32 %bx2
+  %by3 = select i1 %bu, i32 %y_u, i32 %by2
+  %bs3 = select i1 %bu, i32 %su, i32 %bs2
+
+  %y_d0 = add i32 %by, %step
+  %y_d = call i32 @qt_clamp(i32 %y_d0, i32 -124, i32 124)
+  %sd_r = call i32 @qt_mc_sad_comp(ptr %src, ptr %lbuf, ptr %gold, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %bx, i32 %y_d)
+  %cd = call i32 @qt_mv_cost(i32 %bx, i32 %y_d, i32 %seed_x, i32 %seed_y, i32 %lam)
+  %sd = add i32 %sd_r, %cd
+  %bd = icmp slt i32 %sd, %bs3
+  %bx4 = select i1 %bd, i32 %bx, i32 %bx3
+  %by4 = select i1 %bd, i32 %y_d, i32 %by3
+  %bs4 = select i1 %bd, i32 %sd, i32 %bs3
+
+  %step_n = lshr i32 %step, 1
+  %cont = icmp sgt i32 %step_n, 0
+  br i1 %cont, label %step_l, label %done
+done:
+  store i32 %bx4, ptr %out_mvx, align 4
+  store i32 %by4, ptr %out_mvy, align 4
+  ret void
+}
+
 define internal void @qt_mc_copy(ptr %prev, ptr %dst, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy) {
 entry:
   %z1 = icmp eq i32 %mvx, 0
@@ -4017,6 +4153,9 @@ eval_gc:
   %gmvy_p = alloca i32, align 4
   %lam_r1 = shl i32 %lam_mv, 1
   call void @qt_me_refine(ptr %src, ptr %gold, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %pmvx1, i32 %pmvy1, i32 %lam_r1, ptr %gmvx_p, ptr %gmvy_p)
+  %gmvx0 = load i32, ptr %gmvx_p, align 4
+  %gmvy0 = load i32, ptr %gmvy_p, align 4
+  call void @qt_me_refine_comp(ptr %src, ptr %lbuf, ptr %gold, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %gmvx0, i32 %gmvy0, i32 %pmvx1, i32 %pmvy1, i32 %lam_r1, ptr %gmvx_p, ptr %gmvy_p)
   %gmvx = load i32, ptr %gmvx_p, align 4
   %gmvy = load i32, ptr %gmvy_p, align 4
   %dmx1 = sub i32 %gmvx, %pmvx1

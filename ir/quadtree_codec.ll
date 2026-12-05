@@ -2795,16 +2795,37 @@ gpu_cand:
   %cg = call i32 @qt_mv_cost(i32 %gmx, i32 %gmy, i32 %seed_x, i32 %seed_y, i32 %lam)
   %sg = add i32 %sg_r, %cg
   %use_g = icmp slt i32 %sg, %is0
-  %ix_g = select i1 %use_g, i32 %gmx, i32 %ix0
-  %iy_g = select i1 %use_g, i32 %gmy, i32 %iy0
-  %is_g = select i1 %use_g, i32 %sg, i32 %is0
+  %ix_g0 = select i1 %use_g, i32 %gmx, i32 %ix0
+  %iy_g0 = select i1 %use_g, i32 %gmy, i32 %iy0
+  %is_g0 = select i1 %use_g, i32 %sg, i32 %is0
+  br i1 %ge32_g, label %gpu_cand2, label %step_l
+gpu_cand2:
+  %gx_3q = mul i32 %gx_off, 3
+  %gy_3q = mul i32 %gy_off, 3
+  %gx_c2 = add i32 %x, %gx_3q
+  %gy_c2 = add i32 %y_abs, %gy_3q
+  %gh2 = call i32 @ironav2_metal_me_lookup(ptr %prev, i32 %gx_c2, i32 %gy_c2, ptr %gmx_p, ptr %gmy_p)
+  %hg2 = icmp ne i32 %gh2, 0
+  br i1 %hg2, label %gpu_c2_eval, label %step_l
+gpu_c2_eval:
+  %gmx2_0 = load i32, ptr %gmx_p, align 4
+  %gmy2_0 = load i32, ptr %gmy_p, align 4
+  %gmx2 = call i32 @qt_clamp(i32 %gmx2_0, i32 -124, i32 124)
+  %gmy2 = call i32 @qt_clamp(i32 %gmy2_0, i32 -124, i32 124)
+  %sg2_r = call i32 @qt_mc_sad(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %gmx2, i32 %gmy2)
+  %cg2 = call i32 @qt_mv_cost(i32 %gmx2, i32 %gmy2, i32 %seed_x, i32 %seed_y, i32 %lam)
+  %sg2 = add i32 %sg2_r, %cg2
+  %use_g2 = icmp slt i32 %sg2, %is_g0
+  %ix_g2 = select i1 %use_g2, i32 %gmx2, i32 %ix_g0
+  %iy_g2 = select i1 %use_g2, i32 %gmy2, i32 %iy_g0
+  %is_g2 = select i1 %use_g2, i32 %sg2, i32 %is_g0
   br label %step_l
 step_l:
   ; Steps in quarter-pel units: 64..1 on CPU-only, or 32..1 when seeded by Metal GPU 2D search!
-  %step = phi i32 [ 64, %entry ], [ 32, %gpu_cand ], [ %step_n, %step_e ]
-  %bx = phi i32 [ %ix0, %entry ], [ %ix_g, %gpu_cand ], [ %bx_e, %step_e ]
-  %by = phi i32 [ %iy0, %entry ], [ %iy_g, %gpu_cand ], [ %by_e, %step_e ]
-  %bs = phi i32 [ %is0, %entry ], [ %is_g, %gpu_cand ], [ %bs_e, %step_e ]
+  %step = phi i32 [ 64, %entry ], [ 32, %gpu_cand ], [ 32, %gpu_cand2 ], [ 32, %gpu_c2_eval ], [ %step_n, %step_e ]
+  %bx = phi i32 [ %ix0, %entry ], [ %ix_g0, %gpu_cand ], [ %ix_g0, %gpu_cand2 ], [ %ix_g2, %gpu_c2_eval ], [ %bx_e, %step_e ]
+  %by = phi i32 [ %iy0, %entry ], [ %iy_g0, %gpu_cand ], [ %iy_g0, %gpu_cand2 ], [ %iy_g2, %gpu_c2_eval ], [ %by_e, %step_e ]
+  %bs = phi i32 [ %is0, %entry ], [ %is_g0, %gpu_cand ], [ %is_g0, %gpu_cand2 ], [ %is_g2, %gpu_c2_eval ], [ %bs_e, %step_e ]
   %x_l0 = sub i32 %bx, %step
   %x_l = call i32 @qt_clamp(i32 %x_l0, i32 -124, i32 124)
   %sl_r = call i32 @qt_mc_sad(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %x_l, i32 %by)

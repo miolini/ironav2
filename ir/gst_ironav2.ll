@@ -881,7 +881,7 @@ entry:
   %q_l0_0 = sub i32 %qp, 40
   %q_l0 = select i1 %is_l0, i32 %q_l0_0, i32 0
   %q_l1_0 = sub i32 %qp, 28
-  %q_l2_0 = sub i32 %qp, 19
+  %q_l2_0 = sub i32 %qp, 20
   %q_p2_0 = sub i32 %qp, 17
   %qp_t1 = select i1 %is_l2, i32 %q_l2_0, i32 %q_p2_0
   %qp_t2 = select i1 %is_l1, i32 %q_l1_0, i32 %qp_t1

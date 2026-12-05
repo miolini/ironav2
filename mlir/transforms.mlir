@@ -1418,7 +1418,7 @@ module {
     %c32 = arith.constant 32 : index
     %c1024 = arith.constant 1024 : index
     %c0_i32 = arith.constant 0 : i32
-    %c4_i32 = arith.constant 4 : i32
+    %c1_i32 = arith.constant 1 : i32
 
     // Zero out entire 32x32 output (AV2 high-frequency zero-out outside top-left 16x16)
     scf.for %z = %c0 to %c1024 step %c1 {
@@ -1435,7 +1435,7 @@ module {
           %n_i32 = arith.index_cast %n : index to i32
           %iidx = arith.addi %rb32, %n : index
           %v = memref.load %in[%iidx] : memref<1024xi32>
-          %vs = arith.shli %v, %c4_i32 : i32
+          %vs = arith.shli %v, %c1_i32 : i32
           %w = func.call @dct32_coeff(%tab, %k_i32, %n_i32) : (memref<33xi32>, i32, i32) -> i32
           %p = arith.muli %vs, %w : i32
           %na = arith.addi %acc, %p : i32
@@ -1518,7 +1518,10 @@ module {
           scf.yield %na : i32
         }
         %x = func.call @round_shift12(%sum) : (i32) -> i32
-        %val = func.call @round_shift12(%x) : (i32) -> i32
+        %c256_i32 = arith.constant 256 : i32
+        %c9_i32 = arith.constant 9 : i32
+        %xr = arith.addi %x, %c256_i32 : i32
+        %val = arith.shrsi %xr, %c9_i32 : i32
         %oidx = arith.addi %rb32, %n : index
         memref.store %val, %out[%oidx] : memref<1024xi32>
       }

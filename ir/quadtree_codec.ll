@@ -2144,6 +2144,75 @@ done:
   ret i32 %pure_sad
 }
 
+define internal void @qt_me_refine(
+    ptr %src, ptr %ref1, i32 %w, i32 %h,
+    i32 %x, i32 %y, i32 %bw, i32 %bh,
+    i32 %seed_x, i32 %seed_y, i32 %lam,
+    ptr %out_mvx, ptr %out_mvy) {
+entry:
+  %ss = call i32 @qt_mc_sad(ptr %src, ptr %ref1, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %seed_x, i32 %seed_y)
+  %s0_r = call i32 @qt_mc_sad(ptr %src, ptr %ref1, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 0, i32 0)
+  %c0 = call i32 @qt_mv_cost(i32 0, i32 0, i32 %seed_x, i32 %seed_y, i32 %lam)
+  %s0 = add i32 %s0_r, %c0
+  %use_s = icmp sle i32 %ss, %s0
+  %ix = select i1 %use_s, i32 %seed_x, i32 0
+  %iy = select i1 %use_s, i32 %seed_y, i32 0
+  %is = select i1 %use_s, i32 %ss, i32 %s0
+  br label %step_l
+step_l:
+  %step = phi i32 [ 16, %entry ], [ %step_n, %step_l ]
+  %bx = phi i32 [ %ix, %entry ], [ %bx4, %step_l ]
+  %by = phi i32 [ %iy, %entry ], [ %by4, %step_l ]
+  %bs = phi i32 [ %is, %entry ], [ %bs4, %step_l ]
+  %x_l0 = sub i32 %bx, %step
+  %x_l = call i32 @qt_clamp(i32 %x_l0, i32 -124, i32 124)
+  %sl_r = call i32 @qt_mc_sad(ptr %src, ptr %ref1, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %x_l, i32 %by)
+  %cl = call i32 @qt_mv_cost(i32 %x_l, i32 %by, i32 %seed_x, i32 %seed_y, i32 %lam)
+  %sl = add i32 %sl_r, %cl
+  %bl = icmp slt i32 %sl, %bs
+  %bx1 = select i1 %bl, i32 %x_l, i32 %bx
+  %by1 = select i1 %bl, i32 %by, i32 %by
+  %bs1 = select i1 %bl, i32 %sl, i32 %bs
+
+  %x_r0 = add i32 %bx, %step
+  %x_r = call i32 @qt_clamp(i32 %x_r0, i32 -124, i32 124)
+  %sr_r = call i32 @qt_mc_sad(ptr %src, ptr %ref1, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %x_r, i32 %by)
+  %cr = call i32 @qt_mv_cost(i32 %x_r, i32 %by, i32 %seed_x, i32 %seed_y, i32 %lam)
+  %sr = add i32 %sr_r, %cr
+  %br_c = icmp slt i32 %sr, %bs1
+  %bx2 = select i1 %br_c, i32 %x_r, i32 %bx1
+  %by2 = select i1 %br_c, i32 %by, i32 %by1
+  %bs2 = select i1 %br_c, i32 %sr, i32 %bs1
+
+  %y_u0 = sub i32 %by, %step
+  %y_u = call i32 @qt_clamp(i32 %y_u0, i32 -124, i32 124)
+  %su_r = call i32 @qt_mc_sad(ptr %src, ptr %ref1, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %bx, i32 %y_u)
+  %cu = call i32 @qt_mv_cost(i32 %bx, i32 %y_u, i32 %seed_x, i32 %seed_y, i32 %lam)
+  %su = add i32 %su_r, %cu
+  %bu = icmp slt i32 %su, %bs2
+  %bx3 = select i1 %bu, i32 %bx, i32 %bx2
+  %by3 = select i1 %bu, i32 %y_u, i32 %by2
+  %bs3 = select i1 %bu, i32 %su, i32 %bs2
+
+  %y_d0 = add i32 %by, %step
+  %y_d = call i32 @qt_clamp(i32 %y_d0, i32 -124, i32 124)
+  %sd_r = call i32 @qt_mc_sad(ptr %src, ptr %ref1, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %bx, i32 %y_d)
+  %cd = call i32 @qt_mv_cost(i32 %bx, i32 %y_d, i32 %seed_x, i32 %seed_y, i32 %lam)
+  %sd = add i32 %sd_r, %cd
+  %bd = icmp slt i32 %sd, %bs3
+  %bx4 = select i1 %bd, i32 %bx, i32 %bx3
+  %by4 = select i1 %bd, i32 %y_d, i32 %by3
+  %bs4 = select i1 %bd, i32 %sd, i32 %bs3
+
+  %step_n = lshr i32 %step, 1
+  %cont = icmp sgt i32 %step_n, 0
+  br i1 %cont, label %step_l, label %done
+done:
+  store i32 %bx4, ptr %out_mvx, align 4
+  store i32 %by4, ptr %out_mvy, align 4
+  ret void
+}
+
 define internal void @qt_mc_copy(ptr %prev, ptr %dst, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy) {
 entry:
   %z1 = icmp eq i32 %mvx, 0
@@ -2657,7 +2726,7 @@ done:
 ; ============================================================================
 define internal void @qt_mc_apply_ref(
     ptr %prev, ptr %gold, ptr %ref_io, i32 %w, i32 %h,
-    i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy, i32 %ref_mode, i32 %dt) {
+    i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy, i32 %gmvx, i32 %gmvy, i32 %ref_mode) {
 entry:
   %is0 = icmp eq i32 %ref_mode, 0
   br i1 %is0, label %do_last, label %chk1
@@ -2665,14 +2734,10 @@ do_last:
   call void @qt_mc_copy(ptr %prev, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy)
   ret void
 chk1:
-  %mvx_g0 = mul i32 %mvx, %dt
-  %mvy_g0 = mul i32 %mvy, %dt
-  %mvx_g = call i32 @qt_clamp(i32 %mvx_g0, i32 -64, i32 64)
-  %mvy_g = call i32 @qt_clamp(i32 %mvy_g0, i32 -64, i32 64)
   %is1 = icmp eq i32 %ref_mode, 1
   br i1 %is1, label %do_gold, label %do_comp
 do_gold:
-  call void @qt_mc_copy(ptr %gold, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx_g, i32 %mvy_g)
+  call void @qt_mc_copy(ptr %gold, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %gmvx, i32 %gmvy)
   ret void
 do_comp:
   %lbuf = alloca [1024 x i8], align 16
@@ -2701,7 +2766,7 @@ sv_ye:
   %syc = icmp slt i32 %syn, %bh
   br i1 %syc, label %sv_y, label %do_g2
 do_g2:
-  call void @qt_mc_copy(ptr %gold, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx_g, i32 %mvy_g)
+  call void @qt_mc_copy(ptr %gold, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %gmvx, i32 %gmvy)
   br label %bl_y
 bl_y:
   %by = phi i32 [ 0, %do_g2 ], [ %byn, %bl_ye ]
@@ -2738,7 +2803,8 @@ done:
 
 define internal i32 @qt_pick_apply_ref(
     ptr %src, ptr %prev, ptr %gold, ptr %ref_io, i32 %w, i32 %h,
-    i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy, i32 %dt) {
+    i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy, i32 %dt, i32 %lam_mv,
+    ptr %out_dmx1, ptr %out_dmy1) {
 entry:
   %lbuf = alloca [1024 x i8], align 16
   call void @qt_mc_copy(ptr %prev, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy)
@@ -2778,9 +2844,19 @@ l0_ye:
 eval_gc:
   %mvx_g0 = mul i32 %mvx, %dt
   %mvy_g0 = mul i32 %mvy, %dt
-  %mvx_g = call i32 @qt_clamp(i32 %mvx_g0, i32 -64, i32 64)
-  %mvy_g = call i32 @qt_clamp(i32 %mvy_g0, i32 -64, i32 64)
-  call void @qt_mc_copy(ptr %gold, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx_g, i32 %mvy_g)
+  %pmvx1 = call i32 @qt_clamp(i32 %mvx_g0, i32 -124, i32 124)
+  %pmvy1 = call i32 @qt_clamp(i32 %mvy_g0, i32 -124, i32 124)
+  %gmvx_p = alloca i32, align 4
+  %gmvy_p = alloca i32, align 4
+  %lam_r1 = shl i32 %lam_mv, 1
+  call void @qt_me_refine(ptr %src, ptr %gold, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %pmvx1, i32 %pmvy1, i32 %lam_r1, ptr %gmvx_p, ptr %gmvy_p)
+  %gmvx = load i32, ptr %gmvx_p, align 4
+  %gmvy = load i32, ptr %gmvy_p, align 4
+  %dmx1 = sub i32 %gmvx, %pmvx1
+  %dmy1 = sub i32 %gmvy, %pmvy1
+  store i32 %dmx1, ptr %out_dmx1, align 4
+  store i32 %dmy1, ptr %out_dmy1, align 4
+  call void @qt_mc_copy(ptr %gold, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %gmvx, i32 %gmvy)
   br label %l1_y
 l1_y:
   %y1 = phi i32 [ 0, %eval_gc ], [ %y1n, %l1_ye ]
@@ -2825,7 +2901,9 @@ l1_ye:
   %y1c = icmp slt i32 %y1n, %bh
   br i1 %y1c, label %l1_y, label %choose
 choose:
-  %bias = shl i32 %bw, 1
+  %mvc1 = call i32 @qt_mv_cost(i32 %gmvx, i32 %gmvy, i32 %pmvx1, i32 %pmvy1, i32 %lam_mv)
+  %bias0 = shl i32 %bw, 1
+  %bias = add i32 %bias0, %mvc1
   %s1_b = add i32 %s1_e, %bias
   %s2_b = add i32 %s2_e, %bias
   %g_win = icmp slt i32 %s1_b, %s0_e
@@ -3075,9 +3153,18 @@ do_mc_res:
   %has_g1 = icmp ne ptr %gold, null
   br i1 %has_g1, label %res_dual_ref, label %res_single_ref
 res_dual_ref:
-  %rm1 = call i32 @qt_pick_apply_ref(ptr %src, ptr %prev, ptr %gold, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx1, i32 %mvy1, i32 %dt)
+  %dmx1_p = alloca i32, align 4
+  %dmy1_p = alloca i32, align 4
+  %rm1 = call i32 @qt_pick_apply_ref(ptr %src, ptr %prev, ptr %gold, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx1, i32 %mvy1, i32 %dt, i32 %lam_mv, ptr %dmx1_p, ptr %dmy1_p)
   %p_rm1 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 10
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %rm1, ptr %p_rm1, i32 2)
+  %rm1_nz = icmp ne i32 %rm1, 0
+  br i1 %rm1_nz, label %enc_ref1_mv, label %res_dct_go
+enc_ref1_mv:
+  %edmx1 = load i32, ptr %dmx1_p, align 4
+  %edmy1 = load i32, ptr %dmy1_p, align 4
+  call void @qt_enc_sint(ptr %enc, ptr %bank, i32 %edmx1)
+  call void @qt_enc_sint(ptr %enc, ptr %bank, i32 %edmy1)
   br label %res_dct_go
 res_single_ref:
   call void @qt_mc_copy(ptr %prev, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx1, i32 %mvy1)
@@ -3246,7 +3333,21 @@ run_mc:
 dec_dual_ref:
   %p_rmd = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 10
   %rmd = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_rmd, i32 2)
-  call void @qt_mc_apply_ref(ptr %prev, ptr %gold, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy, i32 %rmd, i32 %dt)
+  %rmd_nz = icmp ne i32 %rmd, 0
+  br i1 %rmd_nz, label %dec_ref1_mv, label %dec_ref0_only
+dec_ref0_only:
+  call void @qt_mc_copy(ptr %prev, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy)
+  br label %dec_hr_go
+dec_ref1_mv:
+  %ddmx1 = call i32 @qt_dec_sint(ptr %dec, ptr %bank)
+  %ddmy1 = call i32 @qt_dec_sint(ptr %dec, ptr %bank)
+  %pmvx1_0 = mul i32 %mvx, %dt
+  %pmvy1_0 = mul i32 %mvy, %dt
+  %dpmvx1 = call i32 @qt_clamp(i32 %pmvx1_0, i32 -124, i32 124)
+  %dpmvy1 = call i32 @qt_clamp(i32 %pmvy1_0, i32 -124, i32 124)
+  %dgmvx = add i32 %dpmvx1, %ddmx1
+  %dgmvy = add i32 %dpmvy1, %ddmy1
+  call void @qt_mc_apply_ref(ptr %prev, ptr %gold, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy, i32 %dgmvx, i32 %dgmvy, i32 %rmd)
   br label %dec_hr_go
 dec_single_ref:
   call void @qt_mc_copy(ptr %prev, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy)
@@ -3863,8 +3964,10 @@ entry:
   %is_p_bit = and i32 %is_inter, 1
   %is_p = icmp ne i32 %is_p_bit, 0
   %dt_sh = lshr i32 %is_inter, 2
-  %dt_code = and i32 %dt_sh, 3
-  %dt = add i32 %dt_code, 1
+  %dt_code = and i32 %dt_sh, 7
+  %dt_is_neg = icmp eq i32 %dt_code, 7
+  %dt_pos = add i32 %dt_code, 1
+  %dt = select i1 %dt_is_neg, i32 -1, i32 %dt_pos
   %has_g0 = icmp ne ptr %gy_in, null
   %use_g = and i1 %is_p, %has_g0
   %b0 = select i1 %is_p, i32 1, i32 0
@@ -3947,8 +4050,10 @@ run:
   %g_bit = and i32 %fl32, 2
   %use_g = icmp ne i32 %g_bit, 0
   %dt_sh = lshr i32 %fl32, 2
-  %dt_code = and i32 %dt_sh, 3
-  %dt = add i32 %dt_code, 1
+  %dt_code = and i32 %dt_sh, 7
+  %dt_is_neg = icmp eq i32 %dt_code, 7
+  %dt_pos = add i32 %dt_code, 1
+  %dt = select i1 %dt_is_neg, i32 -1, i32 %dt_pos
   %base_q = zext i8 %q8 to i32
 
   %p_msac = getelementptr inbounds i8, ptr %in_buf, i64 2

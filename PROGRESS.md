@@ -1139,3 +1139,13 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - **GStreamer GPU decode**: **`72.9 fps`** (`+12.9 fps` above `60 fps` target including startup; `79.5 fps` at `1.5x` QM)
   - **Quality**: **`VMAF = 56.55`** (`56.81` at `1.5x` QM, `+13.17` above `libx264`), **`SSIM = 0.8589`** (new record), **`PSNR = 28.28 dB`** (new record)
   - `make test`: 35/35 native pure LLVM IR + MLIR tests passing.
+
+
+### Milestone 103: AV2 Joint Bidirectional Compound MV Refinement + Pure MLIR Bi-Directional Optical Flow (`OPFL`) (`SSIM 0.8600`, `PSNR 28.33 dB`, `VMAF 56.48`, `67.2 fps` GPU Decode)
+- **Completed**:
+  - **AV2 Joint Bidirectional Compound MV Refinement (`e17c370`)** ([ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll)): Added `@qt_mc_sad_comp` and `@qt_me_refine_comp` (`step = 4, 2, 1` qpel) to refine `gold`/`future` MVs by minimizing joint compound SAD `|src - (lbuf + gold(mv1))/2| + mv_cost` with zero bitstream or decoder overhead (`-31.4 kbps`, `PSNR 28.29 dB`, `SSIM 0.8590`, `75.5 fps`).
+  - **Pure MLIR AV2 Bi-Directional Optical Flow `OPFL` (`297895b`, `7d4243c`)** ([mlir/inter_pred.mlir](file:///Users/mio/work/ironav2/mlir/inter_pred.mlir), [ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll)): Implemented `@av2_inter_opfl_block_u8` (`8x8` sub-block `2x2`-subsampled regularized optical flow solve + `(gx1-gx0, gy1-gy0)` gradient-difference refinement) wired bit-exact into both encoder and decoder for `B1` compound blocks (`dt == -1`, `rm == 2`, `bw >= 8`, `bh >= 8`, zero extra bits), breaking `0.860` SSIM and `28.33 dB` PSNR at `<= 5000 kbps`.
+- **Verification (`water_2s.yuv` 2560x1440 60f @ `4962.8 kbps`, `threads=8`, Apple Metal GPU)**:
+  - **GStreamer GPU decode**: **`67.2 fps`** (`+7.2 fps` above `60 fps` target including startup)
+  - **Quality**: **`VMAF = 56.48`** (`+13.10` above `libx264`), **`SSIM = 0.8600`** (broke `0.860` at `<= 5000 kbps`), **`PSNR = 28.33 dB`** (new all-time record)
+  - `make test`: 35/35 native pure LLVM IR + MLIR tests passing.

@@ -1078,3 +1078,18 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Final (`Milestone 97`): `4930.1 kbps` | **`enc=48–49s` (-12.7%)** | **`dec=78.5 ms/f` (-13.5%)** | **`VMAF=48.87` (+0.76; +5.49 above `libx264`)** | `SSIM=0.8435` | `PSNR=27.51 dB`
   - `make verify && make test`: 74 `.ll` + 11 `.mlir` verified, 32/32 native tests passing (`test_quadtree` `diff_enc_dec=0`, `test_gst_ironav2` `MSE=0.00`).
   - Copied updated `build/wasm/ironav2.wasm` (100% bitstream-compatible, 13.5% faster decode) to `/Users/mio/work/ironav2.github.io/ironav2.wasm`.
+
+
+### Milestone 98: 71.0 fps 1440p GStreamer Metal GPU Decode + 64x64 Superblocks + 8x8 TR/BL HF Bands + 4-Layer Hierarchical QP
+- **Completed**:
+  - **1D Interior Sub-Pel MC Fast Paths** (`38c838f`, [ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll)): Added zero-clamp 1D horizontal-only and vertical-only 6-tap sub-pel MC fast paths in `@qt_mc_copy` (`57.0 -> 64.8 fps`, bit-exact).
+  - **64x64 Luma Root Superblocks + 64x64 2D Separable MC** (`7086c49`, [ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll)): Upgraded luma `root_sz` from `32` to `64` with `4x 32x32` sub-transforms, `4096`-byte compound buffers, and `64x64` 2D separable sub-pel MC (`VMAF 50.00 -> 50.55`, `lvl 235 -> 228`, `63.4 fps`).
+  - **4-Layer 16-Frame Hierarchical QP Pyramid** (`245a9ed`, `395427c`, [ir/gst_ironav2.ll](file:///Users/mio/work/ironav2/ir/gst_ironav2.ll)): `Key (qp-50)`, `L0 (fc%16==0: qp-40)`, `L1 (fc%8==0: qp-28)`, `L2 (fc%4==0: qp-18)`, `L3 (qp+10)` (`VMAF 50.55 -> 51.74`, `65.7 fps`).
+  - **8x8 TR+BL High-Frequency Bands with EOB RDOQ in `dct32` & `dct16`** (`31a4e55`, `30b43a0`, [ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll)): Expanded `HR`/`VB` from `4x4` to `8x8` (`192` coeffs) with `@qt_rdoq_opt_eob_8x8` pruning (`SSIM 0.8428 -> 0.8494`, `PSNR 27.36 -> 27.67 dB`).
+  - **Bit-Exact MLIR `@av2_idct32x32_8x8` Fast Path** (`8e8a6a3`, [mlir/transforms.mlir](file:///Users/mio/work/ironav2/mlir/transforms.mlir), [ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll)): 4x fewer MACs when `has_hf2_32 == 0` (`58.9 -> 68.2 fps`, and `71.0 fps` with `dct16` EOB RDOQ).
+- **Verification (`water_2s.yuv` 2560x1440 60f @ `4934.5 kbps`, `threads=8`, Apple Metal GPU CDEF + ME)**:
+  - **GStreamer GPU decode**: **`71.0 fps`** (exceeds `60 fps` target by `+11.0 fps` including `gst-launch-1.0` + Metal JIT startup; `~78+ fps` sustained)
+  - **Quality**: **`VMAF = 51.19`** (`+7.81` above `libx264`), **`SSIM = 0.8494`** (new high), **`PSNR = 27.67 dB`** (new high)
+  - `make test`: 35/35 native pure LLVM IR + MLIR tests passing.
+- **Next**:
+  - Continue closing the remaining quality gap to `libsvtav1` (`64.55 VMAF / 0.9047 SSIM / 30.23 dB`) via MCTF temporal filtering, true Lagrangian RDO rectangular partitioning (`HORZ`/`VERT`), `TX_TYPE` (`ADST`), and bidirectional hierarchical B-frames.

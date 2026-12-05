@@ -154,9 +154,9 @@ step2:
   %n_el = load i32, ptr @mock_reg_count, align 4
   %n_pr = load i32, ptr @mock_prop_count, align 4
   %n_tm = load i32, ptr @mock_tmpl_count, align 4
-  %ok_el = icmp eq i32 %n_el, 2
+  %ok_el = icmp eq i32 %n_el, 3
   %ok_pr = icmp eq i32 %n_pr, 38
-  %ok_tm = icmp eq i32 %n_tm, 4
+  %ok_tm = icmp eq i32 %n_tm, 6
   %ok2a = and i1 %rc_ok, %ok_el
   %ok2b = and i1 %ok_pr, %ok_tm
   %ok2  = and i1 %ok2a, %ok2b
@@ -330,3 +330,19 @@ fail5:
   %_f5 = call i32 (ptr, ...) @printf(ptr @.s.fail, i32 5)
   ret i32 1
 }
+
+define ptr @gst_buffer_new_allocate(ptr %a, i64 %s, ptr %p) { ret ptr null }
+define ptr @gst_caps_get_structure(ptr %c, i32 %i) { ret ptr null }
+define i32 @gst_element_add_pad(ptr %e, ptr %p) { ret i32 1 }
+define ptr @gst_event_new_caps(ptr %c) { ret ptr null }
+define void @gst_event_parse_caps(ptr %e, ptr %c) { ret void }
+define i32 @gst_pad_event_default(ptr %p, ptr %par, ptr %e) { ret i32 1 }
+define ptr @gst_pad_new_from_static_template(ptr %t, ptr %n) { ret ptr null }
+define i32 @gst_pad_push(ptr %p, ptr %b) { ret i32 0 }
+define i32 @gst_pad_push_event(ptr %p, ptr %e) { ret i32 1 }
+define void @gst_pad_set_chain_function_full(ptr %p, ptr %f, ptr %u, ptr %n) { ret void }
+define void @gst_pad_set_event_function_full(ptr %p, ptr %f, ptr %u, ptr %n) { ret void }
+define i32 @gst_structure_get_fraction(ptr %s, ptr %f, ptr %n, ptr %d) { ret i32 0 }
+define i32 @gst_structure_get_int(ptr %s, ptr %f, ptr %v) { ret i32 0 }
+define i32 @gst_video_frame_map(ptr %vf, ptr %vi, ptr %b, i32 %fl) { ret i32 0 }
+define void @gst_video_frame_unmap(ptr %vf) { ret void }

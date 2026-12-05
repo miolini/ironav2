@@ -2760,8 +2760,8 @@ gpu_cand:
   %is_g = select i1 %use_g, i32 %sg, i32 %is0
   br label %step_l
 step_l:
-  ; Steps in quarter-pel units: 64..1 on CPU-only, or 16..1 when seeded by Metal GPU 2D search!
-  %step = phi i32 [ 64, %entry ], [ 16, %gpu_cand ], [ %step_n, %step_e ]
+  ; Steps in quarter-pel units: 64..1 on CPU-only, or 32..1 when seeded by Metal GPU 2D search!
+  %step = phi i32 [ 64, %entry ], [ 32, %gpu_cand ], [ %step_n, %step_e ]
   %bx = phi i32 [ %ix0, %entry ], [ %ix_g, %gpu_cand ], [ %bx_e, %step_e ]
   %by = phi i32 [ %iy0, %entry ], [ %iy_g, %gpu_cand ], [ %by_e, %step_e ]
   %bs = phi i32 [ %is0, %entry ], [ %is_g, %gpu_cand ], [ %bs_e, %step_e ]

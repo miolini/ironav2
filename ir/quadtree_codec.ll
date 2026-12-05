@@ -2995,7 +2995,7 @@ done:
   ret i32 %sad_x
 }
 
-; Joint Compound MV Refinement (step = 4, 2, 1 qpel) minimizing |src - (lbuf + gold(mv1))/2| + mv_cost
+; Joint Compound MV Refinement (step = 8, 4, 2, 1 qpel) minimizing |src - (lbuf + gold(mv1))/2| + mv_cost
 define internal void @qt_me_refine_comp(
     ptr %src, ptr %lbuf, ptr %gold, i32 %w, i32 %rh, i32 %y0,
     i32 %x, i32 %y, i32 %bw, i32 %bh,
@@ -3007,7 +3007,7 @@ entry:
   %is = add i32 %si_r, %ci
   br label %step_l
 step_l:
-  %step = phi i32 [ 4, %entry ], [ %step_n, %step_l ]
+  %step = phi i32 [ 8, %entry ], [ %step_n, %step_l ]
   %bx = phi i32 [ %init_x, %entry ], [ %bx4, %step_l ]
   %by = phi i32 [ %init_y, %entry ], [ %by4, %step_l ]
   %bs = phi i32 [ %is, %entry ], [ %bs4, %step_l ]

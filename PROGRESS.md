@@ -1171,3 +1171,14 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Verification (`water_2s.yuv` 2560x1440 60f @ `4956.4 kbps`, `threads=8`, Apple Metal GPU)**:
   - **GStreamer GPU decode**: **`70.7 fps`** (`+10.7 fps` above `60 fps` target)
   - **Quality**: **`VMAF = 57.05`** (`57.11` peak, `+13.73` above `libx264`), **`SSIM = 0.8621`** (new record), **`PSNR = 28.43 dB`** (new record)
+
+
+### Milestone 106: `ref1` `step=32..1` & Joint Compound `step=16..1` ME + Separate `HR`/`VB` TXB8 CDFs + `skip_known_nz` (`VMAF 57.92`, `SSIM 0.8638`, `PSNR 28.49 dB`, `70.9 fps` GPU Decode)
+- **Completed**:
+  - **Wider `ref1` & Joint Compound ME Refinement (`ac63507`, `41e4983`, `fe6c684`)** ([ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll)): Widened `@qt_me_refine` to `step=32..1` qpel and `@qt_me_refine_comp` to `step=16..1` qpel with zero decoder overhead.
+  - **Separate `HR` and `VB` `8x8` TXB CDF Banks (`02e202b`)** ([ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll)): Added `field 19 (txb_vb_cdf)` so horizontal and vertical high-frequency bands adapt independently (`-57.8 kbps` bit-exact).
+  - **`dct32` `TL 8x8` `skip_known_nz` (`2a779c5`)** ([ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll)): Elided redundant `txb_skip` on `TL 8x8` when `has_res == 1 && has_hf2 == 0` (`-1.7 kbps` bit-exact, `70.9 fps`).
+  - **Anchor QP Reinvestment (`37b9a77`, `f80f8b0`, `f831a01`)** ([ir/gst_ironav2.ll](file:///Users/mio/work/ironav2/ir/gst_ironav2.ll)): Reinvested entropy + ME savings into `L0 -40 / L1 -31 / L2 -21 / P2 -18 / B1 +3`.
+- **Verification (`water_2s.yuv` 2560x1440 60f @ `4988.1 kbps`, `threads=8`, Apple Metal GPU)**:
+  - **GStreamer GPU decode**: **`70.9 fps`** (`+10.9 fps` above `60 fps` target)
+  - **Quality**: **`VMAF = 57.92`** (`+7.92` over session start, `+14.54` above `libx264`), **`SSIM = 0.8638`** (new record), **`PSNR = 28.49 dB`** (new record)

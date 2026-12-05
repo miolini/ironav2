@@ -211,5 +211,93 @@ module attributes {
       memref.store %qmvy, %out_mv[%out_i1] : memref<?xi32>
       gpu.return
     }
+
+    // Massively parallel AV2 5-tap edge-adaptive Wiener horizontal restoration kernel
+    gpu.func @av2_gpu_wiener_h(
+        %in: memref<?xi8>,
+        %out: memref<?xi8>,
+        %w: i32,
+        %h: i32,
+        %w1: i32,
+        %w2: i32) kernel
+        attributes {spirv.entry_point_abi = #spirv.entry_point_abi<workgroup_size = [64, 1, 1]>} {
+      %bx = gpu.block_id x
+      %tx = gpu.thread_id x
+      %c64_idx = arith.constant 64 : index
+      %base = arith.muli %bx, %c64_idx : index
+      %gid = arith.addi %base, %tx : index
+      %gid32 = arith.index_cast %gid : index to i32
+
+      %c0 = arith.constant 0 : i32
+      %c1 = arith.constant 1 : i32
+      %c2 = arith.constant 2 : i32
+      %c24 = arith.constant 24 : i32
+      %c64 = arith.constant 64 : i32
+      %c7 = arith.constant 7 : i32
+      %c255 = arith.constant 255 : i32
+      %wm1 = arith.subi %w, %c1 : i32
+
+      %x = arith.remsi %gid32, %w : i32
+      %y = arith.divsi %gid32, %w : i32
+      %row = arith.muli %y, %w : i32
+
+      %xm2 = arith.maxsi %c0, %x : i32
+      %xm2_0 = arith.subi %x, %c2 : i32
+      %cxm2 = arith.minsi %wm1, %xm2_0 : i32
+      %cxm2_c = arith.maxsi %c0, %cxm2 : i32
+      %xm1_0 = arith.subi %x, %c1 : i32
+      %cxm1 = arith.maxsi %c0, %xm1_0 : i32
+      %xp1_0 = arith.addi %x, %c1 : i32
+      %cxp1 = arith.minsi %wm1, %xp1_0 : i32
+      %xp2_0 = arith.addi %x, %c2 : i32
+      %cxp2 = arith.minsi %wm1, %xp2_0 : i32
+
+      %im2 = arith.index_cast %cxm2_c : i32 to index
+      %im1 = arith.index_cast %cxm1 : i32 to index
+      %i0  = arith.index_cast %x : i32 to index
+      %ip1 = arith.index_cast %cxp1 : i32 to index
+      %ip2 = arith.index_cast %cxp2 : i32 to index
+      %row_idx = arith.index_cast %row : i32 to index
+
+      %qm2 = arith.addi %row_idx, %im2 : index
+      %qm1 = arith.addi %row_idx, %im1 : index
+      %q0  = arith.addi %row_idx, %i0  : index
+      %qp1 = arith.addi %row_idx, %ip1 : index
+      %qp2 = arith.addi %row_idx, %ip2 : index
+
+      %bm2 = memref.load %in[%qm2] : memref<?xi8>
+      %bm1 = memref.load %in[%qm1] : memref<?xi8>
+      %b0  = memref.load %in[%q0]  : memref<?xi8>
+      %bp1 = memref.load %in[%qp1] : memref<?xi8>
+      %bp2 = memref.load %in[%qp2] : memref<?xi8>
+
+      %pm2 = arith.extui %bm2 : i8 to i32
+      %pm1 = arith.extui %bm1 : i8 to i32
+      %p0  = arith.extui %b0  : i8 to i32
+      %pp1 = arith.extui %bp1 : i8 to i32
+      %pp2 = arith.extui %bp2 : i8 to i32
+
+      %p0_2 = arith.shli %p0, %c1 : i32
+      %s1 = arith.addi %pm1, %pp1 : i32
+      %d1 = arith.subi %s1, %p0_2 : i32
+      %s2 = arith.addi %pm2, %pp2 : i32
+      %d2 = arith.subi %s2, %p0_2 : i32
+      %t1 = arith.muli %w1, %d1 : i32
+      %t2 = arith.muli %w2, %d2 : i32
+      %ts = arith.addi %t1, %t2 : i32
+      %tr = arith.addi %ts, %c64 : i32
+      %delta0 = arith.shrsi %tr, %c7 : i32
+      %neg_d1 = arith.subi %c0, %d1 : i32
+      %d1_neg = arith.cmpi slt, %d1, %c0 : i32
+      %ad1 = arith.select %d1_neg, %neg_d1, %d1 : i32
+      %is_edge = arith.cmpi sge, %ad1, %c24 : i32
+      %delta = arith.select %is_edge, %c0, %delta0 : i32
+      %res0 = arith.addi %p0, %delta : i32
+      %res1 = arith.maxsi %res0, %c0 : i32
+      %res = arith.minsi %res1, %c255 : i32
+      %res8 = arith.trunci %res : i32 to i8
+      memref.store %res8, %out[%q0] : memref<?xi8>
+      gpu.return
+    }
   }
 }

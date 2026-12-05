@@ -271,7 +271,7 @@ declare i32 @avm_v15_dec_frame(ptr, ptr, i64, ptr, ptr, ptr, i32, i32, ptr, ptr)
 @.str.sink      = private unnamed_addr constant [5 x i8] c"sink\00", align 1
 @.str.src       = private unnamed_addr constant [4 x i8] c"src\00", align 1
 @.str.caps_raw  = private unnamed_addr constant [119 x i8] c"video/x-raw, format = (string) { I420, I420_10LE, I420_12LE }, width = (int) [ 16, 8192 ], height = (int) [ 16, 4320 ]\00", align 1
-@.str.caps_av2  = private unnamed_addr constant [84 x i8] c"video/x-av2, stream-format = (string) { obu-stream, av02 }, alignment = (string) tu\00", align 1
+@.str.caps_av2  = private unnamed_addr constant [109 x i8] c"video/x-av2, stream-format = (string) { obu-stream, av02 }, alignment = (string) tu; video/x-gst-fourcc-av02\00", align 1
 @.str.caps_av2_out = private unnamed_addr constant [52 x i8] c"video/x-av2, stream-format=obu-stream, alignment=tu\00", align 1
 
 ; Static pad templates (direction: 1=SRC, 2=SINK; presence: 0=ALWAYS)

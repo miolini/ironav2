@@ -2871,7 +2871,7 @@ entry:
   %is = select i1 %use_s, i32 %ss, i32 %s0
   br label %step_l
 step_l:
-  %step = phi i32 [ 16, %entry ], [ %step_n, %step_l ]
+  %step = phi i32 [ 32, %entry ], [ %step_n, %step_l ]
   %bx = phi i32 [ %ix, %entry ], [ %bx4, %step_l ]
   %by = phi i32 [ %iy, %entry ], [ %by4, %step_l ]
   %bs = phi i32 [ %is, %entry ], [ %bs4, %step_l ]

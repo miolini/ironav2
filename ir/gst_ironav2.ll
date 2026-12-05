@@ -881,7 +881,7 @@ entry:
   %q_l0_0 = sub i32 %qp, 40
   %q_l0 = select i1 %is_l0, i32 %q_l0_0, i32 0
   %q_l1_0 = sub i32 %qp, 28
-  %q_l2_0 = sub i32 %qp, 18
+  %q_l2_0 = sub i32 %qp, 19
   %q_p2_0 = sub i32 %qp, 17
   %qp_t1 = select i1 %is_l2, i32 %q_l2_0, i32 %q_p2_0
   %qp_t2 = select i1 %is_l1, i32 %q_l1_0, i32 %qp_t1
@@ -892,7 +892,7 @@ entry:
   %sp_p2_d = lshr i32 %sp_p2_q2, 11
   %sp_p2 = add i32 %sp_p2_d, 4
 
-  ; B1 non-reference bidirectional QP: qp + 3 (paired with strong P2 -17 anchor)
+  ; B1 non-reference bidirectional QP: qp + 3 (paired with strong P2 -18 anchor)
   %qp_b1_0 = add i32 %qp, 3
   %qp_b1_gt = icmp sgt i32 %qp_b1_0, 255
   %qp_b1 = select i1 %qp_b1_gt, i32 255, i32 %qp_b1_0

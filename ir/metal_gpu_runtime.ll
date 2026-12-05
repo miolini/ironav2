@@ -1,0 +1,393 @@
+; IronAV2 — Pure LLVM 23 IR Apple Metal GPU Compute Runtime
+; Dispatches MLIR-authored GPU kernels (mlir/targets/gpu_kernels.mlir -> @av2_gpu_me_16x16)
+; directly on Apple Silicon Metal GPU via -framework Metal (MTLCreateSystemDefaultDevice
+; + objc_msgSend, zero-copy Unified Memory MTLResourceStorageModeShared) — ZERO C/ObjC code!
+
+%MTLSize = type { i64, i64, i64 }
+
+declare ptr @MTLCreateSystemDefaultDevice()
+declare ptr @objc_getClass(ptr)
+declare ptr @sel_registerName(ptr)
+declare ptr @objc_msgSend()
+declare ptr @getenv(ptr)
+declare void @llvm.memcpy.p0.p0.i64(ptr noalias writeonly, ptr noalias readonly, i64, i1 immarg)
+
+@.env.nogpu = private unnamed_addr constant [15 x i8] c"IRONAV2_NO_GPU\00"
+@.cls.nsstr = private unnamed_addr constant [9 x i8] c"NSString\00"
+@.sel.utf8  = private unnamed_addr constant [22 x i8] c"stringWithUTF8String:\00"
+@.sel.lib   = private unnamed_addr constant [36 x i8] c"newLibraryWithSource:options:error:\00"
+@.sel.fn    = private unnamed_addr constant [21 x i8] c"newFunctionWithName:\00"
+@.sel.pso   = private unnamed_addr constant [43 x i8] c"newComputePipelineStateWithFunction:error:\00"
+@.sel.queue = private unnamed_addr constant [16 x i8] c"newCommandQueue\00"
+@.sel.buf   = private unnamed_addr constant [29 x i8] c"newBufferWithLength:options:\00"
+@.sel.cont  = private unnamed_addr constant [9 x i8] c"contents\00"
+@.sel.rel   = private unnamed_addr constant [8 x i8] c"release\00"
+@.sel.cbuf  = private unnamed_addr constant [14 x i8] c"commandBuffer\00"
+@.sel.cenc  = private unnamed_addr constant [22 x i8] c"computeCommandEncoder\00"
+@.sel.setp  = private unnamed_addr constant [25 x i8] c"setComputePipelineState:\00"
+@.sel.setb  = private unnamed_addr constant [26 x i8] c"setBuffer:offset:atIndex:\00"
+@.sel.disp  = private unnamed_addr constant [39 x i8] c"dispatchThreads:threadsPerThreadgroup:\00"
+@.sel.ende  = private unnamed_addr constant [12 x i8] c"endEncoding\00"
+@.sel.comm  = private unnamed_addr constant [7 x i8] c"commit\00"
+@.sel.wait  = private unnamed_addr constant [19 x i8] c"waitUntilCompleted\00"
+@.fn.me16   = private unnamed_addr constant [17 x i8] c"av2_gpu_me_16x16\00"
+
+; Metal compute shader lowered 1:1 from mlir/targets/gpu_kernels.mlir (@av2_gpu_me_16x16)
+@.msl.me16 = private unnamed_addr constant [1732 x i8] c"#include <metal_stdlib>\0Ausing namespace metal;\0Akernel void av2_gpu_me_16x16(\0A  device const uchar* src [[buffer(0)]],\0A  device const uchar* ref [[buffer(1)]],\0A  device int* out_mv [[buffer(2)]],\0A  device const int* params [[buffer(3)]],\0A  uint gid [[thread_position_in_grid]])\0A{\0A  int w = params[0], h = params[1], bw = params[2], bh = params[3];\0A  int idx = int(gid);\0A  if (idx >= bw * bh) return;\0A  int x0 = (idx % bw) * 16, y0 = (idx / bw) * 16;\0A  int wm1 = w - 1, hm1 = h - 1;\0A  int bs = 1073741824, bdx = 0, bdy = 0;\0A  for (int dy = -24; dy <= 24; dy += 2) {\0A    for (int dx = -24; dx <= 24; dx += 2) {\0A      int sad = 0;\0A      for (int py = 0; py < 16; py += 2) {\0A        int sy = min(y0 + py, hm1);\0A        int ry = clamp(sy + dy, 0, hm1);\0A        int sr = sy * w, rr = ry * w;\0A        for (int px = 0; px < 16; px += 2) {\0A          int sx = min(x0 + px, wm1);\0A          int rx = clamp(sx + dx, 0, wm1);\0A          sad += abs(int(src[sr + sx]) - int(ref[rr + rx]));\0A        }\0A      }\0A      if (sad < bs) { bs = sad; bdx = dx; bdy = dy; }\0A    }\0A  }\0A  int fs = 1073741824, fdx = bdx, fdy = bdy;\0A  for (int oy = -2; oy <= 2; oy++) {\0A    int dy = bdy + oy;\0A    for (int ox = -2; ox <= 2; ox++) {\0A      int dx = bdx + ox;\0A      int sad = 0;\0A      for (int py = 0; py < 16; py++) {\0A        int sy = min(y0 + py, hm1);\0A        int ry = clamp(sy + dy, 0, hm1);\0A        int sr = sy * w, rr = ry * w;\0A        for (int px = 0; px < 16; px++) {\0A          int sx = min(x0 + px, wm1);\0A          int rx = clamp(sx + dx, 0, wm1);\0A          sad += abs(int(src[sr + sx]) - int(ref[rr + rx]));\0A        }\0A      }\0A      if (sad < fs) { fs = sad; fdx = dx; fdy = dy; }\0A    }\0A  }\0A  out_mv[idx * 2]     = fdx * 4;\0A  out_mv[idx * 2 + 1] = fdy * 4;\0A}\0A\00"
+
+; Persistent Metal runtime state (0 = uninit, 1 = ready, -1 = unavailable)
+@g_mtl_state   = internal global i32 0, align 4
+@g_mtl_dev     = internal global ptr null, align 8
+@g_mtl_queue   = internal global ptr null, align 8
+@g_mtl_pso_me  = internal global ptr null, align 8
+
+; Cached Objective-C selectors
+@g_sel_buf     = internal global ptr null, align 8
+@g_sel_cont    = internal global ptr null, align 8
+@g_sel_rel     = internal global ptr null, align 8
+@g_sel_cbuf    = internal global ptr null, align 8
+@g_sel_cenc    = internal global ptr null, align 8
+@g_sel_setp    = internal global ptr null, align 8
+@g_sel_setb    = internal global ptr null, align 8
+@g_sel_disp    = internal global ptr null, align 8
+@g_sel_ende    = internal global ptr null, align 8
+@g_sel_comm    = internal global ptr null, align 8
+@g_sel_wait    = internal global ptr null, align 8
+
+; Reusable zero-copy Unified Memory MTLBuffers
+@g_buf_src     = internal global ptr null, align 8
+@g_buf_ref0    = internal global ptr null, align 8
+@g_buf_ref1    = internal global ptr null, align 8
+@g_buf_mv0     = internal global ptr null, align 8
+@g_buf_mv1     = internal global ptr null, align 8
+@g_buf_params  = internal global ptr null, align 8
+@g_ptr_src     = internal global ptr null, align 8
+@g_ptr_ref0    = internal global ptr null, align 8
+@g_ptr_ref1    = internal global ptr null, align 8
+@g_ptr_mv0     = internal global ptr null, align 8
+@g_ptr_mv1     = internal global ptr null, align 8
+@g_ptr_params  = internal global ptr null, align 8
+@g_cap_px      = internal global i64 0, align 8
+@g_cap_mv      = internal global i64 0, align 8
+
+; Active frame GPU ME map state (read-only across tile worker threads)
+@g_me_valid    = internal global i32 0, align 4
+@g_me_bw       = internal global i32 0, align 4
+@g_me_bh       = internal global i32 0, align 4
+@g_me_ref0     = internal global ptr null, align 8
+@g_me_ref1     = internal global ptr null, align 8
+
+define internal i32 @metal_init_once() {
+entry:
+  %st = load i32, ptr @g_mtl_state, align 4
+  %is_ready = icmp eq i32 %st, 1
+  br i1 %is_ready, label %ok, label %chk_fail
+chk_fail:
+  %is_fail = icmp slt i32 %st, 0
+  br i1 %is_fail, label %fail, label %do_init
+do_init:
+  ; Allow explicit opt-out via IRONAV2_NO_GPU=1
+  %env = call ptr @getenv(ptr @.env.nogpu)
+  %has_env = icmp ne ptr %env, null
+  br i1 %has_env, label %chk_env, label %try_dev
+chk_env:
+  %ec0 = load i8, ptr %env, align 1
+  %is_1 = icmp eq i8 %ec0, 49
+  br i1 %is_1, label %mark_fail, label %try_dev
+try_dev:
+  %dev = call ptr @MTLCreateSystemDefaultDevice()
+  %dev_null = icmp eq ptr %dev, null
+  br i1 %dev_null, label %mark_fail, label %init_sel
+init_sel:
+  %cls_ns   = call ptr @objc_getClass(ptr @.cls.nsstr)
+  %sel_utf8 = call ptr @sel_registerName(ptr @.sel.utf8)
+  %sel_lib  = call ptr @sel_registerName(ptr @.sel.lib)
+  %sel_fn   = call ptr @sel_registerName(ptr @.sel.fn)
+  %sel_pso  = call ptr @sel_registerName(ptr @.sel.pso)
+  %sel_q    = call ptr @sel_registerName(ptr @.sel.queue)
+  %sel_buf  = call ptr @sel_registerName(ptr @.sel.buf)
+  %sel_cont = call ptr @sel_registerName(ptr @.sel.cont)
+  %sel_rel  = call ptr @sel_registerName(ptr @.sel.rel)
+  %sel_cbuf = call ptr @sel_registerName(ptr @.sel.cbuf)
+  %sel_cenc = call ptr @sel_registerName(ptr @.sel.cenc)
+  %sel_setp = call ptr @sel_registerName(ptr @.sel.setp)
+  %sel_setb = call ptr @sel_registerName(ptr @.sel.setb)
+  %sel_disp = call ptr @sel_registerName(ptr @.sel.disp)
+  %sel_ende = call ptr @sel_registerName(ptr @.sel.ende)
+  %sel_comm = call ptr @sel_registerName(ptr @.sel.comm)
+  %sel_wait = call ptr @sel_registerName(ptr @.sel.wait)
+
+  store ptr %sel_buf,  ptr @g_sel_buf,  align 8
+  store ptr %sel_cont, ptr @g_sel_cont, align 8
+  store ptr %sel_rel,  ptr @g_sel_rel,  align 8
+  store ptr %sel_cbuf, ptr @g_sel_cbuf, align 8
+  store ptr %sel_cenc, ptr @g_sel_cenc, align 8
+  store ptr %sel_setp, ptr @g_sel_setp, align 8
+  store ptr %sel_setb, ptr @g_sel_setb, align 8
+  store ptr %sel_disp, ptr @g_sel_disp, align 8
+  store ptr %sel_ende, ptr @g_sel_ende, align 8
+  store ptr %sel_comm, ptr @g_sel_comm, align 8
+  store ptr %sel_wait, ptr @g_sel_wait, align 8
+
+  %err_ptr = alloca ptr, align 8
+  store ptr null, ptr %err_ptr, align 8
+  %ns_src = call ptr (ptr, ptr, ptr) @objc_msgSend(ptr %cls_ns, ptr %sel_utf8, ptr @.msl.me16)
+  %lib = call ptr (ptr, ptr, ptr, ptr, ptr) @objc_msgSend(ptr %dev, ptr %sel_lib, ptr %ns_src, ptr null, ptr %err_ptr)
+  %lib_null = icmp eq ptr %lib, null
+  br i1 %lib_null, label %mark_fail, label %init_pso
+init_pso:
+  %ns_fn = call ptr (ptr, ptr, ptr) @objc_msgSend(ptr %cls_ns, ptr %sel_utf8, ptr @.fn.me16)
+  %fn = call ptr (ptr, ptr, ptr) @objc_msgSend(ptr %lib, ptr %sel_fn, ptr %ns_fn)
+  %fn_null = icmp eq ptr %fn, null
+  br i1 %fn_null, label %mark_fail, label %mk_pso
+mk_pso:
+  %pso = call ptr (ptr, ptr, ptr, ptr) @objc_msgSend(ptr %dev, ptr %sel_pso, ptr %fn, ptr %err_ptr)
+  %pso_null = icmp eq ptr %pso, null
+  br i1 %pso_null, label %mark_fail, label %mk_q
+mk_q:
+  %queue = call ptr (ptr, ptr) @objc_msgSend(ptr %dev, ptr %sel_q)
+  %q_null = icmp eq ptr %queue, null
+  br i1 %q_null, label %mark_fail, label %mk_params
+mk_params:
+  %b_par = call ptr (ptr, ptr, i64, i64) @objc_msgSend(ptr %dev, ptr %sel_buf, i64 64, i64 0)
+  %p_par = call ptr (ptr, ptr) @objc_msgSend(ptr %b_par, ptr %sel_cont)
+  store ptr %dev,   ptr @g_mtl_dev,    align 8
+  store ptr %queue, ptr @g_mtl_queue,  align 8
+  store ptr %pso,   ptr @g_mtl_pso_me, align 8
+  store ptr %b_par, ptr @g_buf_params, align 8
+  store ptr %p_par, ptr @g_ptr_params, align 8
+  store i32 1, ptr @g_mtl_state, align 4
+  br label %ok
+mark_fail:
+  store i32 -1, ptr @g_mtl_state, align 4
+  br label %fail
+ok:
+  ret i32 1
+fail:
+  ret i32 0
+}
+
+define internal i32 @metal_ensure_buffers(i64 %px_bytes, i64 %mv_bytes) {
+entry:
+  %c_px = load i64, ptr @g_cap_px, align 8
+  %c_mv = load i64, ptr @g_cap_mv, align 8
+  %ok_px = icmp uge i64 %c_px, %px_bytes
+  %ok_mv = icmp uge i64 %c_mv, %mv_bytes
+  %both_ok = and i1 %ok_px, %ok_mv
+  br i1 %both_ok, label %done, label %alloc
+alloc:
+  %dev      = load ptr, ptr @g_mtl_dev, align 8
+  %sel_buf  = load ptr, ptr @g_sel_buf, align 8
+  %sel_cont = load ptr, ptr @g_sel_cont, align 8
+  %sel_rel  = load ptr, ptr @g_sel_rel, align 8
+
+  ; Release old buffers if any
+  %ob_src  = load ptr, ptr @g_buf_src, align 8
+  %has_old = icmp ne ptr %ob_src, null
+  br i1 %has_old, label %rel_old, label %mk_new
+rel_old:
+  %ob_r0 = load ptr, ptr @g_buf_ref0, align 8
+  %ob_r1 = load ptr, ptr @g_buf_ref1, align 8
+  %ob_m0 = load ptr, ptr @g_buf_mv0, align 8
+  %ob_m1 = load ptr, ptr @g_buf_mv1, align 8
+  call void (ptr, ptr) @objc_msgSend(ptr %ob_src, ptr %sel_rel)
+  call void (ptr, ptr) @objc_msgSend(ptr %ob_r0,  ptr %sel_rel)
+  call void (ptr, ptr) @objc_msgSend(ptr %ob_r1,  ptr %sel_rel)
+  call void (ptr, ptr) @objc_msgSend(ptr %ob_m0,  ptr %sel_rel)
+  call void (ptr, ptr) @objc_msgSend(ptr %ob_m1,  ptr %sel_rel)
+  br label %mk_new
+mk_new:
+  %nb_src = call ptr (ptr, ptr, i64, i64) @objc_msgSend(ptr %dev, ptr %sel_buf, i64 %px_bytes, i64 0)
+  %nb_r0  = call ptr (ptr, ptr, i64, i64) @objc_msgSend(ptr %dev, ptr %sel_buf, i64 %px_bytes, i64 0)
+  %nb_r1  = call ptr (ptr, ptr, i64, i64) @objc_msgSend(ptr %dev, ptr %sel_buf, i64 %px_bytes, i64 0)
+  %nb_m0  = call ptr (ptr, ptr, i64, i64) @objc_msgSend(ptr %dev, ptr %sel_buf, i64 %mv_bytes, i64 0)
+  %nb_m1  = call ptr (ptr, ptr, i64, i64) @objc_msgSend(ptr %dev, ptr %sel_buf, i64 %mv_bytes, i64 0)
+  %p_src  = call ptr (ptr, ptr) @objc_msgSend(ptr %nb_src, ptr %sel_cont)
+  %p_r0   = call ptr (ptr, ptr) @objc_msgSend(ptr %nb_r0,  ptr %sel_cont)
+  %p_r1   = call ptr (ptr, ptr) @objc_msgSend(ptr %nb_r1,  ptr %sel_cont)
+  %p_m0   = call ptr (ptr, ptr) @objc_msgSend(ptr %nb_m0,  ptr %sel_cont)
+  %p_m1   = call ptr (ptr, ptr) @objc_msgSend(ptr %nb_m1,  ptr %sel_cont)
+
+  store ptr %nb_src, ptr @g_buf_src,  align 8
+  store ptr %nb_r0,  ptr @g_buf_ref0, align 8
+  store ptr %nb_r1,  ptr @g_buf_ref1, align 8
+  store ptr %nb_m0,  ptr @g_buf_mv0,  align 8
+  store ptr %nb_m1,  ptr @g_buf_mv1,  align 8
+  store ptr %p_src,  ptr @g_ptr_src,  align 8
+  store ptr %p_r0,   ptr @g_ptr_ref0, align 8
+  store ptr %p_r1,   ptr @g_ptr_ref1, align 8
+  store ptr %p_m0,   ptr @g_ptr_mv0,  align 8
+  store ptr %p_m1,   ptr @g_ptr_mv1,  align 8
+  store i64 %px_bytes, ptr @g_cap_px, align 8
+  store i64 %mv_bytes, ptr @g_cap_mv, align 8
+  br label %done
+done:
+  ret i32 1
+}
+
+; Run whole-frame 16x16 Motion Estimation on Apple Metal GPU for ref0 (and ref1 if non-null)
+define i32 @ironav2_metal_me_prepare(ptr %src, ptr %ref0, ptr %ref1, i32 %w, i32 %h) {
+entry:
+  store i32 0, ptr @g_me_valid, align 4
+  ; Only offload frames >= 256x256 (avoids GPU dispatch overhead on tiny unit test frames)
+  %small_w = icmp slt i32 %w, 256
+  %small_h = icmp slt i32 %h, 256
+  %is_small = or i1 %small_w, %small_h
+  br i1 %is_small, label %ret0, label %chk_init
+chk_init:
+  %ok = call i32 @metal_init_once()
+  %ok_b = icmp ne i32 %ok, 0
+  br i1 %ok_b, label %prep, label %ret0
+prep:
+  %w15 = add i32 %w, 15
+  %bw = sdiv i32 %w15, 16
+  %h15 = add i32 %h, 15
+  %bh = sdiv i32 %h15, 16
+  %nblks32 = mul i32 %bw, %bh
+  %nblks64 = zext i32 %nblks32 to i64
+  %mv_bytes = shl i64 %nblks64, 3
+  %w64 = zext i32 %w to i64
+  %h64 = zext i32 %h to i64
+  %px_bytes = mul i64 %w64, %h64
+  %_eb = call i32 @metal_ensure_buffers(i64 %px_bytes, i64 %mv_bytes)
+
+  ; Copy src + ref0 (and ref1 if present) into Unified Memory MTLBuffers
+  %p_src = load ptr, ptr @g_ptr_src, align 8
+  %p_r0  = load ptr, ptr @g_ptr_ref0, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %p_src, ptr align 1 %src,  i64 %px_bytes, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %p_r0,  ptr align 1 %ref0, i64 %px_bytes, i1 false)
+
+  %has_r1 = icmp ne ptr %ref1, null
+  br i1 %has_r1, label %cp_r1, label %set_par
+cp_r1:
+  %p_r1 = load ptr, ptr @g_ptr_ref1, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %p_r1, ptr align 1 %ref1, i64 %px_bytes, i1 false)
+  br label %set_par
+set_par:
+  %p_par = load ptr, ptr @g_ptr_params, align 8
+  %pp1 = getelementptr inbounds i32, ptr %p_par, i64 1
+  %pp2 = getelementptr inbounds i32, ptr %p_par, i64 2
+  %pp3 = getelementptr inbounds i32, ptr %p_par, i64 3
+  store i32 %w,  ptr %p_par, align 4
+  store i32 %h,  ptr %pp1,   align 4
+  store i32 %bw, ptr %pp2,   align 4
+  store i32 %bh, ptr %pp3,   align 4
+
+  ; Dispatch Metal compute command buffer
+  %queue    = load ptr, ptr @g_mtl_queue,  align 8
+  %pso      = load ptr, ptr @g_mtl_pso_me, align 8
+  %b_src    = load ptr, ptr @g_buf_src,    align 8
+  %b_r0     = load ptr, ptr @g_buf_ref0,   align 8
+  %b_m0     = load ptr, ptr @g_buf_mv0,    align 8
+  %b_par    = load ptr, ptr @g_buf_params, align 8
+  %sel_cbuf = load ptr, ptr @g_sel_cbuf,   align 8
+  %sel_cenc = load ptr, ptr @g_sel_cenc,   align 8
+  %sel_setp = load ptr, ptr @g_sel_setp,   align 8
+  %sel_setb = load ptr, ptr @g_sel_setb,   align 8
+  %sel_disp = load ptr, ptr @g_sel_disp,   align 8
+  %sel_ende = load ptr, ptr @g_sel_ende,   align 8
+  %sel_comm = load ptr, ptr @g_sel_comm,   align 8
+  %sel_wait = load ptr, ptr @g_sel_wait,   align 8
+
+  %sz_grid = alloca %MTLSize, align 8
+  %sz_tpg  = alloca %MTLSize, align 8
+  %sg0 = getelementptr inbounds %MTLSize, ptr %sz_grid, i32 0, i32 0
+  %sg1 = getelementptr inbounds %MTLSize, ptr %sz_grid, i32 0, i32 1
+  %sg2 = getelementptr inbounds %MTLSize, ptr %sz_grid, i32 0, i32 2
+  store i64 %nblks64, ptr %sg0, align 8
+  store i64 1,        ptr %sg1, align 8
+  store i64 1,        ptr %sg2, align 8
+  store %MTLSize { i64 64, i64 1, i64 1 }, ptr %sz_tpg, align 8
+
+  %cbuf = call ptr (ptr, ptr) @objc_msgSend(ptr %queue, ptr %sel_cbuf)
+  %cenc = call ptr (ptr, ptr) @objc_msgSend(ptr %cbuf,  ptr %sel_cenc)
+  call void (ptr, ptr, ptr) @objc_msgSend(ptr %cenc, ptr %sel_setp, ptr %pso)
+  call void (ptr, ptr, ptr, i64, i64) @objc_msgSend(ptr %cenc, ptr %sel_setb, ptr %b_src, i64 0, i64 0)
+  call void (ptr, ptr, ptr, i64, i64) @objc_msgSend(ptr %cenc, ptr %sel_setb, ptr %b_r0,  i64 0, i64 1)
+  call void (ptr, ptr, ptr, i64, i64) @objc_msgSend(ptr %cenc, ptr %sel_setb, ptr %b_m0,  i64 0, i64 2)
+  call void (ptr, ptr, ptr, i64, i64) @objc_msgSend(ptr %cenc, ptr %sel_setb, ptr %b_par, i64 0, i64 3)
+  call void (ptr, ptr, ptr, ptr) @objc_msgSend(ptr %cenc, ptr %sel_disp, ptr %sz_grid, ptr %sz_tpg)
+
+  br i1 %has_r1, label %disp_r1, label %finish_cb
+disp_r1:
+  %b_r1 = load ptr, ptr @g_buf_ref1, align 8
+  %b_m1 = load ptr, ptr @g_buf_mv1,  align 8
+  call void (ptr, ptr, ptr, i64, i64) @objc_msgSend(ptr %cenc, ptr %sel_setb, ptr %b_r1, i64 0, i64 1)
+  call void (ptr, ptr, ptr, i64, i64) @objc_msgSend(ptr %cenc, ptr %sel_setb, ptr %b_m1, i64 0, i64 2)
+  call void (ptr, ptr, ptr, ptr) @objc_msgSend(ptr %cenc, ptr %sel_disp, ptr %sz_grid, ptr %sz_tpg)
+  br label %finish_cb
+finish_cb:
+  call void (ptr, ptr) @objc_msgSend(ptr %cenc, ptr %sel_ende)
+  call void (ptr, ptr) @objc_msgSend(ptr %cbuf, ptr %sel_comm)
+  call void (ptr, ptr) @objc_msgSend(ptr %cbuf, ptr %sel_wait)
+
+  store i32 %bw,   ptr @g_me_bw,    align 4
+  store i32 %bh,   ptr @g_me_bh,    align 4
+  store ptr %ref0, ptr @g_me_ref0,  align 8
+  store ptr %ref1, ptr @g_me_ref1,  align 8
+  store i32 1,     ptr @g_me_valid, align 4
+  ret i32 1
+ret0:
+  ret i32 0
+}
+
+; O(1) lookup of GPU-computed 16x16 quarter-pel MV for (ref_ptr, x, y)
+define i32 @ironav2_metal_me_lookup(ptr %ref_ptr, i32 %x, i32 %y, ptr %out_mvx, ptr %out_mvy) {
+entry:
+  %v = load i32, ptr @g_me_valid, align 4
+  %is_v = icmp ne i32 %v, 0
+  br i1 %is_v, label %chk_r0, label %miss
+chk_r0:
+  %r0 = load ptr, ptr @g_me_ref0, align 8
+  %m0 = icmp eq ptr %ref_ptr, %r0
+  br i1 %m0, label %hit0, label %chk_r1
+hit0:
+  %p0 = load ptr, ptr @g_ptr_mv0, align 8
+  br label %do_load
+chk_r1:
+  %r1 = load ptr, ptr @g_me_ref1, align 8
+  %r1_ok = icmp ne ptr %r1, null
+  %m1 = icmp eq ptr %ref_ptr, %r1
+  %both1 = and i1 %r1_ok, %m1
+  br i1 %both1, label %hit1, label %miss
+hit1:
+  %p1 = load ptr, ptr @g_ptr_mv1, align 8
+  br label %do_load
+do_load:
+  %mv_ptr = phi ptr [ %p0, %hit0 ], [ %p1, %hit1 ]
+  %bw = load i32, ptr @g_me_bw, align 4
+  %bh = load i32, ptr @g_me_bh, align 4
+  %bx0 = ashr i32 %x, 4
+  %by0 = ashr i32 %y, 4
+  %bwm1 = sub i32 %bw, 1
+  %bhm1 = sub i32 %bh, 1
+  %bx1 = select i1 false, i32 0, i32 %bx0
+  %bx_lo = icmp slt i32 %bx1, 0
+  %bx2 = select i1 %bx_lo, i32 0, i32 %bx1
+  %bx_hi = icmp sgt i32 %bx2, %bwm1
+  %bx = select i1 %bx_hi, i32 %bwm1, i32 %bx2
+  %by_lo = icmp slt i32 %by0, 0
+  %by2 = select i1 %by_lo, i32 0, i32 %by0
+  %by_hi = icmp sgt i32 %by2, %bhm1
+  %by = select i1 %by_hi, i32 %bhm1, i32 %by2
+  %row = mul i32 %by, %bw
+  %bi = add i32 %row, %bx
+  %bi2 = shl i32 %bi, 1
+  %bi2_64 = sext i32 %bi2 to i64
+  %bi2_p1 = add i64 %bi2_64, 1
+  %px = getelementptr inbounds i32, ptr %mv_ptr, i64 %bi2_64
+  %py = getelementptr inbounds i32, ptr %mv_ptr, i64 %bi2_p1
+  %mvx = load i32, ptr %px, align 4
+  %mvy = load i32, ptr %py, align 4
+  store i32 %mvx, ptr %out_mvx, align 4
+  store i32 %mvy, ptr %out_mvy, align 4
+  ret i32 1
+miss:
+  ret i32 0
+}
+
+define void @ironav2_metal_me_clear() {
+entry:
+  store i32 0, ptr @g_me_valid, align 4
+  ret void
+}

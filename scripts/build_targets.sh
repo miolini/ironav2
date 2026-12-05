@@ -110,7 +110,7 @@ echo "      -> OK (ROCDL MLIR + AMDGCN gfx1100 ISA generated)"
 echo "[5/7] Target: intel gpu (spirv64-unknown-unknown + MLIR SPIR-V)"
 if [ -f "mlir/targets/gpu_kernels.mlir" ]; then
   "$MLIR_OPT" mlir/targets/gpu_kernels.mlir \
-    --pass-pipeline='builtin.module(convert-scf-to-cf,convert-gpu-to-spirv,spirv.module(spirv-lower-abi-attrs,spirv-update-vce))' \
+    --pass-pipeline='builtin.module(convert-gpu-to-spirv,spirv.module(spirv-lower-abi-attrs,spirv-update-vce))' \
     -o "$OUT/intel/gpu_kernels_spirv.mlir"
 fi
 for ll in build/ir/mlir_*.ll; do

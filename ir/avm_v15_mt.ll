@@ -43,6 +43,8 @@ declare void @avm_v15_dec_init(ptr, ptr, ptr, ptr, i64, i64)
 declare void @avm_v15_dec_set_mt_pool(ptr, ptr)
 declare void @avm_v15_dec_set_extra_dpb(ptr, ptr, ptr, ptr)
 declare void @avm_v15_dec_set_pool_slot(ptr, i32, ptr, ptr, ptr)
+declare i32 @ironav2_metal_me_prepare(ptr, ptr, ptr, i32, i32)
+declare void @ironav2_metal_me_clear()
 declare void @avm_v15_dec_set_mi_grid(ptr, ptr)
 declare i32 @avm_v15_dec_get_free_dpb(ptr, ptr, ptr, ptr)
 declare i32 @avm_v15_dec_frame(ptr, ptr, i64, ptr, ptr, ptr, i32, i32, ptr, ptr)
@@ -1901,6 +1903,7 @@ cp_snap:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %psnap, ptr align 1 %ry_io, i64 %fy_sz, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %psnap_u, ptr align 1 %ru_io, i64 %fc_sz, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %psnap_v, ptr align 1 %rv_io, i64 %fc_sz, i1 false)
+  %_gme = call i32 @ironav2_metal_me_prepare(ptr %y_src, ptr %psnap, ptr %gy_in, i32 %w, i32 %h)
   br label %init_tasks
 init_tasks:
   %tasks = alloca [16 x %QtEncTileTask], align 8
@@ -2009,6 +2012,7 @@ tjoin_b:
   br label %tjoin
 
 pack_hdr:
+  call void @ironav2_metal_me_clear()
   call void @free(ptr %psnap)
   ; Header: [0]=0xFE, [1]=ntiles, [2..3]=step_h (u16 LE), [4..4+4*ntiles-1]=tile_len[t] (u32 LE)
   store i8 -2, ptr %out_buf, align 1

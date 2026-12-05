@@ -30,12 +30,20 @@ MLIR_TO_LLVM_PASSES := \
 
 # Source discovery (pure .ll and .mlir only)
 HOST_ARCH := $(shell uname -m)
+HOST_OS := $(shell uname -s)
 ifeq ($(filter $(HOST_ARCH),arm64 aarch64),$(HOST_ARCH))
   MC_I8MM_EXCLUDE := ir/avm_v15_mc_i8mm_stub.ll
 else
   MC_I8MM_EXCLUDE := ir/avm_v15_mc_i8mm.ll
 endif
-LIB_IR_SRCS := $(filter-out ir/test_%.ll ir/bench_%.ll ir/wasm_%.ll ir/encode_%.ll ir/ivf_to_%.ll ir/gst_%.ll $(MC_I8MM_EXCLUDE), $(wildcard ir/*.ll))
+ifeq ($(HOST_OS),Darwin)
+  METAL_EXCLUDE := ir/metal_gpu_stub.ll
+  METAL_LDFLAGS := -framework Metal -framework Foundation -lobjc
+else
+  METAL_EXCLUDE := ir/metal_gpu_runtime.ll
+  METAL_LDFLAGS :=
+endif
+LIB_IR_SRCS := $(filter-out ir/test_%.ll ir/bench_%.ll ir/wasm_%.ll ir/encode_%.ll ir/ivf_to_%.ll ir/gst_%.ll $(MC_I8MM_EXCLUDE) $(METAL_EXCLUDE), $(wildcard ir/*.ll))
 TEST_IR_SRCS := $(wildcard ir/test_*.ll)
 BENCH_IR_SRC := ir/bench_ironav2.ll
 MLIR_KERNEL_SRCS := $(wildcard mlir/*.mlir)
@@ -112,7 +120,7 @@ test: dirs $(LIB_IR_OBJS) $(MLIR_KERNEL_OBJS) $(OBJ_DIR)/gst_ironav2.o
 		$(LLC) -O3 -mcpu=native -filetype=obj $(IR_GEN_DIR)/$$name.bc -o $(OBJ_DIR)/$$name.o || exit 1; \
 		extra=""; \
 		if [ "$$name" = "test_gst_ironav2" ]; then extra="$(OBJ_DIR)/gst_ironav2.o"; fi; \
-		$(CLANG) $(OBJ_DIR)/$$name.o $$extra $(LIB_IR_OBJS) $(MLIR_KERNEL_OBJS) -o $(BIN_DIR)/$$name || exit 1; \
+		$(CLANG) $(OBJ_DIR)/$$name.o $$extra $(LIB_IR_OBJS) $(MLIR_KERNEL_OBJS) $(METAL_LDFLAGS) -o $(BIN_DIR)/$$name || exit 1; \
 		echo "  [run-test] $$name"; \
 		$(BIN_DIR)/$$name || exit 1; \
 	done
@@ -123,7 +131,7 @@ bench: dirs $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS)
 	@$(LLVM_AS) $(BENCH_IR_SRC) -o $(IR_GEN_DIR)/bench_ironav2.bc
 	@$(OPT) -passes='verify,default<O2>' $(IR_GEN_DIR)/bench_ironav2.bc -o $(IR_GEN_DIR)/bench_ironav2.opt.bc
 	@$(LLC) -O2 -mcpu=native -filetype=obj $(IR_GEN_DIR)/bench_ironav2.opt.bc -o $(OBJ_DIR)/bench_ironav2.o
-	@$(CLANG) $(OBJ_DIR)/bench_ironav2.o $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS) -o $(BIN_DIR)/bench_ironav2
+	@$(CLANG) $(OBJ_DIR)/bench_ironav2.o $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS) $(METAL_LDFLAGS) -o $(BIN_DIR)/bench_ironav2
 	@bash scripts/benchmark.sh
 
 # Build and run pure LLVM IR CPU + Apple Metal GPU benchmark (with LLVM IR LTO -O2 -mcpu=native)
@@ -139,7 +147,7 @@ encoder: dirs $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS)
 	@$(LLVM_AS) ir/encode_iv2_video.ll -o $(IR_GEN_DIR)/encode_iv2_video.bc
 	@$(OPT) -passes='verify,default<O2>' $(IR_GEN_DIR)/encode_iv2_video.bc -o $(IR_GEN_DIR)/encode_iv2_video.opt.bc
 	@$(LLC) -O2 -mcpu=native -filetype=obj $(IR_GEN_DIR)/encode_iv2_video.opt.bc -o $(OBJ_DIR)/encode_iv2_video.o
-	@$(CLANG) $(OBJ_DIR)/encode_iv2_video.o $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS) -o $(BIN_DIR)/encode_iv2_video
+	@$(CLANG) $(OBJ_DIR)/encode_iv2_video.o $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS) $(METAL_LDFLAGS) -o $(BIN_DIR)/encode_iv2_video
 
 # Build pure LLVM IR IVF (AVM/AV2) -> ISOBMFF MP4 (av02 + av2C) muxer CLI
 mp4mux: dirs $(OBJ_DIR)/ir_mp4_av2.o
@@ -153,7 +161,7 @@ targets: dirs $(MLIR_KERNEL_LLS)
 	@LLVM_BIN=$(LLVM_BIN) bash scripts/build_targets.sh
 
 # Build standalone WebAssembly (wasm32 + simd128) WebCodecs decoder from 100% pure LLVM IR + MLIR
-WASM_IR_SRCS := ir/bitstream.ll ir/obu.ll ir/av2_spec_obu.ll ir/mp4_av2.ll ir/avm_v15_frame_hdr.ll ir/avm_v15_cdf_core.ll ir/avm_v15_mc_i8mm_stub.ll ir/avm_v15_recon_txfm.ll ir/avm_v15_core_intra.ll ir/avm_v15_core_inter.ll ir/cdf_tables.ll ir/msac.ll ir/txb_msac.ll ir/frame_codec.ll ir/quadtree_codec.ll ir/wasm_webcodec.ll
+WASM_IR_SRCS := ir/bitstream.ll ir/obu.ll ir/av2_spec_obu.ll ir/mp4_av2.ll ir/avm_v15_frame_hdr.ll ir/avm_v15_cdf_core.ll ir/avm_v15_mc_i8mm_stub.ll ir/metal_gpu_stub.ll ir/avm_v15_recon_txfm.ll ir/avm_v15_core_intra.ll ir/avm_v15_core_inter.ll ir/cdf_tables.ll ir/msac.ll ir/txb_msac.ll ir/frame_codec.ll ir/quadtree_codec.ll ir/wasm_webcodec.ll
 WASM_MLIR_SRCS := mlir/transforms.mlir mlir/quant.mlir mlir/intra_pred.mlir mlir/inter_pred.mlir mlir/loop_filter.mlir
 WASM_IR_BCS := $(patsubst ir/%.ll, $(IR_GEN_DIR)/wasm_ir_%.bc, $(WASM_IR_SRCS))
 WASM_MLIR_BCS := $(patsubst mlir/%.mlir, $(IR_GEN_DIR)/wasm_mlir_%.bc, $(WASM_MLIR_SRCS))
@@ -208,7 +216,7 @@ gst: dirs $(OBJ_DIR)/gst_ironav2.o $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_
 		GST_LIBS="$$(pkg-config --libs gstreamer-1.0 gstreamer-video-1.0 gobject-2.0 glib-2.0 2>/dev/null || true)"; \
 	fi; \
 	echo "[GST-PLUGIN] Linking pure LLVM IR + MLIR -> $(BUILD_DIR)/gst/libgstironav2.$$GST_EXT"; \
-	$(CLANG) $$GST_FLAGS $(OBJ_DIR)/gst_ironav2.o $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS) $$GST_LIBS -o $(BUILD_DIR)/gst/libgstironav2.$$GST_EXT; \
+	$(CLANG) $$GST_FLAGS $(OBJ_DIR)/gst_ironav2.o $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS) $$GST_LIBS $(METAL_LDFLAGS) -o $(BUILD_DIR)/gst/libgstironav2.$$GST_EXT; \
 	ls -lh $(BUILD_DIR)/gst/libgstironav2.$$GST_EXT
 
 clean:

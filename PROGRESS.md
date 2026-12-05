@@ -1051,3 +1051,18 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - **`c72c` (`HEAD`, `be9568a`)**: `4957.4 kbps` (`lvl=233`, `enc=123s`) | **`VMAF = 48.16` (+1.37; +4.78 above `libx264` 43.38)** | `SSIM = 0.8451` | `PSNR = 27.56 dB`
   - *Reference `libsvtav1` v4.3.0 (`<= 5000 kbps`, `-g 60`)*: `preset 8` `64.55 / 0.9047 / 30.23 dB` | `preset 6` `65.42 / 0.9089 / 30.50 dB` | `preset 4` `67.57 / 0.9155 / 30.85 dB`.
   - `make verify && make test && make gst wasm`: 72/72 `.ll` + 11/11 `.mlir` verified, 32/32 native tests pass (`test_quadtree` `bytes=185 diff_enc_dec=0 mse_src=0.00`, `test_gst_ironav2` `MSE=0.00`).
+
+### Milestone 96: MLIR-Authored Apple Metal GPU Motion Estimation in `ironav2enc` (Pure LLVM 23 IR + MLIR)
+- **Completed**:
+  - Authored massively parallel whole-frame `16x16` Motion Estimation kernel `@av2_gpu_me_16x16` (`[-24..+24]` coarse 2D grid + `[-2..+2]` fine 1-pel refinement) in [mlir/targets/gpu_kernels.mlir](file:///Users/mio/work/ironav2/mlir/targets/gpu_kernels.mlir), verified through MLIR SPIR-V (`convert-gpu-to-spirv`), NVVM (`convert-gpu-to-nvvm`), and ROCDL (`convert-gpu-to-rocdl`).
+  - Added pure LLVM 23 IR Apple Metal compute runtime [ir/metal_gpu_runtime.ll](file:///Users/mio/work/ironav2/ir/metal_gpu_runtime.ll) (direct `MTLCreateSystemDefaultDevice` + `objc_msgSend`, zero-copy Unified Memory `MTLResourceStorageModeShared`, opt-out via `IRONAV2_NO_GPU=1`) and non-Metal/WASM stub [ir/metal_gpu_stub.ll](file:///Users/mio/work/ironav2/ir/metal_gpu_stub.ll).
+  - Wired `@ironav2_metal_me_prepare` / `@ironav2_metal_me_clear` into [ir/avm_v15_mt.ll](file:///Users/mio/work/ironav2/ir/avm_v15_mt.ll) (`@av2_qt_encode_yuv420_frame_mt_ref`) and `@ironav2_metal_me_lookup` into [ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll) (`@qt_me_search`), seeding CPU sub-pel refinement (`step = 8..1`) directly from the GPU ME map on P-frames.
+  - Updated [Makefile](file:///Users/mio/work/ironav2/Makefile) to link `-framework Metal -framework Foundation -lobjc` on Darwin for `gst`, `test`, `bench`, and `encoder` (while linking `ir/metal_gpu_stub.ll` into `wasm`), and updated [scripts/build_targets.sh](file:///Users/mio/work/ironav2/scripts/build_targets.sh) to lower structured `scf.for` directly via `convert-gpu-to-spirv`.
+  - Re-encoded all 20 demo streams in `/Users/mio/work/ironav2.github.io/streams/` (using Metal GPU-accelerated `ironav2enc`), updated `ironav2.wasm`, bumped `?v=24` -> `?v=25`, and verified playback in the browser with zero corruption and zero console errors.
+- **Verification**:
+  - `make verify`: 74 `.ll` + 11 `.mlir` modules passed.
+  - `make test`: 32/32 native tests passed (`test_quadtree` `bytes=185 diff_enc_dec=0 mse_src=0.00`, `test_gst_ironav2` `MSE=0.00`).
+  - `make gst wasm`: built `libgstironav2.dylib` (`485 KB`, linked against `Metal.framework`) and `ironav2.wasm` (`313 KB`).
+  - MLIR GPU lowerings: SPIR-V, NVVM, and ROCDL all passed on `mlir/targets/gpu_kernels.mlir`.
+- **Next**:
+  - Tune Metal GPU ME coarse search stride (`step 4` coarse + `[-3..+3]` fine) and offload AV2 Wiener loop restoration (`@av2_gpu_wiener_h/v`) to Metal GPU for additional 1440p/4K encode speedup.

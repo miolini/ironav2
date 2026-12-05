@@ -44,6 +44,7 @@ declare void @llvm.memset.p0.i64(ptr writeonly, i8, i64, i1 immarg)
 declare void @llvm.memcpy.p0.p0.i64(ptr noalias writeonly, ptr noalias readonly, i64, i1 immarg)
 
 declare void @av2_msac_enc_init(ptr, ptr, i64, i32)
+declare i32 @ironav2_metal_me_lookup(ptr, i32, i32, ptr, ptr)
 declare void @av2_msac_encode_symbol_adapt(ptr, i32, ptr, i32)
 declare void @av2_msac_encode_bool_equi(ptr, i32)
 declare i64 @av2_msac_enc_finish(ptr)
@@ -2515,16 +2516,36 @@ entry:
   %s0 = add i32 %s0_r, %c0
   %ss = call i32 @qt_mc_sad(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %seed_x, i32 %seed_y)
   %use_s = icmp sle i32 %ss, %s0
-  %ix = select i1 %use_s, i32 %seed_x, i32 0
-  %iy = select i1 %use_s, i32 %seed_y, i32 0
-  %is = select i1 %use_s, i32 %ss, i32 %s0
+  %ix0 = select i1 %use_s, i32 %seed_x, i32 0
+  %iy0 = select i1 %use_s, i32 %seed_y, i32 0
+  %is0 = select i1 %use_s, i32 %ss, i32 %s0
+
+  ; Check Apple Metal GPU MLIR ME pre-pass map for (prev, x, y0+y)
+  %gmx_p = alloca i32, align 4
+  %gmy_p = alloca i32, align 4
+  %y_abs = add i32 %y0, %y
+  %g_hit = call i32 @ironav2_metal_me_lookup(ptr %prev, i32 %x, i32 %y_abs, ptr %gmx_p, ptr %gmy_p)
+  %has_gpu = icmp ne i32 %g_hit, 0
+  br i1 %has_gpu, label %gpu_cand, label %step_l
+gpu_cand:
+  %gmx0 = load i32, ptr %gmx_p, align 4
+  %gmy0 = load i32, ptr %gmy_p, align 4
+  %gmx = call i32 @qt_clamp(i32 %gmx0, i32 -124, i32 124)
+  %gmy = call i32 @qt_clamp(i32 %gmy0, i32 -124, i32 124)
+  %sg_r = call i32 @qt_mc_sad(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %gmx, i32 %gmy)
+  %cg = call i32 @qt_mv_cost(i32 %gmx, i32 %gmy, i32 %seed_x, i32 %seed_y, i32 %lam)
+  %sg = add i32 %sg_r, %cg
+  %use_g = icmp slt i32 %sg, %is0
+  %ix_g = select i1 %use_g, i32 %gmx, i32 %ix0
+  %iy_g = select i1 %use_g, i32 %gmy, i32 %iy0
+  %is_g = select i1 %use_g, i32 %sg, i32 %is0
   br label %step_l
 step_l:
-  ; Steps in quarter-pel units: 64 (16px), 32 (8px), 16 (4px), 8 (2px), 4 (1px), 2 (0.5px), 1 (0.25px) over +-31px!
-  %step = phi i32 [ 64, %entry ], [ %step_n, %step_e ]
-  %bx = phi i32 [ %ix, %entry ], [ %bx_e, %step_e ]
-  %by = phi i32 [ %iy, %entry ], [ %by_e, %step_e ]
-  %bs = phi i32 [ %is, %entry ], [ %bs_e, %step_e ]
+  ; Steps in quarter-pel units: 64..1 on CPU-only, or 8..1 when seeded by Metal GPU 2D search!
+  %step = phi i32 [ 64, %entry ], [ 8, %gpu_cand ], [ %step_n, %step_e ]
+  %bx = phi i32 [ %ix0, %entry ], [ %ix_g, %gpu_cand ], [ %bx_e, %step_e ]
+  %by = phi i32 [ %iy0, %entry ], [ %iy_g, %gpu_cand ], [ %by_e, %step_e ]
+  %bs = phi i32 [ %is0, %entry ], [ %is_g, %gpu_cand ], [ %bs_e, %step_e ]
   %x_l0 = sub i32 %bx, %step
   %x_l = call i32 @qt_clamp(i32 %x_l0, i32 -124, i32 124)
   %sl_r = call i32 @qt_mc_sad(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %x_l, i32 %by)

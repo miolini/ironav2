@@ -1,0 +1,16 @@
+; IronAV2 — Pure LLVM 23 IR Metal GPU Runtime Stub (for WASM / non-Metal targets)
+
+define i32 @ironav2_metal_me_prepare(ptr %src, ptr %ref0, ptr %ref1, i32 %w, i32 %h) {
+entry:
+  ret i32 0
+}
+
+define i32 @ironav2_metal_me_lookup(ptr %ref_ptr, i32 %x, i32 %y, ptr %out_mvx, ptr %out_mvy) {
+entry:
+  ret i32 0
+}
+
+define void @ironav2_metal_me_clear() {
+entry:
+  ret void
+}

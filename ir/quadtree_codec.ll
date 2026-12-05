@@ -37,7 +37,8 @@
 ;  15: %Av2Txb8Cdfs txb8_cdf  (AV2 dedicated 8x8 context-adaptive Level-Map TXB for dct8)
 ;  16: [9 x i16] mv_class_cdf (8-ary AV2 MV_CLASS 0..7 for non-zero MV magnitudes)
 ;  17: %Av2Txb8Cdfs txb_hf_cdf (dedicated 8x8 context-adaptive Level-Map TXB for sparse HR/VB bands)
-%QtCdfBank = type { [7 x [3 x i16]], [7 x [5 x i16]], [3 x i16], [3 x i16], [3 x i16], [3 x i16], [3 x i16], [6 x i16], [3 x i16], %Av2TxbCdfs, [4 x i16], [5 x i16], [5 x i16], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [9 x i16], %Av2Txb8Cdfs }
+;  18: [9 x i16] mv_class_r1_cdf (dedicated 8-ary AV2 MV_CLASS for ref1 delta MVs)
+%QtCdfBank = type { [7 x [3 x i16]], [7 x [5 x i16]], [3 x i16], [3 x i16], [3 x i16], [3 x i16], [3 x i16], [6 x i16], [3 x i16], %Av2TxbCdfs, [4 x i16], [5 x i16], [5 x i16], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [9 x i16], %Av2Txb8Cdfs, [9 x i16] }
 
 declare ptr @malloc(i64)
 declare void @free(ptr)
@@ -245,6 +246,8 @@ rest:
   store [9 x i16] [i16 20480, i16 13312, i16 8192, i16 4096, i16 2048, i16 1024, i16 512, i16 0, i16 0], ptr %p_mvc_init, align 2
   %p_txbhf_init = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 17
   call void @av2_txb8_cdfs_init(ptr %p_txbhf_init, i32 1)
+  %p_mvc1_init = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 18
+  store [9 x i16] [i16 24576, i16 16384, i16 8192, i16 4096, i16 2048, i16 1024, i16 512, i16 0, i16 0], ptr %p_mvc1_init, align 2
   ret void
 }
 
@@ -335,7 +338,7 @@ finish:
 }
 
 ; Encode/Decode non-zero signed integer using AV2 8-ary MV_CLASS (Spec 6.10.24)
-define internal void @qt_enc_nz_sint(ptr %enc, ptr %bank, i32 %val) {
+define internal void @qt_enc_nz_sint(ptr %enc, ptr %bank, ptr %p_mvc, i32 %val) {
 entry:
   %p_sg = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 3
   %is_neg = icmp slt i32 %val, 0
@@ -346,7 +349,6 @@ entry:
   %len = sub i32 31, %lz
   %ge7 = icmp sge i32 %len, 7
   %cls = select i1 %ge7, i32 7, i32 %len
-  %p_mvc = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 16, i32 0
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %cls, ptr %p_mvc, i32 7)
   br i1 %ge7, label %esc_init, label %chk_bits
 esc_init:
@@ -378,11 +380,10 @@ done:
   ret void
 }
 
-define internal i32 @qt_dec_nz_sint(ptr %dec, ptr %bank) {
+define internal i32 @qt_dec_nz_sint(ptr %dec, ptr %bank, ptr %p_mvc) {
 entry:
   %p_sg = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 3
   %sg = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_sg, i32 1)
-  %p_mvc = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 16, i32 0
   %cls = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_mvc, i32 7)
   %is7 = icmp eq i32 %cls, 7
   br i1 %is7, label %esc_start, label %got_len
@@ -430,15 +431,20 @@ entry:
   %by0 = zext i1 %nzy to i32
   %by = shl i32 %by0, 1
   %jt = or i32 %bx, %by
+  %p_j12 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 12
+  %is_r1 = icmp eq ptr %j_cdf, %p_j12
+  %p_mc0 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 16, i32 0
+  %p_mc1 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 18, i32 0
+  %p_mc  = select i1 %is_r1, ptr %p_mc1, ptr %p_mc0
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %jt, ptr %j_cdf, i32 3)
   br i1 %nzx, label %ex, label %chk_y
 ex:
-  call void @qt_enc_nz_sint(ptr %enc, ptr %bank, i32 %dx)
+  call void @qt_enc_nz_sint(ptr %enc, ptr %bank, ptr %p_mc, i32 %dx)
   br label %chk_y
 chk_y:
   br i1 %nzy, label %ey, label %done
 ey:
-  call void @qt_enc_nz_sint(ptr %enc, ptr %bank, i32 %dy)
+  call void @qt_enc_nz_sint(ptr %enc, ptr %bank, ptr %p_mc, i32 %dy)
   br label %done
 done:
   ret void
@@ -446,13 +452,18 @@ done:
 
 define internal void @qt_dec_mv_pair(ptr %dec, ptr %bank, ptr %j_cdf, ptr %out_dx, ptr %out_dy) {
 entry:
+  %p_dj12 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 12
+  %dis_r1 = icmp eq ptr %j_cdf, %p_dj12
+  %p_dmc0 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 16, i32 0
+  %p_dmc1 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 18, i32 0
+  %p_dmc  = select i1 %dis_r1, ptr %p_dmc1, ptr %p_dmc0
   %jt = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %j_cdf, i32 3)
   %bx = and i32 %jt, 1
   %by = and i32 %jt, 2
   %nzx = icmp ne i32 %bx, 0
   br i1 %nzx, label %dx_go, label %dx_z
 dx_go:
-  %vx = call i32 @qt_dec_nz_sint(ptr %dec, ptr %bank)
+  %vx = call i32 @qt_dec_nz_sint(ptr %dec, ptr %bank, ptr %p_dmc)
   br label %chk_y
 dx_z:
   br label %chk_y
@@ -461,7 +472,7 @@ chk_y:
   %nzy = icmp ne i32 %by, 0
   br i1 %nzy, label %dy_go, label %dy_z
 dy_go:
-  %vy = call i32 @qt_dec_nz_sint(ptr %dec, ptr %bank)
+  %vy = call i32 @qt_dec_nz_sint(ptr %dec, ptr %bank, ptr %p_dmc)
   br label %done
 dy_z:
   br label %done

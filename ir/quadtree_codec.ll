@@ -4746,7 +4746,7 @@ yl:
   %row_d = add i32 %row, %w
   br label %xl
 xl:
-  %x = phi i32 [ 1, %yl ], [ %xn, %xl ]
+  %x = phi i32 [ 1, %yl ], [ %xn, %cd_apply ]
   %ic = add i32 %row, %x
   %iu = add i32 %row_u, %x
   %id = add i32 %row_d, %x
@@ -4785,22 +4785,63 @@ xl:
   %dur = sub i32 %vur, %vc
   %ddl = sub i32 %vdl, %vc
   %ddr = sub i32 %vdr, %vc
-  %fl = call i32 @qt_cdef_tap(i32 %dl, i32 %s)
-  %fr = call i32 @qt_cdef_tap(i32 %dr, i32 %s)
-  %fu = call i32 @qt_cdef_tap(i32 %du, i32 %s)
-  %fd = call i32 @qt_cdef_tap(i32 %dd, i32 %s)
-  %ful = call i32 @qt_cdef_tap(i32 %dul, i32 %s)
-  %fur = call i32 @qt_cdef_tap(i32 %dur, i32 %s)
-  %fdl = call i32 @qt_cdef_tap(i32 %ddl, i32 %s)
-  %fdr = call i32 @qt_cdef_tap(i32 %ddr, i32 %s)
-  %sc1 = add i32 %fl, %fr
-  %sc2 = add i32 %fu, %fd
-  %sc = add i32 %sc1, %sc2
-  %sc2x = shl i32 %sc, 1
-  %sd1 = add i32 %ful, %fur
-  %sd2 = add i32 %fdl, %fdr
-  %sd = add i32 %sd1, %sd2
-  %tot = add i32 %sc2x, %sd
+  ; Per-pixel 4-direction local gradient CDEF (0 cross-edge blur, 1.5x along-edge deringing)
+  %adl = call i32 @qt_abs(i32 %dl)
+  %adr = call i32 @qt_abs(i32 %dr)
+  %adu = call i32 @qt_abs(i32 %du)
+  %add = call i32 @qt_abs(i32 %dd)
+  %adul = call i32 @qt_abs(i32 %dul)
+  %adur = call i32 @qt_abs(i32 %dur)
+  %addl = call i32 @qt_abs(i32 %ddl)
+  %addr = call i32 @qt_abs(i32 %ddr)
+  %gh = add i32 %adl, %adr
+  %gv = add i32 %adu, %add
+  %gd1 = add i32 %adul, %addr
+  %gd2 = add i32 %adur, %addl
+  %sh = lshr i32 %s, 1
+  %sp = add i32 %s, %sh
+  %c_hv = icmp sle i32 %gh, %gv
+  %m_hv = select i1 %c_hv, i32 %gh, i32 %gv
+  %c_d12 = icmp sle i32 %gd1, %gd2
+  %m_d12 = select i1 %c_d12, i32 %gd1, i32 %gd2
+  %use_hv = icmp sle i32 %m_hv, %m_d12
+  br i1 %use_hv, label %cd_hv, label %cd_diag
+cd_hv:
+  %p0_hv = select i1 %c_hv, i32 %dl, i32 %du
+  %p1_hv = select i1 %c_hv, i32 %dr, i32 %dd
+  %fp0_hv = call i32 @qt_cdef_tap(i32 %p0_hv, i32 %sp)
+  %fp1_hv = call i32 @qt_cdef_tap(i32 %p1_hv, i32 %sp)
+  %fo0_hv = call i32 @qt_cdef_tap(i32 %dul, i32 %s)
+  %fo1_hv = call i32 @qt_cdef_tap(i32 %dur, i32 %s)
+  %fo2_hv = call i32 @qt_cdef_tap(i32 %ddl, i32 %s)
+  %fo3_hv = call i32 @qt_cdef_tap(i32 %ddr, i32 %s)
+  %sp_hv = add i32 %fp0_hv, %fp1_hv
+  %sp4_hv = shl i32 %sp_hv, 2
+  %so01_hv = add i32 %fo0_hv, %fo1_hv
+  %so23_hv = add i32 %fo2_hv, %fo3_hv
+  %so_hv = add i32 %so01_hv, %so23_hv
+  %so2_hv = shl i32 %so_hv, 1
+  %tot_hv = add i32 %sp4_hv, %so2_hv
+  br label %cd_apply
+cd_diag:
+  %p0_dg = select i1 %c_d12, i32 %dul, i32 %dur
+  %p1_dg = select i1 %c_d12, i32 %ddr, i32 %ddl
+  %fp0_dg = call i32 @qt_cdef_tap(i32 %p0_dg, i32 %sp)
+  %fp1_dg = call i32 @qt_cdef_tap(i32 %p1_dg, i32 %sp)
+  %fo0_dg = call i32 @qt_cdef_tap(i32 %dl, i32 %s)
+  %fo1_dg = call i32 @qt_cdef_tap(i32 %dr, i32 %s)
+  %fo2_dg = call i32 @qt_cdef_tap(i32 %du, i32 %s)
+  %fo3_dg = call i32 @qt_cdef_tap(i32 %dd, i32 %s)
+  %sp_dg = add i32 %fp0_dg, %fp1_dg
+  %sp4_dg = shl i32 %sp_dg, 2
+  %so01_dg = add i32 %fo0_dg, %fo1_dg
+  %so23_dg = add i32 %fo2_dg, %fo3_dg
+  %so_dg = add i32 %so01_dg, %so23_dg
+  %so2_dg = shl i32 %so_dg, 1
+  %tot_dg = add i32 %sp4_dg, %so2_dg
+  br label %cd_apply
+cd_apply:
+  %tot = phi i32 [ %tot_hv, %cd_hv ], [ %tot_dg, %cd_diag ]
   %tot_r = add i32 %tot, 8
   %delta = ashr i32 %tot_r, 4
   %out0 = add i32 %vc, %delta

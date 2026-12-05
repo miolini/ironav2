@@ -1081,7 +1081,7 @@ define internal void @qt_rdoq_opt_eob_8x8(
 entry:
   %ac64 = sext i32 %ac_q to i64
   %ac2 = mul i64 %ac64, %ac64
-  %ac2_14 = mul i64 %ac2, 28
+  %ac2_14 = mul i64 %ac2, 20
   %lam16 = ashr i64 %ac2_14, 12
   %lam_ok = icmp sgt i64 %lam16, 0
   br i1 %lam_ok, label %find_eob, label %done

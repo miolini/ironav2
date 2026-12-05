@@ -3218,6 +3218,8 @@ define internal void @qt_obmc_blend(
 entry:
   %ge16w = icmp sge i32 %bw, 16
   %ge16h = icmp sge i32 %bh, 16
+  %ge32w = icmp sge i32 %bw, 32
+  %ge32h = icmp sge i32 %bh, 32
   %ok_sz = and i1 %ge16w, %ge16h
   br i1 %ok_sz, label %chk_top, label %obmc_done
 
@@ -3237,12 +3239,14 @@ top_init:
   br label %top_y
 top_y:
   %tj = phi i32 [ 0, %top_init ], [ %tjn, %top_ye ]
-  %tw_0 = icmp eq i32 %tj, 0
-  %tw_1 = icmp eq i32 %tj, 1
-  %tw_2 = icmp eq i32 %tj, 2
-  %tw_a = select i1 %tw_2, i32 58, i32 62
-  %tw_b = select i1 %tw_1, i32 52, i32 %tw_a
-  %tw   = select i1 %tw_0, i32 45, i32 %tw_b
+  %t_lim = select i1 %ge32h, i32 8, i32 4
+  %tw_s0 = mul i32 %tj, 5
+  %tw_s1 = add i32 45, %tw_s0
+  %tw_s2 = call i32 @qt_min(i32 %tw_s1, i32 63)
+  %tw_l0 = mul i32 %tj, 3
+  %tw_l1 = add i32 45, %tw_l0
+  %tw_l2 = call i32 @qt_min(i32 %tw_l1, i32 63)
+  %tw   = select i1 %ge32h, i32 %tw_l2, i32 %tw_s2
   %tw_c = sub i32 64, %tw
   %tdy_r = add i32 %y, %tj
   %try0 = add i32 %tdy_r, %y0
@@ -3276,7 +3280,7 @@ top_x:
   br i1 %txc, label %top_x, label %top_ye
 top_ye:
   %tjn = add i32 %tj, 1
-  %tyc = icmp slt i32 %tjn, 4
+  %tyc = icmp slt i32 %tjn, %t_lim
   br i1 %tyc, label %top_y, label %chk_left
 
 chk_left:
@@ -3304,12 +3308,14 @@ left_y:
   br label %left_x
 left_x:
   %li = phi i32 [ 0, %left_y ], [ %lin, %left_x ]
-  %lw_0 = icmp eq i32 %li, 0
-  %lw_1 = icmp eq i32 %li, 1
-  %lw_2 = icmp eq i32 %li, 2
-  %lw_a = select i1 %lw_2, i32 58, i32 62
-  %lw_b = select i1 %lw_1, i32 52, i32 %lw_a
-  %lw   = select i1 %lw_0, i32 45, i32 %lw_b
+  %l_lim = select i1 %ge32w, i32 8, i32 4
+  %lw_s0 = mul i32 %li, 5
+  %lw_s1 = add i32 45, %lw_s0
+  %lw_s2 = call i32 @qt_min(i32 %lw_s1, i32 63)
+  %lw_l0 = mul i32 %li, 3
+  %lw_l1 = add i32 45, %lw_l0
+  %lw_l2 = call i32 @qt_min(i32 %lw_l1, i32 63)
+  %lw   = select i1 %ge32w, i32 %lw_l2, i32 %lw_s2
   %lw_c = sub i32 64, %lw
   %ldx_r = add i32 %x, %li
   %lrx0 = add i32 %ldx_r, %lix
@@ -3330,7 +3336,7 @@ left_x:
   %lout8 = trunc i32 %lout to i8
   store i8 %lout8, ptr %ldp, align 1
   %lin = add i32 %li, 1
-  %lxc = icmp slt i32 %lin, 4
+  %lxc = icmp slt i32 %lin, %l_lim
   br i1 %lxc, label %left_x, label %left_ye
 left_ye:
   %ljn = add i32 %lj, 1

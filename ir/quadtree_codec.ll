@@ -5277,17 +5277,17 @@ solve:
   %m1a = mul i64 %sb0, %s11
   %m1b = mul i64 %sb1, %s01
   %n1_0 = sub i64 %m1a, %m1b
-  %n1 = mul i64 %n1_0, 96
+  %n1 = mul i64 %n1_0, 128
   %q1 = sdiv i64 %n1, %det
   %w1_0 = trunc i64 %q1 to i32
-  %w1 = call i32 @qt_clamp(i32 %w1_0, i32 -24, i32 24)
+  %w1 = call i32 @qt_clamp(i32 %w1_0, i32 -31, i32 31)
   %m2a = mul i64 %s00, %sb1
   %m2b = mul i64 %s01, %sb0
   %n2_0 = sub i64 %m2a, %m2b
-  %n2 = mul i64 %n2_0, 96
+  %n2 = mul i64 %n2_0, 128
   %q2 = sdiv i64 %n2, %det
   %w2_0 = trunc i64 %q2 to i32
-  %w2 = call i32 @qt_clamp(i32 %w2_0, i32 -24, i32 24)
+  %w2 = call i32 @qt_clamp(i32 %w2_0, i32 -31, i32 31)
   store i32 %w1, ptr %out1, align 4
   store i32 %w2, ptr %out2, align 4
   ret void

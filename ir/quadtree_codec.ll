@@ -2149,7 +2149,22 @@ entry:
   %z1 = icmp eq i32 %mvx, 0
   %z2 = icmp eq i32 %mvy, 0
   %is0 = and i1 %z1, %z2
-  br i1 %is0, label %done, label %go
+  br i1 %is0, label %copy0_init, label %go
+copy0_init:
+  %same_p = icmp eq ptr %prev, %dst
+  br i1 %same_p, label %done, label %copy0_y
+copy0_y:
+  %cj = phi i32 [ 0, %copy0_init ], [ %cjn, %copy0_y ]
+  %cy = add i32 %y, %cj
+  %crow = mul i32 %cy, %w
+  %ci = add i32 %crow, %x
+  %csp = getelementptr inbounds i8, ptr %prev, i32 %ci
+  %cdp = getelementptr inbounds i8, ptr %dst, i32 %ci
+  %bw64 = zext i32 %bw to i64
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %cdp, ptr align 1 %csp, i64 %bw64, i1 false)
+  %cjn = add i32 %cj, 1
+  %cyc = icmp slt i32 %cjn, %bh
+  br i1 %cyc, label %copy0_y, label %done
 go:
   %wm1 = sub i32 %w, 1
   %hm1 = sub i32 %h, 1

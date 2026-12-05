@@ -1128,3 +1128,14 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - **GStreamer GPU decode**: **`71.2 fps`** (`+11.2 fps` above `60 fps` target including startup)
   - **Quality**: **`VMAF = 54.16`** (`+10.78` above `libx264`), **`SSIM = 0.8528`**, **`PSNR = 27.90 dB`**
   - `make test`: 35/35 native pure LLVM IR + MLIR tests passing.
+
+
+### Milestone 102: 2-Frame Bidirectional B-Pyramid Superframes + `1/2*q` Unbiased AC Rounding + `1.25x` HF QM (`56.55-56.81 VMAF`, `0.8589 SSIM`, `28.28 dB PSNR`, `72.9-79.5 fps` GPU Decode)
+- **Completed**:
+  - **2-Frame Bidirectional B-Pyramid Superframes (`c41b5d0`, `2579e22`, `530b7bb`, `f09b31f`)** ([ir/gst_ironav2.ll](file:///Users/mio/work/ironav2/ir/gst_ironav2.ll)): Implemented AV2-style `NO_SHOW` + `SHOW_EXISTING_FRAME` 2-frame bidirectional B-pyramid (`I0 -> [P2, B1(past=0, future=2)]`) directly in pure LLVM 23 IR with zero GStreamer decoder reordering, `dt=-1` mirrored MV + refine + `50/50` bidirectional compound on 50% of frames, and `P2 (-13) / B1 (+5)` hierarchical anchor QP (`+0.32 dB PSNR`, `+0.0049 SSIM`, `+1.5 fps` decode).
+  - **Exact `1/2*q` Unbiased AC Rounding (`054012f`)** ([ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll), [mlir/quant.mlir](file:///Users/mio/work/ironav2/mlir/quant.mlir)): Upgraded AC quantization rounding offset from `7/16*q` to exact `1/2*q` nearest-integer rounding paired with EOB RDOQ (`+1.09 VMAF`, `+0.7 fps` decode, `-48 kbps`).
+  - **`1.25x` High-Frequency Quantization Matrix (`8429d3d`)** ([ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll)): Lowered `HR`/`VB` HF QM from `1.5x` to `1.25x` across `dct32` and `dct16` paired with EOB RDOQ `lambda = 28/4096 * q^2` (`PSNR 28.28 dB`, `SSIM 0.8589`, new records).
+- **Verification (`water_2s.yuv` 2560x1440 60f @ `4982.0 kbps`, `threads=8`, Apple Metal GPU)**:
+  - **GStreamer GPU decode**: **`72.9 fps`** (`+12.9 fps` above `60 fps` target including startup; `79.5 fps` at `1.5x` QM)
+  - **Quality**: **`VMAF = 56.55`** (`56.81` at `1.5x` QM, `+13.17` above `libx264`), **`SSIM = 0.8589`** (new record), **`PSNR = 28.28 dB`** (new record)
+  - `make test`: 35/35 native pure LLVM IR + MLIR tests passing.

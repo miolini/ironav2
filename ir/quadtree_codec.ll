@@ -32,9 +32,10 @@
 ;  10: [4 x i16] ref_mode_cdf (3-ary inter ref mode: 0=LAST, 1=GOLDEN, 2=COMPOUND (LAST+GOLDEN+1)>>1)
 ;  11: [5 x i16] mv_joint_cdf (4-ary AV2 MV_JOINT for ref0: 0=ZERO, 1=H_ONLY, 2=V_ONLY, 3=BOTH)
 ;  12: [5 x i16] mv_joint_r1_cdf (4-ary AV2 MV_JOINT for ref1 delta: 0=ZERO, 1=H_ONLY, 2=V_ONLY, 3=BOTH)
-;  13: %Av2Txb8Cdfs txb8_cdf (AV2 unified 8x8 context-adaptive Level-Map TXB for dct8/16/32)
-;  14: %Av2Txb8Cdfs txb4_cdf (AV2 4x4 context-adaptive Level-Map TXB for fast4/coarse/dct32-HR/VB)
-%QtCdfBank = type { [7 x [3 x i16]], [7 x [5 x i16]], [3 x i16], [3 x i16], [3 x i16], [3 x i16], [3 x i16], [6 x i16], [3 x i16], %Av2TxbCdfs, [4 x i16], [5 x i16], [5 x i16], %Av2Txb8Cdfs, %Av2Txb8Cdfs }
+;  13: %Av2Txb8Cdfs txb16_cdf (AV2 unified 8x8 context-adaptive Level-Map TXB for dct16/32)
+;  14: %Av2Txb8Cdfs txb4_cdf  (AV2 4x4 context-adaptive Level-Map TXB for fast4/coarse/dct32-HR/VB)
+;  15: %Av2Txb8Cdfs txb8_cdf  (AV2 dedicated 8x8 context-adaptive Level-Map TXB for dct8)
+%QtCdfBank = type { [7 x [3 x i16]], [7 x [5 x i16]], [3 x i16], [3 x i16], [3 x i16], [3 x i16], [3 x i16], [6 x i16], [3 x i16], %Av2TxbCdfs, [4 x i16], [5 x i16], [5 x i16], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs }
 
 declare ptr @malloc(i64)
 declare void @free(ptr)
@@ -232,6 +233,8 @@ rest:
   call void @av2_txb8_cdfs_init(ptr %p_txb8_init, i32 1)
   %p_txb4_init = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 14
   call void @av2_txb8_cdfs_init(ptr %p_txb4_init, i32 0)
+  %p_txb8s_init = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 15
+  call void @av2_txb8_cdfs_init(ptr %p_txb8s_init, i32 1)
   ret void
 }
 
@@ -1537,7 +1540,8 @@ p16ye:
   br i1 %p16yc, label %p16y, label %e16_inv
 e16_inv:
   %p_txb8_e16 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 13
-  call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q16_8, ptr %p_txb8_e16, i32 0)
+  %sk16 = zext i1 %hr16_en to i32
+  call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q16_8, ptr %p_txb8_e16, i32 %sk16)
   br label %e16_dq
 e16_dq:
   call void @av2_dequantize16x16(ptr %q16, ptr %dq16, i32 %dc16, i32 %q16_ac)
@@ -1638,8 +1642,9 @@ z8_emit1:
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 1, ptr %p_hr_cdf, i32 1)
   br label %e8_inv
 e8_inv:
-  %p_txb8_e8 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 13
-  call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q8, ptr %p_txb8_e8, i32 0)
+  %p_txb8_e8 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 15
+  %sk8 = zext i1 %hr8_en to i32
+  call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q8, ptr %p_txb8_e8, i32 %sk8)
   br label %e8_dq
 e8_dq:
   call void @av2_dequantize8x8(ptr %q8, ptr %dq8, i32 %dc_qs, i32 %q8_ac)
@@ -1799,7 +1804,8 @@ z4_emit1:
   br label %do_tx_enc
 do_tx_enc:
   %p_txb4_e4 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 14
-  call void @av2_txb_msac_encode_4x4_ctx(ptr %enc, ptr %qcoeff, ptr %p_txb4_e4, i32 0)
+  %sk4 = zext i1 %hr4_en to i32
+  call void @av2_txb_msac_encode_4x4_ctx(ptr %enc, ptr %qcoeff, ptr %p_txb4_e4, i32 %sk4)
   call void @av2_dequantize4x4(ptr %qcoeff, ptr %dqcoeff, i32 %dc_qs4, i32 %qstep)
   call void @av2_idct4x4(ptr %dqcoeff, ptr %inv_res)
   call void @qt_add_bilinear_4x4(ptr %rec, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, ptr %inv_res)
@@ -1808,7 +1814,7 @@ do_tx_enc:
 
 define internal void @qt_dec_leaf_dct(
     ptr %dec, ptr %bank, ptr %txb_cdf, ptr %rec,
-    i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %qstep) {
+    i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %qstep, i32 %known_nz) {
 entry:
   %is8w = icmp eq i32 %bw, 8
   %is8h = icmp eq i32 %bh, 8
@@ -1958,7 +1964,7 @@ dec16:
   %dq16    = alloca [256 x i32], align 16
   %ir16    = alloca [256 x i32], align 16
   %p_txb8_d16 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 13
-  call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q16_8_d, ptr %p_txb8_d16, i32 0)
+  call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q16_8_d, ptr %p_txb8_d16, i32 %known_nz)
   call void @llvm.memset.p0.i64(ptr align 16 %q16, i8 0, i64 1024, i1 false)
   br label %du16y
 du16y:
@@ -2023,8 +2029,8 @@ dec8:
   %q8  = alloca [64 x i32], align 16
   %dq8 = alloca [64 x i32], align 16
   %ir8 = alloca [64 x i32], align 16
-  %p_txb8_d8 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 13
-  call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q8, ptr %p_txb8_d8, i32 0)
+  %p_txb8_d8 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 15
+  call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q8, ptr %p_txb8_d8, i32 %known_nz)
   %dq8_ac = shl i32 %qstep, 1
   %ddc_qs_lt = icmp slt i32 %qstep, 4
   %ddc_qs = select i1 %ddc_qs_lt, i32 4, i32 %qstep
@@ -2066,7 +2072,7 @@ dec4:
   %dqcoeff = alloca [16 x i32], align 16
   %inv_res = alloca [16 x i32], align 16
   %p_txb4_d4 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 14
-  call void @av2_txb_msac_decode_4x4_ctx(ptr %dec, ptr %qcoeff, ptr %p_txb4_d4, i32 0)
+  call void @av2_txb_msac_decode_4x4_ctx(ptr %dec, ptr %qcoeff, ptr %p_txb4_d4, i32 %known_nz)
   %ddc4_0 = lshr i32 %qstep, 1
   %ddc4_lt = icmp slt i32 %ddc4_0, 4
   %ddc4 = select i1 %ddc4_lt, i32 4, i32 %ddc4_0
@@ -2901,7 +2907,7 @@ leaf_dct:
   %p_imd = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 7
   %imode_d = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_imd, i32 4)
   call void @qt_pred_intra_apply(ptr %rec, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %imode_d)
-  call void @qt_dec_leaf_dct(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %rec, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %qstep)
+  call void @qt_dec_leaf_dct(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %rec, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %qstep, i32 0)
   ret void
 }
 
@@ -3501,7 +3507,7 @@ dec_intra_p:
   %ipmd = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_ipmd, i32 4)
   call void @qt_set_mv(ptr %last_mv, ptr %top_mv, i32 %w, i32 %x, i32 %bw, i32 0, i32 0)
   call void @qt_pred_intra_apply(ptr %ref_io, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %ipmd)
-  call void @qt_dec_leaf_dct(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %ref_io, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %qstep)
+  call void @qt_dec_leaf_dct(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %ref_io, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %qstep, i32 0)
   ret void
 
 recurse:
@@ -3621,7 +3627,8 @@ dec_hr_go:
   br i1 %has_r, label %run_dct, label %ret_now
 
 run_dct:
-  call void @qt_dec_leaf_dct(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %ref_io, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %qstep)
+  %known_nz = phi i32 [ 0, %leaf_mc_dct ], [ 1, %dec_hr_go ]
+  call void @qt_dec_leaf_dct(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %ref_io, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %qstep, i32 %known_nz)
   ret void
 }
 

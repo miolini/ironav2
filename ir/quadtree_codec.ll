@@ -1561,11 +1561,14 @@ z32_emit1:
   br label %e32_ent
 e32_ent:
   %p_txb8_e32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 13
-  call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q32_8, ptr %p_txb8_e32, i32 0)
   %p_hf2_32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 8
   %has_hf2_32 = icmp ne i32 %hf8_sx, 0
   %hf2_32_s = zext i1 %has_hf2_32 to i32
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %hf2_32_s, ptr %p_hf2_32, i32 1)
+  %tl32_nhf = xor i1 %has_hf2_32, true
+  %tl32_k1  = and i1 %hr32_en, %tl32_nhf
+  %tl32_knz = zext i1 %tl32_k1 to i32
+  call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q32_8, ptr %p_txb8_e32, i32 %tl32_knz)
   br i1 %has_hf2_32, label %e32_hf2, label %e32_inv
 e32_hf2:
   %p_txbhf_e32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 17
@@ -2183,10 +2186,14 @@ dec32:
   %dq32_d   = alloca [1024 x i32], align 16
   %ir32_d   = alloca [1024 x i32], align 16
   %p_txb8_d32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 13
-  call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q32_8_d, ptr %p_txb8_d32, i32 0)
   %p_dhf2_32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 8
   %dhf2_32 = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_dhf2_32, i32 1)
   %dhas_hf2_32 = icmp ne i32 %dhf2_32, 0
+  %dtl32_nhf = xor i1 %dhas_hf2_32, true
+  %dtl32_hsk = icmp ne i32 %known_nz, 0
+  %dtl32_k1  = and i1 %dtl32_hsk, %dtl32_nhf
+  %dtl32_knz = zext i1 %dtl32_k1 to i32
+  call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q32_8_d, ptr %p_txb8_d32, i32 %dtl32_knz)
   br i1 %dhas_hf2_32, label %dec32_hf2, label %dec32_z2
 dec32_hf2:
   %p_txbhf_d32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 17

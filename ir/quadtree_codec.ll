@@ -1026,6 +1026,153 @@ done:
 }
 
 ; Encode residual (src - rec) using 4x4 DCT (4x4), true MLIR 8x8 DCT (8x8), or coarse 4x4 DCT (>=16)
+; ============================================================================
+; AV2 Encoder-Only RDOQ EOB Pruning (Trellis Tail Optimization for 8x8/16x16)
+;   Exact Parseval distortion vs Lagrangian rate in 1/16-bit units (alpha=14/256)
+; ============================================================================
+@qt_scan_8x8 = private unnamed_addr constant [64 x i32] [
+  i32 0,
+  i32 1,  i32 8,
+  i32 16, i32 9,  i32 2,
+  i32 3,  i32 10, i32 17, i32 24,
+  i32 32, i32 25, i32 18, i32 11, i32 4,
+  i32 5,  i32 12, i32 19, i32 26, i32 33, i32 40,
+  i32 48, i32 41, i32 34, i32 27, i32 20, i32 13, i32 6,
+  i32 7,  i32 14, i32 21, i32 28, i32 35, i32 42, i32 49, i32 56,
+  i32 57, i32 50, i32 43, i32 36, i32 29, i32 22, i32 15,
+  i32 23, i32 30, i32 37, i32 44, i32 51, i32 58,
+  i32 59, i32 52, i32 45, i32 38, i32 31,
+  i32 39, i32 46, i32 53, i32 60,
+  i32 61, i32 54, i32 47,
+  i32 55, i32 62,
+  i32 63
+]
+
+define internal void @qt_rdoq_opt_eob_8x8(
+    ptr %c_raw, ptr %q_buf, i32 %c_stride, i32 %q_stride, i32 %dc_q, i32 %ac_q) {
+entry:
+  %ac64 = sext i32 %ac_q to i64
+  %ac2 = mul i64 %ac64, %ac64
+  %ac2_14 = mul i64 %ac2, 14
+  %lam16 = ashr i64 %ac2_14, 12
+  %lam_ok = icmp sgt i64 %lam16, 0
+  br i1 %lam_ok, label %find_eob, label %done
+
+find_eob:
+  br label %fe_l
+fe_l:
+  %fi = phi i32 [ 0, %find_eob ], [ %fin, %fe_l ]
+  %eob = phi i32 [ 0, %find_eob ], [ %eob_n, %fe_l ]
+  %pfs = getelementptr inbounds [64 x i32], ptr @qt_scan_8x8, i32 0, i32 %fi
+  %fpos = load i32, ptr %pfs, align 4
+  %fr = lshr i32 %fpos, 3
+  %fc = and i32 %fpos, 7
+  %frow = mul i32 %fr, %q_stride
+  %fidx = add i32 %frow, %fc
+  %pfq = getelementptr inbounds i32, ptr %q_buf, i32 %fidx
+  %fqv = load i32, ptr %pfq, align 4
+  %fnz = icmp ne i32 %fqv, 0
+  %fip1 = add i32 %fi, 1
+  %eob_n = select i1 %fnz, i32 %fip1, i32 %eob
+  %fin = add i32 %fi, 1
+  %fcnd = icmp slt i32 %fin, 64
+  br i1 %fcnd, label %fe_l, label %chk_eob
+
+chk_eob:
+  %has_nz = icmp sgt i32 %eob_n, 0
+  br i1 %has_nz, label %back_init, label %done
+
+back_init:
+  %si0 = sub i32 %eob_n, 1
+  br label %bk_l
+
+bk_l:
+  %si = phi i32 [ %si0, %back_init ], [ %sin, %bk_next ]
+  %acc_d = phi i64 [ 0, %back_init ], [ %acc_dn, %bk_next ]
+  %acc_r = phi i64 [ 0, %back_init ], [ %acc_rn, %bk_next ]
+  %best_g = phi i64 [ 0, %back_init ], [ %best_gn, %bk_next ]
+  %best_eob = phi i32 [ %eob_n, %back_init ], [ %best_eobn, %bk_next ]
+  %pbs = getelementptr inbounds [64 x i32], ptr @qt_scan_8x8, i32 0, i32 %si
+  %bpos = load i32, ptr %pbs, align 4
+  %br = lshr i32 %bpos, 3
+  %bc = and i32 %bpos, 7
+  %bqrow = mul i32 %br, %q_stride
+  %bqidx = add i32 %bqrow, %bc
+  %pbq = getelementptr inbounds i32, ptr %q_buf, i32 %bqidx
+  %qv = load i32, ptr %pbq, align 4
+  %q_nz = icmp ne i32 %qv, 0
+  br i1 %q_nz, label %bk_nz, label %bk_z
+
+bk_nz:
+  %bcrow = mul i32 %br, %c_stride
+  %bcidx = add i32 %bcrow, %bc
+  %pbc = getelementptr inbounds i32, ptr %c_raw, i32 %bcidx
+  %cv = load i32, ptr %pbc, align 4
+  %is_dc = icmp eq i32 %bpos, 0
+  %stp = select i1 %is_dc, i32 %dc_q, i32 %ac_q
+  %cv64 = sext i32 %cv to i64
+  %qv64 = sext i32 %qv to i64
+  %stp64 = sext i32 %stp to i64
+  %dq64 = mul i64 %qv64, %stp64
+  %c2 = shl i64 %cv64, 1
+  %c2m = sub i64 %c2, %dq64
+  %dd_nz = mul i64 %dq64, %c2m
+  %aq = call i32 @qt_abs(i32 %qv)
+  %is1 = icmp eq i32 %aq, 1
+  %is2 = icmp eq i32 %aq, 2
+  %rb0 = select i1 %is2, i64 72, i64 104
+  %dr_nz = select i1 %is1, i64 48, i64 %rb0
+  br label %bk_next
+
+bk_z:
+  br label %bk_next
+
+bk_next:
+  %dd = phi i64 [ %dd_nz, %bk_nz ], [ 0, %bk_z ]
+  %dr0 = phi i64 [ %dr_nz, %bk_nz ], [ 6, %bk_z ]
+  %sim1 = sub i32 %si, 1
+  %p2_and = and i32 %si, %sim1
+  %is_p2 = icmp eq i32 %p2_and, 0
+  %gt0 = icmp sgt i32 %si, 0
+  %bkt = and i1 %is_p2, %gt0
+  %dr_bkt = select i1 %bkt, i64 24, i64 0
+  %is0 = icmp eq i32 %si, 0
+  %dr_z0 = select i1 %is0, i64 48, i64 0
+  %dr1 = add i64 %dr0, %dr_bkt
+  %dr = add i64 %dr1, %dr_z0
+  %acc_dn = add i64 %acc_d, %dd
+  %acc_rn = add i64 %acc_r, %dr
+  %rcost = mul i64 %acc_rn, %lam16
+  %gain = sub i64 %rcost, %acc_dn
+  %better = icmp sgt i64 %gain, %best_g
+  %best_gn = select i1 %better, i64 %gain, i64 %best_g
+  %best_eobn = select i1 %better, i32 %si, i32 %best_eob
+  %sin = sub i32 %si, 1
+  %cont = icmp sge i32 %sin, 0
+  br i1 %cont, label %bk_l, label %apply_chk
+
+apply_chk:
+  %do_prune = icmp slt i32 %best_eobn, %eob_n
+  br i1 %do_prune, label %prune_l, label %done
+
+prune_l:
+  %pi = phi i32 [ %best_eobn, %apply_chk ], [ %pin, %prune_l ]
+  %pps = getelementptr inbounds [64 x i32], ptr @qt_scan_8x8, i32 0, i32 %pi
+  %ppos = load i32, ptr %pps, align 4
+  %pr = lshr i32 %ppos, 3
+  %pc = and i32 %ppos, 7
+  %prow = mul i32 %pr, %q_stride
+  %pidx = add i32 %prow, %pc
+  %ppq = getelementptr inbounds i32, ptr %q_buf, i32 %pidx
+  store i32 0, ptr %ppq, align 4
+  %pin = add i32 %pi, 1
+  %pcnd = icmp slt i32 %pin, %eob_n
+  br i1 %pcnd, label %prune_l, label %done
+
+done:
+  ret void
+}
+
 define internal void @qt_enc_leaf_dct(
     ptr %enc, ptr %bank, ptr %txb_cdf, ptr %p_hr_cdf, ptr %src, ptr %rec,
     i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %qstep) {
@@ -1334,6 +1481,7 @@ e16_tx:
   %dc16 = select i1 %dc16_lt, i32 8, i32 %dc16_0
   call void @av2_fdct16x16(ptr %r16, ptr %c16)
   call void @av2_quantize16x16(ptr %c16, ptr %q16, i32 %dc16, i32 %q16_ac)
+  call void @qt_rdoq_opt_eob_8x8(ptr %c16, ptr %q16, i32 16, i32 16, i32 %dc16, i32 %q16_ac)
   ; Keep full 8x8 top-left (TL, TR, BL, BR = 64 coeffs) of 16x16 DCT!
   br label %z16_l
 z16_l:
@@ -1465,6 +1613,7 @@ e8_tx:
   %dc_qs = select i1 %dc_qs_lt, i32 4, i32 %qstep
   call void @av2_fdct8x8(ptr %r8, ptr %c8)
   call void @av2_quantize8x8(ptr %c8, ptr %q8, i32 %dc_qs, i32 %q8_ac)
+  call void @qt_rdoq_opt_eob_8x8(ptr %c8, ptr %q8, i32 8, i32 8, i32 %dc_qs, i32 %q8_ac)
   ; Keep all 64 coeffs of 8x8 DCT via unified context-adaptive 8x8 TXB!
   br label %z8_l
 z8_l:

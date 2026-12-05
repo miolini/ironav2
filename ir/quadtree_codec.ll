@@ -3431,16 +3431,16 @@ entry:
   %nlim = sub i32 0, %lim
   %w_m2 = sub i32 %w, 2
   %h_m2 = sub i32 %h, 2
-  %ok_v = icmp sgt i32 %w_m2, 8
+  %ok_v = icmp sgt i32 %w_m2, 16
   br i1 %ok_v, label %v_y, label %h_chk
 
-; Vertical edges at x = 8, 16, 24, ...
+; Vertical edges at x = 16, 32, 48, ...
 v_y:
   %vy = phi i32 [ 0, %entry ], [ %vyn, %v_ye ]
   %vrow = mul i32 %vy, %w
   br label %v_x
 v_x:
-  %vx = phi i32 [ 8, %v_y ], [ %vxn, %v_xe ]
+  %vx = phi i32 [ 16, %v_y ], [ %vxn, %v_xe ]
   %vi = add i32 %vrow, %vx
   %vm2 = sub i32 %vi, 2
   %vm1 = sub i32 %vi, 1
@@ -3497,7 +3497,7 @@ v_f:
   store i8 %q1b, ptr %pq1, align 1
   br label %v_xe
 v_xe:
-  %vxn = add i32 %vx, 8
+  %vxn = add i32 %vx, 16
   %vxc = icmp slt i32 %vxn, %w_m2
   br i1 %vxc, label %v_x, label %v_ye
 v_ye:
@@ -3507,10 +3507,10 @@ v_ye:
 
 ; Horizontal edges at y = 8, 16, 24, ...
 h_chk:
-  %ok_h = icmp sgt i32 %h_m2, 8
+  %ok_h = icmp sgt i32 %h_m2, 16
   br i1 %ok_h, label %h_y, label %done
 h_y:
-  %hy = phi i32 [ 8, %h_chk ], [ %hyn, %h_ye ]
+  %hy = phi i32 [ 16, %h_chk ], [ %hyn, %h_ye ]
   %hym2 = sub i32 %hy, 2
   %hym1 = sub i32 %hy, 1
   %hyp1 = add i32 %hy, 1
@@ -3580,7 +3580,7 @@ h_xe:
   %hxc = icmp slt i32 %hxn, %w
   br i1 %hxc, label %h_x, label %h_ye
 h_ye:
-  %hyn = add i32 %hy, 8
+  %hyn = add i32 %hy, 16
   %hyc = icmp slt i32 %hyn, %h_m2
   br i1 %hyc, label %h_y, label %done
 done:

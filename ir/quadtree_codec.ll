@@ -1406,12 +1406,41 @@ p32x:
 p32ye:
   %p32jn = add i32 %p32j, 1
   %p32yc = icmp slt i32 %p32jn, 4
-  br i1 %p32yc, label %p32y, label %z32_chk
+  br i1 %p32yc, label %p32y, label %rdoq32_go
+rdoq32_go:
+  call void @qt_rdoq_opt_eob_8x8(ptr %c32, ptr %q32_8, i32 32, i32 8, i32 %dc32, i32 %q32_ac)
+  br label %r32_sync_y
+r32_sync_y:
+  %r32j = phi i32 [ 0, %rdoq32_go ], [ %r32jn, %r32_sync_ye ]
+  %r32_nz_y = phi i32 [ %hf2_32_x, %rdoq32_go ], [ %r32_nz_x, %r32_sync_ye ]
+  %r32s32 = shl i32 %r32j, 5
+  %r32s8  = shl i32 %r32j, 3
+  br label %r32_sync_x
+r32_sync_x:
+  %r32i = phi i32 [ 0, %r32_sync_y ], [ %r32in, %r32_sync_x ]
+  %r32_nz_c = phi i32 [ %r32_nz_y, %r32_sync_y ], [ %r32_nz_x, %r32_sync_x ]
+  %r32i8 = add i32 %r32s8, %r32i
+  %r32i32 = add i32 %r32s32, %r32i
+  %pr32q = getelementptr inbounds [64 x i32], ptr %q32_8, i32 0, i32 %r32i8
+  %rv32q = load i32, ptr %pr32q, align 4
+  %r32_is0 = icmp eq i32 %rv32q, 0
+  %pr32dq = getelementptr inbounds [1024 x i32], ptr %dq32, i32 0, i32 %r32i32
+  %rv32dq = load i32, ptr %pr32dq, align 4
+  %rv32dq_f = select i1 %r32_is0, i32 0, i32 %rv32dq
+  store i32 %rv32dq_f, ptr %pr32dq, align 4
+  %r32_nz_x = or i32 %r32_nz_c, %rv32q
+  %r32in = add i32 %r32i, 1
+  %r32xc = icmp slt i32 %r32in, 8
+  br i1 %r32xc, label %r32_sync_x, label %r32_sync_ye
+r32_sync_ye:
+  %r32jn = add i32 %r32j, 1
+  %r32yc = icmp slt i32 %r32jn, 8
+  br i1 %r32yc, label %r32_sync_y, label %z32_chk
 z32_chk:
   %hr32_en = icmp ne ptr %p_hr_cdf, null
   br i1 %hr32_en, label %z32_hr, label %e32_ent
 z32_hr:
-  %z32_is0 = icmp eq i32 %nz32_x, 0
+  %z32_is0 = icmp eq i32 %r32_nz_x, 0
   br i1 %z32_is0, label %z32_skip, label %z32_emit1
 z32_skip:
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 0, ptr %p_hr_cdf, i32 1)
@@ -3466,14 +3495,17 @@ me_done:
   br i1 %mc_skip, label %emit_mc_pure, label %chk_mc_sp
 
 chk_mc_sp:
-  ; Size-aware P-frame split threshold: eager 32->16 (1x), moderate 16->8 (1.5x), conservative 8->4 (2x+12)
+  ; Rate-aware P-frame split threshold: 32->16 (1.25x), 16->8 (1.75x), 8->4 (2x+12)
   %p_is16 = icmp eq i32 %sz, 16
   %p_is8  = icmp eq i32 %sz, 8
   %p_sp2  = shl i32 %split_th, 1
   %p_sph  = lshr i32 %split_th, 1
-  %p_th16 = add i32 %split_th, %p_sph
+  %p_spq  = lshr i32 %split_th, 2
+  %p_th32 = add i32 %split_th, %p_spq
+  %p_th16_0 = add i32 %split_th, %p_sph
+  %p_th16 = add i32 %p_th16_0, %p_spq
   %p_th8  = add i32 %p_sp2, 12
-  %p_th_a = select i1 %p_is16, i32 %p_th16, i32 %split_th
+  %p_th_a = select i1 %p_is16, i32 %p_th16, i32 %p_th32
   %p_eff_th = select i1 %p_is8, i32 %p_th8, i32 %p_th_a
   %do_sp_mc = icmp sgt i32 %sad_mc_avg, %p_eff_th
   br i1 %do_sp_mc, label %chk_sp8_mc, label %emit_mc_res

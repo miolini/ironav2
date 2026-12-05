@@ -29,7 +29,9 @@
 ;   8: [3 x i16] has_hf2_cdf (1-bit extended high-freq BR/HR/VB skip for 32x32 DCT)
 ;   9: %Av2TxbCdfs hf_txb_cdf (dedicated adaptive TXB CDFs for sparse HF sub-bands TR/BL/BR/HR/VB)
 ;  10: [4 x i16] ref_mode_cdf (3-ary inter ref mode: 0=LAST, 1=GOLDEN, 2=COMPOUND (LAST+GOLDEN+1)>>1)
-%QtCdfBank = type { [7 x [3 x i16]], [7 x [5 x i16]], [3 x i16], [3 x i16], [3 x i16], [3 x i16], [3 x i16], [6 x i16], [3 x i16], %Av2TxbCdfs, [4 x i16] }
+;  11: [5 x i16] mv_joint_cdf (4-ary AV2 MV_JOINT for ref0: 0=ZERO, 1=H_ONLY, 2=V_ONLY, 3=BOTH)
+;  12: [5 x i16] mv_joint_r1_cdf (4-ary AV2 MV_JOINT for ref1 delta: 0=ZERO, 1=H_ONLY, 2=V_ONLY, 3=BOTH)
+%QtCdfBank = type { [7 x [3 x i16]], [7 x [5 x i16]], [3 x i16], [3 x i16], [3 x i16], [3 x i16], [3 x i16], [6 x i16], [3 x i16], %Av2TxbCdfs, [4 x i16], [5 x i16], [5 x i16] }
 
 declare ptr @malloc(i64)
 declare void @free(ptr)
@@ -198,6 +200,26 @@ rest:
   store i16 10240, ptr %rm1, align 2
   store i16 0, ptr %rm2, align 2
   store i16 0, ptr %rm3, align 2
+  %mj0 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 11, i32 0
+  %mj1 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 11, i32 1
+  %mj2 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 11, i32 2
+  %mj3 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 11, i32 3
+  %mj4 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 11, i32 4
+  store i16 16384, ptr %mj0, align 2
+  store i16 10922, ptr %mj1, align 2
+  store i16 5461,  ptr %mj2, align 2
+  store i16 0,     ptr %mj3, align 2
+  store i16 0,     ptr %mj4, align 2
+  %mjr0 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 12, i32 0
+  %mjr1 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 12, i32 1
+  %mjr2 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 12, i32 2
+  %mjr3 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 12, i32 3
+  %mjr4 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 12, i32 4
+  store i16 24576, ptr %mjr0, align 2
+  store i16 16384, ptr %mjr1, align 2
+  store i16 8192,  ptr %mjr2, align 2
+  store i16 0,     ptr %mjr3, align 2
+  store i16 0,     ptr %mjr4, align 2
   ret void
 }
 
@@ -285,6 +307,125 @@ finish:
   %nv = sub i32 0, %av
   %res = select i1 %is_neg, i32 %nv, i32 %av
   ret i32 %res
+}
+
+; Encode/Decode non-zero signed integer (no zero flag — caller already signaled MV_JOINT)
+define internal void @qt_enc_nz_sint(ptr %enc, ptr %bank, i32 %val) {
+entry:
+  %p_sg = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 3
+  %is_neg = icmp slt i32 %val, 0
+  %sg = zext i1 %is_neg to i32
+  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %sg, ptr %p_sg, i32 1)
+  %av = call i32 @qt_abs(i32 %val)
+  %lz = call i32 @llvm.ctlz.i32(i32 %av, i1 true)
+  %len = sub i32 31, %lz
+  %p_mg = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 4
+  %has_p = icmp sgt i32 %len, 0
+  br i1 %has_p, label %pl, label %p_stop
+pl:
+  %pi = phi i32 [ 0, %entry ], [ %pin, %pl ]
+  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 1, ptr %p_mg, i32 1)
+  %pin = add i32 %pi, 1
+  %pc = icmp slt i32 %pin, %len
+  br i1 %pc, label %pl, label %p_stop
+p_stop:
+  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 0, ptr %p_mg, i32 1)
+  br i1 %has_p, label %bl, label %done
+bl:
+  %bi = phi i32 [ %len, %p_stop ], [ %bim1, %bl ]
+  %bim1 = sub i32 %bi, 1
+  %sh = lshr i32 %av, %bim1
+  %bit = and i32 %sh, 1
+  call void @av2_msac_encode_bool_equi(ptr %enc, i32 %bit)
+  %bc = icmp sgt i32 %bim1, 0
+  br i1 %bc, label %bl, label %done
+done:
+  ret void
+}
+
+define internal i32 @qt_dec_nz_sint(ptr %dec, ptr %bank) {
+entry:
+  %p_sg = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 3
+  %sg = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_sg, i32 1)
+  %p_mg = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 4
+  br label %pl
+pl:
+  %len = phi i32 [ 0, %entry ], [ %len_n, %p_more ]
+  %sym = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_mg, i32 1)
+  %is_stop = icmp eq i32 %sym, 0
+  br i1 %is_stop, label %got_len, label %p_more
+p_more:
+  %len_n = add i32 %len, 1
+  br label %pl
+got_len:
+  %has_b = icmp sgt i32 %len, 0
+  br i1 %has_b, label %bl, label %finish
+bl:
+  %bi = phi i32 [ 0, %got_len ], [ %bin, %bl ]
+  %acc = phi i32 [ 1, %got_len ], [ %acc_n, %bl ]
+  %bit = call i32 @av2_msac_decode_bool_equi(ptr %dec)
+  %acc_s = shl i32 %acc, 1
+  %acc_n = or i32 %acc_s, %bit
+  %bin = add i32 %bi, 1
+  %bc = icmp slt i32 %bin, %len
+  br i1 %bc, label %bl, label %finish
+finish:
+  %av = phi i32 [ 1, %got_len ], [ %acc_n, %bl ]
+  %is_neg = icmp ne i32 %sg, 0
+  %nv = sub i32 0, %av
+  %res = select i1 %is_neg, i32 %nv, i32 %av
+  ret i32 %res
+}
+
+; AV2 Section 6.10.24 4-ary MV_JOINT pair encoder/decoder (0=ZERO, 1=H_ONLY, 2=V_ONLY, 3=BOTH)
+define internal void @qt_enc_mv_pair(ptr %enc, ptr %bank, ptr %j_cdf, i32 %dx, i32 %dy) {
+entry:
+  %nzx = icmp ne i32 %dx, 0
+  %nzy = icmp ne i32 %dy, 0
+  %bx = zext i1 %nzx to i32
+  %by0 = zext i1 %nzy to i32
+  %by = shl i32 %by0, 1
+  %jt = or i32 %bx, %by
+  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %jt, ptr %j_cdf, i32 3)
+  br i1 %nzx, label %ex, label %chk_y
+ex:
+  call void @qt_enc_nz_sint(ptr %enc, ptr %bank, i32 %dx)
+  br label %chk_y
+chk_y:
+  br i1 %nzy, label %ey, label %done
+ey:
+  call void @qt_enc_nz_sint(ptr %enc, ptr %bank, i32 %dy)
+  br label %done
+done:
+  ret void
+}
+
+define internal void @qt_dec_mv_pair(ptr %dec, ptr %bank, ptr %j_cdf, ptr %out_dx, ptr %out_dy) {
+entry:
+  %jt = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %j_cdf, i32 3)
+  %bx = and i32 %jt, 1
+  %by = and i32 %jt, 2
+  %nzx = icmp ne i32 %bx, 0
+  br i1 %nzx, label %dx_go, label %dx_z
+dx_go:
+  %vx = call i32 @qt_dec_nz_sint(ptr %dec, ptr %bank)
+  br label %chk_y
+dx_z:
+  br label %chk_y
+chk_y:
+  %dx = phi i32 [ %vx, %dx_go ], [ 0, %dx_z ]
+  %nzy = icmp ne i32 %by, 0
+  br i1 %nzy, label %dy_go, label %dy_z
+dy_go:
+  %vy = call i32 @qt_dec_nz_sint(ptr %dec, ptr %bank)
+  br label %done
+dy_z:
+  br label %done
+done:
+  %dy = phi i32 [ %vy, %dy_go ], [ 0, %dy_z ]
+  store i32 %dx, ptr %out_dx, align 4
+  store i32 %dy, ptr %out_dy, align 4
+  ret void
 }
 
 ; Streak-free DC-average Intra Predictor: averages top row & left col (zero edge smearing!)
@@ -3239,8 +3380,8 @@ emit_split8_mc:
   %mvy8 = load i32, ptr %mvy_p, align 4
   %dmx8 = sub i32 %mvx8, %pmvx
   %dmy8 = sub i32 %mvy8, %pmvy
-  call void @qt_enc_sint(ptr %enc, ptr %bank, i32 %dmx8)
-  call void @qt_enc_sint(ptr %enc, ptr %bank, i32 %dmy8)
+  %p_mj8 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 11
+  call void @qt_enc_mv_pair(ptr %enc, ptr %bank, ptr %p_mj8, i32 %dmx8, i32 %dmy8)
   call void @qt_set_mv(ptr %last_mv, ptr %top_mv, i32 %w, i32 %x, i32 %bw, i32 %mvx8, i32 %mvy8)
   call void @qt_mc_copy(ptr %prev, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx8, i32 %mvy8)
   %nd8 = add i32 %depth, 1
@@ -3258,8 +3399,8 @@ emit_mc_pure:
   %mvy0 = load i32, ptr %mvy_p, align 4
   %dmx0 = sub i32 %mvx0, %pmvx
   %dmy0 = sub i32 %mvy0, %pmvy
-  call void @qt_enc_sint(ptr %enc, ptr %bank, i32 %dmx0)
-  call void @qt_enc_sint(ptr %enc, ptr %bank, i32 %dmy0)
+  %p_mj0 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 11
+  call void @qt_enc_mv_pair(ptr %enc, ptr %bank, ptr %p_mj0, i32 %dmx0, i32 %dmy0)
   call void @qt_set_mv(ptr %last_mv, ptr %top_mv, i32 %w, i32 %x, i32 %bw, i32 %mvx0, i32 %mvy0)
   %has_g0 = icmp ne ptr %gold, null
   br i1 %has_g0, label %pure_rm, label %pure_mc
@@ -3297,8 +3438,8 @@ do_mc_res:
   %mvy1 = load i32, ptr %mvy_p, align 4
   %dmx1 = sub i32 %mvx1, %pmvx
   %dmy1 = sub i32 %mvy1, %pmvy
-  call void @qt_enc_sint(ptr %enc, ptr %bank, i32 %dmx1)
-  call void @qt_enc_sint(ptr %enc, ptr %bank, i32 %dmy1)
+  %p_mj1 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 11
+  call void @qt_enc_mv_pair(ptr %enc, ptr %bank, ptr %p_mj1, i32 %dmx1, i32 %dmy1)
   call void @qt_set_mv(ptr %last_mv, ptr %top_mv, i32 %w, i32 %x, i32 %bw, i32 %mvx1, i32 %mvy1)
   %has_g1 = icmp ne ptr %gold, null
   br i1 %has_g1, label %res_dual_ref, label %res_single_ref
@@ -3313,8 +3454,8 @@ res_dual_ref:
 enc_ref1_mv:
   %edmx1 = load i32, ptr %dmx1_p, align 4
   %edmy1 = load i32, ptr %dmy1_p, align 4
-  call void @qt_enc_sint(ptr %enc, ptr %bank, i32 %edmx1)
-  call void @qt_enc_sint(ptr %enc, ptr %bank, i32 %edmy1)
+  %p_mjr1 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 12
+  call void @qt_enc_mv_pair(ptr %enc, ptr %bank, ptr %p_mjr1, i32 %edmx1, i32 %edmy1)
   br label %res_dct_go
 res_single_ref:
   call void @qt_mc_copy(ptr %prev, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx1, i32 %mvy1)
@@ -3418,8 +3559,12 @@ rec_sp8_mc:
   call void @qt_get_pmv(ptr %last_mv, ptr %top_mv, i32 %x, i32 %y, ptr %dpmx8_p, ptr %dpmy8_p)
   %dpmx8 = load i32, ptr %dpmx8_p, align 4
   %dpmy8 = load i32, ptr %dpmy8_p, align 4
-  %ddx8 = call i32 @qt_dec_sint(ptr %dec, ptr %bank)
-  %ddy8 = call i32 @qt_dec_sint(ptr %dec, ptr %bank)
+  %p_dmj8 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 11
+  %ddx8_p = alloca i32, align 4
+  %ddy8_p = alloca i32, align 4
+  call void @qt_dec_mv_pair(ptr %dec, ptr %bank, ptr %p_dmj8, ptr %ddx8_p, ptr %ddy8_p)
+  %ddx8 = load i32, ptr %ddx8_p, align 4
+  %ddy8 = load i32, ptr %ddy8_p, align 4
   %dmvx8 = add i32 %dpmx8, %ddx8
   %dmvy8 = add i32 %dpmy8, %ddy8
   call void @qt_set_mv(ptr %last_mv, ptr %top_mv, i32 %w, i32 %x, i32 %bw, i32 %dmvx8, i32 %dmvy8)
@@ -3473,8 +3618,12 @@ run_mc:
   call void @qt_get_pmv(ptr %last_mv, ptr %top_mv, i32 %x, i32 %y, ptr %dpmx_p, ptr %dpmy_p)
   %dpmx = load i32, ptr %dpmx_p, align 4
   %dpmy = load i32, ptr %dpmy_p, align 4
-  %ddx = call i32 @qt_dec_sint(ptr %dec, ptr %bank)
-  %ddy = call i32 @qt_dec_sint(ptr %dec, ptr %bank)
+  %p_dmj = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 11
+  %ddx_p = alloca i32, align 4
+  %ddy_p = alloca i32, align 4
+  call void @qt_dec_mv_pair(ptr %dec, ptr %bank, ptr %p_dmj, ptr %ddx_p, ptr %ddy_p)
+  %ddx = load i32, ptr %ddx_p, align 4
+  %ddy = load i32, ptr %ddy_p, align 4
   %mvx = add i32 %dpmx, %ddx
   %mvy = add i32 %dpmy, %ddy
   call void @qt_set_mv(ptr %last_mv, ptr %top_mv, i32 %w, i32 %x, i32 %bw, i32 %mvx, i32 %mvy)
@@ -3489,8 +3638,12 @@ dec_ref0_only:
   call void @qt_mc_copy(ptr %prev, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy)
   br label %dec_hr_go
 dec_ref1_mv:
-  %ddmx1 = call i32 @qt_dec_sint(ptr %dec, ptr %bank)
-  %ddmy1 = call i32 @qt_dec_sint(ptr %dec, ptr %bank)
+  %p_dmjr1 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 12
+  %ddmx1_p = alloca i32, align 4
+  %ddmy1_p = alloca i32, align 4
+  call void @qt_dec_mv_pair(ptr %dec, ptr %bank, ptr %p_dmjr1, ptr %ddmx1_p, ptr %ddmy1_p)
+  %ddmx1 = load i32, ptr %ddmx1_p, align 4
+  %ddmy1 = load i32, ptr %ddmy1_p, align 4
   %pmvx1_0 = mul i32 %mvx, %dt
   %pmvy1_0 = mul i32 %mvy, %dt
   %dpmvx1 = call i32 @qt_clamp(i32 %pmvx1_0, i32 -124, i32 124)

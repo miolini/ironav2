@@ -35,7 +35,8 @@
 ;  13: %Av2Txb8Cdfs txb16_cdf (AV2 unified 8x8 context-adaptive Level-Map TXB for dct16/32)
 ;  14: %Av2Txb8Cdfs txb4_cdf  (AV2 4x4 context-adaptive Level-Map TXB for fast4/coarse/dct32-HR/VB)
 ;  15: %Av2Txb8Cdfs txb8_cdf  (AV2 dedicated 8x8 context-adaptive Level-Map TXB for dct8)
-%QtCdfBank = type { [7 x [3 x i16]], [7 x [5 x i16]], [3 x i16], [3 x i16], [3 x i16], [3 x i16], [3 x i16], [6 x i16], [3 x i16], %Av2TxbCdfs, [4 x i16], [5 x i16], [5 x i16], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs }
+;  16: [9 x i16] mv_class_cdf (8-ary AV2 MV_CLASS 0..7 for non-zero MV magnitudes)
+%QtCdfBank = type { [7 x [3 x i16]], [7 x [5 x i16]], [3 x i16], [3 x i16], [3 x i16], [3 x i16], [3 x i16], [6 x i16], [3 x i16], %Av2TxbCdfs, [4 x i16], [5 x i16], [5 x i16], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [9 x i16] }
 
 declare ptr @malloc(i64)
 declare void @free(ptr)
@@ -235,6 +236,8 @@ rest:
   call void @av2_txb8_cdfs_init(ptr %p_txb4_init, i32 0)
   %p_txb8s_init = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 15
   call void @av2_txb8_cdfs_init(ptr %p_txb8s_init, i32 1)
+  %p_mvc_init = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 16
+  store [9 x i16] [i16 20480, i16 13312, i16 8192, i16 4096, i16 2048, i16 1024, i16 512, i16 0, i16 0], ptr %p_mvc_init, align 2
   ret void
 }
 
@@ -324,7 +327,7 @@ finish:
   ret i32 %res
 }
 
-; Encode/Decode non-zero signed integer (no zero flag — caller already signaled MV_JOINT)
+; Encode/Decode non-zero signed integer using AV2 8-ary MV_CLASS (Spec 6.10.24)
 define internal void @qt_enc_nz_sint(ptr %enc, ptr %bank, i32 %val) {
 entry:
   %p_sg = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 3
@@ -334,20 +337,30 @@ entry:
   %av = call i32 @qt_abs(i32 %val)
   %lz = call i32 @llvm.ctlz.i32(i32 %av, i1 true)
   %len = sub i32 31, %lz
+  %ge7 = icmp sge i32 %len, 7
+  %cls = select i1 %ge7, i32 7, i32 %len
+  %p_mvc = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 16, i32 0
+  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %cls, ptr %p_mvc, i32 7)
+  br i1 %ge7, label %esc_init, label %chk_bits
+esc_init:
   %p_mg = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 4
-  %has_p = icmp sgt i32 %len, 0
-  br i1 %has_p, label %pl, label %p_stop
+  %rem = sub i32 %len, 7
+  %has_r = icmp sgt i32 %rem, 0
+  br i1 %has_r, label %pl, label %p_stop
 pl:
-  %pi = phi i32 [ 0, %entry ], [ %pin, %pl ]
+  %pi = phi i32 [ 0, %esc_init ], [ %pin, %pl ]
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 1, ptr %p_mg, i32 1)
   %pin = add i32 %pi, 1
-  %pc = icmp slt i32 %pin, %len
+  %pc = icmp slt i32 %pin, %rem
   br i1 %pc, label %pl, label %p_stop
 p_stop:
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 0, ptr %p_mg, i32 1)
+  br label %chk_bits
+chk_bits:
+  %has_p = icmp sgt i32 %len, 0
   br i1 %has_p, label %bl, label %done
 bl:
-  %bi = phi i32 [ %len, %p_stop ], [ %bim1, %bl ]
+  %bi = phi i32 [ %len, %chk_bits ], [ %bim1, %bl ]
   %bim1 = sub i32 %bi, 1
   %sh = lshr i32 %av, %bim1
   %bit = and i32 %sh, 1
@@ -362,17 +375,26 @@ define internal i32 @qt_dec_nz_sint(ptr %dec, ptr %bank) {
 entry:
   %p_sg = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 3
   %sg = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_sg, i32 1)
+  %p_mvc = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 16, i32 0
+  %cls = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_mvc, i32 7)
+  %is7 = icmp eq i32 %cls, 7
+  br i1 %is7, label %esc_start, label %got_len
+esc_start:
   %p_mg = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 4
   br label %pl
 pl:
-  %len = phi i32 [ 0, %entry ], [ %len_n, %p_more ]
+  %esc = phi i32 [ 0, %esc_start ], [ %esc_n, %p_more ]
   %sym = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_mg, i32 1)
   %is_stop = icmp eq i32 %sym, 0
-  br i1 %is_stop, label %got_len, label %p_more
+  br i1 %is_stop, label %esc_done, label %p_more
 p_more:
-  %len_n = add i32 %len, 1
+  %esc_n = add i32 %esc, 1
   br label %pl
+esc_done:
+  %len_e = add i32 %esc, 7
+  br label %got_len
 got_len:
+  %len = phi i32 [ %cls, %entry ], [ %len_e, %esc_done ]
   %has_b = icmp sgt i32 %len, 0
   br i1 %has_b, label %bl, label %finish
 bl:

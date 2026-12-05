@@ -2700,11 +2700,18 @@ entry:
   %iy0 = select i1 %use_s, i32 %seed_y, i32 0
   %is0 = select i1 %use_s, i32 %ss, i32 %s0
 
-  ; Check Apple Metal GPU MLIR ME pre-pass map for (prev, x, y0+y)
+  ; Check Apple Metal GPU MLIR ME pre-pass map for center of (x, y0+y, bw, bh)
   %gmx_p = alloca i32, align 4
   %gmy_p = alloca i32, align 4
   %y_abs = add i32 %y0, %y
-  %g_hit = call i32 @ironav2_metal_me_lookup(ptr %prev, i32 %x, i32 %y_abs, ptr %gmx_p, ptr %gmy_p)
+  %ge32_g = icmp sge i32 %bw, 32
+  %gx_off = lshr i32 %bw, 2
+  %gy_off = lshr i32 %bh, 2
+  %gx_c = add i32 %x, %gx_off
+  %gy_c = add i32 %y_abs, %gy_off
+  %gx_q = select i1 %ge32_g, i32 %gx_c, i32 %x
+  %gy_q = select i1 %ge32_g, i32 %gy_c, i32 %y_abs
+  %g_hit = call i32 @ironav2_metal_me_lookup(ptr %prev, i32 %gx_q, i32 %gy_q, ptr %gmx_p, ptr %gmy_p)
   %has_gpu = icmp ne i32 %g_hit, 0
   br i1 %has_gpu, label %gpu_cand, label %step_l
 gpu_cand:

@@ -1008,3 +1008,19 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `c54_ref1_mv_refine`: `4958.2 kbps` | `VMAF = 44.80` | `SSIM = 0.8438` | `PSNR = 27.54 dB`
   - **`c57_intra5_paeth_dct16br` (HEAD)**: `4980.7 kbps` | **`VMAF = 45.00` (+1.62 above `libx264 -preset medium` 43.38)** | **`SSIM = 0.8438`** | **`PSNR = 27.54 dB`**
   - `make verify && make test`: 72/72 `.ll` + 11/11 `.mlir` verified, 32/32 native tests pass (`test_quadtree` `diff_enc_dec=0 mse_src=0.00`, `test_gst_ironav2` `MSE=0.00`).
+
+
+### Milestone 93 - AV2 MV_JOINT Coding, Cross-Tile Full-Frame References, Spec 5.11.39 Context-Adaptive Unified 8x8 TXB & RDOQ EOB Pruning (PASS)
+- **Files modified**: `ir/txb_msac.ll`, `ir/quadtree_codec.ll`, `ir/avm_v15_mt.ll`, `ir/wasm_webcodec.ll`, `PROGRESS.md`.
+- **Implementation**:
+  - **AV2 Spec 6.10.24 4-ary `MV_JOINT` Coding (`ir/quadtree_codec.ll`, commit `f4a6d59`)**: Replaced separate `dmx`/`dmy` zero flags with 4-ary adaptive `mv_joint_cdf` (ref0) and `mv_joint_r1_cdf` (ref1 delta) plus `@qt_enc_nz_sint`/`@qt_dec_nz_sint`, saving `-19.0 kbps` losslessly at identical reconstructed pixels.
+  - **Cross-Tile Full-Frame Vertical MV References (`ir/quadtree_codec.ll`, `ir/avm_v15_mt.ll`, `ir/wasm_webcodec.ll`, commit `f0a4db6`)**: Added `@av2_qt_encode_yuv420_tile_ref` and `@av2_qt_decode_yuv420_tile_ref` passing full-frame `prev` and `gold` pointers with `full_h` and tile `y0` offset so vertical MVs cross horizontal tile boundaries freely (`-21.5 kbps`, `enc=174s -> 131s`).
+  - **AV2 Spec 5.11.39 Context-Adaptive 2D Neighborhood Level-Map TXB + Unified 8x8 TXB (`ir/txb_msac.ll`, `ir/quadtree_codec.ll`, commits `07598cc`, `cd08e8a`)**: Implemented `%Av2Txb8Cdfs`, 6-context causal 2D neighborhood `coeff_base` (DC + 5 AC contexts from right/down/diag base levels in reverse diagonal scan), 3-context `coeff_br`, unified 64-coeff `8x8` diagonal-scan TXB (`eob_pt_64`) across `dct8` (now full 64 freqs), `dct16`, and `dct32` top-left, dedicated `dct8` vs `dct16/32` TXB CDFs, and `skip_known_nz=1` on non-zero inter leaves. Dropped `test_quadtree` bitstream from `204 B -> 185 B` (-9.3% lossless) and dropped `water.mp4` `lvl` from `236 -> 235`.
+  - **Encoder-Only AV2 RDOQ EOB Tail Pruning (`ir/quadtree_codec.ll`, commit `68eb1f7`)**: Added `@qt_rdoq_opt_eob_8x8` comparing exact 64-bit Parseval distortion against Lagrangian rate (`alpha=14/256 * ac_q^2` per bit) in reverse `8x8` diagonal scan to prune wasteful trailing noise coefficients with zero decoder or bitstream changes.
+- **Verification (2s 2560x1440 30fps `water.mp4` @ 5000 kbps, GStreamer `ironav2enc threads=4` -> `ironav2.wasm` decode)**:
+  - `c59_av2_mv_joint`: `4961.7 kbps` (`lvl=236`) | `VMAF = 45.00` | `SSIM = 0.8438` | `PSNR = 27.54 dB`
+  - `c61_cross_tile_refs`: `4940.2 kbps` (`lvl=236`, `enc=131s`) | `VMAF = 45.03` | `SSIM = 0.8434` | `PSNR = 27.52 dB`
+  - `c63_av2_ctx_txb8x8`: `4967.8 kbps` (`lvl=235`, `enc=126s`) | `VMAF = 45.48` | `SSIM = 0.8445` | `PSNR = 27.55 dB`
+  - `c64_av2_rdoq_eob`: `4964.4 kbps` (`lvl=235`, `enc=126s`) | `VMAF = 45.53` | `SSIM = 0.8446` | `PSNR = 27.55 dB`
+  - **`c67_txb_split_cdf_skip_nz` (HEAD)**: `4963.2 kbps` (`lvl=235`, `enc=127s`) | **`VMAF = 45.53` (+17.30 from baseline; +2.15 above `libx264 -preset medium` 43.38)** | **`SSIM = 0.8446` (+0.1096; vs `libx264` 0.8527)** | **`PSNR = 27.55 dB` (+3.06 dB; vs `libx264` 27.75 dB)**
+  - `make verify && make test`: 72/72 `.ll` + 11/11 `.mlir` verified, 32/32 native tests pass (`test_quadtree` `bytes=185 diff_enc_dec=0 mse_src=0.00`, `test_gst_ironav2` `MSE=0.00`).

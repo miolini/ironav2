@@ -713,7 +713,7 @@ run_qt:
   store i16 %w16, ptr %pw16, align 1
   store i16 %h16, ptr %ph16, align 1
   %is_key_g = icmp eq i32 %is_inter, 0
-  %fc_m4_g = and i64 %fc, 3
+  %fc_m4_g = and i64 %fc, 7
   %is_l1_g = icmp eq i64 %fc_m4_g, 0
   %do_ref_g = or i1 %is_key_g, %is_l1_g
   %fl_b0 = select i1 %is_key_g, i32 0, i32 3
@@ -777,14 +777,16 @@ run_qt:
   %gold_y_p = getelementptr inbounds i8, ptr %ref_y, i64 %ny_enc64
   %gold_u_p = getelementptr inbounds i8, ptr %ref_u, i64 %nc_enc64
   %gold_v_p = getelementptr inbounds i8, ptr %ref_v, i64 %nc_enc64
-  ; Skip redundant dual-ref on (fc & 3)==1 where LAST == GOLDEN; encode dt = ((fc-1)&3)+1 in bits 2..3
-  %is_dt1 = icmp eq i64 %fc_m4, 1
+  ; Skip redundant dual-ref on (fc & 7)==1 where LAST == GOLDEN; encode dt = min(((fc-1)&7)+1, 7) in bits 2..4
+  %is_dt1 = icmp eq i64 %fc_m8, 1
   %no_gold = or i1 %is_key_q, %is_dt1
   %gy_arg = select i1 %no_gold, ptr null, ptr %gold_y_p
   %gu_arg = select i1 %no_gold, ptr null, ptr %gold_u_p
   %gv_arg = select i1 %no_gold, ptr null, ptr %gold_v_p
   %fc_m1 = sub i64 %fc, 1
-  %dt_c64 = and i64 %fc_m1, 3
+  %dt_c64_0 = and i64 %fc_m1, 7
+  %dt_c64_gt = icmp ugt i64 %dt_c64_0, 6
+  %dt_c64 = select i1 %dt_c64_gt, i64 6, i64 %dt_c64_0
   %dt_c32 = trunc i64 %dt_c64 to i32
   %dt_sh = shl i32 %dt_c32, 2
   %isi_p = or i32 1, %dt_sh

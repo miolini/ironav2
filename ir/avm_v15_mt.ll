@@ -54,6 +54,8 @@ declare i64 @av2_br_read_bits(ptr, i32)
 ; External Quadtree AV2 Encoder/Decoder API
 declare i64 @av2_qt_encode_yuv420_frame_ref(ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, i32, i32, i32, i32, ptr, i64)
 declare i32 @av2_qt_decode_yuv420_frame_ref(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32)
+declare i64 @av2_qt_encode_yuv420_tile_ref(ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, i32, i32, i32, i32, i32, i32, ptr, i64)
+declare i32 @av2_qt_decode_yuv420_tile_ref(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, i32, i32)
 
 ; 128-byte cache-line-aligned job descriptor
 %AvmMtJob = type {
@@ -1740,7 +1742,9 @@ g_done:
   i32, i32, i32,      ; 9..11: base_q, split_th, skip_th
   ptr, i64,           ; 12..13: tile_out, tile_cap
   i64,                ; 14: out_len
-  ptr, ptr, ptr       ; 15..17: gy_in, gu_in, gv_in
+  ptr, ptr, ptr,      ; 15..17: gy_full, gu_full, gv_full
+  ptr, ptr, ptr,      ; 18..20: py_full, pu_full, pv_full
+  i32, i32            ; 21..22: full_h, y0
 }
 
 define internal ptr @qt_enc_tile_worker(ptr %arg) {
@@ -1763,6 +1767,11 @@ entry:
   %p15 = getelementptr inbounds %QtEncTileTask, ptr %arg, i32 0, i32 15
   %p16 = getelementptr inbounds %QtEncTileTask, ptr %arg, i32 0, i32 16
   %p17 = getelementptr inbounds %QtEncTileTask, ptr %arg, i32 0, i32 17
+  %p18 = getelementptr inbounds %QtEncTileTask, ptr %arg, i32 0, i32 18
+  %p19 = getelementptr inbounds %QtEncTileTask, ptr %arg, i32 0, i32 19
+  %p20 = getelementptr inbounds %QtEncTileTask, ptr %arg, i32 0, i32 20
+  %p21 = getelementptr inbounds %QtEncTileTask, ptr %arg, i32 0, i32 21
+  %p22 = getelementptr inbounds %QtEncTileTask, ptr %arg, i32 0, i32 22
   %ys  = load ptr, ptr %p0, align 8
   %us  = load ptr, ptr %p1, align 8
   %vs  = load ptr, ptr %p2, align 8
@@ -1780,9 +1789,15 @@ entry:
   %gy  = load ptr, ptr %p15, align 8
   %gu  = load ptr, ptr %p16, align 8
   %gv  = load ptr, ptr %p17, align 8
-  %nb = call i64 @av2_qt_encode_yuv420_frame_ref(ptr %ys, ptr %us, ptr %vs, ptr %ry, ptr %ru, ptr %rv,
+  %py  = load ptr, ptr %p18, align 8
+  %pu  = load ptr, ptr %p19, align 8
+  %pv  = load ptr, ptr %p20, align 8
+  %fh  = load i32, ptr %p21, align 4
+  %y0  = load i32, ptr %p22, align 4
+  %nb = call i64 @av2_qt_encode_yuv420_tile_ref(ptr %ys, ptr %us, ptr %vs, ptr %ry, ptr %ru, ptr %rv,
+                                                 ptr %py, ptr %pu, ptr %pv,
                                                  ptr %gy, ptr %gu, ptr %gv,
-                                                 i32 %w, i32 %th, i32 %isi, i32 %bq, i32 %sp, i32 %sk,
+                                                 i32 %w, i32 %th, i32 %fh, i32 %y0, i32 %isi, i32 %bq, i32 %sp, i32 %sk,
                                                  ptr %ob, i64 %oc)
   store i64 %nb, ptr %p14, align 8
   ret ptr null
@@ -1869,12 +1884,31 @@ grow_tmp:
 have_tmp:
   %tmp_buf = phi ptr [ %cur_ptr, %mt_go ], [ %new_tmp, %grow_tmp ]
 
+  ; Snapshot full-frame prev (ry_io, ru_io, rv_io) once so all tiles share cross-tile vertical MVs
+  %h64_s = zext i32 %h to i64
+  %ch64_s = lshr i64 %h64_s, 1
+  %fy_sz = mul i64 %w64, %h64_s
+  %fc_sz = mul i64 %cw64, %ch64_s
+  %fc_sz2 = shl i64 %fc_sz, 1
+  %ff_sz = add i64 %fy_sz, %fc_sz2
+  %psnap = call ptr @malloc(i64 %ff_sz)
+  %psnap_u = getelementptr inbounds i8, ptr %psnap, i64 %fy_sz
+  %psnap_v = getelementptr inbounds i8, ptr %psnap_u, i64 %fc_sz
+  %isi_p0 = and i32 %is_inter, 1
+  %do_snap = icmp ne i32 %isi_p0, 0
+  br i1 %do_snap, label %cp_snap, label %init_tasks
+cp_snap:
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %psnap, ptr align 1 %ry_io, i64 %fy_sz, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %psnap_u, ptr align 1 %ru_io, i64 %fc_sz, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %psnap_v, ptr align 1 %rv_io, i64 %fc_sz, i1 false)
+  br label %init_tasks
+init_tasks:
   %tasks = alloca [16 x %QtEncTileTask], align 8
   %tids  = alloca [16 x ptr], align 8
   br label %tspawn
 
 tspawn:
-  %t = phi i32 [ 0, %have_tmp ], [ %t_n, %tspawn_next ]
+  %t = phi i32 [ 0, %init_tasks ], [ %t_n, %tspawn_next ]
   %td = icmp sge i32 %t, %ntiles
   br i1 %td, label %trun0, label %tspawn_b
 
@@ -1894,13 +1928,6 @@ tspawn_b:
   %ry_t = getelementptr inbounds i8, ptr %ry_io, i64 %y_off
   %ru_t = getelementptr inbounds i8, ptr %ru_io, i64 %c_off
   %rv_t = getelementptr inbounds i8, ptr %rv_io, i64 %c_off
-  %has_g = icmp ne ptr %gy_in, null
-  %gy_t0 = getelementptr inbounds i8, ptr %gy_in, i64 %y_off
-  %gu_t0 = getelementptr inbounds i8, ptr %gu_in, i64 %c_off
-  %gv_t0 = getelementptr inbounds i8, ptr %gv_in, i64 %c_off
-  %gy_t = select i1 %has_g, ptr %gy_t0, ptr null
-  %gu_t = select i1 %has_g, ptr %gu_t0, ptr null
-  %gv_t = select i1 %has_g, ptr %gv_t0, ptr null
   %boff = mul i64 %t64, %tcap
   %ob_t = getelementptr inbounds i8, ptr %tmp_buf, i64 %boff
 
@@ -1938,9 +1965,19 @@ tspawn_b:
   %f15 = getelementptr inbounds %QtEncTileTask, ptr %tk, i32 0, i32 15
   %f16 = getelementptr inbounds %QtEncTileTask, ptr %tk, i32 0, i32 16
   %f17 = getelementptr inbounds %QtEncTileTask, ptr %tk, i32 0, i32 17
-  store ptr %gy_t, ptr %f15, align 8
-  store ptr %gu_t, ptr %f16, align 8
-  store ptr %gv_t, ptr %f17, align 8
+  %f18 = getelementptr inbounds %QtEncTileTask, ptr %tk, i32 0, i32 18
+  %f19 = getelementptr inbounds %QtEncTileTask, ptr %tk, i32 0, i32 19
+  %f20 = getelementptr inbounds %QtEncTileTask, ptr %tk, i32 0, i32 20
+  %f21 = getelementptr inbounds %QtEncTileTask, ptr %tk, i32 0, i32 21
+  %f22 = getelementptr inbounds %QtEncTileTask, ptr %tk, i32 0, i32 22
+  store ptr %gy_in, ptr %f15, align 8
+  store ptr %gu_in, ptr %f16, align 8
+  store ptr %gv_in, ptr %f17, align 8
+  store ptr %psnap, ptr %f18, align 8
+  store ptr %psnap_u, ptr %f19, align 8
+  store ptr %psnap_v, ptr %f20, align 8
+  store i32 %h, ptr %f21, align 4
+  store i32 %y0, ptr %f22, align 4
 
   %is_t0 = icmp eq i32 %t, 0
   br i1 %is_t0, label %tspawn_next, label %tspawn_pth
@@ -1972,6 +2009,7 @@ tjoin_b:
   br label %tjoin
 
 pack_hdr:
+  call void @free(ptr %psnap)
   ; Header: [0]=0xFE, [1]=ntiles, [2..3]=step_h (u16 LE), [4..4+4*ntiles-1]=tile_len[t] (u32 LE)
   store i8 -2, ptr %out_buf, align 1
   %nt8 = trunc i32 %ntiles to i8
@@ -2016,7 +2054,9 @@ pack_done:
   ptr, i64,           ; 0..1: tile_in, tile_len
   ptr, ptr, ptr,      ; 2..4: ry_io, ru_io, rv_io
   i32, i32, i32,      ; 5..7: w, th, rc
-  ptr, ptr, ptr       ; 8..10: gy_in, gu_in, gv_in
+  ptr, ptr, ptr,      ; 8..10: gy_full, gu_full, gv_full
+  ptr, ptr, ptr,      ; 11..13: py_full, pu_full, pv_full
+  i32, i32            ; 14..15: full_h, y0
 }
 
 define internal ptr @qt_dec_tile_worker(ptr %arg) {
@@ -2032,6 +2072,11 @@ entry:
   %p8 = getelementptr inbounds %QtDecTileTask, ptr %arg, i32 0, i32 8
   %p9 = getelementptr inbounds %QtDecTileTask, ptr %arg, i32 0, i32 9
   %p10 = getelementptr inbounds %QtDecTileTask, ptr %arg, i32 0, i32 10
+  %p11 = getelementptr inbounds %QtDecTileTask, ptr %arg, i32 0, i32 11
+  %p12 = getelementptr inbounds %QtDecTileTask, ptr %arg, i32 0, i32 12
+  %p13 = getelementptr inbounds %QtDecTileTask, ptr %arg, i32 0, i32 13
+  %p14 = getelementptr inbounds %QtDecTileTask, ptr %arg, i32 0, i32 14
+  %p15 = getelementptr inbounds %QtDecTileTask, ptr %arg, i32 0, i32 15
   %ib = load ptr, ptr %p0, align 8
   %il = load i64, ptr %p1, align 8
   %ry = load ptr, ptr %p2, align 8
@@ -2042,7 +2087,12 @@ entry:
   %gy = load ptr, ptr %p8, align 8
   %gu = load ptr, ptr %p9, align 8
   %gv = load ptr, ptr %p10, align 8
-  %rc = call i32 @av2_qt_decode_yuv420_frame_ref(ptr %ib, i64 %il, ptr %ry, ptr %ru, ptr %rv, ptr %gy, ptr %gu, ptr %gv, i32 %w, i32 %th)
+  %py = load ptr, ptr %p11, align 8
+  %pu = load ptr, ptr %p12, align 8
+  %pv = load ptr, ptr %p13, align 8
+  %fh = load i32, ptr %p14, align 4
+  %y0 = load i32, ptr %p15, align 4
+  %rc = call i32 @av2_qt_decode_yuv420_tile_ref(ptr %ib, i64 %il, ptr %ry, ptr %ru, ptr %rv, ptr %py, ptr %pu, ptr %pv, ptr %gy, ptr %gu, ptr %gv, i32 %w, i32 %th, i32 %fh, i32 %y0)
   store i32 %rc, ptr %p7, align 4
   ret ptr null
 }
@@ -2089,6 +2139,18 @@ mt_dec:
   %hdr_sz = add i64 4, %hdr_lens
   %w64 = zext i32 %w to i64
   %cw64 = lshr i64 %w64, 1
+  %dh64 = zext i32 %h to i64
+  %dch64 = lshr i64 %dh64, 1
+  %dfy_sz = mul i64 %w64, %dh64
+  %dfc_sz = mul i64 %cw64, %dch64
+  %dfc_sz2 = shl i64 %dfc_sz, 1
+  %dff_sz = add i64 %dfy_sz, %dfc_sz2
+  %dsnap = call ptr @malloc(i64 %dff_sz)
+  %dsnap_u = getelementptr inbounds i8, ptr %dsnap, i64 %dfy_sz
+  %dsnap_v = getelementptr inbounds i8, ptr %dsnap_u, i64 %dfc_sz
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %dsnap, ptr align 1 %ry_io, i64 %dfy_sz, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %dsnap_u, ptr align 1 %ru_io, i64 %dfc_sz, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %dsnap_v, ptr align 1 %rv_io, i64 %dfc_sz, i1 false)
   %tasks = alloca [16 x %QtDecTileTask], align 8
   %tids  = alloca [16 x ptr], align 8
   %use_pth = icmp sgt i32 %nthreads, 1
@@ -2121,13 +2183,6 @@ dspawn_b:
   %ry_t = getelementptr inbounds i8, ptr %ry_io, i64 %y_off
   %ru_t = getelementptr inbounds i8, ptr %ru_io, i64 %c_off
   %rv_t = getelementptr inbounds i8, ptr %rv_io, i64 %c_off
-  %has_gd = icmp ne ptr %gy_in, null
-  %gy_t0 = getelementptr inbounds i8, ptr %gy_in, i64 %y_off
-  %gu_t0 = getelementptr inbounds i8, ptr %gu_in, i64 %c_off
-  %gv_t0 = getelementptr inbounds i8, ptr %gv_in, i64 %c_off
-  %gy_t = select i1 %has_gd, ptr %gy_t0, ptr null
-  %gu_t = select i1 %has_gd, ptr %gu_t0, ptr null
-  %gv_t = select i1 %has_gd, ptr %gv_t0, ptr null
 
   %tk = getelementptr inbounds [16 x %QtDecTileTask], ptr %tasks, i64 0, i64 %t64
   %f0 = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 0
@@ -2141,6 +2196,11 @@ dspawn_b:
   %f8 = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 8
   %f9 = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 9
   %f10 = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 10
+  %f11 = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 11
+  %f12 = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 12
+  %f13 = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 13
+  %f14 = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 14
+  %f15 = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 15
   store ptr %ib_t, ptr %f0, align 8
   store i64 %tlen, ptr %f1, align 8
   store ptr %ry_t, ptr %f2, align 8
@@ -2149,9 +2209,14 @@ dspawn_b:
   store i32 %w, ptr %f5, align 4
   store i32 %th, ptr %f6, align 4
   store i32 0, ptr %f7, align 4
-  store ptr %gy_t, ptr %f8, align 8
-  store ptr %gu_t, ptr %f9, align 8
-  store ptr %gv_t, ptr %f10, align 8
+  store ptr %gy_in, ptr %f8, align 8
+  store ptr %gu_in, ptr %f9, align 8
+  store ptr %gv_in, ptr %f10, align 8
+  store ptr %dsnap, ptr %f11, align 8
+  store ptr %dsnap_u, ptr %f12, align 8
+  store ptr %dsnap_v, ptr %f13, align 8
+  store i32 %h, ptr %f14, align 4
+  store i32 %y0, ptr %f15, align 4
 
   %is_t0 = icmp eq i32 %t, 0
   %do_p0 = xor i1 %is_t0, true
@@ -2192,5 +2257,6 @@ djoin_b:
   br label %djoin
 
 ddone:
+  call void @free(ptr %dsnap)
   ret i32 0
 }

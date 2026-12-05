@@ -1118,3 +1118,13 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - **GStreamer GPU decode**: **`71.2 fps`** (`+11.2 fps` above `60 fps` target including startup)
   - **Quality**: **`VMAF = 51.60`** (`+8.22` above `libx264`), **`SSIM = 0.8511`**, **`PSNR = 27.85 dB`**
   - `make test`: 35/35 native pure LLVM IR + MLIR tests passing.
+
+
+### Milestone 101: Exact 128-Scale Wiener Restoration + `7/16*q` Unbiased AC Rounding Paired with EOB RDOQ (`54.16 VMAF`, `0.8528 SSIM`, `27.90 dB PSNR`, `71.2 fps` GPU Decode)
+- **Completed**:
+  - **Exact 128-Scale Wiener Solver (`3eff393`)** ([ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll)): Removed 0.75x damping (`96 -> 128`) and widened tap clamp (`[-24, 24] -> [-31, 31]`) in `@qt_wiener_solve2x2` (`+0.0007 SSIM`, `+0.034 dB PSNR`, `-13.8 kbps`).
+  - **`7/16*q` Unbiased AC Rounding Paired with EOB RDOQ (`d77e105`, `bc78f25`)** ([ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll), [mlir/quant.mlir](file:///Users/mio/work/ironav2/mlir/quant.mlir)): Upgraded AC quantization rounding offset from `q/3` (`0.333*q`) to `7*q/16` (`0.4375*q`) across `dct32`, `dct16`, `av2_quantize16x16`, `av2_quantize8x8`, and `av2_quantize4x4`, preserving AC contrast while `@qt_rdoq_opt_eob_8x8` handles rate-distortion sparsity (`+2.59 VMAF`, `+0.0011 SSIM`, `+0.01 dB PSNR`, `+3.0 fps` decode).
+- **Verification (`water_2s.yuv` 2560x1440 60f @ `4957.3 kbps`, `threads=8`, Apple Metal GPU)**:
+  - **GStreamer GPU decode**: **`71.2 fps`** (`+11.2 fps` above `60 fps` target including startup)
+  - **Quality**: **`VMAF = 54.16`** (`+10.78` above `libx264`), **`SSIM = 0.8528`**, **`PSNR = 27.90 dB`**
+  - `make test`: 35/35 native pure LLVM IR + MLIR tests passing.

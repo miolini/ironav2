@@ -1151,6 +1151,18 @@ bk_nz:
   %dd_nz = mul i64 %dq64, %c2m
   %aq = call i32 @qt_abs(i32 %qv)
   %is1 = icmp eq i32 %aq, 1
+  %is_hf = icmp eq i32 %dc_q, %ac_q
+  %try_z1 = and i1 %is1, %is_hf
+  %thr1 = shl i64 %lam16, 4
+  %prune1 = icmp slt i64 %dd_nz, %thr1
+  %do_z1 = and i1 %try_z1, %prune1
+  br i1 %do_z1, label %bk_z1, label %bk_keep
+
+bk_z1:
+  store i32 0, ptr %pbq, align 4
+  br label %bk_next
+
+bk_keep:
   %is2 = icmp eq i32 %aq, 2
   %rb0 = select i1 %is2, i64 72, i64 104
   %dr_nz = select i1 %is1, i64 48, i64 %rb0
@@ -1160,8 +1172,8 @@ bk_z:
   br label %bk_next
 
 bk_next:
-  %dd = phi i64 [ %dd_nz, %bk_nz ], [ 0, %bk_z ]
-  %dr0 = phi i64 [ %dr_nz, %bk_nz ], [ 6, %bk_z ]
+  %dd = phi i64 [ %dd_nz, %bk_keep ], [ 0, %bk_z ], [ 0, %bk_z1 ]
+  %dr0 = phi i64 [ %dr_nz, %bk_keep ], [ 6, %bk_z ], [ 6, %bk_z1 ]
   %sim1 = sub i32 %si, 1
   %p2_and = and i32 %si, %sim1
   %is_p2 = icmp eq i32 %p2_and, 0

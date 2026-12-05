@@ -1149,3 +1149,15 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - **GStreamer GPU decode**: **`67.2 fps`** (`+7.2 fps` above `60 fps` target including startup)
   - **Quality**: **`VMAF = 56.48`** (`+13.10` above `libx264`), **`SSIM = 0.8600`** (broke `0.860` at `<= 5000 kbps`), **`PSNR = 28.33 dB`** (new all-time record)
   - `make test`: 35/35 native pure LLVM IR + MLIR tests passing.
+
+
+### Milestone 104: Dedicated HF & Chroma TXB8 CDF Banks + HF-Only Level-1 Trellis RDOQ (`PSNR 28.39 dB`, `SSIM 0.8610-0.8612`, `VMAF 56.80-56.87`, `65.7-69.2 fps` GPU Decode)
+- **Completed**:
+  - **Dedicated `HR`/`VB` High-Frequency TXB8 CDF Bank (`5a62df4`)** ([ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll)): Added `field 17 (txb_hf_cdf: %Av2Txb8Cdfs)` to `%QtCdfBank` so sparse `HR`/`VB` bands adapt independently from dense `TL 8x8` bands (`-78.8 kbps` bit-exact entropy savings).
+  - **P2 Anchor Reinvestment (`0630dd7`)** ([ir/gst_ironav2.ll](file:///Users/mio/work/ironav2/ir/gst_ironav2.ll)): Reinvested entropy savings into `P2 (-15) / B1 (+4)` (`VMAF 56.87`, `SSIM 0.8612`, `PSNR 28.37 dB`, `67.9 fps`).
+  - **Separate Luma & Chroma CDF Banks (`f3db966`)** ([ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll)): Reset `%QtCdfBank` before Chroma (`U, V`) (`-4.0 kbps` bit-exact, `69.2 fps`).
+  - **HF-Only Level-1 Trellis RDOQ (`546c195`)** ([ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll)): Pruned marginal `|qv| == 1` coefficients (`delta_D < 1.0 * lambda`) on `HR`/`VB` bands while preserving 100% of `TL 8x8` `1/2*q` contrast (`PSNR 28.39 dB` new all-time record, `4959.3 kbps`).
+- **Verification (`water_2s.yuv` 2560x1440 60f @ `4959.3 kbps`, `threads=8`, Apple Metal GPU)**:
+  - **GStreamer GPU decode**: **`65.7-69.2 fps`** (`+5.7 to +9.2 fps` above `60 fps` target)
+  - **Quality**: **`PSNR = 28.39 dB`** (new record), **`SSIM = 0.8610-0.8612`**, **`VMAF = 56.80-56.87`** (`+13.42` above `libx264`)
+  - `make test`: 35/35 native pure LLVM IR + MLIR tests passing.

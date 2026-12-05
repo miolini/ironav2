@@ -223,6 +223,8 @@ declare i64 @av2_qt_encode_yuv420_frame(ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, 
 declare i32 @av2_qt_decode_yuv420_frame(ptr, i64, ptr, ptr, ptr, i32, i32)
 declare i64 @av2_qt_encode_yuv420_frame_mt(ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, i32, i32, i32, i32, ptr, i64, i32)
 declare i32 @av2_qt_decode_yuv420_frame_mt(ptr, i64, ptr, ptr, ptr, i32, i32, i32)
+declare i64 @av2_qt_encode_yuv420_frame_mt_ref(ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, i32, i32, i32, i32, ptr, i64, i32)
+declare i32 @av2_qt_decode_yuv420_frame_mt_ref(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, i32)
 declare void @av2_inloop_cdef_lr_frame(ptr, i32, i32, i32)
 declare void @avm_v15_dec_init(ptr, ptr, ptr, ptr, i64, i64)
 declare void @avm_v15_dec_set_mt_pool(ptr, ptr)
@@ -623,9 +625,11 @@ realloc:
   %sy = call ptr @calloc(i64 1, i64 %by_y)
   %su = call ptr @calloc(i64 1, i64 %by_c)
   %sv = call ptr @calloc(i64 1, i64 %by_c)
-  %ry = call ptr @calloc(i64 1, i64 %by_y)
-  %ru = call ptr @calloc(i64 1, i64 %by_c)
-  %rv = call ptr @calloc(i64 1, i64 %by_c)
+  %by_y2 = shl i64 %by_y, 1
+  %by_c2 = shl i64 %by_c, 1
+  %ry = call ptr @calloc(i64 1, i64 %by_y2)
+  %ru = call ptr @calloc(i64 1, i64 %by_c2)
+  %rv = call ptr @calloc(i64 1, i64 %by_c2)
   %p6  = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 6
   %p7  = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 7
   %p8  = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 8
@@ -708,7 +712,14 @@ run_qt:
   %ph16 = getelementptr inbounds i8, ptr %out_buf, i64 6
   store i16 %w16, ptr %pw16, align 1
   store i16 %h16, ptr %ph16, align 1
-  %fl8 = trunc i32 %is_inter to i8
+  %is_key_g = icmp eq i32 %is_inter, 0
+  %fc_m4_g = and i64 %fc, 3
+  %is_l1_g = icmp eq i64 %fc_m4_g, 0
+  %do_ref_g = or i1 %is_key_g, %is_l1_g
+  %fl_b0 = select i1 %is_key_g, i32 0, i32 3
+  %fl_b2 = select i1 %do_ref_g, i32 4, i32 0
+  %fl_all = or i32 %fl_b0, %fl_b2
+  %fl8 = trunc i32 %fl_all to i8
   %qp8 = trunc i32 %qp to i8
   %sb_is256 = icmp eq i32 %sb_sz, 256
   %sb_is128 = icmp eq i32 %sb_sz, 128
@@ -747,11 +758,29 @@ run_qt:
   %sp_q2 = mul i32 %eff_qp, %eff_qp
   %sp_d = lshr i32 %sp_q2, 11
   %sp_th = add i32 %sp_d, 4
-  %n_pay = call i64 @av2_qt_encode_yuv420_frame_mt(
+  %ny_enc = mul i32 %w, %h
+  %nc_enc = mul i32 %cw, %ch
+  %ny_enc64 = zext i32 %ny_enc to i64
+  %nc_enc64 = zext i32 %nc_enc to i64
+  %gold_y_p = getelementptr inbounds i8, ptr %ref_y, i64 %ny_enc64
+  %gold_u_p = getelementptr inbounds i8, ptr %ref_u, i64 %nc_enc64
+  %gold_v_p = getelementptr inbounds i8, ptr %ref_v, i64 %nc_enc64
+  %gy_arg = select i1 %is_key_q, ptr null, ptr %gold_y_p
+  %gu_arg = select i1 %is_key_q, ptr null, ptr %gold_u_p
+  %gv_arg = select i1 %is_key_q, ptr null, ptr %gold_v_p
+  %n_pay = call i64 @av2_qt_encode_yuv420_frame_mt_ref(
     ptr %src_y, ptr %src_u, ptr %src_v,
     ptr %ref_y, ptr %ref_u, ptr %ref_v,
+    ptr %gy_arg, ptr %gu_arg, ptr %gv_arg,
     i32 %w, i32 %h, i32 %is_inter, i32 %eff_qp, i32 %sp_th, i32 %skp_th,
     ptr %pay, i64 %pay_cap, i32 %e_thr)
+  br i1 %do_ref_g, label %enc_upd_gold, label %enc_done_gold
+enc_upd_gold:
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gold_y_p, ptr align 1 %ref_y, i64 %ny_enc64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gold_u_p, ptr align 1 %ref_u, i64 %nc_enc64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gold_v_p, ptr align 1 %ref_v, i64 %nc_enc64, i1 false)
+  br label %enc_done_gold
+enc_done_gold:
   %fc_n = add i64 %fc, 1
   store i64 %fc_n, ptr %p_fc, align 8
   %tot = add i64 %n_pay, 12
@@ -865,9 +894,11 @@ alloc_qt:
   %nc = mul i32 %cw_a, %ch_a
   %ny64 = zext i32 %ny to i64
   %nc64 = zext i32 %nc to i64
-  %ry_n = call ptr @calloc(i64 1, i64 %ny64)
-  %ru_n = call ptr @calloc(i64 1, i64 %nc64)
-  %rv_n = call ptr @calloc(i64 1, i64 %nc64)
+  %ny64_2 = shl i64 %ny64, 1
+  %nc64_2 = shl i64 %nc64, 1
+  %ry_n = call ptr @calloc(i64 1, i64 %ny64_2)
+  %ru_n = call ptr @calloc(i64 1, i64 %nc64_2)
+  %rv_n = call ptr @calloc(i64 1, i64 %nc64_2)
   store ptr %ry_n, ptr %p9_o,  align 8
   store ptr %ru_n, ptr %p10_o, align 8
   store ptr %rv_n, ptr %p11_o, align 8
@@ -886,9 +917,33 @@ run_qt_dec:
   %plen = sub i64 %tu_len, 12
   %p_dthr0 = getelementptr inbounds %IronAv2GstDecCfg, ptr %st, i32 0, i32 0, i64 0
   %d_thr0 = load i32, ptr %p_dthr0, align 4
-  %rc = call i32 @av2_qt_decode_yuv420_frame_mt(ptr %pay, i64 %plen, ptr %ry, ptr %ru, ptr %rv, i32 %w, i32 %h, i32 %d_thr0)
+  %cw_d = lshr i32 %w, 1
+  %ch_d = lshr i32 %h, 1
+  %ny_d = mul i32 %w, %h
+  %nc_d = mul i32 %cw_d, %ch_d
+  %ny_d64 = zext i32 %ny_d to i64
+  %nc_d64 = zext i32 %nc_d to i64
+  %gy_d = getelementptr inbounds i8, ptr %ry, i64 %ny_d64
+  %gu_d = getelementptr inbounds i8, ptr %ru, i64 %nc_d64
+  %gv_d = getelementptr inbounds i8, ptr %rv, i64 %nc_d64
+  %rc = call i32 @av2_qt_decode_yuv420_frame_mt_ref(ptr %pay, i64 %plen, ptr %ry, ptr %ru, ptr %rv, ptr %gy_d, ptr %gu_d, ptr %gv_d, i32 %w, i32 %h, i32 %d_thr0)
   %ok = icmp eq i32 %rc, 0
-  br i1 %ok, label %post_qt, label %fail
+  br i1 %ok, label %chk_dec_gold, label %fail
+
+chk_dec_gold:
+  %p_fl8 = getelementptr inbounds i8, ptr %tu, i64 8
+  %dfl8 = load i8, ptr %p_fl8, align 1
+  %dfl = zext i8 %dfl8 to i32
+  %d_is_key = icmp eq i32 %dfl, 0
+  %d_rf = and i32 %dfl, 4
+  %d_has_rf = icmp ne i32 %d_rf, 0
+  %d_upd_g = or i1 %d_is_key, %d_has_rf
+  br i1 %d_upd_g, label %dec_upd_gold, label %post_qt
+dec_upd_gold:
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gy_d, ptr align 1 %ry, i64 %ny_d64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gu_d, ptr align 1 %ru, i64 %nc_d64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gv_d, ptr align 1 %rv, i64 %nc_d64, i1 false)
+  br label %post_qt
 
 post_qt:
   %cw = lshr i32 %w, 1

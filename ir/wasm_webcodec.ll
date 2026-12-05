@@ -23,6 +23,7 @@
 @wasm_av2_offs     = internal global ptr null, align 4
 @wasm_av2_szs      = internal global ptr null, align 4
 @wasm_av2_ictx     = internal global ptr null, align 4
+@wasm_av2_dpb      = internal global ptr null, align 4
 @wasm_av2_w        = internal global i32 0, align 4
 @wasm_av2_h        = internal global i32 0, align 4
 @wasm_av2_nframes  = internal global i32 0, align 4
@@ -42,6 +43,7 @@ declare i32 @av2_decode_frame_wx_h_msac(ptr, i64, ptr, ptr, ptr)
 declare i32 @av2_decode_yuv420_wx_h_msac(ptr, ptr, ptr, ptr, ptr, ptr)
 declare i32 @av2_decode_yuv420_p_frame(ptr, ptr, ptr, ptr, ptr, ptr)
 declare i32 @av2_qt_decode_yuv420_frame(ptr, i64, ptr, ptr, ptr, i32, i32)
+declare i32 @av2_qt_decode_yuv420_frame_ref(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32)
 declare void @av2_inloop_cdef_lr_frame(ptr, i32, i32, i32)
 
 define internal i32 @wasm_ensure_init() alwaysinline {
@@ -689,6 +691,7 @@ init_dec:
   store ptr %offs,    ptr @wasm_av2_offs, align 4
   store ptr %szs,     ptr @wasm_av2_szs, align 4
   store ptr %ictx,    ptr @wasm_av2_ictx, align 4
+  store ptr %dpb,     ptr @wasm_av2_dpb, align 4
   store i32 %w,       ptr @wasm_av2_w, align 4
   store i32 %h,       ptr @wasm_av2_h, align 4
   store i32 %nf,      ptr @wasm_av2_nframes, align 4
@@ -745,6 +748,112 @@ dec:
   %off32 = trunc i64 %off to i32
   %tu   = getelementptr inbounds i8, ptr %mp4, i32 %off32
   %sz64 = zext i32 %sz32 to i64
+  %ge12 = icmp uge i32 %sz32, 12
+  br i1 %ge12, label %chk_av2i, label %dec_avm
+
+chk_av2i:
+  %mgc = load i32, ptr %tu, align 1
+  %is_av2i = icmp eq i32 %mgc, 1228035649 ; "AV2I" LE
+  br i1 %is_av2i, label %dec_av2i, label %dec_avm
+
+dec_av2i:
+  call void @wasm_reset_scratch()
+  %h    = load i32, ptr @wasm_av2_h, align 4
+  %dpb  = load ptr, ptr @wasm_av2_dpb, align 4
+  %y_sz = mul i32 %w, %h
+  %uv_w_a = add i32 %w, 1
+  %uv_w_b = ashr i32 %uv_w_a, 1
+  %uv_h_a = add i32 %h, 1
+  %uv_h_b = ashr i32 %uv_h_a, 1
+  %uv_sz = mul i32 %uv_w_b, %uv_h_b
+  %dpb_u = getelementptr inbounds i8, ptr %dpb, i32 %y_sz
+  %dpb_v = getelementptr inbounds i8, ptr %dpb_u, i32 %uv_sz
+  %uv_sz2 = shl i32 %uv_sz, 1
+  %frm_sz_g = add i32 %y_sz, %uv_sz2
+  %gold   = getelementptr inbounds i8, ptr %dpb, i32 %frm_sz_g
+  %gold_u = getelementptr inbounds i8, ptr %gold, i32 %y_sz
+  %gold_v = getelementptr inbounds i8, ptr %gold_u, i32 %uv_sz
+  %pay   = getelementptr inbounds i8, ptr %tu, i32 12
+  %psz64 = sub i64 %sz64, 12
+  %has4  = icmp uge i64 %psz64, 4
+  br i1 %has4, label %av2i_chk_mt, label %av2i_single
+
+av2i_chk_mt:
+  %m0 = load i8, ptr %pay, align 1
+  %is_mt = icmp eq i8 %m0, -2
+  br i1 %is_mt, label %av2i_mt, label %av2i_single
+
+av2i_single:
+  %qrc_s = call i32 @av2_qt_decode_yuv420_frame_ref(ptr %pay, i64 %psz64, ptr %dpb, ptr %dpb_u, ptr %dpb_v, ptr %gold, ptr %gold_u, ptr %gold_v, i32 %w, i32 %h)
+  br label %av2i_copy
+
+av2i_mt:
+  %p_nt = getelementptr inbounds i8, ptr %pay, i32 1
+  %nt8 = load i8, ptr %p_nt, align 1
+  %ntiles = zext i8 %nt8 to i32
+  %p_sh = getelementptr inbounds i8, ptr %pay, i32 2
+  %sh16 = load i16, ptr %p_sh, align 1
+  %step_h = zext i16 %sh16 to i32
+  %hdr_l = shl i32 %ntiles, 2
+  %hdr_sz = add i32 4, %hdr_l
+  %cw32 = lshr i32 %w, 1
+  br label %av2i_tloop
+
+av2i_tloop:
+  %ti = phi i32 [ 0, %av2i_mt ], [ %ti_n, %av2i_tbody ]
+  %toff = phi i32 [ %hdr_sz, %av2i_mt ], [ %toff_n, %av2i_tbody ]
+  %tdone = icmp sge i32 %ti, %ntiles
+  br i1 %tdone, label %av2i_copy, label %av2i_tbody
+
+av2i_tbody:
+  %tlo0 = shl i32 %ti, 2
+  %tlo = add i32 4, %tlo0
+  %p_tl = getelementptr inbounds i8, ptr %pay, i32 %tlo
+  %tlen32 = load i32, ptr %p_tl, align 1
+  %tlen64 = zext i32 %tlen32 to i64
+  %tib = getelementptr inbounds i8, ptr %pay, i32 %toff
+  %toff_n = add i32 %toff, %tlen32
+  %ty0 = mul i32 %ti, %step_h
+  %ty1_0 = add i32 %ty0, %step_h
+  %ty1_lt = icmp slt i32 %ty1_0, %h
+  %ty1 = select i1 %ty1_lt, i32 %ty1_0, i32 %h
+  %th = sub i32 %ty1, %ty0
+  %ty_off = mul i32 %ty0, %w
+  %tcy0 = lshr i32 %ty0, 1
+  %tc_off = mul i32 %tcy0, %cw32
+  %td_y = getelementptr inbounds i8, ptr %dpb, i32 %ty_off
+  %td_u = getelementptr inbounds i8, ptr %dpb_u, i32 %tc_off
+  %td_v = getelementptr inbounds i8, ptr %dpb_v, i32 %tc_off
+  %tg_y = getelementptr inbounds i8, ptr %gold, i32 %ty_off
+  %tg_u = getelementptr inbounds i8, ptr %gold_u, i32 %tc_off
+  %tg_v = getelementptr inbounds i8, ptr %gold_v, i32 %tc_off
+  %_trc = call i32 @av2_qt_decode_yuv420_frame_ref(ptr %tib, i64 %tlen64, ptr %td_y, ptr %td_u, ptr %td_v, ptr %tg_y, ptr %tg_u, ptr %tg_v, i32 %w, i32 %th)
+  %ti_n = add i32 %ti, 1
+  br label %av2i_tloop
+
+av2i_copy:
+  %qrc = phi i32 [ %qrc_s, %av2i_single ], [ 0, %av2i_tloop ]
+  %p_wfl8 = getelementptr inbounds i8, ptr %tu, i32 8
+  %wfl8 = load i8, ptr %p_wfl8, align 1
+  %wfl = zext i8 %wfl8 to i32
+  %w_is_k = icmp eq i32 %wfl, 0
+  %w_rf = and i32 %wfl, 4
+  %w_has_rf = icmp ne i32 %w_rf, 0
+  %w_upd_g = or i1 %w_is_k, %w_has_rf
+  br i1 %w_upd_g, label %av2i_upd_gold, label %av2i_out
+av2i_upd_gold:
+  %fsz64 = zext i32 %frm_sz_g to i64
+  call void @llvm.memcpy.p0.p0.i64(ptr %gold, ptr %dpb, i64 %fsz64, i1 false)
+  br label %av2i_out
+av2i_out:
+  %y_sz64  = zext i32 %y_sz to i64
+  %uv_sz64 = zext i32 %uv_sz to i64
+  call void @llvm.memcpy.p0.p0.i64(ptr %y_out, ptr %dpb, i64 %y_sz64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr %u_out, ptr %dpb_u, i64 %uv_sz64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr %v_out, ptr %dpb_v, i64 %uv_sz64, i1 false)
+  ret i32 %qrc
+
+dec_avm:
   %uw0  = add i32 %w, 1
   %uv_w = ashr i32 %uw0, 1
   %dw_p = alloca i32, align 4

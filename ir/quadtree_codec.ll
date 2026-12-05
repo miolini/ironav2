@@ -3740,12 +3740,34 @@ entry:
   %has_t = icmp sgt i32 %y, 0
   %lx = select i1 %has_l, i32 %lx0, i32 %tx
   %ly = select i1 %has_l, i32 %ly0, i32 %ty
-  %sx = add i32 %lx, %tx
-  %sy = add i32 %ly, %ty
-  %ax = ashr i32 %sx, 1
-  %ay = ashr i32 %sy, 1
-  %px = select i1 %has_t, i32 %ax, i32 %lx
-  %py = select i1 %has_t, i32 %ay, i32 %ly
+  ; Median-3(left, top, top_left) when both left & top exist (eliminates motion-boundary averaging!)
+  %col_m1_0 = sub i32 %col, 1
+  %col_m1_lt = icmp slt i32 %col_m1_0, 0
+  %col_m1 = select i1 %col_m1_lt, i32 0, i32 %col_m1_0
+  %cm2 = shl i32 %col_m1, 1
+  %cm2p = or i32 %cm2, 1
+  %ptlx = getelementptr inbounds i32, ptr %top_mv, i32 %cm2
+  %ptly = getelementptr inbounds i32, ptr %top_mv, i32 %cm2p
+  %tlx = load i32, ptr %ptlx, align 4
+  %tly = load i32, ptr %ptly, align 4
+  ; med3(lx, tx, tlx)
+  %lt_x = icmp slt i32 %lx, %tx
+  %mn_x = select i1 %lt_x, i32 %lx, i32 %tx
+  %mx_x = select i1 %lt_x, i32 %tx, i32 %lx
+  %m1_x_c = icmp slt i32 %mx_x, %tlx
+  %m1_x = select i1 %m1_x_c, i32 %mx_x, i32 %tlx
+  %m2_x_c = icmp sgt i32 %mn_x, %m1_x
+  %med_x = select i1 %m2_x_c, i32 %mn_x, i32 %m1_x
+  ; med3(ly, ty, tly)
+  %lt_y = icmp slt i32 %ly, %ty
+  %mn_y = select i1 %lt_y, i32 %ly, i32 %ty
+  %mx_y = select i1 %lt_y, i32 %ty, i32 %ly
+  %m1_y_c = icmp slt i32 %mx_y, %tly
+  %m1_y = select i1 %m1_y_c, i32 %mx_y, i32 %tly
+  %m2_y_c = icmp sgt i32 %mn_y, %m1_y
+  %med_y = select i1 %m2_y_c, i32 %mn_y, i32 %m1_y
+  %px = select i1 %has_t, i32 %med_x, i32 %lx
+  %py = select i1 %has_t, i32 %med_y, i32 %ly
   store i32 %px, ptr %out_px, align 4
   store i32 %py, ptr %out_py, align 4
   ret void

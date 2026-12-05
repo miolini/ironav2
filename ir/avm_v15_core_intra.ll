@@ -168,6 +168,9 @@
 declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg)
 declare void @llvm.memcpy.p0.p0.i64(ptr noalias nocapture writeonly, ptr noalias nocapture readonly, i64, i1 immarg)
 declare i32 @llvm.ctlz.i32(i32, i1 immarg)
+declare i32 @llvm.vector.reduce.add.v8i32(<8 x i32>)
+declare i32 @llvm.vector.reduce.umin.v8i32(<8 x i32>)
+declare i32 @llvm.vector.reduce.umax.v8i32(<8 x i32>)
 declare void @av2_br_init(ptr, ptr, i64)
 declare i32 @av2_spec_read_obu_hdr(ptr, ptr, ptr, ptr)
 declare i32 @avm_v15_parse_seq_hdr_exact(ptr, ptr)
@@ -277,6 +280,156 @@ done:
 }
 
 ; Exact AVM v15.0.0 avm_read_symbol (od_ec_decode_cdf_q15 + update_cdf)
+; Ultra-fast alwaysinline MSAC readers for the TXB reverse-scan coefficient loop (zero call overhead!)
+define internal i32 @avm_msac_read_q4_inline(ptr %m, ptr %cdf, i32 %allow_upd) alwaysinline {
+entry:
+  %p_dif = getelementptr inbounds %AvmMsac, ptr %m, i32 0, i32 2
+  %p_rng = getelementptr inbounds %AvmMsac, ptr %m, i32 0, i32 3
+  %dif = load i64, ptr %p_dif, align 4
+  %r   = load i32, ptr %p_rng, align 4
+  %c64 = lshr i64 %dif, 48
+  %c   = trunc i64 %c64 to i32
+  %rr  = lshr i32 %r, 8
+  %qp16 = load <4 x i16>, ptr %cdf, align 2
+  %qp32 = zext <4 x i16> %qp16 to <4 x i32>
+  %qpp0 = lshr <4 x i32> %qp32, <i32 7, i32 7, i32 7, i32 7>
+  %qpp1 = shl <4 x i32> %qpp0, <i32 4, i32 4, i32 4, i32 4>
+  %qpp = add nuw nsw <4 x i32> %qpp1, <i32 12, i32 8, i32 4, i32 0>
+  %qrr_i = insertelement <4 x i32> poison, i32 %rr, i64 0
+  %qrr = shufflevector <4 x i32> %qrr_i, <4 x i32> poison, <4 x i32> zeroinitializer
+  %qprod = mul nuw <4 x i32> %qrr, %qpp
+  %qv0 = lshr <4 x i32> %qprod, <i32 7, i32 7, i32 7, i32 7>
+  %qv = shl <4 x i32> %qv0, <i32 3, i32 3, i32 3, i32 3>
+  %qc_i = insertelement <4 x i32> poison, i32 %c, i64 0
+  %qc = shufflevector <4 x i32> %qc_i, <4 x i32> poison, <4 x i32> zeroinitializer
+  %qlt = icmp ult <4 x i32> %qc, %qv
+  %qlt0 = extractelement <4 x i1> %qlt, i64 0
+  %qlt1 = extractelement <4 x i1> %qlt, i64 1
+  %qlt2 = extractelement <4 x i1> %qlt, i64 2
+  %qret0 = zext i1 %qlt0 to i32
+  %qret1 = zext i1 %qlt1 to i32
+  %qret2 = zext i1 %qlt2 to i32
+  %qret01 = add nuw nsw i32 %qret0, %qret1
+  %qret = add nuw nsw i32 %qret01, %qret2
+  %qv_0 = extractelement <4 x i32> %qv, i64 0
+  %qv_1 = extractelement <4 x i32> %qv, i64 1
+  %qv_2 = extractelement <4 x i32> %qv, i64 2
+  %qu_a = select i1 %qlt0, i32 %qv_0, i32 %r
+  %qu_b = select i1 %qlt1, i32 %qv_1, i32 %qu_a
+  %qu_f = select i1 %qlt2, i32 %qv_2, i32 %qu_b
+  %qv_a = select i1 %qlt0, i32 %qv_1, i32 %qv_0
+  %qv_b = select i1 %qlt1, i32 %qv_2, i32 %qv_a
+  %qv_f = select i1 %qlt2, i32 0, i32 %qv_b
+  %qr_new = sub i32 %qu_f, %qv_f
+  %qv_f64 = zext i32 %qv_f to i64
+  %qv_fsh = shl i64 %qv_f64, 48
+  %qdif_new = sub i64 %dif, %qv_fsh
+  call void @avm_msac_normalize(ptr %m, i64 %qdif_new, i32 %qr_new)
+  %q_upd = icmp ne i32 %allow_upd, 0
+  br i1 %q_upd, label %upd, label %exit
+upd:
+  %qp_cnt = getelementptr inbounds i16, ptr %cdf, i64 4
+  %qcnt16 = load i16, ptr %qp_cnt, align 2
+  %qcnt = zext i16 %qcnt16 to i32
+  %qgt31 = icmp ugt i32 %qcnt, 31
+  %qgt15 = icmp ugt i32 %qcnt, 15
+  %qti1 = select i1 %qgt15, i64 6, i64 5
+  %qti  = select i1 %qgt31, i64 7, i64 %qti1
+  %qprate = getelementptr inbounds i16, ptr %cdf, i64 %qti
+  %qro16 = load i16, ptr %qprate, align 2
+  %qro = zext i16 %qro16 to i32
+  %qrate = add nuw nsw i32 2, %qro
+  %qrate_i = insertelement <4 x i32> poison, i32 %qrate, i64 0
+  %qrate_v = shufflevector <4 x i32> %qrate_i, <4 x i32> poison, <4 x i32> zeroinitializer
+  %qd_sub = lshr <4 x i32> %qp32, %qrate_v
+  %qv_sub = sub <4 x i32> %qp32, %qd_sub
+  %qd_add0 = sub <4 x i32> <i32 32768, i32 32768, i32 32768, i32 32768>, %qp32
+  %qd_add = lshr <4 x i32> %qd_add0, %qrate_v
+  %qv_add = add <4 x i32> %qp32, %qd_add
+  %qcv_n = select <4 x i1> %qlt, <4 x i32> %qv_add, <4 x i32> %qv_sub
+  %qcv_n16 = trunc <4 x i32> %qcv_n to <4 x i16>
+  store <4 x i16> %qcv_n16, ptr %cdf, align 2
+  %qinc_c = icmp ult i32 %qcnt, 32
+  %qadd_c = zext i1 %qinc_c to i32
+  %qcnt_n = add nuw nsw i32 %qcnt, %qadd_c
+  %qcnt_n16 = trunc i32 %qcnt_n to i16
+  store i16 %qcnt_n16, ptr %qp_cnt, align 2
+  ret i32 %qret
+exit:
+  ret i32 %qret
+}
+
+define internal i32 @avm_msac_read_q6_inline(ptr %m, ptr %cdf, i32 %allow_upd) alwaysinline {
+entry:
+  %p_dif = getelementptr inbounds %AvmMsac, ptr %m, i32 0, i32 2
+  %p_rng = getelementptr inbounds %AvmMsac, ptr %m, i32 0, i32 3
+  %dif = load i64, ptr %p_dif, align 4
+  %r   = load i32, ptr %p_rng, align 4
+  %c64 = lshr i64 %dif, 48
+  %c   = trunc i64 %c64 to i32
+  %rr  = lshr i32 %r, 8
+  %q8p16 = load <8 x i16>, ptr %cdf, align 2
+  %q8p32 = zext <8 x i16> %q8p16 to <8 x i32>
+  %q8pp0 = lshr <8 x i32> %q8p32, <i32 7, i32 7, i32 7, i32 7, i32 7, i32 7, i32 7, i32 7>
+  %q8pp1 = shl <8 x i32> %q8pp0, <i32 4, i32 4, i32 4, i32 4, i32 4, i32 4, i32 4, i32 4>
+  %q8pp = add nuw nsw <8 x i32> %q8pp1, <i32 13, i32 10, i32 8, i32 5, i32 2, i32 0, i32 0, i32 0>
+  %q8rr_i = insertelement <8 x i32> poison, i32 %rr, i64 0
+  %q8rr = shufflevector <8 x i32> %q8rr_i, <8 x i32> poison, <8 x i32> zeroinitializer
+  %q8prod = mul <8 x i32> %q8rr, %q8pp
+  %q8v0 = lshr <8 x i32> %q8prod, <i32 7, i32 7, i32 7, i32 7, i32 7, i32 7, i32 7, i32 7>
+  %q8v_raw = shl <8 x i32> %q8v0, <i32 3, i32 3, i32 3, i32 3, i32 3, i32 3, i32 3, i32 3>
+  %q8v = select <8 x i1> <i1 true, i1 true, i1 true, i1 true, i1 true, i1 false, i1 false, i1 false>, <8 x i32> %q8v_raw, <8 x i32> zeroinitializer
+  %q8c_i = insertelement <8 x i32> poison, i32 %c, i64 0
+  %q8c = shufflevector <8 x i32> %q8c_i, <8 x i32> poison, <8 x i32> zeroinitializer
+  %q8lt = icmp ult <8 x i32> %q8c, %q8v
+  %q8ones = zext <8 x i1> %q8lt to <8 x i32>
+  %q8ret = call i32 @llvm.vector.reduce.add.v8i32(<8 x i32> %q8ones)
+  %q8r_i = insertelement <8 x i32> poison, i32 %r, i64 0
+  %q8r_v = shufflevector <8 x i32> %q8r_i, <8 x i32> poison, <8 x i32> zeroinitializer
+  %q8u_cand = select <8 x i1> %q8lt, <8 x i32> %q8v, <8 x i32> %q8r_v
+  %q8v_cand = select <8 x i1> %q8lt, <8 x i32> zeroinitializer, <8 x i32> %q8v
+  %q8uf = call i32 @llvm.vector.reduce.umin.v8i32(<8 x i32> %q8u_cand)
+  %q8vf = call i32 @llvm.vector.reduce.umax.v8i32(<8 x i32> %q8v_cand)
+  %q8r_new = sub i32 %q8uf, %q8vf
+  %q8vf64 = zext i32 %q8vf to i64
+  %q8vfsh = shl i64 %q8vf64, 48
+  %q8dif_new = sub i64 %dif, %q8vfsh
+  call void @avm_msac_normalize(ptr %m, i64 %q8dif_new, i32 %q8r_new)
+  %q8_upd = icmp ne i32 %allow_upd, 0
+  br i1 %q8_upd, label %upd, label %exit
+upd:
+  %q8p_cnt = getelementptr inbounds i16, ptr %cdf, i64 6
+  %q8cnt16 = load i16, ptr %q8p_cnt, align 2
+  %q8cnt = zext i16 %q8cnt16 to i32
+  %q8gt31 = icmp ugt i32 %q8cnt, 31
+  %q8gt15 = icmp ugt i32 %q8cnt, 15
+  %q8ti1 = select i1 %q8gt15, i64 8, i64 7
+  %q8ti  = select i1 %q8gt31, i64 9, i64 %q8ti1
+  %q8prate = getelementptr inbounds i16, ptr %cdf, i64 %q8ti
+  %q8ro16 = load i16, ptr %q8prate, align 2
+  %q8ro = zext i16 %q8ro16 to i32
+  %q8rate = add nuw nsw i32 2, %q8ro
+  %q8rate_i = insertelement <8 x i32> poison, i32 %q8rate, i64 0
+  %q8rate_v = shufflevector <8 x i32> %q8rate_i, <8 x i32> poison, <8 x i32> zeroinitializer
+  %q8d_sub = lshr <8 x i32> %q8p32, %q8rate_v
+  %q8v_sub = sub <8 x i32> %q8p32, %q8d_sub
+  %q8d_add0 = sub <8 x i32> <i32 32768, i32 32768, i32 32768, i32 32768, i32 32768, i32 32768, i32 32768, i32 32768>, %q8p32
+  %q8d_add = lshr <8 x i32> %q8d_add0, %q8rate_v
+  %q8v_add = add <8 x i32> %q8p32, %q8d_add
+  %q8cv_c = select <8 x i1> %q8lt, <8 x i32> %q8v_add, <8 x i32> %q8v_sub
+  %q8cv_16 = trunc <8 x i32> %q8cv_c to <8 x i16>
+  %q8cv_out = select <8 x i1> <i1 true, i1 true, i1 true, i1 true, i1 true, i1 false, i1 false, i1 false>, <8 x i16> %q8cv_16, <8 x i16> %q8p16
+  store <8 x i16> %q8cv_out, ptr %cdf, align 2
+  %q8inc_c = icmp ult i32 %q8cnt, 32
+  %q8add_c = zext i1 %q8inc_c to i32
+  %q8cnt_n = add nuw nsw i32 %q8cnt, %q8add_c
+  %q8cnt_n16 = trunc i32 %q8cnt_n to i16
+  store i16 %q8cnt_n16, ptr %q8p_cnt, align 2
+  ret i32 %q8ret
+exit:
+  ret i32 %q8ret
+}
+
 define i32 @avm_v15_msac_read_symbol(ptr %m, ptr %cdf, i32 %nsyms, i32 %allow_upd) {
 entry:
   %p_dif = getelementptr inbounds %AvmMsac, ptr %m, i32 0, i32 2
@@ -291,7 +444,90 @@ entry:
 
 chk_q4:
   %is_q4 = icmp eq i32 %nsyms, 4
-  br i1 %is_q4, label %q4_fast, label %gen_init
+  br i1 %is_q4, label %q4_fast, label %chk_q8
+
+chk_q8:
+  %ge5 = icmp sge i32 %nsyms, 5
+  %le8 = icmp sle i32 %nsyms, 8
+  %is_q8 = and i1 %ge5, %le8
+  br i1 %is_q8, label %q8_fast, label %gen_init
+
+; Fast branchless <8 x i32> SIMD path for nsyms in {5, 6, 7, 8} (coeff_base_lf, eob_pt_16/64/256/1024!)
+q8_fast:
+  %nm1_8 = sub i32 %nsyms, 1
+  %vnm1_i = insertelement <8 x i32> poison, i32 %nm1_8, i64 0
+  %vnm1 = shufflevector <8 x i32> %vnm1_i, <8 x i32> poison, <8 x i32> zeroinitializer
+  %vvalid = icmp ult <8 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7>, %vnm1
+  %row_idx8 = sub i32 %nsyms, 2
+  %row_off8 = shl i32 %row_idx8, 4
+  %row_off8_64 = zext i32 %row_off8 to i64
+  %pinc8 = getelementptr inbounds [240 x i16], ptr @avm_prob_inc_tbl, i64 0, i64 %row_off8_64
+  %inc8_16 = load <8 x i16>, ptr %pinc8, align 2
+  %vmin_p = zext <8 x i16> %inc8_16 to <8 x i32>
+  %q8p16 = load <8 x i16>, ptr %cdf, align 2
+  %q8p32 = zext <8 x i16> %q8p16 to <8 x i32>
+  %q8pp0 = lshr <8 x i32> %q8p32, <i32 7, i32 7, i32 7, i32 7, i32 7, i32 7, i32 7, i32 7>
+  %q8pp1 = shl <8 x i32> %q8pp0, <i32 4, i32 4, i32 4, i32 4, i32 4, i32 4, i32 4, i32 4>
+  %q8pp = add <8 x i32> %q8pp1, %vmin_p
+  %q8rr_i = insertelement <8 x i32> poison, i32 %rr, i64 0
+  %q8rr = shufflevector <8 x i32> %q8rr_i, <8 x i32> poison, <8 x i32> zeroinitializer
+  %q8prod = mul <8 x i32> %q8rr, %q8pp
+  %q8v0 = lshr <8 x i32> %q8prod, <i32 7, i32 7, i32 7, i32 7, i32 7, i32 7, i32 7, i32 7>
+  %q8v_raw = shl <8 x i32> %q8v0, <i32 3, i32 3, i32 3, i32 3, i32 3, i32 3, i32 3, i32 3>
+  %q8v = select <8 x i1> %vvalid, <8 x i32> %q8v_raw, <8 x i32> zeroinitializer
+  %q8c_i = insertelement <8 x i32> poison, i32 %c, i64 0
+  %q8c = shufflevector <8 x i32> %q8c_i, <8 x i32> poison, <8 x i32> zeroinitializer
+  %q8lt = icmp ult <8 x i32> %q8c, %q8v
+  %q8ones = zext <8 x i1> %q8lt to <8 x i32>
+  %q8ret = call i32 @llvm.vector.reduce.add.v8i32(<8 x i32> %q8ones)
+  %q8r_i = insertelement <8 x i32> poison, i32 %r, i64 0
+  %q8r_v = shufflevector <8 x i32> %q8r_i, <8 x i32> poison, <8 x i32> zeroinitializer
+  %q8u_cand = select <8 x i1> %q8lt, <8 x i32> %q8v, <8 x i32> %q8r_v
+  %q8v_cand = select <8 x i1> %q8lt, <8 x i32> zeroinitializer, <8 x i32> %q8v
+  %q8uf = call i32 @llvm.vector.reduce.umin.v8i32(<8 x i32> %q8u_cand)
+  %q8vf = call i32 @llvm.vector.reduce.umax.v8i32(<8 x i32> %q8v_cand)
+  %q8r_new = sub i32 %q8uf, %q8vf
+  %q8vf64 = zext i32 %q8vf to i64
+  %q8vfsh = shl i64 %q8vf64, 48
+  %q8dif_new = sub i64 %dif, %q8vfsh
+  call void @avm_msac_normalize(ptr %m, i64 %q8dif_new, i32 %q8r_new)
+  %q8_upd = icmp ne i32 %allow_upd, 0
+  br i1 %q8_upd, label %q8_upd_bb, label %q8_exit
+
+q8_upd_bb:
+  %q8ns64 = zext i32 %nsyms to i64
+  %q8p_cnt = getelementptr inbounds i16, ptr %cdf, i64 %q8ns64
+  %q8cnt16 = load i16, ptr %q8p_cnt, align 2
+  %q8cnt = zext i16 %q8cnt16 to i32
+  %q8gt31 = icmp ugt i32 %q8cnt, 31
+  %q8gt15 = icmp ugt i32 %q8cnt, 15
+  %q8ti1 = select i1 %q8gt15, i64 2, i64 1
+  %q8ti  = select i1 %q8gt31, i64 3, i64 %q8ti1
+  %q8ridx = add nuw nsw i64 %q8ns64, %q8ti
+  %q8prate = getelementptr inbounds i16, ptr %cdf, i64 %q8ridx
+  %q8ro16 = load i16, ptr %q8prate, align 2
+  %q8ro = zext i16 %q8ro16 to i32
+  %q8rate = add nuw nsw i32 2, %q8ro
+  %q8rate_i = insertelement <8 x i32> poison, i32 %q8rate, i64 0
+  %q8rate_v = shufflevector <8 x i32> %q8rate_i, <8 x i32> poison, <8 x i32> zeroinitializer
+  %q8d_sub = lshr <8 x i32> %q8p32, %q8rate_v
+  %q8v_sub = sub <8 x i32> %q8p32, %q8d_sub
+  %q8d_add0 = sub <8 x i32> <i32 32768, i32 32768, i32 32768, i32 32768, i32 32768, i32 32768, i32 32768, i32 32768>, %q8p32
+  %q8d_add = lshr <8 x i32> %q8d_add0, %q8rate_v
+  %q8v_add = add <8 x i32> %q8p32, %q8d_add
+  %q8cv_c = select <8 x i1> %q8lt, <8 x i32> %q8v_add, <8 x i32> %q8v_sub
+  %q8cv_16 = trunc <8 x i32> %q8cv_c to <8 x i16>
+  %q8cv_out = select <8 x i1> %vvalid, <8 x i16> %q8cv_16, <8 x i16> %q8p16
+  store <8 x i16> %q8cv_out, ptr %cdf, align 2
+  %q8inc_c = icmp ult i32 %q8cnt, 32
+  %q8add_c = zext i1 %q8inc_c to i32
+  %q8cnt_n = add nuw nsw i32 %q8cnt, %q8add_c
+  %q8cnt_n16 = trunc i32 %q8cnt_n to i16
+  store i16 %q8cnt_n16, ptr %q8p_cnt, align 2
+  ret i32 %q8ret
+
+q8_exit:
+  ret i32 %q8ret
 
 ; Fast branchless <4 x i32> SIMD path for nsyms == 4 (coeff_base, coeff_br, partition, mv_joint)
 q4_fast:
@@ -1764,7 +2000,7 @@ rev_uv_lf:
   %ulo = mul i32 %uctx_lf, 10
   %ulo64 = sext i32 %ulo to i64
   %pulf = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 23, i64 %ulo64
-  %lvl_ulf = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %pulf, i32 6, i32 %upd)
+  %lvl_ulf = call i32 @avm_msac_read_q6_inline(ptr %m, ptr %pulf, i32 %upd)
   br label %rev_store
 
 rev_uv_hf:
@@ -1782,7 +2018,7 @@ rev_uv_hf:
   %uho = mul i32 %uctx_hf, 8
   %uho64 = sext i32 %uho to i64
   %puhf = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 25, i64 %uho64
-  %lvl_uhf0 = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %puhf, i32 4, i32 %upd)
+  %lvl_uhf0 = call i32 @avm_msac_read_q4_inline(ptr %m, ptr %puhf, i32 %upd)
   %uhf_br = icmp sgt i32 %lvl_uhf0, 2
   br i1 %uhf_br, label %rev_uv_br, label %rev_store
 
@@ -1791,7 +2027,7 @@ rev_uv_br:
   %ubr_o = mul i32 %ubr_c, 8
   %ubr_o64 = sext i32 %ubr_o to i64
   %pubr = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 27, i64 %ubr_o64
-  %k_ub = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %pubr, i32 4, i32 %upd)
+  %k_ub = call i32 @avm_msac_read_q4_inline(ptr %m, ptr %pubr, i32 %upd)
   %lvl_uhf1 = add i32 %lvl_uhf0, %k_ub
   br label %rev_store
 
@@ -1825,7 +2061,7 @@ rev_y_lf:
   %ylo = add i32 %ylt, %ylc
   %ylo64 = sext i32 %ylo to i64
   %pylf = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 17, i64 %ylo64
-  %lvl_ylf0 = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %pylf, i32 6, i32 %upd)
+  %lvl_ylf0 = call i32 @avm_msac_read_q6_inline(ptr %m, ptr %pylf, i32 %upd)
   %ylf_br = icmp sgt i32 %lvl_ylf0, 4
   br i1 %ylf_br, label %rev_y_lf_br, label %rev_store
 
@@ -1836,7 +2072,7 @@ rev_y_lf_br:
   %ybr_l_i = mul i32 %ybr_lc, 8
   %ybr_l_i64 = sext i32 %ybr_l_i to i64
   %pybrl = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 21, i64 %ybr_l_i64
-  %k_ylb = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %pybrl, i32 4, i32 %upd)
+  %k_ylb = call i32 @avm_msac_read_q4_inline(ptr %m, ptr %pybrl, i32 %upd)
   %lvl_ylf1 = add i32 %lvl_ylf0, %k_ylb
   br label %rev_store
 
@@ -1865,7 +2101,7 @@ rev_y_hf:
   %yho = add i32 %yht, %yhc
   %yho64 = sext i32 %yho to i64
   %pyhf = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 19, i64 %yho64
-  %lvl_yhf0 = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %pyhf, i32 4, i32 %upd)
+  %lvl_yhf0 = call i32 @avm_msac_read_q4_inline(ptr %m, ptr %pyhf, i32 %upd)
   %yhf_br = icmp sgt i32 %lvl_yhf0, 2
   br i1 %yhf_br, label %rev_y_hf_br, label %rev_store
 
@@ -1874,7 +2110,7 @@ rev_y_hf_br:
   %ybr_hi = mul i32 %ybr_hc, 8
   %ybr_hi64 = sext i32 %ybr_hi to i64
   %pybrh = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 22, i64 %ybr_hi64
-  %k_yhb = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %pybrh, i32 4, i32 %upd)
+  %k_yhb = call i32 @avm_msac_read_q4_inline(ptr %m, ptr %pybrh, i32 %upd)
   %lvl_yhf1 = add i32 %lvl_yhf0, %k_yhb
   br label %rev_store
 
@@ -3203,17 +3439,14 @@ entry:
 
 define void @avm_v15_mark_coded_rect(ptr %ctx, i32 %mi_row, i32 %mi_col, i32 %bw_n, i32 %bh_n, i32 %set_dc) {
 entry:
+  %bw64 = zext i32 %bw_n to i64
   %do_dc = icmp ne i32 %set_dc, 0
   br i1 %do_dc, label %dc_a, label %mc_start
 dc_a:
-  %di = phi i32 [ 0, %entry ], [ %di_n, %dc_a ]
-  %ac = add i32 %mi_col, %di
-  %ac64 = sext i32 %ac to i64
-  %pay = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 30, i64 %ac64
-  store i8 0, ptr %pay, align 1
-  %di_n = add i32 %di, 1
-  %dda = icmp sge i32 %di_n, %bw_n
-  br i1 %dda, label %dc_l, label %dc_a
+  %ac0_64 = sext i32 %mi_col to i64
+  %pay0 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 30, i64 %ac0_64
+  call void @llvm.memset.p0.i64(ptr align 1 %pay0, i8 0, i64 %bw64, i1 false)
+  br label %dc_l
 dc_l:
   %dl = phi i32 [ 0, %dc_a ], [ %dl_n, %dc_l ]
   %lr0 = add i32 %mi_row, %dl
@@ -3221,7 +3454,7 @@ dc_l:
   %lr64 = sext i32 %lr to i64
   %ply = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 31, i64 %lr64
   store i8 0, ptr %ply, align 1
-  %dl_n = add i32 %dl, 1
+  %dl_n = add nuw nsw i32 %dl, 1
   %ddl = icmp sge i32 %dl_n, %bh_n
   br i1 %ddl, label %mc_start, label %dc_l
 mc_start:
@@ -3229,27 +3462,20 @@ mc_start:
   %sbm_m = load i32, ptr %f49_m, align 4
   %sb_r0 = and i32 %mi_row, %sbm_m
   %sb_c0 = and i32 %mi_col, %sbm_m
+  %roff0 = shl i32 %sb_r0, 6
+  %idx0 = add i32 %roff0, %sb_c0
+  %idx0_64 = zext i32 %idx0 to i64
+  %pm0 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 48, i64 %idx0_64
   br label %ry
 ry:
-  %mry = phi i32 [ 0, %mc_start ], [ %mry_n, %ry_n ]
+  %mry = phi i32 [ 0, %mc_start ], [ %mry_n, %ry_b ]
+  %pm = phi ptr [ %pm0, %mc_start ], [ %pm_n, %ry_b ]
   %ry_d = icmp sge i32 %mry, %bh_n
-  br i1 %ry_d, label %exit, label %rx_i
-rx_i:
-  %rr = add i32 %sb_r0, %mry
-  %roff = shl i32 %rr, 6
-  br label %rx
-rx:
-  %mrx = phi i32 [ 0, %rx_i ], [ %mrx_n, %rx ]
-  %cc = add i32 %sb_c0, %mrx
-  %idx = add i32 %roff, %cc
-  %idx64 = zext i32 %idx to i64
-  %pm = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 48, i64 %idx64
-  store i8 1, ptr %pm, align 1
-  %mrx_n = add i32 %mrx, 1
-  %rx_d = icmp sge i32 %mrx_n, %bw_n
-  br i1 %rx_d, label %ry_n, label %rx
-ry_n:
-  %mry_n = add i32 %mry, 1
+  br i1 %ry_d, label %exit, label %ry_b
+ry_b:
+  call void @llvm.memset.p0.i64(ptr align 1 %pm, i8 1, i64 %bw64, i1 false)
+  %pm_n = getelementptr inbounds i8, ptr %pm, i64 64
+  %mry_n = add nuw nsw i32 %mry, 1
   br label %ry
 exit:
   ret void

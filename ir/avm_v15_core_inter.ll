@@ -67,7 +67,7 @@
   [8 x i32], [8 x [15292 x i8]], [8 x [1534 x i8]],
   [72 x i16], [8 x [144 x i8]], [8 x [12 x i8]],
   ptr,
-  [8 x ptr], [8 x ptr], [8 x ptr]
+  [9 x ptr], [9 x ptr], [9 x ptr]
 }
 
 ; External default inter CDF tables (ir/avm_v15_cdf_core.ll)
@@ -183,6 +183,24 @@ dpb_loop:
   %done = icmp sge i32 %s_n, 8
   br i1 %done, label %exit, label %dpb_loop
 exit:
+  %p_py8 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 45, i64 8
+  %p_pu8 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 46, i64 8
+  %p_pv8 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 47, i64 8
+  store ptr null, ptr %p_py8, align 8
+  store ptr null, ptr %p_pu8, align 8
+  store ptr null, ptr %p_pv8, align 8
+  ret void
+}
+
+; Optional 9th DPB pool buffer so zero-copy direct decode ALWAYS finds a free buffer (> 8 DPB slots)
+define void @avm_v15_dec_set_extra_dpb(ptr %ictx, ptr %y8, ptr %u8, ptr %v8) {
+entry:
+  %p_py8 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 45, i64 8
+  %p_pu8 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 46, i64 8
+  %p_pv8 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 47, i64 8
+  store ptr %y8, ptr %p_py8, align 8
+  store ptr %u8, ptr %p_pu8, align 8
+  store ptr %v8, ptr %p_pv8, align 8
   ret void
 }
 
@@ -238,13 +256,14 @@ entry:
   br label %bloop
 bloop:
   %b = phi i32 [ 0, %entry ], [ %b_n, %bnext ]
-  %bd = icmp sge i32 %b, 8
+  %bd = icmp sge i32 %b, 9
   br i1 %bd, label %none, label %bchk
 bchk:
   %b64 = zext i32 %b to i64
   %p_py = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 45, i64 %b64
   %cand = load ptr, ptr %p_py, align 8
-  br label %sloop
+  %cand_null = icmp eq ptr %cand, null
+  br i1 %cand_null, label %bnext, label %sloop
 sloop:
   %s = phi i32 [ 0, %bchk ], [ %s_n, %snext ]
   %sd = icmp sge i32 %s, 8
@@ -730,7 +749,7 @@ exit:
 ; 2. MI Grid Helpers & AV2 Shell MVD Decoder
 ; ============================================================================
 
-; Return pointer to mi_grid[r * mic + c] (16 bytes: {flags, mv_row, mv_col, pad})
+; Return pointer to mi_grid[r * mic + c] (8 bytes: {i32 flags_dim, i16 mv_row, i16 mv_col})
 define internal ptr @avm_mi_ptr(ptr %ictx, i32 %r, i32 %c) {
 entry:
   %p_mic = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 25
@@ -739,49 +758,92 @@ entry:
   %mig = load ptr, ptr %p_mig, align 8
   %rm = mul i32 %r, %mic
   %idx = add i32 %rm, %c
-  %off = shl i32 %idx, 4
-  %off64 = sext i32 %off to i64
-  %p = getelementptr inbounds i8, ptr %mig, i64 %off64
+  %idx64 = zext i32 %idx to i64
+  %p = getelementptr inbounds i64, ptr %mig, i64 %idx64
   ret ptr %p
 }
 
-; Fill mi_grid for block [mi_row..mi_row+bw_mi-1, mi_col..mi_col+bw_mi-1]
+; Fill 8-byte mi_grid for block [mi_row..mi_row+bh_mi-1, mi_col..mi_col+bw_mi-1]
 define internal void @avm_mi_fill_rect(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi,
                                        i32 %flags, i32 %mvr, i32 %mvc) {
 entry:
   %p_mir = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 24
   %p_mic = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 25
+  %p_mig = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 31
   %mir = load i32, ptr %p_mir, align 4
   %mic = load i32, ptr %p_mic, align 4
+  %mig = load ptr, ptr %p_mig, align 8
   %er0 = add i32 %mi_row, %bh_mi
   %ec0 = add i32 %mi_col, %bw_mi
   %er = call i32 @llvm.smin.i32(i32 %er0, i32 %mir)
   %ec = call i32 @llvm.smin.i32(i32 %ec0, i32 %mic)
-  br label %ry
+  %rows = sub i32 %er, %mi_row
+  %cols = sub i32 %ec, %mi_col
+  %ok_r = icmp sgt i32 %rows, 0
+  %ok_c = icmp sgt i32 %cols, 0
+  %ok = and i1 %ok_r, %ok_c
+  br i1 %ok, label %prep, label %exit
+prep:
+  %bw_s16 = shl i32 %bw_mi, 16
+  %bh_s24 = shl i32 %bh_mi, 24
+  %fl_a = and i32 %flags, 65535
+  %fl_b = or i32 %fl_a, %bw_s16
+  %w0 = or i32 %fl_b, %bh_s24
+  %mvr16 = and i32 %mvr, 65535
+  %mvc16 = shl i32 %mvc, 16
+  %w1 = or i32 %mvr16, %mvc16
+  %w0_64 = zext i32 %w0 to i64
+  %w1_64 = zext i32 %w1 to i64
+  %w1_sh = shl i64 %w1_64, 32
+  %cell64 = or i64 %w0_64, %w1_sh
+  %v0 = insertelement <2 x i64> poison, i64 %cell64, i64 0
+  %vcell = shufflevector <2 x i64> %v0, <2 x i64> poison, <2 x i32> zeroinitializer
+  %mic64 = sext i32 %mic to i64
+  %r0_64 = sext i32 %mi_row to i64
+  %c0_64 = sext i32 %mi_col to i64
+  %off0 = mul i64 %r0_64, %mic64
+  %off1 = add i64 %off0, %c0_64
+  %row0 = getelementptr inbounds i64, ptr %mig, i64 %off1
+  %cols_rem4 = and i32 %cols, 3
+  %cols_m4 = icmp eq i32 %cols_rem4, 0
+  br i1 %cols_m4, label %ry4, label %ry
+; Fast 4-cell (32-byte stp q0, q0) unrolled MI fill for bw_mi in {4, 8, 16, 32}
+ry4:
+  %r4 = phi i32 [ 0, %prep ], [ %r4_n, %ry4_n ]
+  %rp4 = phi ptr [ %row0, %prep ], [ %rp4_n, %ry4_n ]
+  br label %rx4
+rx4:
+  %c4 = phi i32 [ 0, %ry4 ], [ %c4_n, %rx4 ]
+  %cp4 = phi ptr [ %rp4, %ry4 ], [ %cp4_n, %rx4 ]
+  %cp4_1 = getelementptr inbounds <2 x i64>, ptr %cp4, i64 1
+  store <2 x i64> %vcell, ptr %cp4, align 4
+  store <2 x i64> %vcell, ptr %cp4_1, align 4
+  %cp4_n = getelementptr inbounds <2 x i64>, ptr %cp4, i64 2
+  %c4_n = add nuw nsw i32 %c4, 4
+  %c4d = icmp slt i32 %c4_n, %cols
+  br i1 %c4d, label %rx4, label %ry4_n
+ry4_n:
+  %rp4_n = getelementptr inbounds i64, ptr %rp4, i64 %mic64
+  %r4_n = add nuw nsw i32 %r4, 1
+  %r4d = icmp slt i32 %r4_n, %rows
+  br i1 %r4d, label %ry4, label %exit
 ry:
-  %r = phi i32 [ %mi_row, %entry ], [ %r_n, %ry_n ]
-  %rd = icmp sge i32 %r, %er
-  br i1 %rd, label %exit, label %rx
-rx:
-  %c = phi i32 [ %mi_col, %ry ], [ %c_n, %rx_b ]
-  %cd = icmp sge i32 %c, %ec
-  br i1 %cd, label %ry_n, label %rx_b
-rx_b:
-  %p = call ptr @avm_mi_ptr(ptr %ictx, i32 %r, i32 %c)
-  store i32 %flags, ptr %p, align 4
-  %p1 = getelementptr inbounds i32, ptr %p, i64 1
-  store i32 %mvr, ptr %p1, align 4
-  %p2 = getelementptr inbounds i32, ptr %p, i64 2
-  store i32 %mvc, ptr %p2, align 4
-  %p3 = getelementptr inbounds i32, ptr %p, i64 3
-  %bh_s8 = shl i32 %bh_mi, 8
-  %dim_pk = or i32 %bw_mi, %bh_s8
-  store i32 %dim_pk, ptr %p3, align 4
-  %c_n = add i32 %c, 1
+  %r = phi i32 [ 0, %prep ], [ %r_n, %ry_n ]
+  %rp = phi ptr [ %row0, %prep ], [ %rp_n, %ry_n ]
   br label %rx
+rx:
+  %c = phi i32 [ 0, %ry ], [ %c_n, %rx ]
+  %cp = phi ptr [ %rp, %ry ], [ %cp_n, %rx ]
+  store i64 %cell64, ptr %cp, align 4
+  %cp_n = getelementptr inbounds i64, ptr %cp, i64 1
+  %c_n = add nuw nsw i32 %c, 1
+  %cd = icmp slt i32 %c_n, %cols
+  br i1 %cd, label %rx, label %ry_n
 ry_n:
-  %r_n = add i32 %r, 1
-  br label %ry
+  %rp_n = getelementptr inbounds i64, ptr %rp, i64 %mic64
+  %r_n = add nuw nsw i32 %r, 1
+  %rd = icmp slt i32 %r_n, %rows
+  br i1 %rd, label %ry, label %exit
 exit:
   ret void
 }
@@ -1133,10 +1195,12 @@ load_mi:
 chk_ref:
   %nref0 = lshr i32 %fl, 2
   %nref = and i32 %nref0, 15
-  %p1 = getelementptr inbounds i32, ptr %p, i64 1
-  %p2 = getelementptr inbounds i32, ptr %p, i64 2
-  %mvr = load i32, ptr %p1, align 4
-  %mvc = load i32, ptr %p2, align 4
+  %p1 = getelementptr inbounds i16, ptr %p, i64 2
+  %p2 = getelementptr inbounds i16, ptr %p, i64 3
+  %mvr16 = load i16, ptr %p1, align 2
+  %mvc16 = load i16, ptr %p2, align 2
+  %mvr = sext i16 %mvr16 to i32
+  %mvc = sext i16 %mvc16 to i32
   %same = icmp eq i32 %nref, %ref_frame
   br i1 %same, label %add_pri, label %add_der
 add_pri:
@@ -1261,8 +1325,8 @@ tr_chk_insb:
   br i1 %tr_in, label %tr_chk_coded, label %s_tl
 tr_chk_coded:
   %p_tr_mi = call ptr @avm_mi_ptr(ptr %ictx, i32 %rm1, i32 %c_tr)
-  %p_tr_pad = getelementptr inbounds i32, ptr %p_tr_mi, i64 3
-  %tr_pad = load i32, ptr %p_tr_pad, align 4
+  %tr_w0 = load i32, ptr %p_tr_mi, align 4
+  %tr_pad = lshr i32 %tr_w0, 16
   %tr_coded = icmp ne i32 %tr_pad, 0
   br i1 %tr_coded, label %do_tr, label %s_tl
 do_tr:
@@ -2738,31 +2802,48 @@ update_dpb:
   br i1 %has_rff, label %dpb_prep, label %ret_ok
 
 dpb_prep:
+  ; If caller already decoded directly into a free DPB pool buffer (via avm_v15_dec_get_free_dpb),
+  ; reuse (y_out, u_out, v_out) directly with ZERO memcpy!
+  br label %dpb_zc_chk
+dpb_zc_chk:
+  %zi = phi i32 [ 0, %dpb_prep ], [ %zi_n, %dpb_zc_next ]
+  %zd = icmp sge i32 %zi, 9
+  br i1 %zd, label %dpb_need_cp, label %dpb_zc_b
+dpb_zc_b:
+  %zi64 = zext i32 %zi to i64
+  %p_zy = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 45, i64 %zi64
+  %zy = load ptr, ptr %p_zy, align 8
+  %is_z = icmp eq ptr %zy, %y_out
+  br i1 %is_z, label %dpb_upd, label %dpb_zc_next
+dpb_zc_next:
+  %zi_n = add nuw nsw i32 %zi, 1
+  br label %dpb_zc_chk
+
+dpb_need_cp:
   %fb = call i32 @avm_dpb_find_free_buf(ptr %ictx, i32 %rff)
   %fb64 = zext i32 %fb to i64
   %p_fby = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 45, i64 %fb64
   %p_fbu = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 46, i64 %fb64
   %p_fbv = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 47, i64 %fb64
-  %fby = load ptr, ptr %p_fby, align 8
-  %fbu = load ptr, ptr %p_fbu, align 8
-  %fbv = load ptr, ptr %p_fbv, align 8
-  %same_y = icmp eq ptr %fby, %y_out
-  br i1 %same_y, label %dpb_upd, label %dpb_copy_once
-
-dpb_copy_once:
+  %c_fby = load ptr, ptr %p_fby, align 8
+  %c_fbu = load ptr, ptr %p_fbu, align 8
+  %c_fbv = load ptr, ptr %p_fbv, align 8
   %y_bytes = mul i32 %y_stride, %fh_v
   %y_b64 = sext i32 %y_bytes to i64
   %fh1 = add i32 %fh_v, 1
   %uv_h = ashr i32 %fh1, 1
   %uv_bytes = mul i32 %uv_stride, %uv_h
   %uv_b64 = sext i32 %uv_bytes to i64
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %fby, ptr align 1 %y_out, i64 %y_b64, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %fbu, ptr align 1 %u_out, i64 %uv_b64, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %fbv, ptr align 1 %v_out, i64 %uv_b64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %c_fby, ptr align 1 %y_out, i64 %y_b64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %c_fbu, ptr align 1 %u_out, i64 %uv_b64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %c_fbv, ptr align 1 %v_out, i64 %uv_b64, i1 false)
   br label %dpb_upd
 
 dpb_upd:
-  %ds = phi i32 [ 0, %dpb_prep ], [ 0, %dpb_copy_once ], [ %ds_n, %dpb_next ]
+  %fby = phi ptr [ %y_out, %dpb_zc_b ], [ %c_fby, %dpb_need_cp ], [ %fby, %dpb_next ]
+  %fbu = phi ptr [ %u_out, %dpb_zc_b ], [ %c_fbu, %dpb_need_cp ], [ %fbu, %dpb_next ]
+  %fbv = phi ptr [ %v_out, %dpb_zc_b ], [ %c_fbv, %dpb_need_cp ], [ %fbv, %dpb_next ]
+  %ds = phi i32 [ 0, %dpb_zc_b ], [ 0, %dpb_need_cp ], [ %ds_n, %dpb_next ]
   %ds_d = icmp sge i32 %ds, 8
   br i1 %ds_d, label %ret_ok, label %dpb_chk
 

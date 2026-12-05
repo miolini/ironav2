@@ -105,6 +105,7 @@ declare <8 x i16> @llvm.smax.v8i16(<8 x i16>, <8 x i16>)
 declare <8 x i16> @llvm.smin.v8i16(<8 x i16>, <8 x i16>)
 declare i32 @llvm.vector.reduce.or.v8i32(<8 x i32>)
 declare i32 @llvm.vector.reduce.or.v4i32(<4 x i32>)
+declare <4 x i32> @llvm.vector.partial.reduce.add.v4i32.v16i32(<4 x i32>, <16 x i32>)
 
 ; Clamp i32 to [lo, hi]
 define private i32 @clamp_i32(i32 %v, i32 %lo, i32 %hi) {
@@ -134,7 +135,157 @@ entry:
   %l6 = add i64 %l4, %l2
   %l7 = add i64 %l4, %l3
   %is4 = icmp eq i32 %n, 4
-  br i1 %is4, label %s4_init, label %s8_init
+  br i1 %is4, label %s4_init, label %chk_n8
+
+chk_n8:
+  %is8 = icmp eq i32 %n, 8
+  br i1 %is8, label %n8_init, label %s8_init
+
+; Fast preloaded unrolled 8x8 1D IDCT (zero k8_loop, zero mat reloads!)
+n8_init:
+  %va8u_i = insertelement <8 x i32> poison, i32 %add, i64 0
+  %va8u = shufflevector <8 x i32> %va8u_i, <8 x i32> poison, <8 x i32> zeroinitializer
+  %vs8u_i = insertelement <8 x i32> poison, i32 %shift, i64 0
+  %vs8u = shufflevector <8 x i32> %vs8u_i, <8 x i32> poison, <8 x i32> zeroinitializer
+  %vlo8u_i = insertelement <8 x i32> poison, i32 %cmin, i64 0
+  %vlo8u = shufflevector <8 x i32> %vlo8u_i, <8 x i32> poison, <8 x i32> zeroinitializer
+  %vhi8u_i = insertelement <8 x i32> poison, i32 %cmax, i64 0
+  %vhi8u = shufflevector <8 x i32> %vhi8u_i, <8 x i32> poison, <8 x i32> zeroinitializer
+  %pm8_1 = getelementptr inbounds i32, ptr %mat, i64 8
+  %pm8_2 = getelementptr inbounds i32, ptr %mat, i64 16
+  %pm8_3 = getelementptr inbounds i32, ptr %mat, i64 24
+  %pm8_4 = getelementptr inbounds i32, ptr %mat, i64 32
+  %pm8_5 = getelementptr inbounds i32, ptr %mat, i64 40
+  %pm8_6 = getelementptr inbounds i32, ptr %mat, i64 48
+  %pm8_7 = getelementptr inbounds i32, ptr %mat, i64 56
+  %m8r0 = load <8 x i32>, ptr %mat, align 4
+  %m8r1 = load <8 x i32>, ptr %pm8_1, align 4
+  %m8r2 = load <8 x i32>, ptr %pm8_2, align 4
+  %m8r3 = load <8 x i32>, ptr %pm8_3, align 4
+  %m8r4 = load <8 x i32>, ptr %pm8_4, align 4
+  %m8r5 = load <8 x i32>, ptr %pm8_5, align 4
+  %m8r6 = load <8 x i32>, ptr %pm8_6, align 4
+  %m8r7 = load <8 x i32>, ptr %pm8_7, align 4
+  %nz8_gt1 = icmp sgt i32 %nz_in, 1
+  %nz8_gt2 = icmp sgt i32 %nz_in, 2
+  %nz8_gt3 = icmp sgt i32 %nz_in, 3
+  %nz8_gt4 = icmp sgt i32 %nz_in, 4
+  %nz8_gt5 = icmp sgt i32 %nz_in, 5
+  %nz8_gt6 = icmp sgt i32 %nz_in, 6
+  %nz8_gt7 = icmp sgt i32 %nz_in, 7
+  %ss8_64 = sext i32 %src_stride to i64
+  br label %n8_loop
+
+n8_loop:
+  %j8u = phi i32 [ 0, %n8_init ], [ %j8u_n, %n8_store ]
+  %sr8u = phi ptr [ %src, %n8_init ], [ %sr8u_n, %n8_store ]
+  %j8u_d = icmp sge i32 %j8u, %lines
+  br i1 %j8u_d, label %exit, label %n8_body
+
+n8_body:
+  %j8u_64 = sext i32 %j8u to i64
+  %c8_0 = load i32, ptr %sr8u, align 4
+  %v8c0_i = insertelement <8 x i32> poison, i32 %c8_0, i64 0
+  %v8c0 = shufflevector <8 x i32> %v8c0_i, <8 x i32> poison, <8 x i32> zeroinitializer
+  %a8_0 = mul <8 x i32> %m8r0, %v8c0
+  br i1 %nz8_gt1, label %n8_t1, label %n8_store
+
+n8_t1:
+  %p8_1 = getelementptr inbounds i32, ptr %sr8u, i64 1
+  %c8_1 = load i32, ptr %p8_1, align 4
+  %v8c1_i = insertelement <8 x i32> poison, i32 %c8_1, i64 0
+  %v8c1 = shufflevector <8 x i32> %v8c1_i, <8 x i32> poison, <8 x i32> zeroinitializer
+  %q8_1 = mul <8 x i32> %m8r1, %v8c1
+  %a8_1 = add <8 x i32> %a8_0, %q8_1
+  br i1 %nz8_gt2, label %n8_t2, label %n8_store
+
+n8_t2:
+  %p8_2 = getelementptr inbounds i32, ptr %sr8u, i64 2
+  %c8_2 = load i32, ptr %p8_2, align 4
+  %v8c2_i = insertelement <8 x i32> poison, i32 %c8_2, i64 0
+  %v8c2 = shufflevector <8 x i32> %v8c2_i, <8 x i32> poison, <8 x i32> zeroinitializer
+  %q8_2 = mul <8 x i32> %m8r2, %v8c2
+  %a8_2 = add <8 x i32> %a8_1, %q8_2
+  br i1 %nz8_gt3, label %n8_t3, label %n8_store
+
+n8_t3:
+  %p8_3 = getelementptr inbounds i32, ptr %sr8u, i64 3
+  %c8_3 = load i32, ptr %p8_3, align 4
+  %v8c3_i = insertelement <8 x i32> poison, i32 %c8_3, i64 0
+  %v8c3 = shufflevector <8 x i32> %v8c3_i, <8 x i32> poison, <8 x i32> zeroinitializer
+  %q8_3 = mul <8 x i32> %m8r3, %v8c3
+  %a8_3 = add <8 x i32> %a8_2, %q8_3
+  br i1 %nz8_gt4, label %n8_t4, label %n8_store
+
+n8_t4:
+  %p8_4 = getelementptr inbounds i32, ptr %sr8u, i64 4
+  %c8_4 = load i32, ptr %p8_4, align 4
+  %v8c4_i = insertelement <8 x i32> poison, i32 %c8_4, i64 0
+  %v8c4 = shufflevector <8 x i32> %v8c4_i, <8 x i32> poison, <8 x i32> zeroinitializer
+  %q8_4 = mul <8 x i32> %m8r4, %v8c4
+  %a8_4 = add <8 x i32> %a8_3, %q8_4
+  br i1 %nz8_gt5, label %n8_t5, label %n8_store
+
+n8_t5:
+  %p8_5 = getelementptr inbounds i32, ptr %sr8u, i64 5
+  %c8_5 = load i32, ptr %p8_5, align 4
+  %v8c5_i = insertelement <8 x i32> poison, i32 %c8_5, i64 0
+  %v8c5 = shufflevector <8 x i32> %v8c5_i, <8 x i32> poison, <8 x i32> zeroinitializer
+  %q8_5 = mul <8 x i32> %m8r5, %v8c5
+  %a8_5 = add <8 x i32> %a8_4, %q8_5
+  br i1 %nz8_gt6, label %n8_t6, label %n8_store
+
+n8_t6:
+  %p8_6 = getelementptr inbounds i32, ptr %sr8u, i64 6
+  %c8_6 = load i32, ptr %p8_6, align 4
+  %v8c6_i = insertelement <8 x i32> poison, i32 %c8_6, i64 0
+  %v8c6 = shufflevector <8 x i32> %v8c6_i, <8 x i32> poison, <8 x i32> zeroinitializer
+  %q8_6 = mul <8 x i32> %m8r6, %v8c6
+  %a8_6 = add <8 x i32> %a8_5, %q8_6
+  br i1 %nz8_gt7, label %n8_t7, label %n8_store
+
+n8_t7:
+  %p8_7 = getelementptr inbounds i32, ptr %sr8u, i64 7
+  %c8_7 = load i32, ptr %p8_7, align 4
+  %v8c7_i = insertelement <8 x i32> poison, i32 %c8_7, i64 0
+  %v8c7 = shufflevector <8 x i32> %v8c7_i, <8 x i32> poison, <8 x i32> zeroinitializer
+  %q8_7 = mul <8 x i32> %m8r7, %v8c7
+  %a8_7 = add <8 x i32> %a8_6, %q8_7
+  br label %n8_store
+
+n8_store:
+  %acc8u = phi <8 x i32> [ %a8_0, %n8_body ], [ %a8_1, %n8_t1 ], [ %a8_2, %n8_t2 ], [ %a8_3, %n8_t3 ], [ %a8_4, %n8_t4 ], [ %a8_5, %n8_t5 ], [ %a8_6, %n8_t6 ], [ %a8_7, %n8_t7 ]
+  %rnd8u = add <8 x i32> %acc8u, %va8u
+  %sh8u = ashr <8 x i32> %rnd8u, %vs8u
+  %cl8u_0 = call <8 x i32> @llvm.smax.v8i32(<8 x i32> %sh8u, <8 x i32> %vlo8u)
+  %cl8u = call <8 x i32> @llvm.smin.v8i32(<8 x i32> %cl8u_0, <8 x i32> %vhi8u)
+  %pu8_0 = getelementptr inbounds i32, ptr %dst, i64 %j8u_64
+  %pu8_1 = getelementptr inbounds i32, ptr %pu8_0, i64 %l64
+  %pu8_2 = getelementptr inbounds i32, ptr %pu8_0, i64 %l2
+  %pu8_3 = getelementptr inbounds i32, ptr %pu8_0, i64 %l3
+  %pu8_4 = getelementptr inbounds i32, ptr %pu8_0, i64 %l4
+  %pu8_5 = getelementptr inbounds i32, ptr %pu8_0, i64 %l5
+  %pu8_6 = getelementptr inbounds i32, ptr %pu8_0, i64 %l6
+  %pu8_7 = getelementptr inbounds i32, ptr %pu8_0, i64 %l7
+  %eu8_0 = extractelement <8 x i32> %cl8u, i64 0
+  %eu8_1 = extractelement <8 x i32> %cl8u, i64 1
+  %eu8_2 = extractelement <8 x i32> %cl8u, i64 2
+  %eu8_3 = extractelement <8 x i32> %cl8u, i64 3
+  %eu8_4 = extractelement <8 x i32> %cl8u, i64 4
+  %eu8_5 = extractelement <8 x i32> %cl8u, i64 5
+  %eu8_6 = extractelement <8 x i32> %cl8u, i64 6
+  %eu8_7 = extractelement <8 x i32> %cl8u, i64 7
+  store i32 %eu8_0, ptr %pu8_0, align 4
+  store i32 %eu8_1, ptr %pu8_1, align 4
+  store i32 %eu8_2, ptr %pu8_2, align 4
+  store i32 %eu8_3, ptr %pu8_3, align 4
+  store i32 %eu8_4, ptr %pu8_4, align 4
+  store i32 %eu8_5, ptr %pu8_5, align 4
+  store i32 %eu8_6, ptr %pu8_6, align 4
+  store i32 %eu8_7, ptr %pu8_7, align 4
+  %sr8u_n = getelementptr inbounds i32, ptr %sr8u, i64 %ss8_64
+  %j8u_n = add nuw nsw i32 %j8u, 1
+  br label %n8_loop
 
 s8_init:
   %va8_i = insertelement <8 x i32> poison, i32 %add, i64 0
@@ -1475,17 +1626,79 @@ exit:
   ret void
 }
 
-; Fast in-bounds integer-pel copy (row-wise memcpy -> 128/256-bit SIMD copy)
+; Fast in-bounds integer-pel copy (inline 128-bit/64-bit/32-bit SIMD, zero libc memmove call!)
 define internal void @avm_mc_copy_fast(ptr %src, i32 %src_stride, ptr %dst, i32 %dst_stride, i32 %bw, i32 %bh) {
 entry:
-  %bw64 = zext i32 %bw to i64
   %ss64 = sext i32 %src_stride to i64
   %ds64 = sext i32 %dst_stride to i64
+  %ge16 = icmp sge i32 %bw, 16
+  br i1 %ge16, label %c16_y, label %chk8
+chk8:
+  %is8 = icmp eq i32 %bw, 8
+  br i1 %is8, label %c8_y, label %chk4
+chk4:
+  %is4 = icmp eq i32 %bw, 4
+  br i1 %is4, label %c4_y, label %cgen_y
+
+c16_y:
+  %y16 = phi i32 [ 0, %entry ], [ %y16_n, %c16_yn ]
+  %s16 = phi ptr [ %src, %entry ], [ %s16_n, %c16_yn ]
+  %d16 = phi ptr [ %dst, %entry ], [ %d16_n, %c16_yn ]
+  %d16_e = icmp sge i32 %y16, %bh
+  br i1 %d16_e, label %exit, label %c16_x
+c16_x:
+  %x16 = phi i32 [ 0, %c16_y ], [ %x16_n, %c16_xb ]
+  %x16_d = icmp sge i32 %x16, %bw
+  br i1 %x16_d, label %c16_yn, label %c16_xb
+c16_xb:
+  %x16_64 = zext i32 %x16 to i64
+  %ps16 = getelementptr inbounds i8, ptr %s16, i64 %x16_64
+  %pd16 = getelementptr inbounds i8, ptr %d16, i64 %x16_64
+  %v16 = load <16 x i8>, ptr %ps16, align 1
+  store <16 x i8> %v16, ptr %pd16, align 1
+  %x16_n = add nuw nsw i32 %x16, 16
+  br label %c16_x
+c16_yn:
+  %s16_n = getelementptr inbounds i8, ptr %s16, i64 %ss64
+  %d16_n = getelementptr inbounds i8, ptr %d16, i64 %ds64
+  %y16_n = add nuw nsw i32 %y16, 1
+  br label %c16_y
+
+c8_y:
+  %y8 = phi i32 [ 0, %chk8 ], [ %y8_n, %c8_b ]
+  %s8 = phi ptr [ %src, %chk8 ], [ %s8_n, %c8_b ]
+  %d8 = phi ptr [ %dst, %chk8 ], [ %d8_n, %c8_b ]
+  %d8_e = icmp sge i32 %y8, %bh
+  br i1 %d8_e, label %exit, label %c8_b
+c8_b:
+  %v8 = load <8 x i8>, ptr %s8, align 1
+  store <8 x i8> %v8, ptr %d8, align 1
+  %s8_n = getelementptr inbounds i8, ptr %s8, i64 %ss64
+  %d8_n = getelementptr inbounds i8, ptr %d8, i64 %ds64
+  %y8_n = add nuw nsw i32 %y8, 1
+  br label %c8_y
+
+c4_y:
+  %y4 = phi i32 [ 0, %chk4 ], [ %y4_n, %c4_b ]
+  %s4 = phi ptr [ %src, %chk4 ], [ %s4_n, %c4_b ]
+  %d4 = phi ptr [ %dst, %chk4 ], [ %d4_n, %c4_b ]
+  %d4_e = icmp sge i32 %y4, %bh
+  br i1 %d4_e, label %exit, label %c4_b
+c4_b:
+  %v4 = load <4 x i8>, ptr %s4, align 1
+  store <4 x i8> %v4, ptr %d4, align 1
+  %s4_n = getelementptr inbounds i8, ptr %s4, i64 %ss64
+  %d4_n = getelementptr inbounds i8, ptr %d4, i64 %ds64
+  %y4_n = add nuw nsw i32 %y4, 1
+  br label %c4_y
+
+cgen_y:
+  %bw64 = zext i32 %bw to i64
   br label %loop
 loop:
-  %y = phi i32 [ 0, %entry ], [ %y_n, %body ]
-  %sp = phi ptr [ %src, %entry ], [ %sp_n, %body ]
-  %dp = phi ptr [ %dst, %entry ], [ %dp_n, %body ]
+  %y = phi i32 [ 0, %cgen_y ], [ %y_n, %body ]
+  %sp = phi ptr [ %src, %cgen_y ], [ %sp_n, %body ]
+  %dp = phi ptr [ %dst, %cgen_y ], [ %dp_n, %body ]
   %done = icmp sge i32 %y, %bh
   br i1 %done, label %exit, label %body
 body:
@@ -1494,6 +1707,98 @@ body:
   %dp_n = getelementptr inbounds i8, ptr %dp, i64 %ds64
   %y_n = add nuw nsw i32 %y, 1
   br label %loop
+exit:
+  ret void
+}
+
+; Ultra-fast portable LLVM 23 USDOT 1D horizontal 8-tap/4-tap MC (lowers to ARM64 tbl.16b + usdot.4s!)
+define internal void @avm_mc_h_usdot(ptr %src_m3, i32 %src_stride, ptr %dst, i32 %dst_stride, i32 %bw, i32 %bh, ptr %xf) {
+entry:
+  %f8_16 = load <8 x i16>, ptr %xf, align 2
+  %f8_8 = trunc <8 x i16> %f8_16 to <8 x i8>
+  %flo_8 = shufflevector <8 x i8> %f8_8, <8 x i8> poison, <16 x i32> <i32 0, i32 1, i32 2, i32 3, i32 0, i32 1, i32 2, i32 3, i32 0, i32 1, i32 2, i32 3, i32 0, i32 1, i32 2, i32 3>
+  %fhi_8 = shufflevector <8 x i8> %f8_8, <8 x i8> poison, <16 x i32> <i32 4, i32 5, i32 6, i32 7, i32 4, i32 5, i32 6, i32 7, i32 4, i32 5, i32 6, i32 7, i32 4, i32 5, i32 6, i32 7>
+  %flo = sext <16 x i8> %flo_8 to <16 x i32>
+  %fhi = sext <16 x i8> %fhi_8 to <16 x i32>
+  %ss64 = sext i32 %src_stride to i64
+  %ds64 = sext i32 %dst_stride to i64
+  %is4 = icmp eq i32 %bw, 4
+  br i1 %is4, label %row4_init, label %row8
+
+row8:
+  %y = phi i32 [ 0, %entry ], [ %y_n, %row8_n ]
+  %sp = phi ptr [ %src_m3, %entry ], [ %sp_n, %row8_n ]
+  %dp = phi ptr [ %dst, %entry ], [ %dp_n, %row8_n ]
+  %yd = icmp sge i32 %y, %bh
+  br i1 %yd, label %exit, label %col8
+col8:
+  %x = phi i32 [ 0, %row8 ], [ %x_n, %col8_b ]
+  %xd = icmp sge i32 %x, %bw
+  br i1 %xd, label %row8_n, label %col8_b
+col8_b:
+  %x64 = zext i32 %x to i64
+  %s0p = getelementptr inbounds i8, ptr %sp, i64 %x64
+  %raw = load volatile <16 x i8>, ptr %s0p, align 1
+  %u0 = shufflevector <16 x i8> %raw, <16 x i8> poison, <16 x i32> <i32 0, i32 1, i32 2, i32 3, i32 1, i32 2, i32 3, i32 4, i32 2, i32 3, i32 4, i32 5, i32 3, i32 4, i32 5, i32 6>
+  %u1 = shufflevector <16 x i8> %raw, <16 x i8> poison, <16 x i32> <i32 4, i32 5, i32 6, i32 7, i32 5, i32 6, i32 7, i32 8, i32 6, i32 7, i32 8, i32 9, i32 7, i32 8, i32 9, i32 10>
+  %u2 = shufflevector <16 x i8> %raw, <16 x i8> poison, <16 x i32> <i32 8, i32 9, i32 10, i32 11, i32 9, i32 10, i32 11, i32 12, i32 10, i32 11, i32 12, i32 13, i32 11, i32 12, i32 13, i32 14>
+  %u0_32 = zext <16 x i8> %u0 to <16 x i32>
+  %u1_32 = zext <16 x i8> %u1 to <16 x i32>
+  %u2_32 = zext <16 x i8> %u2 to <16 x i32>
+  %pA0 = mul nsw <16 x i32> %u0_32, %flo
+  %pA1 = mul nsw <16 x i32> %u1_32, %fhi
+  %sA0 = call <4 x i32> @llvm.vector.partial.reduce.add.v4i32.v16i32(<4 x i32> <i32 4, i32 4, i32 4, i32 4>, <16 x i32> %pA0)
+  %sA  = call <4 x i32> @llvm.vector.partial.reduce.add.v4i32.v16i32(<4 x i32> %sA0, <16 x i32> %pA1)
+  %pB0 = mul nsw <16 x i32> %u1_32, %flo
+  %pB1 = mul nsw <16 x i32> %u2_32, %fhi
+  %sB0 = call <4 x i32> @llvm.vector.partial.reduce.add.v4i32.v16i32(<4 x i32> <i32 4, i32 4, i32 4, i32 4>, <16 x i32> %pB0)
+  %sB  = call <4 x i32> @llvm.vector.partial.reduce.add.v4i32.v16i32(<4 x i32> %sB0, <16 x i32> %pB1)
+  %s8 = shufflevector <4 x i32> %sA, <4 x i32> %sB, <8 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7>
+  %sh0 = ashr <8 x i32> %s8, <i32 3, i32 3, i32 3, i32 3, i32 3, i32 3, i32 3, i32 3>
+  %r1 = add nsw <8 x i32> %sh0, <i32 8, i32 8, i32 8, i32 8, i32 8, i32 8, i32 8, i32 8>
+  %sh1 = ashr <8 x i32> %r1, <i32 4, i32 4, i32 4, i32 4, i32 4, i32 4, i32 4, i32 4>
+  %sh1_16 = trunc <8 x i32> %sh1 to <8 x i16>
+  %c0 = call <8 x i16> @llvm.smax.v8i16(<8 x i16> %sh1_16, <8 x i16> zeroinitializer)
+  %c1 = call <8 x i16> @llvm.smin.v8i16(<8 x i16> %c0, <8 x i16> <i16 255, i16 255, i16 255, i16 255, i16 255, i16 255, i16 255, i16 255>)
+  %out = trunc <8 x i16> %c1 to <8 x i8>
+  %d0p = getelementptr inbounds i8, ptr %dp, i64 %x64
+  store <8 x i8> %out, ptr %d0p, align 1
+  %x_n = add nuw nsw i32 %x, 8
+  br label %col8
+row8_n:
+  %sp_n = getelementptr inbounds i8, ptr %sp, i64 %ss64
+  %dp_n = getelementptr inbounds i8, ptr %dp, i64 %ds64
+  %y_n = add nuw nsw i32 %y, 1
+  br label %row8
+
+row4_init:
+  %f4_8 = shufflevector <8 x i8> %f8_8, <8 x i8> poison, <16 x i32> <i32 2, i32 3, i32 4, i32 5, i32 2, i32 3, i32 4, i32 5, i32 2, i32 3, i32 4, i32 5, i32 2, i32 3, i32 4, i32 5>
+  %f4 = sext <16 x i8> %f4_8 to <16 x i32>
+  br label %row4
+row4:
+  %y4 = phi i32 [ 0, %row4_init ], [ %y4_n, %row4_b ]
+  %sp4 = phi ptr [ %src_m3, %row4_init ], [ %sp4_n, %row4_b ]
+  %dp4 = phi ptr [ %dst, %row4_init ], [ %dp4_n, %row4_b ]
+  %y4d = icmp sge i32 %y4, %bh
+  br i1 %y4d, label %exit, label %row4_b
+row4_b:
+  %sp4_2 = getelementptr inbounds i8, ptr %sp4, i64 2
+  %r4 = load volatile <8 x i8>, ptr %sp4_2, align 1
+  %u4 = shufflevector <8 x i8> %r4, <8 x i8> poison, <16 x i32> <i32 0, i32 1, i32 2, i32 3, i32 1, i32 2, i32 3, i32 4, i32 2, i32 3, i32 4, i32 5, i32 3, i32 4, i32 5, i32 6>
+  %u4_32 = zext <16 x i8> %u4 to <16 x i32>
+  %p4 = mul nsw <16 x i32> %u4_32, %f4
+  %s4 = call <4 x i32> @llvm.vector.partial.reduce.add.v4i32.v16i32(<4 x i32> <i32 4, i32 4, i32 4, i32 4>, <16 x i32> %p4)
+  %qs0 = ashr <4 x i32> %s4, <i32 3, i32 3, i32 3, i32 3>
+  %qr1 = add nsw <4 x i32> %qs0, <i32 8, i32 8, i32 8, i32 8>
+  %qs1 = ashr <4 x i32> %qr1, <i32 4, i32 4, i32 4, i32 4>
+  %qc0 = call <4 x i32> @llvm.smax.v4i32(<4 x i32> %qs1, <4 x i32> zeroinitializer)
+  %qc1 = call <4 x i32> @llvm.smin.v4i32(<4 x i32> %qc0, <4 x i32> <i32 255, i32 255, i32 255, i32 255>)
+  %qout = trunc <4 x i32> %qc1 to <4 x i8>
+  store <4 x i8> %qout, ptr %dp4, align 1
+  %sp4_n = getelementptr inbounds i8, ptr %sp4, i64 %ss64
+  %dp4_n = getelementptr inbounds i8, ptr %dp4, i64 %ds64
+  %y4_n = add nuw nsw i32 %y4, 1
+  br label %row4
 exit:
   ret void
 }
@@ -1830,7 +2135,7 @@ entry:
 chk_v6:
   br i1 %is6tap, label %row8_6, label %row8
 
-; Fast 6-tap (t0 == 0 && t7 == 0) 1D vertical SMULL/SMLAL SIMD path
+; Fast 6-tap (t0 == 0 && t7 == 0) 2-row-unrolled 1D vertical SMULL/SMLAL SIMD path (7 loads per 2 rows = 42% fewer loads/XORs!)
 row8_6:
   %y6 = phi i32 [ 0, %chk_v6 ], [ %y6_n, %row8_6_n ]
   %sp6 = phi ptr [ %src_m3, %chk_v6 ], [ %sp6_n, %row8_6_n ]
@@ -1844,6 +2149,8 @@ row8_6_p:
   %rv4 = getelementptr inbounds i8, ptr %sp6, i64 %ss4
   %rv5 = getelementptr inbounds i8, ptr %sp6, i64 %ss5
   %rv6 = getelementptr inbounds i8, ptr %sp6, i64 %ss6
+  %rv7 = getelementptr inbounds i8, ptr %sp6, i64 %ss7
+  %dp6_1 = getelementptr inbounds i8, ptr %dp6, i64 %ds64
   br label %col8_6
 col8_6:
   %x6 = phi i32 [ 0, %row8_6_p ], [ %x6_n, %col8_6_b ]
@@ -1857,24 +2164,29 @@ col8_6_b:
   %sv4p = getelementptr inbounds i8, ptr %rv4, i64 %x6_64
   %sv5p = getelementptr inbounds i8, ptr %rv5, i64 %x6_64
   %sv6p = getelementptr inbounds i8, ptr %rv6, i64 %x6_64
+  %sv7p = getelementptr inbounds i8, ptr %rv7, i64 %x6_64
   %vv1_8 = load <8 x i8>, ptr %sv1p, align 1
   %vv2_8 = load <8 x i8>, ptr %sv2p, align 1
   %vv3_8 = load <8 x i8>, ptr %sv3p, align 1
   %vv4_8 = load <8 x i8>, ptr %sv4p, align 1
   %vv5_8 = load <8 x i8>, ptr %sv5p, align 1
   %vv6_8 = load <8 x i8>, ptr %sv6p, align 1
+  %vv7_8 = load <8 x i8>, ptr %sv7p, align 1
   %qv1_6 = xor <8 x i8> %vv1_8, <i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128>
   %qv2_6 = xor <8 x i8> %vv2_8, <i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128>
   %qv3_6 = xor <8 x i8> %vv3_8, <i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128>
   %qv4_6 = xor <8 x i8> %vv4_8, <i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128>
   %qv5_6 = xor <8 x i8> %vv5_8, <i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128>
   %qv6_6 = xor <8 x i8> %vv6_8, <i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128>
+  %qv7_6 = xor <8 x i8> %vv7_8, <i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128>
   %vv1 = sext <8 x i8> %qv1_6 to <8 x i16>
   %vv2 = sext <8 x i8> %qv2_6 to <8 x i16>
   %vv3 = sext <8 x i8> %qv3_6 to <8 x i16>
   %vv4 = sext <8 x i8> %qv4_6 to <8 x i16>
   %vv5 = sext <8 x i8> %qv5_6 to <8 x i16>
   %vv6 = sext <8 x i8> %qv6_6 to <8 x i16>
+  %vv7 = sext <8 x i8> %qv7_6 to <8 x i16>
+  ; Row y (taps 1..6 on vv1..vv6)
   %mv1 = mul nsw <8 x i16> %vv1, %vt1
   %mv2 = mul nsw <8 x i16> %vv2, %vt2
   %mv3 = mul nsw <8 x i16> %vv3, %vt3
@@ -1892,16 +2204,38 @@ col8_6_b:
   %c0_6 = call <8 x i16> @llvm.smax.v8i16(<8 x i16> %res6, <8 x i16> zeroinitializer)
   %c1_6 = call <8 x i16> @llvm.smin.v8i16(<8 x i16> %c0_6, <8 x i16> <i16 255, i16 255, i16 255, i16 255, i16 255, i16 255, i16 255, i16 255>)
   %out6 = trunc <8 x i16> %c1_6 to <8 x i8>
+  ; Row y+1 (taps 1..6 on vv2..vv7)
+  %nv1 = mul nsw <8 x i16> %vv2, %vt1
+  %nv2 = mul nsw <8 x i16> %vv3, %vt2
+  %nv3 = mul nsw <8 x i16> %vv4, %vt3
+  %nv4 = mul nsw <8 x i16> %vv5, %vt4
+  %nv5 = mul nsw <8 x i16> %vv6, %vt5
+  %nv6 = mul nsw <8 x i16> %vv7, %vt6
+  %bv2 = add nsw <8 x i16> %nv1, %nv2
+  %bv3 = add nsw <8 x i16> %bv2, %nv3
+  %bv4 = add nsw <8 x i16> %bv3, %nv4
+  %bv5 = add nsw <8 x i16> %bv4, %nv5
+  %sum6b = add nsw <8 x i16> %bv5, %nv6
+  %rnd6b = add nsw <8 x i16> %sum6b, <i16 64, i16 64, i16 64, i16 64, i16 64, i16 64, i16 64, i16 64>
+  %sh6b = ashr <8 x i16> %rnd6b, <i16 7, i16 7, i16 7, i16 7, i16 7, i16 7, i16 7, i16 7>
+  %res6b = add nsw <8 x i16> %sh6b, <i16 128, i16 128, i16 128, i16 128, i16 128, i16 128, i16 128, i16 128>
+  %c0_6b = call <8 x i16> @llvm.smax.v8i16(<8 x i16> %res6b, <8 x i16> zeroinitializer)
+  %c1_6b = call <8 x i16> @llvm.smin.v8i16(<8 x i16> %c0_6b, <8 x i16> <i16 255, i16 255, i16 255, i16 255, i16 255, i16 255, i16 255, i16 255>)
+  %out6b = trunc <8 x i16> %c1_6b to <8 x i8>
   %d6p = getelementptr inbounds i8, ptr %dp6, i64 %x6_64
+  %d6pb = getelementptr inbounds i8, ptr %dp6_1, i64 %x6_64
   store <8 x i8> %out6, ptr %d6p, align 1
+  store <8 x i8> %out6b, ptr %d6pb, align 1
   %x6_n = add nuw nsw i32 %x6, 8
   br label %col8_6
 row8_6_n:
-  %sp6_n = getelementptr inbounds i8, ptr %sp6, i64 %ss64
-  %dp6_n = getelementptr inbounds i8, ptr %dp6, i64 %ds64
-  %y6_n = add nuw nsw i32 %y6, 1
+  %sp6_n = getelementptr inbounds i8, ptr %sp6, i64 %ss2
+  %ds2 = shl i64 %ds64, 1
+  %dp6_n = getelementptr inbounds i8, ptr %dp6, i64 %ds2
+  %y6_n = add nuw nsw i32 %y6, 2
   br label %row8_6
 
+; 2-row unrolled 8-tap vertical MC (9 loads/XORs per 2 rows instead of 16 = 44% fewer loads!)
 row8:
   %y = phi i32 [ 0, %chk_v6 ], [ %y_n, %row8_n ]
   %sp = phi ptr [ %src_m3, %chk_v6 ], [ %sp_n, %row8_n ]
@@ -1909,6 +2243,7 @@ row8:
   %yd = icmp sge i32 %y, %bh
   br i1 %yd, label %exit, label %row8_p
 row8_p:
+  %ss8 = shl i64 %ss64, 3
   %r1 = getelementptr inbounds i8, ptr %sp, i64 %ss64
   %r2 = getelementptr inbounds i8, ptr %sp, i64 %ss2
   %r3 = getelementptr inbounds i8, ptr %sp, i64 %ss3
@@ -1916,6 +2251,8 @@ row8_p:
   %r5 = getelementptr inbounds i8, ptr %sp, i64 %ss5
   %r6 = getelementptr inbounds i8, ptr %sp, i64 %ss6
   %r7 = getelementptr inbounds i8, ptr %sp, i64 %ss7
+  %r8 = getelementptr inbounds i8, ptr %sp, i64 %ss8
+  %dp_1 = getelementptr inbounds i8, ptr %dp, i64 %ds64
   br label %col8
 col8:
   %x = phi i32 [ 0, %row8_p ], [ %x_n, %col8_b ]
@@ -1931,6 +2268,7 @@ col8_b:
   %s5p = getelementptr inbounds i8, ptr %r5, i64 %x64
   %s6p = getelementptr inbounds i8, ptr %r6, i64 %x64
   %s7p = getelementptr inbounds i8, ptr %r7, i64 %x64
+  %s8p = getelementptr inbounds i8, ptr %r8, i64 %x64
   %v0_8 = load <8 x i8>, ptr %s0p, align 1
   %v1_8 = load <8 x i8>, ptr %s1p, align 1
   %v2_8 = load <8 x i8>, ptr %s2p, align 1
@@ -1939,6 +2277,7 @@ col8_b:
   %v5_8 = load <8 x i8>, ptr %s5p, align 1
   %v6_8 = load <8 x i8>, ptr %s6p, align 1
   %v7_8 = load <8 x i8>, ptr %s7p, align 1
+  %v8_8 = load <8 x i8>, ptr %s8p, align 1
   %q0_8 = xor <8 x i8> %v0_8, <i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128>
   %q1_8 = xor <8 x i8> %v1_8, <i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128>
   %q2_8 = xor <8 x i8> %v2_8, <i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128>
@@ -1947,6 +2286,7 @@ col8_b:
   %q5_8 = xor <8 x i8> %v5_8, <i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128>
   %q6_8 = xor <8 x i8> %v6_8, <i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128>
   %q7_8 = xor <8 x i8> %v7_8, <i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128>
+  %q8_8 = xor <8 x i8> %v8_8, <i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128, i8 -128>
   %v0 = sext <8 x i8> %q0_8 to <8 x i16>
   %v1 = sext <8 x i8> %q1_8 to <8 x i16>
   %v2 = sext <8 x i8> %q2_8 to <8 x i16>
@@ -1955,6 +2295,8 @@ col8_b:
   %v5 = sext <8 x i8> %q5_8 to <8 x i16>
   %v6 = sext <8 x i8> %q6_8 to <8 x i16>
   %v7 = sext <8 x i8> %q7_8 to <8 x i16>
+  %v8 = sext <8 x i8> %q8_8 to <8 x i16>
+  ; Row y (v0..v7)
   %m0 = mul nsw <8 x i16> %v0, %vt0
   %m1 = mul nsw <8 x i16> %v1, %vt1
   %m2 = mul nsw <8 x i16> %v2, %vt2
@@ -1976,14 +2318,39 @@ col8_b:
   %c0 = call <8 x i16> @llvm.smax.v8i16(<8 x i16> %res, <8 x i16> zeroinitializer)
   %c1 = call <8 x i16> @llvm.smin.v8i16(<8 x i16> %c0, <8 x i16> <i16 255, i16 255, i16 255, i16 255, i16 255, i16 255, i16 255, i16 255>)
   %out = trunc <8 x i16> %c1 to <8 x i8>
+  ; Row y+1 (v1..v8)
+  %n0 = mul nsw <8 x i16> %v1, %vt0
+  %n1 = mul nsw <8 x i16> %v2, %vt1
+  %n2 = mul nsw <8 x i16> %v3, %vt2
+  %n3 = mul nsw <8 x i16> %v4, %vt3
+  %n4 = mul nsw <8 x i16> %v5, %vt4
+  %n5 = mul nsw <8 x i16> %v6, %vt5
+  %n6 = mul nsw <8 x i16> %v7, %vt6
+  %n7 = mul nsw <8 x i16> %v8, %vt7
+  %b1 = add nsw <8 x i16> %n0, %n1
+  %b2 = add nsw <8 x i16> %b1, %n2
+  %b3 = add nsw <8 x i16> %b2, %n3
+  %b4 = add nsw <8 x i16> %b3, %n4
+  %b5 = add nsw <8 x i16> %b4, %n5
+  %b6 = add nsw <8 x i16> %b5, %n6
+  %sumb = add nsw <8 x i16> %b6, %n7
+  %rndb = add nsw <8 x i16> %sumb, <i16 64, i16 64, i16 64, i16 64, i16 64, i16 64, i16 64, i16 64>
+  %shb = ashr <8 x i16> %rndb, <i16 7, i16 7, i16 7, i16 7, i16 7, i16 7, i16 7, i16 7>
+  %resb = add nsw <8 x i16> %shb, <i16 128, i16 128, i16 128, i16 128, i16 128, i16 128, i16 128, i16 128>
+  %c0b = call <8 x i16> @llvm.smax.v8i16(<8 x i16> %resb, <8 x i16> zeroinitializer)
+  %c1b = call <8 x i16> @llvm.smin.v8i16(<8 x i16> %c0b, <8 x i16> <i16 255, i16 255, i16 255, i16 255, i16 255, i16 255, i16 255, i16 255>)
+  %outb = trunc <8 x i16> %c1b to <8 x i8>
   %d0p = getelementptr inbounds i8, ptr %dp, i64 %x64
+  %d1p = getelementptr inbounds i8, ptr %dp_1, i64 %x64
   store <8 x i8> %out, ptr %d0p, align 1
+  store <8 x i8> %outb, ptr %d1p, align 1
   %x_n = add nuw nsw i32 %x, 8
   br label %col8
 row8_n:
-  %sp_n = getelementptr inbounds i8, ptr %sp, i64 %ss64
-  %dp_n = getelementptr inbounds i8, ptr %dp, i64 %ds64
-  %y_n = add nuw nsw i32 %y, 1
+  %sp_n = getelementptr inbounds i8, ptr %sp, i64 %ss2
+  %ds2_8 = shl i64 %ds64, 1
+  %dp_n = getelementptr inbounds i8, ptr %dp, i64 %ds2_8
+  %y_n = add nuw nsw i32 %y, 2
   br label %row8
 
 row4_init:
@@ -2065,6 +2432,161 @@ row4_b:
   store <4 x i8> %qout, ptr %dp4, align 1
   %sp4_n = getelementptr inbounds i8, ptr %sp4, i64 %ss64
   %dp4_n = getelementptr inbounds i8, ptr %dp4, i64 %ds64
+  %y4_n = add nuw nsw i32 %y4, 1
+  br label %row4
+exit:
+  ret void
+}
+
+; Ultra-fast portable LLVM 23 USDOT 2D horizontal 8-tap/4-tap MC (lowers to ARM64 tbl.16b + usdot.4s!)
+define internal void @avm_mc_2d_h_usdot(ptr %src_m3, i32 %src_stride, ptr %im_buf, i32 %bw, i32 %im_h, ptr %xf) {
+entry:
+  %f8_16 = load <8 x i16>, ptr %xf, align 2
+  %f8_8 = trunc <8 x i16> %f8_16 to <8 x i8>
+  %flo_8 = shufflevector <8 x i8> %f8_8, <8 x i8> poison, <16 x i32> <i32 0, i32 1, i32 2, i32 3, i32 0, i32 1, i32 2, i32 3, i32 0, i32 1, i32 2, i32 3, i32 0, i32 1, i32 2, i32 3>
+  %fhi_8 = shufflevector <8 x i8> %f8_8, <8 x i8> poison, <16 x i32> <i32 4, i32 5, i32 6, i32 7, i32 4, i32 5, i32 6, i32 7, i32 4, i32 5, i32 6, i32 7, i32 4, i32 5, i32 6, i32 7>
+  %flo = sext <16 x i8> %flo_8 to <16 x i32>
+  %fhi = sext <16 x i8> %fhi_8 to <16 x i32>
+  %ss64 = sext i32 %src_stride to i64
+  %bw64 = zext i32 %bw to i64
+  %is4 = icmp eq i32 %bw, 4
+  br i1 %is4, label %row4_init, label %chk_16
+chk_16:
+  %ge16 = icmp sge i32 %bw, 16
+  br i1 %ge16, label %row16, label %row8
+
+; 16-pixel-wide USDOT 2D horizontal MC: 2 ldr q + 5 tbl.16b + 8 usdot.4s per 16 pixels!
+row16:
+  %y16 = phi i32 [ 0, %chk_16 ], [ %y16_n, %row16_n ]
+  %sp16 = phi ptr [ %src_m3, %chk_16 ], [ %sp16_n, %row16_n ]
+  %ip16 = phi ptr [ %im_buf, %chk_16 ], [ %ip16_n, %row16_n ]
+  %yd16 = icmp sge i32 %y16, %im_h
+  br i1 %yd16, label %exit, label %col16
+col16:
+  %x16 = phi i32 [ 0, %row16 ], [ %x16_n, %col16_b ]
+  %xd16 = icmp sge i32 %x16, %bw
+  br i1 %xd16, label %row16_n, label %col16_b
+col16_b:
+  %x16_64 = zext i32 %x16 to i64
+  %s16_0 = getelementptr inbounds i8, ptr %sp16, i64 %x16_64
+  %s16_8 = getelementptr inbounds i8, ptr %s16_0, i64 8
+  %raw0 = load volatile <16 x i8>, ptr %s16_0, align 1
+  %raw1 = load volatile <16 x i8>, ptr %s16_8, align 1
+  %u0_16 = shufflevector <16 x i8> %raw0, <16 x i8> poison, <16 x i32> <i32 0, i32 1, i32 2, i32 3, i32 1, i32 2, i32 3, i32 4, i32 2, i32 3, i32 4, i32 5, i32 3, i32 4, i32 5, i32 6>
+  %u1_16 = shufflevector <16 x i8> %raw0, <16 x i8> poison, <16 x i32> <i32 4, i32 5, i32 6, i32 7, i32 5, i32 6, i32 7, i32 8, i32 6, i32 7, i32 8, i32 9, i32 7, i32 8, i32 9, i32 10>
+  %u2_16 = shufflevector <16 x i8> %raw0, <16 x i8> poison, <16 x i32> <i32 8, i32 9, i32 10, i32 11, i32 9, i32 10, i32 11, i32 12, i32 10, i32 11, i32 12, i32 13, i32 11, i32 12, i32 13, i32 14>
+  %u3_16 = shufflevector <16 x i8> %raw1, <16 x i8> poison, <16 x i32> <i32 4, i32 5, i32 6, i32 7, i32 5, i32 6, i32 7, i32 8, i32 6, i32 7, i32 8, i32 9, i32 7, i32 8, i32 9, i32 10>
+  %u4_16 = shufflevector <16 x i8> %raw1, <16 x i8> poison, <16 x i32> <i32 8, i32 9, i32 10, i32 11, i32 9, i32 10, i32 11, i32 12, i32 10, i32 11, i32 12, i32 13, i32 11, i32 12, i32 13, i32 14>
+  %u0_32_16 = zext <16 x i8> %u0_16 to <16 x i32>
+  %u1_32_16 = zext <16 x i8> %u1_16 to <16 x i32>
+  %u2_32_16 = zext <16 x i8> %u2_16 to <16 x i32>
+  %u3_32_16 = zext <16 x i8> %u3_16 to <16 x i32>
+  %u4_32_16 = zext <16 x i8> %u4_16 to <16 x i32>
+  %pA0_16 = mul nsw <16 x i32> %u0_32_16, %flo
+  %pA1_16 = mul nsw <16 x i32> %u1_32_16, %fhi
+  %sA0_16 = call <4 x i32> @llvm.vector.partial.reduce.add.v4i32.v16i32(<4 x i32> <i32 16388, i32 16388, i32 16388, i32 16388>, <16 x i32> %pA0_16)
+  %sA_16  = call <4 x i32> @llvm.vector.partial.reduce.add.v4i32.v16i32(<4 x i32> %sA0_16, <16 x i32> %pA1_16)
+  %pB0_16 = mul nsw <16 x i32> %u1_32_16, %flo
+  %pB1_16 = mul nsw <16 x i32> %u2_32_16, %fhi
+  %sB0_16 = call <4 x i32> @llvm.vector.partial.reduce.add.v4i32.v16i32(<4 x i32> <i32 16388, i32 16388, i32 16388, i32 16388>, <16 x i32> %pB0_16)
+  %sB_16  = call <4 x i32> @llvm.vector.partial.reduce.add.v4i32.v16i32(<4 x i32> %sB0_16, <16 x i32> %pB1_16)
+  %pC0_16 = mul nsw <16 x i32> %u2_32_16, %flo
+  %pC1_16 = mul nsw <16 x i32> %u3_32_16, %fhi
+  %sC0_16 = call <4 x i32> @llvm.vector.partial.reduce.add.v4i32.v16i32(<4 x i32> <i32 16388, i32 16388, i32 16388, i32 16388>, <16 x i32> %pC0_16)
+  %sC_16  = call <4 x i32> @llvm.vector.partial.reduce.add.v4i32.v16i32(<4 x i32> %sC0_16, <16 x i32> %pC1_16)
+  %pD0_16 = mul nsw <16 x i32> %u3_32_16, %flo
+  %pD1_16 = mul nsw <16 x i32> %u4_32_16, %fhi
+  %sD0_16 = call <4 x i32> @llvm.vector.partial.reduce.add.v4i32.v16i32(<4 x i32> <i32 16388, i32 16388, i32 16388, i32 16388>, <16 x i32> %pD0_16)
+  %sD_16  = call <4 x i32> @llvm.vector.partial.reduce.add.v4i32.v16i32(<4 x i32> %sD0_16, <16 x i32> %pD1_16)
+  %shA_16 = ashr <4 x i32> %sA_16, <i32 3, i32 3, i32 3, i32 3>
+  %shB_16 = ashr <4 x i32> %sB_16, <i32 3, i32 3, i32 3, i32 3>
+  %shC_16 = ashr <4 x i32> %sC_16, <i32 3, i32 3, i32 3, i32 3>
+  %shD_16 = ashr <4 x i32> %sD_16, <i32 3, i32 3, i32 3, i32 3>
+  %oA_16 = trunc <4 x i32> %shA_16 to <4 x i16>
+  %oB_16 = trunc <4 x i32> %shB_16 to <4 x i16>
+  %oC_16 = trunc <4 x i32> %shC_16 to <4 x i16>
+  %oD_16 = trunc <4 x i32> %shD_16 to <4 x i16>
+  %out0_16 = shufflevector <4 x i16> %oA_16, <4 x i16> %oB_16, <8 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7>
+  %out1_16 = shufflevector <4 x i16> %oC_16, <4 x i16> %oD_16, <8 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7>
+  %i16_0 = getelementptr inbounds i16, ptr %ip16, i64 %x16_64
+  %i16_8 = getelementptr inbounds i16, ptr %i16_0, i64 8
+  store <8 x i16> %out0_16, ptr %i16_0, align 2
+  store <8 x i16> %out1_16, ptr %i16_8, align 2
+  %x16_n = add nuw nsw i32 %x16, 16
+  br label %col16
+row16_n:
+  %sp16_n = getelementptr inbounds i8, ptr %sp16, i64 %ss64
+  %ip16_n = getelementptr inbounds i16, ptr %ip16, i64 %bw64
+  %y16_n = add nuw nsw i32 %y16, 1
+  br label %row16
+
+row8:
+  %y = phi i32 [ 0, %chk_16 ], [ %y_n, %row8_n ]
+  %sp = phi ptr [ %src_m3, %chk_16 ], [ %sp_n, %row8_n ]
+  %ip = phi ptr [ %im_buf, %chk_16 ], [ %ip_n, %row8_n ]
+  %yd = icmp sge i32 %y, %im_h
+  br i1 %yd, label %exit, label %col8
+col8:
+  %x = phi i32 [ 0, %row8 ], [ %x_n, %col8_b ]
+  %xd = icmp sge i32 %x, %bw
+  br i1 %xd, label %row8_n, label %col8_b
+col8_b:
+  %x64 = zext i32 %x to i64
+  %s0p = getelementptr inbounds i8, ptr %sp, i64 %x64
+  %raw = load volatile <16 x i8>, ptr %s0p, align 1
+  ; 3 tbl.16b shuffles (u1 is shared by pixels 0..3 hi-taps and pixels 4..7 lo-taps!) + 4 usdot.4s!
+  %u0 = shufflevector <16 x i8> %raw, <16 x i8> poison, <16 x i32> <i32 0, i32 1, i32 2, i32 3, i32 1, i32 2, i32 3, i32 4, i32 2, i32 3, i32 4, i32 5, i32 3, i32 4, i32 5, i32 6>
+  %u1 = shufflevector <16 x i8> %raw, <16 x i8> poison, <16 x i32> <i32 4, i32 5, i32 6, i32 7, i32 5, i32 6, i32 7, i32 8, i32 6, i32 7, i32 8, i32 9, i32 7, i32 8, i32 9, i32 10>
+  %u2 = shufflevector <16 x i8> %raw, <16 x i8> poison, <16 x i32> <i32 8, i32 9, i32 10, i32 11, i32 9, i32 10, i32 11, i32 12, i32 10, i32 11, i32 12, i32 13, i32 11, i32 12, i32 13, i32 14>
+  %u0_32 = zext <16 x i8> %u0 to <16 x i32>
+  %u1_32 = zext <16 x i8> %u1 to <16 x i32>
+  %u2_32 = zext <16 x i8> %u2 to <16 x i32>
+  %pA0 = mul nsw <16 x i32> %u0_32, %flo
+  %pA1 = mul nsw <16 x i32> %u1_32, %fhi
+  %sA0 = call <4 x i32> @llvm.vector.partial.reduce.add.v4i32.v16i32(<4 x i32> <i32 16388, i32 16388, i32 16388, i32 16388>, <16 x i32> %pA0)
+  %sA  = call <4 x i32> @llvm.vector.partial.reduce.add.v4i32.v16i32(<4 x i32> %sA0, <16 x i32> %pA1)
+  %pB0 = mul nsw <16 x i32> %u1_32, %flo
+  %pB1 = mul nsw <16 x i32> %u2_32, %fhi
+  %sB0 = call <4 x i32> @llvm.vector.partial.reduce.add.v4i32.v16i32(<4 x i32> <i32 16388, i32 16388, i32 16388, i32 16388>, <16 x i32> %pB0)
+  %sB  = call <4 x i32> @llvm.vector.partial.reduce.add.v4i32.v16i32(<4 x i32> %sB0, <16 x i32> %pB1)
+  %shA = ashr <4 x i32> %sA, <i32 3, i32 3, i32 3, i32 3>
+  %shB = ashr <4 x i32> %sB, <i32 3, i32 3, i32 3, i32 3>
+  %oA = trunc <4 x i32> %shA to <4 x i16>
+  %oB = trunc <4 x i32> %shB to <4 x i16>
+  %out8 = shufflevector <4 x i16> %oA, <4 x i16> %oB, <8 x i32> <i32 0, i32 1, i32 2, i32 3, i32 4, i32 5, i32 6, i32 7>
+  %i0p = getelementptr inbounds i16, ptr %ip, i64 %x64
+  store <8 x i16> %out8, ptr %i0p, align 2
+  %x_n = add nuw nsw i32 %x, 8
+  br label %col8
+row8_n:
+  %sp_n = getelementptr inbounds i8, ptr %sp, i64 %ss64
+  %ip_n = getelementptr inbounds i16, ptr %ip, i64 %bw64
+  %y_n = add nuw nsw i32 %y, 1
+  br label %row8
+
+row4_init:
+  ; bw == 4 uses 4-tap filter [f2,f3,f4,f5]: 1 tbl + 1 usdot.4s per row!
+  %f4_8 = shufflevector <8 x i8> %f8_8, <8 x i8> poison, <16 x i32> <i32 2, i32 3, i32 4, i32 5, i32 2, i32 3, i32 4, i32 5, i32 2, i32 3, i32 4, i32 5, i32 2, i32 3, i32 4, i32 5>
+  %f4 = sext <16 x i8> %f4_8 to <16 x i32>
+  br label %row4
+row4:
+  %y4 = phi i32 [ 0, %row4_init ], [ %y4_n, %row4_b ]
+  %sp4 = phi ptr [ %src_m3, %row4_init ], [ %sp4_n, %row4_b ]
+  %ip4 = phi ptr [ %im_buf, %row4_init ], [ %ip4_n, %row4_b ]
+  %y4d = icmp sge i32 %y4, %im_h
+  br i1 %y4d, label %exit, label %row4_b
+row4_b:
+  %sp4_2 = getelementptr inbounds i8, ptr %sp4, i64 2
+  %r4 = load volatile <8 x i8>, ptr %sp4_2, align 1
+  %u4 = shufflevector <8 x i8> %r4, <8 x i8> poison, <16 x i32> <i32 0, i32 1, i32 2, i32 3, i32 1, i32 2, i32 3, i32 4, i32 2, i32 3, i32 4, i32 5, i32 3, i32 4, i32 5, i32 6>
+  %u4_32 = zext <16 x i8> %u4 to <16 x i32>
+  %p4 = mul nsw <16 x i32> %u4_32, %f4
+  %s4 = call <4 x i32> @llvm.vector.partial.reduce.add.v4i32.v16i32(<4 x i32> <i32 16388, i32 16388, i32 16388, i32 16388>, <16 x i32> %p4)
+  %sh4 = ashr <4 x i32> %s4, <i32 3, i32 3, i32 3, i32 3>
+  %o4 = trunc <4 x i32> %sh4 to <4 x i16>
+  store <4 x i16> %o4, ptr %ip4, align 2
+  %sp4_n = getelementptr inbounds i8, ptr %sp4, i64 %ss64
+  %ip4_n = getelementptr inbounds i16, ptr %ip4, i64 %bw64
   %y4_n = add nuw nsw i32 %y4, 1
   br label %row4
 exit:
@@ -2523,127 +3045,19 @@ entry:
   %bw6 = add i64 %bw4, %bw2
   %bw7 = add i64 %bw4, %bw3
   %ds64 = sext i32 %dst_stride to i64
+  %ds2_64 = shl i64 %ds64, 1
   %z07 = or i16 %t0_16, %t7_16
   %is6tap = icmp eq i16 %z07, 0
   %is4 = icmp eq i32 %bw, 4
   br i1 %is4, label %row4_init, label %chk_16
 chk_16:
-  %ge16 = icmp sge i32 %bw, 16
-  br i1 %ge16, label %chk_16_taps, label %chk_8_taps
-chk_16_taps:
-  br i1 %is6tap, label %row16_6, label %row16
-chk_8_taps:
   br i1 %is6tap, label %row8_6, label %row8
 
-; Fast 6-tap (t0 == 0 && t7 == 0) 16-pixel-wide 2D vertical SMULL/SMLAL path
-row16_6:
-  %y166 = phi i32 [ 0, %chk_16_taps ], [ %y166_n, %row16_6_n ]
-  %ip166 = phi ptr [ %im_buf, %chk_16_taps ], [ %ip166_n, %row16_6_n ]
-  %dp166 = phi ptr [ %dst, %chk_16_taps ], [ %dp166_n, %row16_6_n ]
-  %yd166 = icmp sge i32 %y166, %bh
-  br i1 %yd166, label %exit, label %row16_6_p
-row16_6_p:
-  %q1_6 = getelementptr inbounds i16, ptr %ip166, i64 %bw64
-  %q2_6 = getelementptr inbounds i16, ptr %ip166, i64 %bw2
-  %q3_6 = getelementptr inbounds i16, ptr %ip166, i64 %bw3
-  %q4_6 = getelementptr inbounds i16, ptr %ip166, i64 %bw4
-  %q5_6 = getelementptr inbounds i16, ptr %ip166, i64 %bw5
-  %q6_6 = getelementptr inbounds i16, ptr %ip166, i64 %bw6
-  br label %col16_6
-col16_6:
-  %x166 = phi i32 [ 0, %row16_6_p ], [ %x166_n, %col16_6_b ]
-  %xd166 = icmp sge i32 %x166, %bw
-  br i1 %xd166, label %row16_6_n, label %col16_6_b
-col16_6_b:
-  %x166_64 = zext i32 %x166 to i64
-  %x166_8 = add nuw nsw i64 %x166_64, 8
-  %a1p6 = getelementptr inbounds i16, ptr %q1_6, i64 %x166_64
-  %a2p6 = getelementptr inbounds i16, ptr %q2_6, i64 %x166_64
-  %a3p6 = getelementptr inbounds i16, ptr %q3_6, i64 %x166_64
-  %a4p6 = getelementptr inbounds i16, ptr %q4_6, i64 %x166_64
-  %a5p6 = getelementptr inbounds i16, ptr %q5_6, i64 %x166_64
-  %a6p6 = getelementptr inbounds i16, ptr %q6_6, i64 %x166_64
-  %a1_6 = load <8 x i16>, ptr %a1p6, align 2
-  %a2_6 = load <8 x i16>, ptr %a2p6, align 2
-  %a3_6 = load <8 x i16>, ptr %a3p6, align 2
-  %a4_6 = load <8 x i16>, ptr %a4p6, align 2
-  %a5_6 = load <8 x i16>, ptr %a5p6, align 2
-  %a6_6 = load <8 x i16>, ptr %a6p6, align 2
-  %a1s = sext <8 x i16> %a1_6 to <8 x i32>
-  %a2s = sext <8 x i16> %a2_6 to <8 x i32>
-  %a3s = sext <8 x i16> %a3_6 to <8 x i32>
-  %a4s = sext <8 x i16> %a4_6 to <8 x i32>
-  %a5s = sext <8 x i16> %a5_6 to <8 x i32>
-  %a6s = sext <8 x i16> %a6_6 to <8 x i32>
-  %am1_6 = mul nsw <8 x i32> %a1s, %vt1
-  %am2_6 = mul nsw <8 x i32> %a2s, %vt2
-  %am3_6 = mul nsw <8 x i32> %a3s, %vt3
-  %am4_6 = mul nsw <8 x i32> %a4s, %vt4
-  %am5_6 = mul nsw <8 x i32> %a5s, %vt5
-  %am6_6 = mul nsw <8 x i32> %a6s, %vt6
-  %aa2_6 = add nsw <8 x i32> %am1_6, %am2_6
-  %aa3_6 = add nsw <8 x i32> %aa2_6, %am3_6
-  %aa4_6 = add nsw <8 x i32> %aa3_6, %am4_6
-  %aa5_6 = add nsw <8 x i32> %aa4_6, %am5_6
-  %asum0_6 = add nsw <8 x i32> %aa5_6, %am6_6
-  %asum_6 = add nsw <8 x i32> %asum0_6, <i32 525312, i32 525312, i32 525312, i32 525312, i32 525312, i32 525312, i32 525312, i32 525312>
-  %ash_6 = ashr <8 x i32> %asum_6, <i32 11, i32 11, i32 11, i32 11, i32 11, i32 11, i32 11, i32 11>
-  %ares_6 = sub nsw <8 x i32> %ash_6, <i32 384, i32 384, i32 384, i32 384, i32 384, i32 384, i32 384, i32 384>
-  %ac0_6 = call <8 x i32> @llvm.smax.v8i32(<8 x i32> %ares_6, <8 x i32> zeroinitializer)
-  %ac1_6 = call <8 x i32> @llvm.smin.v8i32(<8 x i32> %ac0_6, <8 x i32> <i32 255, i32 255, i32 255, i32 255, i32 255, i32 255, i32 255, i32 255>)
-  %aout_6 = trunc <8 x i32> %ac1_6 to <8 x i8>
-  %b1p6 = getelementptr inbounds i16, ptr %q1_6, i64 %x166_8
-  %b2p6 = getelementptr inbounds i16, ptr %q2_6, i64 %x166_8
-  %b3p6 = getelementptr inbounds i16, ptr %q3_6, i64 %x166_8
-  %b4p6 = getelementptr inbounds i16, ptr %q4_6, i64 %x166_8
-  %b5p6 = getelementptr inbounds i16, ptr %q5_6, i64 %x166_8
-  %b6p6 = getelementptr inbounds i16, ptr %q6_6, i64 %x166_8
-  %b1_6 = load <8 x i16>, ptr %b1p6, align 2
-  %b2_6 = load <8 x i16>, ptr %b2p6, align 2
-  %b3_6 = load <8 x i16>, ptr %b3p6, align 2
-  %b4_6 = load <8 x i16>, ptr %b4p6, align 2
-  %b5_6 = load <8 x i16>, ptr %b5p6, align 2
-  %b6_6 = load <8 x i16>, ptr %b6p6, align 2
-  %b1s = sext <8 x i16> %b1_6 to <8 x i32>
-  %b2s = sext <8 x i16> %b2_6 to <8 x i32>
-  %b3s = sext <8 x i16> %b3_6 to <8 x i32>
-  %b4s = sext <8 x i16> %b4_6 to <8 x i32>
-  %b5s = sext <8 x i16> %b5_6 to <8 x i32>
-  %b6s = sext <8 x i16> %b6_6 to <8 x i32>
-  %bm1_6 = mul nsw <8 x i32> %b1s, %vt1
-  %bm2_6 = mul nsw <8 x i32> %b2s, %vt2
-  %bm3_6 = mul nsw <8 x i32> %b3s, %vt3
-  %bm4_6 = mul nsw <8 x i32> %b4s, %vt4
-  %bm5_6 = mul nsw <8 x i32> %b5s, %vt5
-  %bm6_6 = mul nsw <8 x i32> %b6s, %vt6
-  %ba2_6 = add nsw <8 x i32> %bm1_6, %bm2_6
-  %ba3_6 = add nsw <8 x i32> %ba2_6, %bm3_6
-  %ba4_6 = add nsw <8 x i32> %ba3_6, %bm4_6
-  %ba5_6 = add nsw <8 x i32> %ba4_6, %bm5_6
-  %bsum0_6 = add nsw <8 x i32> %ba5_6, %bm6_6
-  %bsum_6 = add nsw <8 x i32> %bsum0_6, <i32 525312, i32 525312, i32 525312, i32 525312, i32 525312, i32 525312, i32 525312, i32 525312>
-  %bsh_6 = ashr <8 x i32> %bsum_6, <i32 11, i32 11, i32 11, i32 11, i32 11, i32 11, i32 11, i32 11>
-  %bres_6 = sub nsw <8 x i32> %bsh_6, <i32 384, i32 384, i32 384, i32 384, i32 384, i32 384, i32 384, i32 384>
-  %bc0_6 = call <8 x i32> @llvm.smax.v8i32(<8 x i32> %bres_6, <8 x i32> zeroinitializer)
-  %bc1_6 = call <8 x i32> @llvm.smin.v8i32(<8 x i32> %bc0_6, <8 x i32> <i32 255, i32 255, i32 255, i32 255, i32 255, i32 255, i32 255, i32 255>)
-  %bout_6 = trunc <8 x i32> %bc1_6 to <8 x i8>
-  %d166_0 = getelementptr inbounds i8, ptr %dp166, i64 %x166_64
-  %d166_1 = getelementptr inbounds i8, ptr %dp166, i64 %x166_8
-  store <8 x i8> %aout_6, ptr %d166_0, align 1
-  store <8 x i8> %bout_6, ptr %d166_1, align 1
-  %x166_n = add nuw nsw i32 %x166, 16
-  br label %col16_6
-row16_6_n:
-  %ip166_n = getelementptr inbounds i16, ptr %ip166, i64 %bw64
-  %dp166_n = getelementptr inbounds i8, ptr %dp166, i64 %ds64
-  %y166_n = add nuw nsw i32 %y166, 1
-  br label %row16_6
-
-; Fast 6-tap 8-pixel-wide 2D vertical SMULL/SMLAL path
+; Fast 6-tap 2-row unrolled 8-pixel-wide 2D vertical SMULL/SMLAL path (7 loads per 2 rows = 42% fewer loads!)
 row8_6:
-  %y86 = phi i32 [ 0, %chk_8_taps ], [ %y86_n, %row8_6_n ]
-  %ip86 = phi ptr [ %im_buf, %chk_8_taps ], [ %ip86_n, %row8_6_n ]
-  %dp86 = phi ptr [ %dst, %chk_8_taps ], [ %dp86_n, %row8_6_n ]
+  %y86 = phi i32 [ 0, %chk_16 ], [ %y86_n, %row8_6_n ]
+  %ip86 = phi ptr [ %im_buf, %chk_16 ], [ %ip86_n, %row8_6_n ]
+  %dp86 = phi ptr [ %dst, %chk_16 ], [ %dp86_n, %row8_6_n ]
   %yd86 = icmp sge i32 %y86, %bh
   br i1 %yd86, label %exit, label %row8_6_p
 row8_6_p:
@@ -2653,6 +3067,8 @@ row8_6_p:
   %r4_6 = getelementptr inbounds i16, ptr %ip86, i64 %bw4
   %r5_6 = getelementptr inbounds i16, ptr %ip86, i64 %bw5
   %r6_6 = getelementptr inbounds i16, ptr %ip86, i64 %bw6
+  %r7_6 = getelementptr inbounds i16, ptr %ip86, i64 %bw7
+  %dp86_1 = getelementptr inbounds i8, ptr %dp86, i64 %ds64
   br label %col8_6
 col8_6:
   %x86 = phi i32 [ 0, %row8_6_p ], [ %x86_n, %col8_6_b ]
@@ -2666,18 +3082,22 @@ col8_6_b:
   %s4p6 = getelementptr inbounds i16, ptr %r4_6, i64 %x86_64
   %s5p6 = getelementptr inbounds i16, ptr %r5_6, i64 %x86_64
   %s6p6 = getelementptr inbounds i16, ptr %r6_6, i64 %x86_64
+  %s7p6 = getelementptr inbounds i16, ptr %r7_6, i64 %x86_64
   %e1_16 = load <8 x i16>, ptr %s1p6, align 2
   %e2_16 = load <8 x i16>, ptr %s2p6, align 2
   %e3_16 = load <8 x i16>, ptr %s3p6, align 2
   %e4_16 = load <8 x i16>, ptr %s4p6, align 2
   %e5_16 = load <8 x i16>, ptr %s5p6, align 2
   %e6_16 = load <8 x i16>, ptr %s6p6, align 2
+  %e7_16 = load <8 x i16>, ptr %s7p6, align 2
   %e1 = sext <8 x i16> %e1_16 to <8 x i32>
   %e2 = sext <8 x i16> %e2_16 to <8 x i32>
   %e3 = sext <8 x i16> %e3_16 to <8 x i32>
   %e4 = sext <8 x i16> %e4_16 to <8 x i32>
   %e5 = sext <8 x i16> %e5_16 to <8 x i32>
   %e6 = sext <8 x i16> %e6_16 to <8 x i32>
+  %e7 = sext <8 x i16> %e7_16 to <8 x i32>
+  ; Row y: e1..e6
   %em1 = mul nsw <8 x i32> %e1, %vt1
   %em2 = mul nsw <8 x i32> %e2, %vt2
   %em3 = mul nsw <8 x i32> %e3, %vt3
@@ -2689,27 +3109,49 @@ col8_6_b:
   %ea4 = add nsw <8 x i32> %ea3, %em4
   %ea5 = add nsw <8 x i32> %ea4, %em5
   %esum0 = add nsw <8 x i32> %ea5, %em6
-  %esum = add nsw <8 x i32> %esum0, <i32 525312, i32 525312, i32 525312, i32 525312, i32 525312, i32 525312, i32 525312, i32 525312>
-  %esh = ashr <8 x i32> %esum, <i32 11, i32 11, i32 11, i32 11, i32 11, i32 11, i32 11, i32 11>
-  %eres = sub nsw <8 x i32> %esh, <i32 384, i32 384, i32 384, i32 384, i32 384, i32 384, i32 384, i32 384>
-  %ec0 = call <8 x i32> @llvm.smax.v8i32(<8 x i32> %eres, <8 x i32> zeroinitializer)
-  %ec1 = call <8 x i32> @llvm.smin.v8i32(<8 x i32> %ec0, <8 x i32> <i32 255, i32 255, i32 255, i32 255, i32 255, i32 255, i32 255, i32 255>)
-  %eout = trunc <8 x i32> %ec1 to <8 x i8>
+  %esum = add nsw <8 x i32> %esum0, <i32 -261120, i32 -261120, i32 -261120, i32 -261120, i32 -261120, i32 -261120, i32 -261120, i32 -261120>
+  %eres = ashr <8 x i32> %esum, <i32 11, i32 11, i32 11, i32 11, i32 11, i32 11, i32 11, i32 11>
+  %eres16 = trunc <8 x i32> %eres to <8 x i16>
+  %ec0 = call <8 x i16> @llvm.smax.v8i16(<8 x i16> %eres16, <8 x i16> zeroinitializer)
+  %ec1 = call <8 x i16> @llvm.smin.v8i16(<8 x i16> %ec0, <8 x i16> <i16 255, i16 255, i16 255, i16 255, i16 255, i16 255, i16 255, i16 255>)
+  %eout = trunc <8 x i16> %ec1 to <8 x i8>
   %d86p = getelementptr inbounds i8, ptr %dp86, i64 %x86_64
   store <8 x i8> %eout, ptr %d86p, align 1
+  ; Row y+1: e2..e7 (reuses e2..e6 already in NEON regs!)
+  %fm1 = mul nsw <8 x i32> %e2, %vt1
+  %fm2 = mul nsw <8 x i32> %e3, %vt2
+  %fm3 = mul nsw <8 x i32> %e4, %vt3
+  %fm4 = mul nsw <8 x i32> %e5, %vt4
+  %fm5 = mul nsw <8 x i32> %e6, %vt5
+  %fm6 = mul nsw <8 x i32> %e7, %vt6
+  %fa2 = add nsw <8 x i32> %fm1, %fm2
+  %fa3 = add nsw <8 x i32> %fa2, %fm3
+  %fa4 = add nsw <8 x i32> %fa3, %fm4
+  %fa5 = add nsw <8 x i32> %fa4, %fm5
+  %fsum0 = add nsw <8 x i32> %fa5, %fm6
+  %fsum = add nsw <8 x i32> %fsum0, <i32 -261120, i32 -261120, i32 -261120, i32 -261120, i32 -261120, i32 -261120, i32 -261120, i32 -261120>
+  %fres = ashr <8 x i32> %fsum, <i32 11, i32 11, i32 11, i32 11, i32 11, i32 11, i32 11, i32 11>
+  %fres16 = trunc <8 x i32> %fres to <8 x i16>
+  %fc0 = call <8 x i16> @llvm.smax.v8i16(<8 x i16> %fres16, <8 x i16> zeroinitializer)
+  %fc1 = call <8 x i16> @llvm.smin.v8i16(<8 x i16> %fc0, <8 x i16> <i16 255, i16 255, i16 255, i16 255, i16 255, i16 255, i16 255, i16 255>)
+  %fout = trunc <8 x i16> %fc1 to <8 x i8>
+  %d86p1 = getelementptr inbounds i8, ptr %dp86_1, i64 %x86_64
+  store <8 x i8> %fout, ptr %d86p1, align 1
   %x86_n = add nuw nsw i32 %x86, 8
   br label %col8_6
 row8_6_n:
-  %ip86_n = getelementptr inbounds i16, ptr %ip86, i64 %bw64
-  %dp86_n = getelementptr inbounds i8, ptr %dp86, i64 %ds64
-  %y86_n = add nuw nsw i32 %y86, 1
+  %ip86_n = getelementptr inbounds i16, ptr %ip86, i64 %bw2
+  %dp86_n = getelementptr inbounds i8, ptr %dp86, i64 %ds2_64
+  %y86_n = add nuw nsw i32 %y86, 2
   br label %row8_6
 
 ; 16-pixel-wide unrolled <8 x i32> x 2 SIMD path for bw in {16, 32, 64}
 row16:
-  %y16 = phi i32 [ 0, %chk_16_taps ], [ %y16_n, %row16_n ]
-  %ip16 = phi ptr [ %im_buf, %chk_16_taps ], [ %ip16_n, %row16_n ]
-  %dp16 = phi ptr [ %dst, %chk_16_taps ], [ %dp16_n, %row16_n ]
+  ret void
+row16_dead:
+  %y16 = phi i32 [ %y16_n, %row16_n ]
+  %ip16 = phi ptr [ %ip16_n, %row16_n ]
+  %dp16 = phi ptr [ %dp16_n, %row16_n ]
   %yd16 = icmp sge i32 %y16, %bh
   br i1 %yd16, label %exit, label %row16_p
 row16_p:
@@ -2830,15 +3272,16 @@ row16_n:
   %ip16_n = getelementptr inbounds i16, ptr %ip16, i64 %bw64
   %dp16_n = getelementptr inbounds i8, ptr %dp16, i64 %ds64
   %y16_n = add nuw nsw i32 %y16, 1
-  br label %row16
+  br label %row16_dead
 
 row8:
-  %y = phi i32 [ 0, %chk_8_taps ], [ %y_n, %row8_n ]
-  %ip = phi ptr [ %im_buf, %chk_8_taps ], [ %ip_n, %row8_n ]
-  %dp = phi ptr [ %dst, %chk_8_taps ], [ %dp_n, %row8_n ]
+  %y = phi i32 [ 0, %chk_16 ], [ %y_n, %row8_n ]
+  %ip = phi ptr [ %im_buf, %chk_16 ], [ %ip_n, %row8_n ]
+  %dp = phi ptr [ %dst, %chk_16 ], [ %dp_n, %row8_n ]
   %yd = icmp sge i32 %y, %bh
   br i1 %yd, label %exit, label %row8_p
 row8_p:
+  %bw8 = shl i64 %bw64, 3
   %r1 = getelementptr inbounds i16, ptr %ip, i64 %bw64
   %r2 = getelementptr inbounds i16, ptr %ip, i64 %bw2
   %r3 = getelementptr inbounds i16, ptr %ip, i64 %bw3
@@ -2846,6 +3289,8 @@ row8_p:
   %r5 = getelementptr inbounds i16, ptr %ip, i64 %bw5
   %r6 = getelementptr inbounds i16, ptr %ip, i64 %bw6
   %r7 = getelementptr inbounds i16, ptr %ip, i64 %bw7
+  %r8 = getelementptr inbounds i16, ptr %ip, i64 %bw8
+  %dp_1 = getelementptr inbounds i8, ptr %dp, i64 %ds64
   br label %col8
 col8:
   %x = phi i32 [ 0, %row8_p ], [ %x_n, %col8_b ]
@@ -2861,6 +3306,7 @@ col8_b:
   %s5p = getelementptr inbounds i16, ptr %r5, i64 %x64
   %s6p = getelementptr inbounds i16, ptr %r6, i64 %x64
   %s7p = getelementptr inbounds i16, ptr %r7, i64 %x64
+  %s8p = getelementptr inbounds i16, ptr %r8, i64 %x64
   %v0_16 = load <8 x i16>, ptr %s0p, align 2
   %v1_16 = load <8 x i16>, ptr %s1p, align 2
   %v2_16 = load <8 x i16>, ptr %s2p, align 2
@@ -2869,6 +3315,7 @@ col8_b:
   %v5_16 = load <8 x i16>, ptr %s5p, align 2
   %v6_16 = load <8 x i16>, ptr %s6p, align 2
   %v7_16 = load <8 x i16>, ptr %s7p, align 2
+  %v8_16 = load <8 x i16>, ptr %s8p, align 2
   %v0 = sext <8 x i16> %v0_16 to <8 x i32>
   %v1 = sext <8 x i16> %v1_16 to <8 x i32>
   %v2 = sext <8 x i16> %v2_16 to <8 x i32>
@@ -2877,6 +3324,7 @@ col8_b:
   %v5 = sext <8 x i16> %v5_16 to <8 x i32>
   %v6 = sext <8 x i16> %v6_16 to <8 x i32>
   %v7 = sext <8 x i16> %v7_16 to <8 x i32>
+  %v8 = sext <8 x i16> %v8_16 to <8 x i32>
   %m0 = mul nsw <8 x i32> %v0, %vt0
   %m1 = mul nsw <8 x i32> %v1, %vt1
   %m2 = mul nsw <8 x i32> %v2, %vt2
@@ -2892,20 +3340,43 @@ col8_b:
   %a03 = add nsw <8 x i32> %a01, %a23
   %a47 = add nsw <8 x i32> %a45, %a67
   %sum0 = add nsw <8 x i32> %a03, %a47
-  %sum = add nsw <8 x i32> %sum0, <i32 525312, i32 525312, i32 525312, i32 525312, i32 525312, i32 525312, i32 525312, i32 525312>
-  %sh = ashr <8 x i32> %sum, <i32 11, i32 11, i32 11, i32 11, i32 11, i32 11, i32 11, i32 11>
-  %res = sub nsw <8 x i32> %sh, <i32 384, i32 384, i32 384, i32 384, i32 384, i32 384, i32 384, i32 384>
-  %c0 = call <8 x i32> @llvm.smax.v8i32(<8 x i32> %res, <8 x i32> zeroinitializer)
-  %c1 = call <8 x i32> @llvm.smin.v8i32(<8 x i32> %c0, <8 x i32> <i32 255, i32 255, i32 255, i32 255, i32 255, i32 255, i32 255, i32 255>)
-  %out = trunc <8 x i32> %c1 to <8 x i8>
+  %sum = add nsw <8 x i32> %sum0, <i32 -261120, i32 -261120, i32 -261120, i32 -261120, i32 -261120, i32 -261120, i32 -261120, i32 -261120>
+  %res = ashr <8 x i32> %sum, <i32 11, i32 11, i32 11, i32 11, i32 11, i32 11, i32 11, i32 11>
+  %res16 = trunc <8 x i32> %res to <8 x i16>
+  %c0 = call <8 x i16> @llvm.smax.v8i16(<8 x i16> %res16, <8 x i16> zeroinitializer)
+  %c1 = call <8 x i16> @llvm.smin.v8i16(<8 x i16> %c0, <8 x i16> <i16 255, i16 255, i16 255, i16 255, i16 255, i16 255, i16 255, i16 255>)
+  %out = trunc <8 x i16> %c1 to <8 x i8>
+  %n0 = mul nsw <8 x i32> %v1, %vt0
+  %n1 = mul nsw <8 x i32> %v2, %vt1
+  %n2 = mul nsw <8 x i32> %v3, %vt2
+  %n3 = mul nsw <8 x i32> %v4, %vt3
+  %n4 = mul nsw <8 x i32> %v5, %vt4
+  %n5 = mul nsw <8 x i32> %v6, %vt5
+  %n6 = mul nsw <8 x i32> %v7, %vt6
+  %n7 = mul nsw <8 x i32> %v8, %vt7
+  %b01 = add nsw <8 x i32> %n0, %n1
+  %b23 = add nsw <8 x i32> %n2, %n3
+  %b45 = add nsw <8 x i32> %n4, %n5
+  %b67 = add nsw <8 x i32> %n6, %n7
+  %b03 = add nsw <8 x i32> %b01, %b23
+  %b47 = add nsw <8 x i32> %b45, %b67
+  %sumb0 = add nsw <8 x i32> %b03, %b47
+  %sumb = add nsw <8 x i32> %sumb0, <i32 -261120, i32 -261120, i32 -261120, i32 -261120, i32 -261120, i32 -261120, i32 -261120, i32 -261120>
+  %resb = ashr <8 x i32> %sumb, <i32 11, i32 11, i32 11, i32 11, i32 11, i32 11, i32 11, i32 11>
+  %resb16 = trunc <8 x i32> %resb to <8 x i16>
+  %c0b = call <8 x i16> @llvm.smax.v8i16(<8 x i16> %resb16, <8 x i16> zeroinitializer)
+  %c1b = call <8 x i16> @llvm.smin.v8i16(<8 x i16> %c0b, <8 x i16> <i16 255, i16 255, i16 255, i16 255, i16 255, i16 255, i16 255, i16 255>)
+  %outb = trunc <8 x i16> %c1b to <8 x i8>
   %d0p = getelementptr inbounds i8, ptr %dp, i64 %x64
+  %d1p = getelementptr inbounds i8, ptr %dp_1, i64 %x64
   store <8 x i8> %out, ptr %d0p, align 1
+  store <8 x i8> %outb, ptr %d1p, align 1
   %x_n = add nuw nsw i32 %x, 8
   br label %col8
 row8_n:
-  %ip_n = getelementptr inbounds i16, ptr %ip, i64 %bw64
-  %dp_n = getelementptr inbounds i8, ptr %dp, i64 %ds64
-  %y_n = add nuw nsw i32 %y, 1
+  %ip_n = getelementptr inbounds i16, ptr %ip, i64 %bw2
+  %dp_n = getelementptr inbounds i8, ptr %dp, i64 %ds2_64
+  %y_n = add nuw nsw i32 %y, 2
   br label %row8
 
 row4_init:
@@ -3097,7 +3568,7 @@ do_x_pad:
   %hx_px0 = sub i32 %ix, 3
   %hx_pw = add i32 %bw, 7
   call void @avm_mc_pad_rect(ptr %ref, i32 %ref_stride, i32 %ref_w, i32 %ref_h, ptr %pad_buf, i32 72, i32 %hx_px0, i32 %iy, i32 %hx_pw, i32 %bh)
-  call void @avm_mc_h_fast(ptr %pad_buf, i32 72, ptr %dst, i32 %dst_stride, i32 %bw, i32 %bh, ptr %xf)
+  call void @avm_mc_h_usdot(ptr %pad_buf, i32 72, ptr %dst, i32 %dst_stride, i32 %bw, i32 %bh, ptr %xf)
   ret void
 do_x_fast:
   %hx_off0 = mul i32 %iy, %ref_stride
@@ -3105,7 +3576,7 @@ do_x_fast:
   %hx_off = add i32 %hx_off0, %hx_ix3
   %hx_off64 = sext i32 %hx_off to i64
   %hx_src = getelementptr inbounds i8, ptr %ref, i64 %hx_off64
-  call void @avm_mc_h_fast(ptr %hx_src, i32 %ref_stride, ptr %dst, i32 %dst_stride, i32 %bw, i32 %bh, ptr %xf)
+  call void @avm_mc_h_usdot(ptr %hx_src, i32 %ref_stride, ptr %dst, i32 %dst_stride, i32 %bw, i32 %bh, ptr %xf)
   ret void
 hx_y:
   %hy = phi i32 [ 0, %do_x_pad_chk ], [ %hy_n, %hx_yn ]
@@ -3262,7 +3733,7 @@ do_2d_pad:
   %d2_py0 = sub i32 %iy, 3
   %d2_pw = add i32 %bw, 7
   call void @avm_mc_pad_rect(ptr %ref, i32 %ref_stride, i32 %ref_w, i32 %ref_h, ptr %pad_buf, i32 72, i32 %d2_px0, i32 %d2_py0, i32 %d2_pw, i32 %im_h)
-  call void @avm_mc_2d_h_fast(ptr %pad_buf, i32 72, ptr %im_buf, i32 %bw, i32 %im_h, ptr %xf)
+  call void @avm_mc_2d_h_usdot(ptr %pad_buf, i32 72, ptr %im_buf, i32 %bw, i32 %im_h, ptr %xf)
   call void @avm_mc_2d_v_fast(ptr %im_buf, ptr %dst, i32 %dst_stride, i32 %bw, i32 %bh, ptr %yf)
   ret void
 do_2d_fast:
@@ -3286,7 +3757,7 @@ do_2d_fast:
   %d2_bw64 = zext i32 %bw to i64
   %d2_im_off = select i1 %d2_skip2, i64 %d2_bw64, i64 0
   %d2_im_dst = getelementptr inbounds i16, ptr %im_buf, i64 %d2_im_off
-  call void @avm_mc_2d_h_fast(ptr %d2_src, i32 %ref_stride, ptr %d2_im_dst, i32 %bw, i32 %d2_imh, ptr %xf)
+  call void @avm_mc_2d_h_usdot(ptr %d2_src, i32 %ref_stride, ptr %d2_im_dst, i32 %bw, i32 %d2_imh, ptr %xf)
   call void @avm_mc_2d_v_fast(ptr %im_buf, ptr %dst, i32 %dst_stride, i32 %bw, i32 %bh, ptr %yf)
   ret void
 d2h_y:
@@ -4182,7 +4653,219 @@ prep:
   %m1 = sub i32 0, %step
   %m2 = shl i32 %m1, 1
   %is_h_edge = icmp eq i32 %line_stride, 1
-  br i1 %is_h_edge, label %horz_simd, label %line_loop
+  br i1 %is_h_edge, label %horz_simd, label %chk_v_simd
+
+chk_v_simd:
+  %is_v_step1 = icmp eq i32 %step, 1
+  br i1 %is_v_step1, label %vert_simd, label %line_loop
+
+; Fast <4 x i32> SIMD path for vertical edges (step == 1, 4x4 byte transpose!)
+vert_simd:
+  %ls64 = sext i32 %line_stride to i64
+  %ls2 = shl i64 %ls64, 1
+  %ls3 = add i64 %ls2, %ls64
+  %vr0p = getelementptr inbounds i8, ptr %s0, i64 -2
+  %vr1p = getelementptr inbounds i8, ptr %vr0p, i64 %ls64
+  %vr2p = getelementptr inbounds i8, ptr %vr0p, i64 %ls2
+  %vr3p = getelementptr inbounds i8, ptr %vr0p, i64 %ls3
+  %vr0 = load <4 x i8>, ptr %vr0p, align 1
+  %vr1 = load <4 x i8>, ptr %vr1p, align 1
+  %vr2 = load <4 x i8>, ptr %vr2p, align 1
+  %vr3 = load <4 x i8>, ptr %vr3p, align 1
+  %vr01 = shufflevector <4 x i8> %vr0, <4 x i8> %vr1, <8 x i32> <i32 0, i32 4, i32 1, i32 5, i32 2, i32 6, i32 3, i32 7>
+  %vr23 = shufflevector <4 x i8> %vr2, <4 x i8> %vr3, <8 x i32> <i32 0, i32 4, i32 1, i32 5, i32 2, i32 6, i32 3, i32 7>
+  %vtm2_8 = shufflevector <8 x i8> %vr01, <8 x i8> %vr23, <4 x i32> <i32 0, i32 1, i32 8, i32 9>
+  %vtm1_8 = shufflevector <8 x i8> %vr01, <8 x i8> %vr23, <4 x i32> <i32 2, i32 3, i32 10, i32 11>
+  %vt0_8  = shufflevector <8 x i8> %vr01, <8 x i8> %vr23, <4 x i32> <i32 4, i32 5, i32 12, i32 13>
+  %vtp1_8 = shufflevector <8 x i8> %vr01, <8 x i8> %vr23, <4 x i32> <i32 6, i32 7, i32 14, i32 15>
+  %vtm2 = zext <4 x i8> %vtm2_8 to <4 x i32>
+  %vtm1 = zext <4 x i8> %vtm1_8 to <4 x i32>
+  %vt0  = zext <4 x i8> %vt0_8 to <4 x i32>
+  %vtp1 = zext <4 x i8> %vtp1_8 to <4 x i32>
+  %vd0 = sub nsw <4 x i32> %vt0, %vtm1
+  %vd1 = mul nsw <4 x i32> %vd0, <i32 3, i32 3, i32 3, i32 3>
+  %vd2 = sub nsw <4 x i32> %vtp1, %vtm2
+  %vd3 = sub nsw <4 x i32> %vd1, %vd2
+  %vd4 = shl nsw <4 x i32> %vd3, <i32 2, i32 2, i32 2, i32 2>
+  %vvnqc_i = insertelement <4 x i32> poison, i32 %nqclamp, i64 0
+  %vvnqc = shufflevector <4 x i32> %vvnqc_i, <4 x i32> poison, <4 x i32> zeroinitializer
+  %vvqc_i = insertelement <4 x i32> poison, i32 %qclamp, i64 0
+  %vvqc = shufflevector <4 x i32> %vvqc_i, <4 x i32> poison, <4 x i32> zeroinitializer
+  %vdm0 = call <4 x i32> @llvm.smax.v4i32(<4 x i32> %vd4, <4 x i32> %vvnqc)
+  %vdm2 = call <4 x i32> @llvm.smin.v4i32(<4 x i32> %vdm0, <4 x i32> %vvqc)
+  %vdm_i128 = bitcast <4 x i32> %vdm2 to i128
+  %vdm_zero = icmp eq i128 %vdm_i128, 0
+  br i1 %vdm_zero, label %exit, label %vert_simd_go
+vert_simd_go:
+  %vvmn_i = insertelement <4 x i32> poison, i32 %mult_n, i64 0
+  %vvmn = shufflevector <4 x i32> %vvmn_i, <4 x i32> poison, <4 x i32> zeroinitializer
+  %vvmp_i = insertelement <4 x i32> poison, i32 %mult_p, i64 0
+  %vvmp = shufflevector <4 x i32> %vvmp_i, <4 x i32> poison, <4 x i32> zeroinitializer
+  %vdm2_n = mul nsw <4 x i32> %vdm2, %vvmn
+  %vdm2_p = mul nsw <4 x i32> %vdm2, %vvmp
+  %v_w1 = icmp eq i32 %w_neg, 1
+  %v_f1 = icmp eq i32 %flt, 1
+  %v_11 = and i1 %v_w1, %v_f1
+  br i1 %v_11, label %v_do_11, label %v_chk_22
+v_chk_22:
+  %v_w2 = icmp eq i32 %w_neg, 2
+  %v_f2 = icmp eq i32 %flt, 2
+  %v_22 = and i1 %v_w2, %v_f2
+  br i1 %v_22, label %v_do_22, label %v_gen_init
+
+; General <4 x i32> SIMD vertical loop for any (w_neg, flt) in 1..8 (step == 1)!
+v_gen_init:
+  %vs0_1 = getelementptr inbounds i8, ptr %s0, i64 %ls64
+  %vs0_2 = getelementptr inbounds i8, ptr %s0, i64 %ls2
+  %vs0_3 = getelementptr inbounds i8, ptr %s0, i64 %ls3
+  br label %vneg_loop
+vneg_loop:
+  %vni = phi i32 [ 0, %v_gen_init ], [ %vni_n, %vneg_loop ]
+  %vnk = sub i32 %w_neg, %vni
+  %vvnk_i = insertelement <4 x i32> poison, i32 %vnk, i64 0
+  %vvnk = shufflevector <4 x i32> %vvnk_i, <4 x i32> poison, <4 x i32> zeroinitializer
+  %vnp0 = mul nsw <4 x i32> %vdm2_n, %vvnk
+  %vnp1 = add nsw <4 x i32> %vnp0, <i32 1024, i32 1024, i32 1024, i32 1024>
+  %vnp2 = ashr <4 x i32> %vnp1, <i32 11, i32 11, i32 11, i32 11>
+  %vnio = sub i32 -1, %vni
+  %vnio64 = sext i32 %vnio to i64
+  %vnp_0 = getelementptr inbounds i8, ptr %s0, i64 %vnio64
+  %vnp_1 = getelementptr inbounds i8, ptr %vs0_1, i64 %vnio64
+  %vnp_2 = getelementptr inbounds i8, ptr %vs0_2, i64 %vnio64
+  %vnp_3 = getelementptr inbounds i8, ptr %vs0_3, i64 %vnio64
+  %vnb0 = load i8, ptr %vnp_0, align 1
+  %vnb1 = load i8, ptr %vnp_1, align 1
+  %vnb2 = load i8, ptr %vnp_2, align 1
+  %vnb3 = load i8, ptr %vnp_3, align 1
+  %vnv0 = insertelement <4 x i8> poison, i8 %vnb0, i64 0
+  %vnv1 = insertelement <4 x i8> %vnv0, i8 %vnb1, i64 1
+  %vnv2 = insertelement <4 x i8> %vnv1, i8 %vnb2, i64 2
+  %vnv3 = insertelement <4 x i8> %vnv2, i8 %vnb3, i64 3
+  %vnv = zext <4 x i8> %vnv3 to <4 x i32>
+  %vnvs = add nsw <4 x i32> %vnv, %vnp2
+  %vnc0 = call <4 x i32> @llvm.smax.v4i32(<4 x i32> %vnvs, <4 x i32> zeroinitializer)
+  %vnc1 = call <4 x i32> @llvm.smin.v4i32(<4 x i32> %vnc0, <4 x i32> <i32 255, i32 255, i32 255, i32 255>)
+  %vno = trunc <4 x i32> %vnc1 to <4 x i8>
+  %vno0 = extractelement <4 x i8> %vno, i64 0
+  %vno1 = extractelement <4 x i8> %vno, i64 1
+  %vno2 = extractelement <4 x i8> %vno, i64 2
+  %vno3 = extractelement <4 x i8> %vno, i64 3
+  store i8 %vno0, ptr %vnp_0, align 1
+  store i8 %vno1, ptr %vnp_1, align 1
+  store i8 %vno2, ptr %vnp_2, align 1
+  store i8 %vno3, ptr %vnp_3, align 1
+  %vni_n = add nuw nsw i32 %vni, 1
+  %vnd = icmp sge i32 %vni_n, %w_neg
+  br i1 %vnd, label %vpos_loop, label %vneg_loop
+vpos_loop:
+  %vpi = phi i32 [ 0, %vneg_loop ], [ %vpi_n, %vpos_loop ]
+  %vpk = sub i32 %flt, %vpi
+  %vvpk_i = insertelement <4 x i32> poison, i32 %vpk, i64 0
+  %vvpk = shufflevector <4 x i32> %vvpk_i, <4 x i32> poison, <4 x i32> zeroinitializer
+  %vpp0 = mul nsw <4 x i32> %vdm2_p, %vvpk
+  %vpp1 = add nsw <4 x i32> %vpp0, <i32 1024, i32 1024, i32 1024, i32 1024>
+  %vpp2 = ashr <4 x i32> %vpp1, <i32 11, i32 11, i32 11, i32 11>
+  %vpio64 = zext i32 %vpi to i64
+  %vpp_0 = getelementptr inbounds i8, ptr %s0, i64 %vpio64
+  %vpp_1 = getelementptr inbounds i8, ptr %vs0_1, i64 %vpio64
+  %vpp_2 = getelementptr inbounds i8, ptr %vs0_2, i64 %vpio64
+  %vpp_3 = getelementptr inbounds i8, ptr %vs0_3, i64 %vpio64
+  %vpb0 = load i8, ptr %vpp_0, align 1
+  %vpb1 = load i8, ptr %vpp_1, align 1
+  %vpb2 = load i8, ptr %vpp_2, align 1
+  %vpb3 = load i8, ptr %vpp_3, align 1
+  %vpv0 = insertelement <4 x i8> poison, i8 %vpb0, i64 0
+  %vpv1 = insertelement <4 x i8> %vpv0, i8 %vpb1, i64 1
+  %vpv2 = insertelement <4 x i8> %vpv1, i8 %vpb2, i64 2
+  %vpv3 = insertelement <4 x i8> %vpv2, i8 %vpb3, i64 3
+  %vpv = zext <4 x i8> %vpv3 to <4 x i32>
+  %vpvs = sub nsw <4 x i32> %vpv, %vpp2
+  %vpc0 = call <4 x i32> @llvm.smax.v4i32(<4 x i32> %vpvs, <4 x i32> zeroinitializer)
+  %vpc1 = call <4 x i32> @llvm.smin.v4i32(<4 x i32> %vpc0, <4 x i32> <i32 255, i32 255, i32 255, i32 255>)
+  %vpo = trunc <4 x i32> %vpc1 to <4 x i8>
+  %vpo0 = extractelement <4 x i8> %vpo, i64 0
+  %vpo1 = extractelement <4 x i8> %vpo, i64 1
+  %vpo2 = extractelement <4 x i8> %vpo, i64 2
+  %vpo3 = extractelement <4 x i8> %vpo, i64 3
+  store i8 %vpo0, ptr %vpp_0, align 1
+  store i8 %vpo1, ptr %vpp_1, align 1
+  store i8 %vpo2, ptr %vpp_2, align 1
+  store i8 %vpo3, ptr %vpp_3, align 1
+  %vpi_n = add nuw nsw i32 %vpi, 1
+  %vpd = icmp sge i32 %vpi_n, %flt
+  br i1 %vpd, label %exit, label %vpos_loop
+
+v_do_11:
+  %v1n1 = add nsw <4 x i32> %vdm2_n, <i32 1024, i32 1024, i32 1024, i32 1024>
+  %v1n2 = ashr <4 x i32> %v1n1, <i32 11, i32 11, i32 11, i32 11>
+  %v1p1 = add nsw <4 x i32> %vdm2_p, <i32 1024, i32 1024, i32 1024, i32 1024>
+  %v1p2 = ashr <4 x i32> %v1p1, <i32 11, i32 11, i32 11, i32 11>
+  %v1_m1 = add nsw <4 x i32> %vtm1, %v1n2
+  %v1_q0 = sub nsw <4 x i32> %vt0, %v1p2
+  %v1_m1c0 = call <4 x i32> @llvm.smax.v4i32(<4 x i32> %v1_m1, <4 x i32> zeroinitializer)
+  %v1_m1c1 = call <4 x i32> @llvm.smin.v4i32(<4 x i32> %v1_m1c0, <4 x i32> <i32 255, i32 255, i32 255, i32 255>)
+  %v1_q0c0 = call <4 x i32> @llvm.smax.v4i32(<4 x i32> %v1_q0, <4 x i32> zeroinitializer)
+  %v1_q0c1 = call <4 x i32> @llvm.smin.v4i32(<4 x i32> %v1_q0c0, <4 x i32> <i32 255, i32 255, i32 255, i32 255>)
+  %v1_m1_8 = trunc <4 x i32> %v1_m1c1 to <4 x i8>
+  %v1_q0_8 = trunc <4 x i32> %v1_q0c1 to <4 x i8>
+  %v1_pairs = shufflevector <4 x i8> %v1_m1_8, <4 x i8> %v1_q0_8, <8 x i32> <i32 0, i32 4, i32 1, i32 5, i32 2, i32 6, i32 3, i32 7>
+  %v1_p16 = bitcast <8 x i8> %v1_pairs to <4 x i16>
+  %v1_w0 = extractelement <4 x i16> %v1_p16, i64 0
+  %v1_w1 = extractelement <4 x i16> %v1_p16, i64 1
+  %v1_w2 = extractelement <4 x i16> %v1_p16, i64 2
+  %v1_w3 = extractelement <4 x i16> %v1_p16, i64 3
+  %v1_d0 = getelementptr inbounds i8, ptr %s0, i64 -1
+  %v1_d1 = getelementptr inbounds i8, ptr %v1_d0, i64 %ls64
+  %v1_d2 = getelementptr inbounds i8, ptr %v1_d0, i64 %ls2
+  %v1_d3 = getelementptr inbounds i8, ptr %v1_d0, i64 %ls3
+  store i16 %v1_w0, ptr %v1_d0, align 1
+  store i16 %v1_w1, ptr %v1_d1, align 1
+  store i16 %v1_w2, ptr %v1_d2, align 1
+  store i16 %v1_w3, ptr %v1_d3, align 1
+  ret void
+
+v_do_22:
+  %v2_n2 = shl nsw <4 x i32> %vdm2_n, <i32 1, i32 1, i32 1, i32 1>
+  %v2_p2 = shl nsw <4 x i32> %vdm2_p, <i32 1, i32 1, i32 1, i32 1>
+  %v2_an0 = add nsw <4 x i32> %v2_n2, <i32 1024, i32 1024, i32 1024, i32 1024>
+  %v2_an1 = add nsw <4 x i32> %vdm2_n, <i32 1024, i32 1024, i32 1024, i32 1024>
+  %v2_ap0 = add nsw <4 x i32> %v2_p2, <i32 1024, i32 1024, i32 1024, i32 1024>
+  %v2_ap1 = add nsw <4 x i32> %vdm2_p, <i32 1024, i32 1024, i32 1024, i32 1024>
+  %v2_dn0 = ashr <4 x i32> %v2_an0, <i32 11, i32 11, i32 11, i32 11>
+  %v2_dn1 = ashr <4 x i32> %v2_an1, <i32 11, i32 11, i32 11, i32 11>
+  %v2_dp0 = ashr <4 x i32> %v2_ap0, <i32 11, i32 11, i32 11, i32 11>
+  %v2_dp1 = ashr <4 x i32> %v2_ap1, <i32 11, i32 11, i32 11, i32 11>
+  %v2_m2 = add nsw <4 x i32> %vtm2, %v2_dn1
+  %v2_m1 = add nsw <4 x i32> %vtm1, %v2_dn0
+  %v2_q0 = sub nsw <4 x i32> %vt0,  %v2_dp0
+  %v2_q1 = sub nsw <4 x i32> %vtp1, %v2_dp1
+  %v2_m2c0 = call <4 x i32> @llvm.smax.v4i32(<4 x i32> %v2_m2, <4 x i32> zeroinitializer)
+  %v2_m2c1 = call <4 x i32> @llvm.smin.v4i32(<4 x i32> %v2_m2c0, <4 x i32> <i32 255, i32 255, i32 255, i32 255>)
+  %v2_m1c0 = call <4 x i32> @llvm.smax.v4i32(<4 x i32> %v2_m1, <4 x i32> zeroinitializer)
+  %v2_m1c1 = call <4 x i32> @llvm.smin.v4i32(<4 x i32> %v2_m1c0, <4 x i32> <i32 255, i32 255, i32 255, i32 255>)
+  %v2_q0c0 = call <4 x i32> @llvm.smax.v4i32(<4 x i32> %v2_q0, <4 x i32> zeroinitializer)
+  %v2_q0c1 = call <4 x i32> @llvm.smin.v4i32(<4 x i32> %v2_q0c0, <4 x i32> <i32 255, i32 255, i32 255, i32 255>)
+  %v2_q1c0 = call <4 x i32> @llvm.smax.v4i32(<4 x i32> %v2_q1, <4 x i32> zeroinitializer)
+  %v2_q1c1 = call <4 x i32> @llvm.smin.v4i32(<4 x i32> %v2_q1c0, <4 x i32> <i32 255, i32 255, i32 255, i32 255>)
+  %v2_m2_8 = trunc <4 x i32> %v2_m2c1 to <4 x i8>
+  %v2_m1_8 = trunc <4 x i32> %v2_m1c1 to <4 x i8>
+  %v2_q0_8 = trunc <4 x i32> %v2_q0c1 to <4 x i8>
+  %v2_q1_8 = trunc <4 x i32> %v2_q1c1 to <4 x i8>
+  %v2_lo = shufflevector <4 x i8> %v2_m2_8, <4 x i8> %v2_m1_8, <8 x i32> <i32 0, i32 4, i32 1, i32 5, i32 2, i32 6, i32 3, i32 7>
+  %v2_hi = shufflevector <4 x i8> %v2_q0_8, <4 x i8> %v2_q1_8, <8 x i32> <i32 0, i32 4, i32 1, i32 5, i32 2, i32 6, i32 3, i32 7>
+  %v2_lo16 = bitcast <8 x i8> %v2_lo to <4 x i16>
+  %v2_hi16 = bitcast <8 x i8> %v2_hi to <4 x i16>
+  %v2_rows = shufflevector <4 x i16> %v2_lo16, <4 x i16> %v2_hi16, <8 x i32> <i32 0, i32 4, i32 1, i32 5, i32 2, i32 6, i32 3, i32 7>
+  %v2_r32 = bitcast <8 x i16> %v2_rows to <4 x i32>
+  %v2_w0 = extractelement <4 x i32> %v2_r32, i64 0
+  %v2_w1 = extractelement <4 x i32> %v2_r32, i64 1
+  %v2_w2 = extractelement <4 x i32> %v2_r32, i64 2
+  %v2_w3 = extractelement <4 x i32> %v2_r32, i64 3
+  store i32 %v2_w0, ptr %vr0p, align 1
+  store i32 %v2_w1, ptr %vr1p, align 1
+  store i32 %v2_w2, ptr %vr2p, align 1
+  store i32 %v2_w3, ptr %vr3p, align 1
+  ret void
 
 ; Fast <4 x i32> SIMD path for horizontal edges (line_stride == 1 -> 4 contiguous pixels per row!)
 horz_simd:
@@ -4211,6 +4894,10 @@ horz_simd:
   %vqc = shufflevector <4 x i32> %vqc_i, <4 x i32> poison, <4 x i32> zeroinitializer
   %hdm0 = call <4 x i32> @llvm.smax.v4i32(<4 x i32> %hd4, <4 x i32> %vnqc)
   %hdm2 = call <4 x i32> @llvm.smin.v4i32(<4 x i32> %hdm0, <4 x i32> %vqc)
+  %hdm_i128 = bitcast <4 x i32> %hdm2 to i128
+  %hdm_zero = icmp eq i128 %hdm_i128, 0
+  br i1 %hdm_zero, label %exit, label %horz_simd_go
+horz_simd_go:
   %vmn_i = insertelement <4 x i32> poison, i32 %mult_n, i64 0
   %vmn = shufflevector <4 x i32> %vmn_i, <4 x i32> poison, <4 x i32> zeroinitializer
   %vmp_i = insertelement <4 x i32> poison, i32 %mult_p, i64 0
@@ -4220,7 +4907,7 @@ horz_simd:
   br label %hneg_loop
 
 hneg_loop:
-  %hni = phi i32 [ 0, %horz_simd ], [ %hni_n, %hneg_loop ]
+  %hni = phi i32 [ 0, %horz_simd_go ], [ %hni_n, %hneg_loop ]
   %hnk = sub i32 %w_neg, %hni
   %vhnk_i = insertelement <4 x i32> poison, i32 %hnk, i64 0
   %vhnk = shufflevector <4 x i32> %vhnk_i, <4 x i32> poison, <4 x i32> zeroinitializer
@@ -4265,7 +4952,7 @@ hpos_loop:
   br i1 %hpd, label %exit, label %hpos_loop
 
 line_loop:
-  %li = phi i32 [ 0, %prep ], [ %li_n, %line_latch ]
+  %li = phi i32 [ 0, %chk_v_simd ], [ %li_n, %line_latch ]
   %ldone = icmp sge i32 %li, 4
   br i1 %ldone, label %exit, label %line_body
 
@@ -4353,6 +5040,11 @@ define void @avm_v15_deblock_vert_band(ptr %buf, i32 %stride, i32 %pw, i32 %ph,
                                        i32 %q_v, i32 %s_v,
                                        ptr %mi_grid, i32 %mic, i32 %mir) {
 entry:
+  %vqz = icmp eq i32 %q_v, 0
+  %vsz = icmp eq i32 %s_v, 0
+  %vskip0 = or i1 %vqz, %vsz
+  br i1 %vskip0, label %exit, label %v_go
+v_go:
   %is_uv = icmp ne i32 %plane, 0
   %ss = zext i1 %is_uv to i32
   %mic_m1 = sub i32 %mic, 1
@@ -4362,7 +5054,7 @@ entry:
 
 ; --- PASS 1: Vertical edges (x = 4, 8, ... < pw; y = y0, y0+4, ... < y_end) ---
 vert_y:
-  %vy = phi i32 [ %y0, %entry ], [ %vy_n, %vert_yl ]
+  %vy = phi i32 [ %y0, %v_go ], [ %vy_n, %vert_yl ]
   %vyd = icmp sge i32 %vy, %y_end
   br i1 %vyd, label %exit, label %vert_y_init
 
@@ -4386,12 +5078,11 @@ vert_blk:
   %vmc2 = or i32 %vmc1, %ss
   %vmc  = call i32 @clamp_i32(i32 %vmc2, i32 0, i32 %mic_m1)
   %vmi_i = add i32 %vmi_i0, %vmc
-  %vmi_o = shl i32 %vmi_i, 2
+  %vmi_o = shl i32 %vmi_i, 1
   %vmi_o64 = zext i32 %vmi_o to i64
   %vpf = getelementptr inbounds i32, ptr %mi_grid, i64 %vmi_o64
   %vfl = load i32, ptr %vpf, align 4
-  %vpp = getelementptr inbounds i32, ptr %vpf, i64 3
-  %vpad = load i32, ptr %vpp, align 4
+  %vpad = lshr i32 %vfl, 16
   %vbw_mi = and i32 %vpad, 255
   %vbw_px0 = shl i32 %vbw_mi, 2
   %vbw_px1 = lshr i32 %vbw_px0, %ss
@@ -4426,11 +5117,11 @@ vert_filt:
   %pvmc2 = or i32 %pvmc1, %ss
   %pvmc  = call i32 @clamp_i32(i32 %pvmc2, i32 0, i32 %mic_m1)
   %pvmi_i = add i32 %vmi_i0, %pvmc
-  %pvmi_o = shl i32 %pvmi_i, 2
+  %pvmi_o = shl i32 %pvmi_i, 1
   %pvmi_o64 = zext i32 %pvmi_o to i64
   %pvpp = getelementptr inbounds i32, ptr %mi_grid, i64 %pvmi_o64
-  %pvpp3 = getelementptr inbounds i32, ptr %pvpp, i64 3
-  %pvpad = load i32, ptr %pvpp3, align 4
+  %pvfl = load i32, ptr %pvpp, align 4
+  %pvpad = lshr i32 %pvfl, 16
   %pvbw_mi = and i32 %pvpad, 255
   %pvbw_px0 = shl i32 %pvbw_mi, 2
   %pvbw_px1 = lshr i32 %pvbw_px0, %ss
@@ -4482,6 +5173,11 @@ define void @avm_v15_deblock_horz_band(ptr %buf, i32 %stride, i32 %pw, i32 %ph,
                                        i32 %q_h, i32 %s_h,
                                        ptr %mi_grid, i32 %mic, i32 %mir) {
 entry:
+  %hqz = icmp eq i32 %q_h, 0
+  %hsz = icmp eq i32 %s_h, 0
+  %hskip0 = or i1 %hqz, %hsz
+  br i1 %hskip0, label %exit, label %h_go
+h_go:
   %is_uv = icmp ne i32 %plane, 0
   %ss = zext i1 %is_uv to i32
   %mic_m1 = sub i32 %mic, 1
@@ -4490,7 +5186,7 @@ entry:
   br label %horz_y
 
 horz_y:
-  %hy = phi i32 [ 4, %entry ], [ %hy_n, %horz_yl ]
+  %hy = phi i32 [ 4, %h_go ], [ %hy_n, %horz_yl ]
   %hyd = icmp sge i32 %hy, %ph
   br i1 %hyd, label %exit, label %horz_y_init
 
@@ -4520,12 +5216,11 @@ horz_blk:
   %hmc2 = or i32 %hmc1, %ss
   %hmc  = call i32 @clamp_i32(i32 %hmc2, i32 0, i32 %mic_m1)
   %hmi_i = add i32 %hmi_i0, %hmc
-  %hmi_o = shl i32 %hmi_i, 2
+  %hmi_o = shl i32 %hmi_i, 1
   %hmi_o64 = zext i32 %hmi_o to i64
   %hpf = getelementptr inbounds i32, ptr %mi_grid, i64 %hmi_o64
   %hfl = load i32, ptr %hpf, align 4
-  %hpp = getelementptr inbounds i32, ptr %hpf, i64 3
-  %hpad = load i32, ptr %hpp, align 4
+  %hpad = lshr i32 %hfl, 16
   %hbw_mi = and i32 %hpad, 255
   %hbw_px0 = shl i32 %hbw_mi, 2
   %hbw_px1 = lshr i32 %hbw_px0, %ss
@@ -4559,11 +5254,11 @@ horz_tu:
 
 horz_filt:
   %phmi_i = add i32 %phmi_i0, %hmc
-  %phmi_o = shl i32 %phmi_i, 2
+  %phmi_o = shl i32 %phmi_i, 1
   %phmi_o64 = zext i32 %phmi_o to i64
   %phpp = getelementptr inbounds i32, ptr %mi_grid, i64 %phmi_o64
-  %phpp3 = getelementptr inbounds i32, ptr %phpp, i64 3
-  %phpad = load i32, ptr %phpp3, align 4
+  %phfl = load i32, ptr %phpp, align 4
+  %phpad = lshr i32 %phfl, 16
   %phbh_mi = lshr i32 %phpad, 8
   %phbh_px0 = shl i32 %phbh_mi, 2
   %phbh_px1 = lshr i32 %phbh_px0, %ss

@@ -40,6 +40,7 @@ declare i32 @av2_mp4_demux(ptr, i64, ptr)
 declare i32 @av2_mp4_get_samples(ptr, ptr, ptr, ptr, i32)
 declare void @avm_v15_dec_init(ptr, ptr, ptr, ptr, i64, i64)
 declare void @avm_v15_dec_set_mt_pool(ptr, ptr)
+declare void @avm_v15_dec_set_extra_dpb(ptr, ptr, ptr, ptr)
 declare i32 @avm_v15_dec_get_free_dpb(ptr, ptr, ptr, ptr)
 declare i32 @avm_v15_dec_frame(ptr, ptr, i64, ptr, ptr, ptr, i32, i32, ptr, ptr)
 declare i32 @av2_spec_read_obu_hdr(ptr, ptr, ptr, ptr)
@@ -765,11 +766,16 @@ entry:
   %mic_g = add i64 %w64, 3
   %mic_g2 = lshr i64 %mic_g, 2
   %mig_n = mul i64 %mir_g2, %mic_g2
-  %mig_sz = shl i64 %mig_n, 4
+  %mig_sz = shl i64 %mig_n, 3
   %mig  = call ptr @malloc(i64 %mig_sz)
-  %dpb_sz = mul i64 %frm_sz, 8
+  %dpb_sz = mul i64 %frm_sz, 9
   %dpb  = call ptr @malloc(i64 %dpb_sz)
   call void @avm_v15_dec_init(ptr %ictx, ptr %core, ptr %mig, ptr %dpb, i64 %y_sz, i64 %uv_sz)
+  %off8 = mul i64 %frm_sz, 8
+  %y8 = getelementptr inbounds i8, ptr %dpb, i64 %off8
+  %u8 = getelementptr inbounds i8, ptr %y8, i64 %y_sz
+  %v8 = getelementptr inbounds i8, ptr %u8, i64 %uv_sz
+  call void @avm_v15_dec_set_extra_dpb(ptr %ictx, ptr %y8, ptr %u8, ptr %v8)
 
   %use_pool = icmp sgt i32 %it, 1
   br i1 %use_pool, label %mk_pool, label %no_pool

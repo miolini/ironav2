@@ -3865,10 +3865,62 @@ mc_start:
   %idx0 = add i32 %roff0, %sb_c0
   %idx0_64 = zext i32 %idx0 to i64
   %pm0 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 48, i64 %idx0_64
-  br label %ry
+  %is64 = icmp eq i32 %bw_n, 64
+  br i1 %is64, label %mc64, label %chk32
+mc64:
+  %bh64 = zext i32 %bh_n to i64
+  %sz64 = shl i64 %bh64, 6
+  call void @llvm.memset.p0.i64(ptr align 1 %pm0, i8 1, i64 %sz64, i1 false)
+  ret void
+chk32:
+  %is32 = icmp eq i32 %bw_n, 32
+  br i1 %is32, label %mc32, label %chk16
+mc32:
+  %r32 = phi i32 [ 0, %chk32 ], [ %r32_n, %mc32 ]
+  %p32 = phi ptr [ %pm0, %chk32 ], [ %p32_n, %mc32 ]
+  %p32_1 = getelementptr inbounds i8, ptr %p32, i64 16
+  store <16 x i8> <i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1>, ptr %p32, align 1
+  store <16 x i8> <i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1>, ptr %p32_1, align 1
+  %p32_n = getelementptr inbounds i8, ptr %p32, i64 64
+  %r32_n = add nuw nsw i32 %r32, 1
+  %d32 = icmp slt i32 %r32_n, %bh_n
+  br i1 %d32, label %mc32, label %exit
+chk16:
+  %is16 = icmp eq i32 %bw_n, 16
+  br i1 %is16, label %mc16, label %chk8
+mc16:
+  %r16 = phi i32 [ 0, %chk16 ], [ %r16_n, %mc16 ]
+  %p16 = phi ptr [ %pm0, %chk16 ], [ %p16_n, %mc16 ]
+  store <16 x i8> <i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1, i8 1>, ptr %p16, align 1
+  %p16_n = getelementptr inbounds i8, ptr %p16, i64 64
+  %r16_n = add nuw nsw i32 %r16, 1
+  %d16 = icmp slt i32 %r16_n, %bh_n
+  br i1 %d16, label %mc16, label %exit
+chk8:
+  %is8 = icmp eq i32 %bw_n, 8
+  br i1 %is8, label %mc8, label %chk4
+mc8:
+  %r8 = phi i32 [ 0, %chk8 ], [ %r8_n, %mc8 ]
+  %p8 = phi ptr [ %pm0, %chk8 ], [ %p8_n, %mc8 ]
+  store i64 72340172838076673, ptr %p8, align 1
+  %p8_n = getelementptr inbounds i8, ptr %p8, i64 64
+  %r8_n = add nuw nsw i32 %r8, 1
+  %d8 = icmp slt i32 %r8_n, %bh_n
+  br i1 %d8, label %mc8, label %exit
+chk4:
+  %is4 = icmp eq i32 %bw_n, 4
+  br i1 %is4, label %mc4, label %ry
+mc4:
+  %r4 = phi i32 [ 0, %chk4 ], [ %r4_n, %mc4 ]
+  %p4 = phi ptr [ %pm0, %chk4 ], [ %p4_n, %mc4 ]
+  store i32 16843009, ptr %p4, align 1
+  %p4_n = getelementptr inbounds i8, ptr %p4, i64 64
+  %r4_n = add nuw nsw i32 %r4, 1
+  %d4 = icmp slt i32 %r4_n, %bh_n
+  br i1 %d4, label %mc4, label %exit
 ry:
-  %mry = phi i32 [ 0, %mc_start ], [ %mry_n, %ry_b ]
-  %pm = phi ptr [ %pm0, %mc_start ], [ %pm_n, %ry_b ]
+  %mry = phi i32 [ 0, %chk4 ], [ %mry_n, %ry_b ]
+  %pm = phi ptr [ %pm0, %chk4 ], [ %pm_n, %ry_b ]
   %ry_d = icmp sge i32 %mry, %bh_n
   br i1 %ry_d, label %exit, label %ry_b
 ry_b:

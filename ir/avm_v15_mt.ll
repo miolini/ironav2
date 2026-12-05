@@ -1202,7 +1202,8 @@ ret0:
   i32,        ; 7: h
   i32,        ; 8: inner_threads
   i32,        ; 9: rc_err
-  ptr         ; 10: pre_pool (pre-created by dec_mp4_mt for cross-GOP work stealing)
+  ptr,        ; 10: pre_pool (pre-created by dec_mp4_mt for cross-GOP work stealing)
+  ptr         ; 11: help_pool (sibling pool to help after finishing own 1T GOP)
 }
 
 define internal ptr @avm_gop_worker(ptr %arg) {
@@ -1246,11 +1247,17 @@ entry:
   %mic_g2 = lshr i64 %mic_g, 2
   %mig_n = mul i64 %mir_g2, %mic_g2
   %mig_sz = shl i64 %mig_n, 3
+  %p_pre0 = getelementptr inbounds %GopTask, ptr %arg, i32 0, i32 10
+  %pre_p0 = load ptr, ptr %p_pre0, align 8
+  %p_hlp0 = getelementptr inbounds %GopTask, ptr %arg, i32 0, i32 11
+  %hlp_p0 = load ptr, ptr %p_hlp0, align 8
+  %has_pre0 = icmp ne ptr %pre_p0, null
   %use_pool = icmp sgt i32 %it, 1
-  %mig_cnt = select i1 %use_pool, i64 4, i64 1
+  %alloc_async = or i1 %use_pool, %has_pre0
+  %mig_cnt = select i1 %alloc_async, i64 4, i64 1
   %mig_tot = mul i64 %mig_sz, %mig_cnt
   %mig  = call ptr @malloc(i64 %mig_tot)
-  %dpb_cnt = select i1 %use_pool, i64 13, i64 9
+  %dpb_cnt = select i1 %alloc_async, i64 13, i64 9
   %dpb_sz = mul i64 %frm_sz, %dpb_cnt
   %dpb  = call ptr @malloc(i64 %dpb_sz)
   call void @avm_v15_dec_init(ptr %ictx, ptr %core, ptr %mig, ptr %dpb, i64 %y_sz, i64 %uv_sz)
@@ -1260,7 +1267,7 @@ entry:
   %v8 = getelementptr inbounds i8, ptr %u8, i64 %uv_sz
   call void @avm_v15_dec_set_pool_slot(ptr %ictx, i32 8, ptr %y8, ptr %u8, ptr %v8)
 
-  br i1 %use_pool, label %mk_pool, label %no_pool
+  br i1 %alloc_async, label %mk_pool, label %no_pool
 mk_pool:
   br label %reg_extra
 reg_extra:
@@ -1275,12 +1282,11 @@ reg_extra:
   %es_d = icmp sge i32 %es_n, 13
   br i1 %es_d, label %mk_pool_go, label %reg_extra
 mk_pool_go:
-  %p_pre = getelementptr inbounds %GopTask, ptr %arg, i32 0, i32 10
-  %pre_p = load ptr, ptr %p_pre, align 8
-  %has_pre = icmp ne ptr %pre_p, null
-  br i1 %has_pre, label %use_pre_p, label %mk_own_p
+  br i1 %has_pre0, label %use_pre_p, label %mk_own_p
 use_pre_p:
-  call void @avm_v15_dec_set_mt_pool(ptr %ictx, ptr %pre_p)
+  br i1 %use_pool, label %attach_now, label %run_f
+attach_now:
+  call void @avm_v15_dec_set_mt_pool(ptr %ictx, ptr %pre_p0)
   br label %run_f
 mk_own_p:
   %pool_own = call ptr @avm_mt_pool_create(i32 %it)
@@ -1291,8 +1297,9 @@ no_pool:
   br label %run_f
 
 run_f:
-  %pool = phi ptr [ %pre_p, %use_pre_p ], [ %pool_own, %mk_own_p ], [ null, %no_pool ]
-  %own_pool = phi i1 [ false, %use_pre_p ], [ true, %mk_own_p ], [ false, %no_pool ]
+  %pool = phi ptr [ %pre_p0, %use_pre_p ], [ %pre_p0, %attach_now ], [ %pool_own, %mk_own_p ], [ null, %no_pool ]
+  %own_pool = phi i1 [ false, %use_pre_p ], [ false, %attach_now ], [ true, %mk_own_p ], [ false, %no_pool ]
+  %p_act0 = phi i1 [ false, %use_pre_p ], [ true, %attach_now ], [ true, %mk_own_p ], [ false, %no_pool ]
   %ow = alloca i32, align 4
   %oh = alloca i32, align 4
   %zy = alloca ptr, align 8
@@ -1307,20 +1314,34 @@ floop:
   %f = phi i32 [ %sf, %run_f ], [ %f_n, %flatch ]
   %errs = phi i32 [ 0, %run_f ], [ %errs_n, %flatch ]
   %subm = phi i32 [ 0, %run_f ], [ %subm_n, %flatch ]
+  %pact = phi i1 [ %p_act0, %run_f ], [ %pact_n, %flatch ]
   %fd = icmp sge i32 %f, %ef
   br i1 %fd, label %drain_gop, label %fbody
 
 fbody:
-  br i1 %use_pool, label %prep_async_f, label %fbody_go
+  br i1 %pact, label %prep_async_f, label %chk_dyn_hlp
+chk_dyn_hlp:
+  br i1 %has_pre0, label %poll_hlp, label %fbody_go
+poll_hlp:
+  %p_hr = getelementptr inbounds i8, ptr %pool, i64 60
+  %hr_v = load atomic i32, ptr %p_hr acquire, align 4
+  %hr_go = icmp ne i32 %hr_v, 0
+  br i1 %hr_go, label %enable_dyn, label %fbody_go
+enable_dyn:
+  call void @avm_v15_dec_set_mt_pool(ptr %ictx, ptr %pool)
+  br label %prep_async_f
 prep_async_f:
-  call void @avm_mt_wait_inflight(ptr %pool, i32 %subm, i32 4)
-  %mslot = and i32 %subm, 3
+  %subm_a = phi i32 [ %subm, %fbody ], [ 0, %enable_dyn ]
+  call void @avm_mt_wait_inflight(ptr %pool, i32 %subm_a, i32 4)
+  %mslot = and i32 %subm_a, 3
   %ms64 = zext i32 %mslot to i64
   %moff = mul i64 %ms64, %mig_sz
   %mig_cur = getelementptr inbounds i8, ptr %mig, i64 %moff
   call void @avm_v15_dec_set_mi_grid(ptr %ictx, ptr %mig_cur)
   br label %fbody_go
 fbody_go:
+  %pact_n = phi i1 [ false, %chk_dyn_hlp ], [ false, %poll_hlp ], [ true, %prep_async_f ]
+  %subm_cur = phi i32 [ %subm, %chk_dyn_hlp ], [ %subm, %poll_hlp ], [ %subm_a, %prep_async_f ]
   %f64 = zext i32 %f to i64
   %po = getelementptr inbounds i64, ptr %offs, i64 %f64
   %ps = getelementptr inbounds i32, ptr %szs, i64 %f64
@@ -1376,26 +1397,41 @@ do_call:
 
 flatch:
   %f_n = add nuw nsw i32 %f, 1
-  %subm_n = add nuw nsw i32 %subm, 1
+  %subm_n = add nuw nsw i32 %subm_cur, 1
   br label %floop
 
 drain_gop:
-  br i1 %use_pool, label %do_drain_gop, label %cleanup
+  br i1 %pact, label %do_drain_gop, label %chk_mark_done
 do_drain_gop:
   call void @avm_mt_pool_flush(ptr %pool)
+  br label %chk_mark_done
+chk_mark_done:
+  %has_p_dr = icmp ne ptr %pool, null
+  br i1 %has_p_dr, label %mark_gd, label %chk_hlp_1t
+mark_gd:
   %p_gd = getelementptr inbounds i8, ptr %pool, i64 56
   store atomic i32 1, ptr %p_gd release, align 4
   %p_sp_g = getelementptr inbounds ptr, ptr %pool, i64 6
   %sp_g = load atomic ptr, ptr %p_sp_g acquire, align 8
   %has_sp_g = icmp ne ptr %sp_g, null
-  br i1 %has_sp_g, label %help_sib, label %cleanup
+  br i1 %has_sp_g, label %help_sib_init, label %chk_hlp_1t
+chk_hlp_1t:
+  %has_hlp = icmp ne ptr %hlp_p0, null
+  br i1 %has_hlp, label %sig_hlp, label %cleanup
+sig_hlp:
+  %p_hr_s = getelementptr inbounds i8, ptr %hlp_p0, i64 60
+  store atomic i32 1, ptr %p_hr_s release, align 4
+  br label %help_sib_init
+help_sib_init:
+  %sib_p = phi ptr [ %sp_g, %mark_gd ], [ %hlp_p0, %sig_hlp ]
+  br label %help_sib
 help_sib:
-  %p_sgd = getelementptr inbounds i8, ptr %sp_g, i64 56
+  %p_sgd = getelementptr inbounds i8, ptr %sib_p, i64 56
   %sgd = load atomic i32, ptr %p_sgd acquire, align 4
   %sib_done = icmp ne i32 %sgd, 0
   br i1 %sib_done, label %cleanup, label %help_sib_step
 help_sib_step:
-  %hs_ok = call i32 @avm_mt_try_steal_one(ptr %sp_g)
+  %hs_ok = call i32 @avm_mt_try_steal_one(ptr %sib_p)
   %hs_did = icmp ne i32 %hs_ok, 0
   br i1 %hs_did, label %help_sib, label %help_sib_y
 help_sib_y:
@@ -1549,6 +1585,7 @@ gplan_store:
   %t8 = getelementptr inbounds %GopTask, ptr %tk, i32 0, i32 8
   %t9 = getelementptr inbounds %GopTask, ptr %tk, i32 0, i32 9
   %t10 = getelementptr inbounds %GopTask, ptr %tk, i32 0, i32 10
+  %t11 = getelementptr inbounds %GopTask, ptr %tk, i32 0, i32 11
   store ptr %mp4_buf, ptr %t0, align 8
   store ptr %offs, ptr %t1, align 8
   store ptr %szs, ptr %t2, align 8
@@ -1560,16 +1597,50 @@ gplan_store:
   store i32 %tg_act, ptr %t8, align 4
   store i32 0, ptr %t9, align 4
   store ptr %pp_cur, ptr %t10, align 8
+  store ptr null, ptr %t11, align 8
   br label %gplan_next
 gplan_next:
   %gp_n = add nuw nsw i32 %gp, 1
   br label %gplan
 
 link_pools:
+  ; Special case: 2T on 2 unbalanced GOPs -> create 0-worker helper pool on longer GOP
+  %is_2t = icmp eq i32 %nt, 2
+  %is_2g = icmp eq i32 %ng_act, 2
+  %chk_2t2g = and i1 %is_2t, %is_2g
+  br i1 %chk_2t2g, label %chk_unbal2, label %chk_sib_link
+chk_unbal2:
+  %g0_sf_p = getelementptr inbounds %GopTask, ptr %tasks, i64 0, i32 4
+  %g0_ef_p = getelementptr inbounds %GopTask, ptr %tasks, i64 0, i32 5
+  %g1_sf_p = getelementptr inbounds %GopTask, ptr %tasks, i64 1, i32 4
+  %g1_ef_p = getelementptr inbounds %GopTask, ptr %tasks, i64 1, i32 5
+  %g0_sf = load i32, ptr %g0_sf_p, align 4
+  %g0_ef = load i32, ptr %g0_ef_p, align 4
+  %g1_sf = load i32, ptr %g1_sf_p, align 4
+  %g1_ef = load i32, ptr %g1_ef_p, align 4
+  %l0 = sub i32 %g0_ef, %g0_sf
+  %l1 = sub i32 %g1_ef, %g1_sf
+  %l0_gt = icmp sgt i32 %l0, %l1
+  %l1_gt = icmp sgt i32 %l1, %l0
+  %unbal = or i1 %l0_gt, %l1_gt
+  br i1 %unbal, label %mk_2t_hlp, label %chk_sib_link
+mk_2t_hlp:
+  %hp0 = call ptr @avm_mt_pool_create(i32 1)
+  call void @avm_mt_pool_set_async(ptr %hp0, i32 1)
+  %long_i = select i1 %l0_gt, i64 0, i64 1
+  %shrt_i = select i1 %l0_gt, i64 1, i64 0
+  %p_pl_l = getelementptr inbounds [16 x ptr], ptr %pools, i64 0, i64 %long_i
+  store ptr %hp0, ptr %p_pl_l, align 8
+  %p_tk_lp = getelementptr inbounds [16 x %GopTask], ptr %tasks, i64 0, i64 %long_i, i32 10
+  store ptr %hp0, ptr %p_tk_lp, align 8
+  %p_tk_sh = getelementptr inbounds [16 x %GopTask], ptr %tasks, i64 0, i64 %shrt_i, i32 11
+  store ptr %hp0, ptr %p_tk_sh, align 8
+  br label %gspawn
+chk_sib_link:
   %has_sib = icmp sge i32 %ng_act, 2
   br i1 %has_sib, label %lp_loop, label %gspawn
 lp_loop:
-  %li = phi i32 [ 0, %link_pools ], [ %li_n, %lp_next ]
+  %li = phi i32 [ 0, %chk_sib_link ], [ %li_n, %lp_next ]
   %lid = icmp sge i32 %li, %ng_act
   br i1 %lid, label %gspawn, label %lp_b
 lp_b:
@@ -1593,7 +1664,7 @@ lp_next:
   br label %lp_loop
 
 gspawn:
-  %g = phi i32 [ 1, %link_pools ], [ 1, %lp_loop ], [ %g_n, %gspawn_b ]
+  %g = phi i32 [ 1, %mk_2t_hlp ], [ 1, %chk_sib_link ], [ 1, %lp_loop ], [ %g_n, %gspawn_b ]
   %gd = icmp sge i32 %g, %ng_act
   br i1 %gd, label %gjoin, label %gspawn_b
 

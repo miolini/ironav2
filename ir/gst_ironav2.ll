@@ -559,7 +559,7 @@ done:
 
 define void @ironav2_gst_enc_state_init(ptr %st) {
 entry:
-  call void @llvm.memset.p0.i64(ptr align 8 %st, i8 0, i64 192, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 8 %st, i8 0, i64 208, i1 false)
   call void @ironav2_gst_enc_cfg_init(ptr %st)
   ret void
 }
@@ -1946,7 +1946,7 @@ reg:
   %is_a0 = add i32 %is, 7
   %is_a = and i32 %is_a0, -8
   store i32 %is_a, ptr @g_enc_priv_off, align 4
-  %tot_is = add i32 %is_a, 192
+  %tot_is = add i32 %is_a, 208
   %t = call i64 @g_type_register_static_simple(i64 %pt, ptr @.str.enc_type, i32 %cs,
                                               ptr @gst_ironav2_enc_class_init, i32 %tot_is,
                                               ptr @gst_ironav2_enc_init, i32 0)

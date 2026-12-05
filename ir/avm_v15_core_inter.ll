@@ -67,7 +67,8 @@
   [8 x i32], [8 x [15292 x i8]], [8 x [1534 x i8]],
   [72 x i16], [8 x [144 x i8]], [8 x [12 x i8]],
   ptr,
-  [9 x ptr], [9 x ptr], [9 x ptr]
+  [13 x ptr], [13 x ptr], [13 x ptr],
+  [4 x ptr], i32
 }
 
 ; External default inter CDF tables (ir/avm_v15_cdf_core.ll)
@@ -183,24 +184,56 @@ dpb_loop:
   %done = icmp sge i32 %s_n, 8
   br i1 %done, label %exit, label %dpb_loop
 exit:
-  %p_py8 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 45, i64 8
-  %p_pu8 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 46, i64 8
-  %p_pv8 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 47, i64 8
-  store ptr null, ptr %p_py8, align 8
-  store ptr null, ptr %p_pu8, align 8
-  store ptr null, ptr %p_pv8, align 8
+  br label %clr_extra
+clr_extra:
+  %ei = phi i32 [ 8, %exit ], [ %ei_n, %clr_extra ]
+  %ei64 = zext i32 %ei to i64
+  %p_pye = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 45, i64 %ei64
+  %p_pue = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 46, i64 %ei64
+  %p_pve = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 47, i64 %ei64
+  store ptr null, ptr %p_pye, align 8
+  store ptr null, ptr %p_pue, align 8
+  store ptr null, ptr %p_pve, align 8
+  %ei_n = add nuw nsw i32 %ei, 1
+  %ei_d = icmp sge i32 %ei_n, 13
+  br i1 %ei_d, label %clr_inf, label %clr_extra
+clr_inf:
+  %p_inf0 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 48, i64 0
+  %p_inf1 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 48, i64 1
+  %p_inf2 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 48, i64 2
+  %p_inf3 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 48, i64 3
+  %p_infp = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 49
+  store ptr null, ptr %p_inf0, align 8
+  store ptr null, ptr %p_inf1, align 8
+  store ptr null, ptr %p_inf2, align 8
+  store ptr null, ptr %p_inf3, align 8
+  store i32 0, ptr %p_infp, align 4
   ret void
 }
 
-; Optional 9th DPB pool buffer so zero-copy direct decode ALWAYS finds a free buffer (> 8 DPB slots)
+; Optional extra DPB pool buffer slot (8..12) for zero-copy & async multi-frame pipelining
+define void @avm_v15_dec_set_pool_slot(ptr %ictx, i32 %slot, ptr %y, ptr %u, ptr %v) {
+entry:
+  %s64 = zext i32 %slot to i64
+  %p_py = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 45, i64 %s64
+  %p_pu = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 46, i64 %s64
+  %p_pv = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 47, i64 %s64
+  store ptr %y, ptr %p_py, align 8
+  store ptr %u, ptr %p_pu, align 8
+  store ptr %v, ptr %p_pv, align 8
+  ret void
+}
+
 define void @avm_v15_dec_set_extra_dpb(ptr %ictx, ptr %y8, ptr %u8, ptr %v8) {
 entry:
-  %p_py8 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 45, i64 8
-  %p_pu8 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 46, i64 8
-  %p_pv8 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 47, i64 8
-  store ptr %y8, ptr %p_py8, align 8
-  store ptr %u8, ptr %p_pu8, align 8
-  store ptr %v8, ptr %p_pv8, align 8
+  call void @avm_v15_dec_set_pool_slot(ptr %ictx, i32 8, ptr %y8, ptr %u8, ptr %v8)
+  ret void
+}
+
+define void @avm_v15_dec_set_mi_grid(ptr %ictx, ptr %mig) {
+entry:
+  %p_mig = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 31
+  store ptr %mig, ptr %p_mig, align 8
   ret void
 }
 
@@ -256,16 +289,33 @@ entry:
   br label %bloop
 bloop:
   %b = phi i32 [ 0, %entry ], [ %b_n, %bnext ]
-  %bd = icmp sge i32 %b, 9
+  %bd = icmp sge i32 %b, 13
   br i1 %bd, label %none, label %bchk
 bchk:
   %b64 = zext i32 %b to i64
   %p_py = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 45, i64 %b64
   %cand = load ptr, ptr %p_py, align 8
   %cand_null = icmp eq ptr %cand, null
-  br i1 %cand_null, label %bnext, label %sloop
+  br i1 %cand_null, label %bnext, label %inf_chk
+inf_chk:
+  %p_i0 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 48, i64 0
+  %p_i1 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 48, i64 1
+  %p_i2 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 48, i64 2
+  %p_i3 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 48, i64 3
+  %i0 = load ptr, ptr %p_i0, align 8
+  %i1 = load ptr, ptr %p_i1, align 8
+  %i2 = load ptr, ptr %p_i2, align 8
+  %i3 = load ptr, ptr %p_i3, align 8
+  %eq0 = icmp eq ptr %i0, %cand
+  %eq1 = icmp eq ptr %i1, %cand
+  %eq2 = icmp eq ptr %i2, %cand
+  %eq3 = icmp eq ptr %i3, %cand
+  %eq01 = or i1 %eq0, %eq1
+  %eq23 = or i1 %eq2, %eq3
+  %eq_inf = or i1 %eq01, %eq23
+  br i1 %eq_inf, label %bnext, label %sloop
 sloop:
-  %s = phi i32 [ 0, %bchk ], [ %s_n, %snext ]
+  %s = phi i32 [ 0, %inf_chk ], [ %s_n, %snext ]
   %sd = icmp sge i32 %s, 8
   br i1 %sd, label %found, label %schk
 schk:
@@ -2732,7 +2782,6 @@ sb_rn:
 
   ; AV2 In-Loop Deblocking Filter (runs before DPB copy when enabled in frame header)
 do_deblock:
-  call void @avm_mt_try_flush(ptr %ictx)
   %p_db0 = getelementptr inbounds i32, ptr %fh, i64 17
   %p_db1 = getelementptr inbounds i32, ptr %fh, i64 18
   %p_dbu = getelementptr inbounds i32, ptr %fh, i64 19
@@ -2749,7 +2798,11 @@ do_deblock:
   %db_any1 = or i32 %dbu, %dbv
   %db_any = or i32 %db_any0, %db_any1
   %do_db = icmp ne i32 %db_any, 0
-  br i1 %do_db, label %run_deblock, label %update_dpb
+  %p_mt_db0 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 44
+  %mt_db0 = load ptr, ptr %p_mt_db0, align 8
+  %has_mt0 = icmp ne ptr %mt_db0, null
+  %enter_db = or i1 %do_db, %has_mt0
+  br i1 %enter_db, label %run_deblock, label %update_dpb
 
 run_deblock:
   %dqy0 = load i32, ptr %p_dq0, align 4
@@ -2807,19 +2860,20 @@ dpb_prep:
   br label %dpb_zc_chk
 dpb_zc_chk:
   %zi = phi i32 [ 0, %dpb_prep ], [ %zi_n, %dpb_zc_next ]
-  %zd = icmp sge i32 %zi, 9
+  %zd = icmp sge i32 %zi, 13
   br i1 %zd, label %dpb_need_cp, label %dpb_zc_b
 dpb_zc_b:
   %zi64 = zext i32 %zi to i64
   %p_zy = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 45, i64 %zi64
   %zy = load ptr, ptr %p_zy, align 8
   %is_z = icmp eq ptr %zy, %y_out
-  br i1 %is_z, label %dpb_upd, label %dpb_zc_next
+  br i1 %is_z, label %dpb_rec_inf, label %dpb_zc_next
 dpb_zc_next:
   %zi_n = add nuw nsw i32 %zi, 1
   br label %dpb_zc_chk
 
 dpb_need_cp:
+  call void @avm_mt_try_flush(ptr %ictx)
   %fb = call i32 @avm_dpb_find_free_buf(ptr %ictx, i32 %rff)
   %fb64 = zext i32 %fb to i64
   %p_fby = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 45, i64 %fb64
@@ -2837,13 +2891,27 @@ dpb_need_cp:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %c_fby, ptr align 1 %y_out, i64 %y_b64, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %c_fbu, ptr align 1 %u_out, i64 %uv_b64, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %c_fbv, ptr align 1 %v_out, i64 %uv_b64, i1 false)
+  br label %dpb_rec_inf
+
+dpb_rec_inf:
+  %rfby = phi ptr [ %y_out, %dpb_zc_b ], [ %c_fby, %dpb_need_cp ]
+  %rfbu = phi ptr [ %u_out, %dpb_zc_b ], [ %c_fbu, %dpb_need_cp ]
+  %rfbv = phi ptr [ %v_out, %dpb_zc_b ], [ %c_fbv, %dpb_need_cp ]
+  %p_ip = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 49
+  %ip_v = load i32, ptr %p_ip, align 4
+  %ip_s = and i32 %ip_v, 3
+  %ip_s64 = zext i32 %ip_s to i64
+  %p_inf_s = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 48, i64 %ip_s64
+  store ptr %rfby, ptr %p_inf_s, align 8
+  %ip_n = add nuw nsw i32 %ip_v, 1
+  store i32 %ip_n, ptr %p_ip, align 4
   br label %dpb_upd
 
 dpb_upd:
-  %fby = phi ptr [ %y_out, %dpb_zc_b ], [ %c_fby, %dpb_need_cp ], [ %fby, %dpb_next ]
-  %fbu = phi ptr [ %u_out, %dpb_zc_b ], [ %c_fbu, %dpb_need_cp ], [ %fbu, %dpb_next ]
-  %fbv = phi ptr [ %v_out, %dpb_zc_b ], [ %c_fbv, %dpb_need_cp ], [ %fbv, %dpb_next ]
-  %ds = phi i32 [ 0, %dpb_zc_b ], [ 0, %dpb_need_cp ], [ %ds_n, %dpb_next ]
+  %fby = phi ptr [ %rfby, %dpb_rec_inf ], [ %fby, %dpb_next ]
+  %fbu = phi ptr [ %rfbu, %dpb_rec_inf ], [ %fbu, %dpb_next ]
+  %fbv = phi ptr [ %rfbv, %dpb_rec_inf ], [ %fbv, %dpb_next ]
+  %ds = phi i32 [ 0, %dpb_rec_inf ], [ %ds_n, %dpb_next ]
   %ds_d = icmp sge i32 %ds, 8
   br i1 %ds_d, label %ret_ok, label %dpb_chk
 

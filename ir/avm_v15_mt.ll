@@ -41,6 +41,8 @@ declare i32 @av2_mp4_get_samples(ptr, ptr, ptr, ptr, i32)
 declare void @avm_v15_dec_init(ptr, ptr, ptr, ptr, i64, i64)
 declare void @avm_v15_dec_set_mt_pool(ptr, ptr)
 declare void @avm_v15_dec_set_extra_dpb(ptr, ptr, ptr, ptr)
+declare void @avm_v15_dec_set_pool_slot(ptr, i32, ptr, ptr, ptr)
+declare void @avm_v15_dec_set_mi_grid(ptr, ptr)
 declare i32 @avm_v15_dec_get_free_dpb(ptr, ptr, ptr, ptr)
 declare i32 @avm_v15_dec_frame(ptr, ptr, i64, ptr, ptr, ptr, i32, i32, ptr, ptr)
 declare i32 @av2_spec_read_obu_hdr(ptr, ptr, ptr, ptr)
@@ -81,15 +83,20 @@ declare i32 @av2_qt_decode_yuv420_frame(ptr, i64, ptr, ptr, ptr, i32, i32)
   ptr,        ; 15: dq_slab (i32*, 1048576 ints)
   ptr,        ; 16: threads (ptr*, 16 slots)
   [64 x i8],  ; 17: mutex
-  [48 x i8]   ; 18: cond
+  [48 x i8],  ; 18: cond
+  i32,        ; 19: b_head (atomic barrier read cursor)
+  i32,        ; 20: b_tail (atomic barrier write cursor)
+  i32,        ; 21: frames_done (atomic completed frames)
+  i32,        ; 22: async_mode (1 = non-blocking pipelined barriers)
+  ptr         ; 23: barriers (i32*, 1024 slots: (job_pos << 1) | is_frame_end)
 }
 
-; Execute one job at jobs[idx & 65535]
+; Execute one job at jobs[idx & 32767]
 define internal void @avm_mt_exec_job(ptr %pool, i32 %idx) {
 entry:
   %p_jobs = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 14
   %jobs = load ptr, ptr %p_jobs, align 8
-  %slot = and i32 %idx, 16383
+  %slot = and i32 %idx, 32767
   %idx64 = zext i32 %slot to i64
   %j = getelementptr inbounds %AvmMtJob, ptr %jobs, i64 %idx64
   %kind = load i32, ptr %j, align 4
@@ -199,20 +206,46 @@ exit:
 ; Worker thread main loop (batched 4-job atomic work-stealing, 128B-padded atomics)
 define internal ptr @avm_mt_worker_main(ptr %pool) {
 entry:
-  %p_shut = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 4
-  %p_act  = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 5
-  %p_head = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 7
-  %p_tail = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 9
-  %p_done = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 11
-  %p_mtx  = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 17
-  %p_cnd  = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 18
+  %p_shut  = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 4
+  %p_act   = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 5
+  %p_head  = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 7
+  %p_tail  = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 9
+  %p_done  = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 11
+  %p_mtx   = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 17
+  %p_cnd   = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 18
+  %p_bhead = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 19
+  %p_btail = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 20
+  %p_fdone = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 21
+  %p_barr  = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 23
+  %barrs   = load ptr, ptr %p_barr, align 8
   br label %loop
 
 loop:
-  %t = load atomic i32, ptr %p_tail acquire, align 4
+  %bh = load atomic i32, ptr %p_bhead acquire, align 4
+  %bt = load atomic i32, ptr %p_btail acquire, align 4
+  %t  = load atomic i32, ptr %p_tail acquire, align 4
+  %has_b = icmp slt i32 %bh, %bt
+  br i1 %has_b, label %ld_barr, label %no_barr
+
+ld_barr:
+  %bslot = and i32 %bh, 1023
+  %bs64 = zext i32 %bslot to i64
+  %pb = getelementptr inbounds i32, ptr %barrs, i64 %bs64
+  %bval = load i32, ptr %pb, align 4
+  %bpos = lshr i32 %bval, 1
+  %lim_b = call i32 @llvm.smin.i32(i32 %t, i32 %bpos)
+  br label %chk_work
+
+no_barr:
+  br label %chk_work
+
+chk_work:
+  %lim = phi i32 [ %lim_b, %ld_barr ], [ %t, %no_barr ]
+  %bv  = phi i32 [ %bval, %ld_barr ], [ 0, %no_barr ]
+  %bp  = phi i32 [ %bpos, %ld_barr ], [ 0, %no_barr ]
   %h = load atomic i32, ptr %p_head acquire, align 4
-  %has_w = icmp slt i32 %h, %t
-  br i1 %has_w, label %claim, label %check_idle
+  %has_w = icmp slt i32 %h, %lim
+  br i1 %has_w, label %claim, label %chk_barr_adv
 
 claim:
   %h_end = add i32 %h, 1
@@ -223,6 +256,29 @@ claim:
 run_job:
   call void @avm_mt_exec_job(ptr %pool, i32 %h)
   %_d = atomicrmw add ptr %p_done, i32 1 release, align 4
+  br label %loop
+
+chk_barr_adv:
+  br i1 %has_b, label %try_barr, label %check_idle
+
+try_barr:
+  %d_now = load atomic i32, ptr %p_done acquire, align 4
+  %b_ready = icmp sge i32 %d_now, %bp
+  br i1 %b_ready, label %adv_barr, label %check_idle
+
+adv_barr:
+  %bh_n = add i32 %bh, 1
+  %bcx = cmpxchg ptr %p_bhead, i32 %bh, i32 %bh_n acq_rel acquire
+  %bok = extractvalue { i32, i1 } %bcx, 1
+  br i1 %bok, label %barr_passed, label %loop
+
+barr_passed:
+  %is_fe = and i32 %bv, 1
+  %fe_nz = icmp ne i32 %is_fe, 0
+  br i1 %fe_nz, label %inc_fdone, label %loop
+
+inc_fdone:
+  %_fd = atomicrmw add ptr %p_fdone, i32 1 release, align 4
   br label %loop
 
 check_idle:
@@ -241,7 +297,16 @@ spin_loop:
   %sp_i = phi i32 [ 0, %spin_init ], [ %sp_n, %spin_next ]
   %sp_t = load atomic i32, ptr %p_tail monotonic, align 4
   %sp_h = load atomic i32, ptr %p_head monotonic, align 4
-  %sp_has = icmp slt i32 %sp_h, %sp_t
+  %sp_bh = load atomic i32, ptr %p_bhead monotonic, align 4
+  %sp_bt = load atomic i32, ptr %p_btail monotonic, align 4
+  %sp_d  = load atomic i32, ptr %p_done monotonic, align 4
+  %sp_w0 = icmp slt i32 %sp_h, %sp_t
+  %sp_b0 = icmp slt i32 %sp_bh, %sp_bt
+  %sp_bchg = icmp ne i32 %sp_bh, %bh
+  %sp_dchg = icmp ne i32 %sp_d, %sp_h
+  %sp_go0 = or i1 %sp_bchg, %sp_w0
+  %sp_go1 = and i1 %sp_b0, %sp_dchg
+  %sp_has = or i1 %sp_go0, %sp_go1
   br i1 %sp_has, label %loop, label %spin_chk
 spin_chk:
   %sp_sh = load atomic i32, ptr %p_shut monotonic, align 4
@@ -275,6 +340,62 @@ exit:
   ret ptr null
 }
 
+; Non-blocking barrier push (phase boundary or frame-end boundary)
+define internal void @avm_mt_push_barrier(ptr %pool, i32 %is_frame_end) {
+entry:
+  %p_tail  = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 9
+  %p_btail = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 20
+  %p_barr  = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 23
+  %t = load i32, ptr %p_tail, align 4
+  %bt = load i32, ptr %p_btail, align 4
+  %barrs = load ptr, ptr %p_barr, align 8
+  %bslot = and i32 %bt, 1023
+  %bs64 = zext i32 %bslot to i64
+  %pb = getelementptr inbounds i32, ptr %barrs, i64 %bs64
+  %t_sh = shl i32 %t, 1
+  %bval = or i32 %t_sh, %is_frame_end
+  store i32 %bval, ptr %pb, align 4
+  %bt_n = add nuw nsw i32 %bt, 1
+  store atomic i32 %bt_n, ptr %p_btail release, align 4
+  call void @avm_mt_wake(ptr %pool)
+  ret void
+}
+
+define void @avm_mt_pool_set_async(ptr %pool, i32 %en) {
+entry:
+  %p_am = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 22
+  store i32 %en, ptr %p_am, align 4
+  ret void
+}
+
+define internal void @avm_mt_wait_inflight(ptr %pool, i32 %submitted, i32 %max_inf) {
+entry:
+  %p_fdone = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 21
+  br label %chk
+chk:
+  %fd = load atomic i32, ptr %p_fdone acquire, align 4
+  %inf = sub i32 %submitted, %fd
+  %ok = icmp slt i32 %inf, %max_inf
+  br i1 %ok, label %done, label %spin_i
+spin_i:
+  br label %spin
+spin:
+  %si = phi i32 [ 0, %spin_i ], [ %si_n, %spin_next ]
+  %fd2 = load atomic i32, ptr %p_fdone monotonic, align 4
+  %inf2 = sub i32 %submitted, %fd2
+  %ok2 = icmp slt i32 %inf2, %max_inf
+  br i1 %ok2, label %done, label %spin_next
+spin_next:
+  %si_n = add nuw nsw i32 %si, 1
+  %sy = icmp sge i32 %si_n, 4096
+  br i1 %sy, label %do_y, label %spin
+do_y:
+  %_y = call i32 @sched_yield()
+  br label %chk
+done:
+  ret void
+}
+
 ; Wake workers if pool is currently sleeping
 define internal void @avm_mt_wake(ptr %pool) {
 entry:
@@ -294,22 +415,53 @@ done:
   ret void
 }
 
-; Flush all queued jobs (main thread helps drain via monotonic CAS, then waits for done == tail)
+; Flush all queued jobs and barriers (main thread helps drain, respects barriers, resets dq_off)
 define void @avm_mt_pool_flush(ptr %pool) {
 entry:
-  %p_head = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 7
-  %p_tail = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 9
-  %p_done = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 11
-  %p_dqo  = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 13
-  %t = load atomic i32, ptr %p_tail acquire, align 4
-  %d0 = load atomic i32, ptr %p_done acquire, align 4
-  %empty = icmp sge i32 %d0, %t
-  br i1 %empty, label %done, label %drain
+  %p_head  = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 7
+  %p_tail  = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 9
+  %p_done  = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 11
+  %p_dqo   = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 13
+  %p_bhead = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 19
+  %p_btail = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 20
+  %p_fdone = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 21
+  %p_barr  = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 23
+  %barrs   = load ptr, ptr %p_barr, align 8
+  %t  = load atomic i32, ptr %p_tail acquire, align 4
+  %bt = load atomic i32, ptr %p_btail acquire, align 4
+  br label %drain
 
 drain:
+  %bh = load atomic i32, ptr %p_bhead acquire, align 4
+  %d0 = load atomic i32, ptr %p_done acquire, align 4
+  %d_ok = icmp sge i32 %d0, %t
+  %b_ok = icmp sge i32 %bh, %bt
+  %all_ok = and i1 %d_ok, %b_ok
+  br i1 %all_ok, label %reset, label %chk_lim
+
+chk_lim:
+  %has_b = icmp slt i32 %bh, %bt
+  br i1 %has_b, label %fl_barr, label %fl_nobarr
+
+fl_barr:
+  %bslot = and i32 %bh, 1023
+  %bs64 = zext i32 %bslot to i64
+  %pb = getelementptr inbounds i32, ptr %barrs, i64 %bs64
+  %bval = load i32, ptr %pb, align 4
+  %bpos = lshr i32 %bval, 1
+  %lim_b = call i32 @llvm.smin.i32(i32 %t, i32 %bpos)
+  br label %fl_claim_chk
+
+fl_nobarr:
+  br label %fl_claim_chk
+
+fl_claim_chk:
+  %lim = phi i32 [ %lim_b, %fl_barr ], [ %t, %fl_nobarr ]
+  %bv  = phi i32 [ %bval, %fl_barr ], [ 0, %fl_nobarr ]
+  %bp  = phi i32 [ %bpos, %fl_barr ], [ %t, %fl_nobarr ]
   %h = load atomic i32, ptr %p_head acquire, align 4
-  %has = icmp slt i32 %h, %t
-  br i1 %has, label %try_claim, label %wait_done
+  %has = icmp slt i32 %h, %lim
+  br i1 %has, label %try_claim, label %chk_b_adv
 
 try_claim:
   %h_p1 = add i32 %h, 1
@@ -322,28 +474,46 @@ run_self:
   %_d = atomicrmw add ptr %p_done, i32 1 release, align 4
   br label %drain
 
-wait_done:
-  %d = load atomic i32, ptr %p_done acquire, align 4
-  %all = icmp sge i32 %d, %t
-  br i1 %all, label %reset, label %wait_spin
+chk_b_adv:
+  br i1 %has_b, label %fl_try_b, label %wait_spin_i
+
+fl_try_b:
+  %d1 = load atomic i32, ptr %p_done acquire, align 4
+  %br = icmp sge i32 %d1, %bp
+  br i1 %br, label %fl_adv_b, label %wait_spin_i
+
+fl_adv_b:
+  %bh_n = add i32 %bh, 1
+  %bcx = cmpxchg ptr %p_bhead, i32 %bh, i32 %bh_n acq_rel acquire
+  %bok = extractvalue { i32, i1 } %bcx, 1
+  br i1 %bok, label %fl_b_passed, label %drain
+
+fl_b_passed:
+  %is_fe = and i32 %bv, 1
+  %fe_nz = icmp ne i32 %is_fe, 0
+  br i1 %fe_nz, label %fl_inc_fd, label %drain
+
+fl_inc_fd:
+  %_fd = atomicrmw add ptr %p_fdone, i32 1 release, align 4
+  br label %drain
+
+wait_spin_i:
+  br label %wait_spin
 wait_spin:
-  %wi = phi i32 [ 0, %wait_done ], [ %wi_n, %wait_next ]
+  %wi = phi i32 [ 0, %wait_spin_i ], [ %wi_n, %wait_next ]
   %dw = load atomic i32, ptr %p_done monotonic, align 4
-  %aw = icmp sge i32 %dw, %t
-  br i1 %aw, label %reset, label %wait_next
+  %aw = icmp sge i32 %dw, %bp
+  br i1 %aw, label %drain, label %wait_next
 wait_next:
   %wi_n = add nuw nsw i32 %wi, 1
   %wd = icmp sge i32 %wi_n, 4096
   br i1 %wd, label %spin, label %wait_spin
 spin:
   %_y = call i32 @sched_yield()
-  br label %wait_done
+  br label %drain
 
 reset:
   store i32 0, ptr %p_dqo, align 4
-  br label %done
-
-done:
   ret void
 }
 
@@ -359,9 +529,9 @@ entry:
   %t0 = load i32, ptr %p_tail, align 4
   %d0 = load atomic i32, ptr %p_done acquire, align 4
   %in_fl = sub i32 %t0, %d0
-  %full_j = icmp sge i32 %in_fl, 16000
+  %full_j = icmp sge i32 %in_fl, 32000
   %dqo0 = load i32, ptr %p_dqo, align 4
-  %full_d = icmp sge i32 %dqo0, 1044000
+  %full_d = icmp sge i32 %dqo0, 4180000
   %need_fl = or i1 %full_j, %full_d
   br i1 %need_fl, label %do_fl, label %push
 do_fl:
@@ -372,7 +542,7 @@ push:
   %t = load i32, ptr %p_tail, align 4
   %p_jobs = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 14
   %jobs = load ptr, ptr %p_jobs, align 8
-  %tslot = and i32 %t, 16383
+  %tslot = and i32 %t, 32767
   %t64 = zext i32 %tslot to i64
   %j = getelementptr inbounds %AvmMtJob, ptr %jobs, i64 %t64
   store i32 0, ptr %j, align 4
@@ -459,7 +629,7 @@ entry:
   %t = load i32, ptr %p_tail, align 4
   %p_jobs = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 14
   %jobs = load ptr, ptr %p_jobs, align 8
-  %tslot = and i32 %t, 16383
+  %tslot = and i32 %t, 32767
   %t64 = zext i32 %tslot to i64
   %j = getelementptr inbounds %AvmMtJob, ptr %jobs, i64 %t64
   store i32 %kind, ptr %j, align 4
@@ -502,7 +672,18 @@ define void @avm_mt_deblock(ptr %pool, ptr %y, ptr %u, ptr %v, i32 %ys, i32 %uvs
                             i32 %qu, i32 %su, i32 %qv, i32 %sv,
                             ptr %mig, i32 %mic, i32 %mir) {
 entry:
+  %p_am = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 22
+  %am = load i32, ptr %p_am, align 4
+  %is_async = icmp ne i32 %am, 0
+  br i1 %is_async, label %pre_async, label %pre_sync
+pre_async:
+  call void @avm_mt_push_barrier(ptr %pool, i32 0)
+  br label %pass1_go
+pre_sync:
+  call void @avm_mt_pool_flush(ptr %pool)
   call void @avm_mt_wake(ptr %pool)
+  br label %pass1_go
+pass1_go:
   ; --- Pass 1: Vertical edges ---
   %yv0 = icmp ne i32 %dby0, 0
   %yv1 = icmp ne i32 %qy0, 0
@@ -512,7 +693,7 @@ entry:
   br i1 %yv_go, label %vy_loop, label %chk_vu
 
 vy_loop:
-  %y0 = phi i32 [ 0, %entry ], [ %y1, %vy_body ]
+  %y0 = phi i32 [ 0, %pass1_go ], [ %y1, %vy_body ]
   %yd = icmp sge i32 %y0, %fh
   br i1 %yd, label %chk_vu, label %vy_body
 vy_body:
@@ -544,7 +725,14 @@ do_vv:
   br label %flush_v
 
 flush_v:
+  br i1 %is_async, label %fv_async, label %fv_sync
+fv_async:
+  call void @avm_mt_push_barrier(ptr %pool, i32 0)
+  br label %pass2_go
+fv_sync:
   call void @avm_mt_pool_flush(ptr %pool)
+  br label %pass2_go
+pass2_go:
 
   ; --- Pass 2: Horizontal edges ---
   %yh0 = icmp ne i32 %dby1, 0
@@ -555,7 +743,7 @@ flush_v:
   br i1 %yh_go, label %hy_loop, label %chk_hu
 
 hy_loop:
-  %x0 = phi i32 [ 0, %flush_v ], [ %x1, %hy_body ]
+  %x0 = phi i32 [ 0, %pass2_go ], [ %x1, %hy_body ]
   %xd = icmp sge i32 %x0, %fw
   br i1 %xd, label %chk_hu, label %hy_body
 hy_body:
@@ -577,6 +765,11 @@ do_hv:
   br label %flush_h
 
 flush_h:
+  br i1 %is_async, label %fh_async, label %fh_sync
+fh_async:
+  call void @avm_mt_push_barrier(ptr %pool, i32 1)
+  ret void
+fh_sync:
   call void @avm_mt_pool_flush(ptr %pool)
   ret void
 }
@@ -596,15 +789,18 @@ entry:
   store ptr @avm_mt_deblock, ptr %p2, align 8
   store i32 %nw, ptr %p3, align 4
 
-  %jobs = call ptr @malloc(i64 2097152)
-  %slab = call ptr @malloc(i64 4194304)
+  %jobs = call ptr @malloc(i64 4194304)
+  %slab = call ptr @malloc(i64 16777216)
   %thrs = call ptr @calloc(i64 16, i64 8)
+  %barr = call ptr @calloc(i64 1024, i64 4)
   %p10 = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 14
   %p11 = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 15
   %p12 = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 16
+  %p23 = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 23
   store ptr %jobs, ptr %p10, align 8
   store ptr %slab, ptr %p11, align 8
   store ptr %thrs, ptr %p12, align 8
+  store ptr %barr, ptr %p23, align 8
 
   %p_mtx = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 17
   %p_cnd = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 18
@@ -664,8 +860,11 @@ cleanup:
   %_md = call i32 @pthread_mutex_destroy(ptr %p_mtx)
   %p_jobs = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 14
   %p_slab = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 15
+  %p_barr = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 23
   %jobs = load ptr, ptr %p_jobs, align 8
   %slab = load ptr, ptr %p_slab, align 8
+  %barr = load ptr, ptr %p_barr, align 8
+  call void @free(ptr %barr)
   call void @free(ptr %jobs)
   call void @free(ptr %slab)
   call void @free(ptr %thrs)
@@ -767,27 +966,44 @@ entry:
   %mic_g2 = lshr i64 %mic_g, 2
   %mig_n = mul i64 %mir_g2, %mic_g2
   %mig_sz = shl i64 %mig_n, 3
-  %mig  = call ptr @malloc(i64 %mig_sz)
-  %dpb_sz = mul i64 %frm_sz, 9
+  %use_pool = icmp sgt i32 %it, 1
+  %mig_cnt = select i1 %use_pool, i64 4, i64 1
+  %mig_tot = mul i64 %mig_sz, %mig_cnt
+  %mig  = call ptr @malloc(i64 %mig_tot)
+  %dpb_cnt = select i1 %use_pool, i64 13, i64 9
+  %dpb_sz = mul i64 %frm_sz, %dpb_cnt
   %dpb  = call ptr @malloc(i64 %dpb_sz)
   call void @avm_v15_dec_init(ptr %ictx, ptr %core, ptr %mig, ptr %dpb, i64 %y_sz, i64 %uv_sz)
   %off8 = mul i64 %frm_sz, 8
   %y8 = getelementptr inbounds i8, ptr %dpb, i64 %off8
   %u8 = getelementptr inbounds i8, ptr %y8, i64 %y_sz
   %v8 = getelementptr inbounds i8, ptr %u8, i64 %uv_sz
-  call void @avm_v15_dec_set_extra_dpb(ptr %ictx, ptr %y8, ptr %u8, ptr %v8)
+  call void @avm_v15_dec_set_pool_slot(ptr %ictx, i32 8, ptr %y8, ptr %u8, ptr %v8)
 
-  %use_pool = icmp sgt i32 %it, 1
   br i1 %use_pool, label %mk_pool, label %no_pool
 mk_pool:
+  br label %reg_extra
+reg_extra:
+  %es = phi i32 [ 9, %mk_pool ], [ %es_n, %reg_extra ]
+  %es64 = zext i32 %es to i64
+  %eoff = mul i64 %frm_sz, %es64
+  %ey = getelementptr inbounds i8, ptr %dpb, i64 %eoff
+  %eu = getelementptr inbounds i8, ptr %ey, i64 %y_sz
+  %ev = getelementptr inbounds i8, ptr %eu, i64 %uv_sz
+  call void @avm_v15_dec_set_pool_slot(ptr %ictx, i32 %es, ptr %ey, ptr %eu, ptr %ev)
+  %es_n = add nuw nsw i32 %es, 1
+  %es_d = icmp sge i32 %es_n, 13
+  br i1 %es_d, label %mk_pool_go, label %reg_extra
+mk_pool_go:
   %pool0 = call ptr @avm_mt_pool_create(i32 %it)
+  call void @avm_mt_pool_set_async(ptr %pool0, i32 1)
   call void @avm_v15_dec_set_mt_pool(ptr %ictx, ptr %pool0)
   br label %run_f
 no_pool:
   br label %run_f
 
 run_f:
-  %pool = phi ptr [ %pool0, %mk_pool ], [ null, %no_pool ]
+  %pool = phi ptr [ %pool0, %mk_pool_go ], [ null, %no_pool ]
   %ow = alloca i32, align 4
   %oh = alloca i32, align 4
   %zy = alloca ptr, align 8
@@ -801,10 +1017,21 @@ run_f:
 floop:
   %f = phi i32 [ %sf, %run_f ], [ %f_n, %flatch ]
   %errs = phi i32 [ 0, %run_f ], [ %errs_n, %flatch ]
+  %subm = phi i32 [ 0, %run_f ], [ %subm_n, %flatch ]
   %fd = icmp sge i32 %f, %ef
-  br i1 %fd, label %cleanup, label %fbody
+  br i1 %fd, label %drain_gop, label %fbody
 
 fbody:
+  br i1 %use_pool, label %prep_async_f, label %fbody_go
+prep_async_f:
+  call void @avm_mt_wait_inflight(ptr %pool, i32 %subm, i32 4)
+  %mslot = and i32 %subm, 3
+  %ms64 = zext i32 %mslot to i64
+  %moff = mul i64 %ms64, %mig_sz
+  %mig_cur = getelementptr inbounds i8, ptr %mig, i64 %moff
+  call void @avm_v15_dec_set_mi_grid(ptr %ictx, ptr %mig_cur)
+  br label %fbody_go
+fbody_go:
   %f64 = zext i32 %f to i64
   %po = getelementptr inbounds i64, ptr %offs, i64 %f64
   %ps = getelementptr inbounds i32, ptr %szs, i64 %f64
@@ -860,7 +1087,14 @@ do_call:
 
 flatch:
   %f_n = add nuw nsw i32 %f, 1
+  %subm_n = add nuw nsw i32 %subm, 1
   br label %floop
+
+drain_gop:
+  br i1 %use_pool, label %do_drain_gop, label %cleanup
+do_drain_gop:
+  call void @avm_mt_pool_flush(ptr %pool)
+  br label %cleanup
 
 cleanup:
   store i32 %errs, ptr %p_rc, align 4

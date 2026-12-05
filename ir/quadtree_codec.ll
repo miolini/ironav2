@@ -3811,7 +3811,7 @@ done:
 ; ============================================================================
 define internal void @qt_mc_apply_ref(
     ptr %prev, ptr %gold, ptr %ref_io, i32 %w, i32 %rh, i32 %y0,
-    i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy, i32 %gmvx, i32 %gmvy, i32 %ref_mode) {
+    i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy, i32 %gmvx, i32 %gmvy, i32 %ref_mode, i32 %dt) {
 entry:
   %is0 = icmp eq i32 %ref_mode, 0
   br i1 %is0, label %do_last, label %chk1
@@ -3870,9 +3870,15 @@ bl_x:
   %lv8 = load i8, ptr %blp, align 1
   %gv = zext i8 %gv8 to i32
   %lv = zext i8 %lv8 to i32
+  %dw_ge2 = icmp sge i32 %dt, 2
+  %lv3 = mul i32 %lv, 3
+  %s_dw0 = add i32 %lv3, %gv
+  %s_dw1 = add i32 %s_dw0, 2
+  %avg_dw = lshr i32 %s_dw1, 2
   %sm = add i32 %lv, %gv
   %sm1 = add i32 %sm, 1
-  %avg = lshr i32 %sm1, 1
+  %avg_eq = lshr i32 %sm1, 1
+  %avg = select i1 %dw_ge2, i32 %avg_dw, i32 %avg_eq
   %avg8 = trunc i32 %avg to i8
   store i8 %avg8, ptr %bp, align 1
   %bxn = add i32 %bx, 1
@@ -3970,9 +3976,15 @@ l1_x:
   %dg = sub i32 %vs1, %vg1
   %adg = call i32 @qt_abs(i32 %dg)
   %s1_n = add i32 %s1, %adg
+  %dw_ge2_p = icmp sge i32 %dt, 2
+  %vl1_3 = mul i32 %vl1, 3
+  %lg_dw0 = add i32 %vl1_3, %vg1
+  %lg_dw1 = add i32 %lg_dw0, 2
+  %vc_dw = lshr i32 %lg_dw1, 2
   %lg = add i32 %vl1, %vg1
   %lg1 = add i32 %lg, 1
-  %vc = lshr i32 %lg1, 1
+  %vc_eq = lshr i32 %lg1, 1
+  %vc = select i1 %dw_ge2_p, i32 %vc_dw, i32 %vc_eq
   %dc = sub i32 %vs1, %vc
   %adc = call i32 @qt_abs(i32 %dc)
   %s2_n = add i32 %s2, %adc
@@ -4018,9 +4030,15 @@ w_x:
   %gv_w8 = load i8, ptr %wp, align 1
   %lv_w = zext i8 %lv_w8 to i32
   %gv_w = zext i8 %gv_w8 to i32
+  %dw_ge2_w = icmp sge i32 %dt, 2
+  %lv_w3 = mul i32 %lv_w, 3
+  %sm_dw0 = add i32 %lv_w3, %gv_w
+  %sm_dw1 = add i32 %sm_dw0, 2
+  %av_dw = lshr i32 %sm_dw1, 2
   %sm_w = add i32 %lv_w, %gv_w
   %sm_w1 = add i32 %sm_w, 1
-  %av_w = lshr i32 %sm_w1, 1
+  %av_eq = lshr i32 %sm_w1, 1
+  %av_w = select i1 %dw_ge2_w, i32 %av_dw, i32 %av_eq
   %av_w8 = trunc i32 %av_w to i8
   %out8 = select i1 %is_c, i8 %av_w8, i8 %lv_w8
   store i8 %out8, ptr %wp, align 1
@@ -4338,7 +4356,7 @@ pure_chroma_mc:
   %cgy0_r = load i32, ptr %p_cgy0, align 4
   %has_g0c = icmp ne ptr %gold, null
   %crm0 = select i1 %has_g0c, i32 %crm0_r, i32 0
-  call void @qt_mc_apply_ref(ptr %prev, ptr %gold, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx0, i32 %mvy0, i32 %cgx0_r, i32 %cgy0_r, i32 %crm0)
+  call void @qt_mc_apply_ref(ptr %prev, ptr %gold, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx0, i32 %mvy0, i32 %cgx0_r, i32 %cgy0_r, i32 %crm0, i32 %dt)
   %p_hr0c = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 5
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 0, ptr %p_hr0c, i32 1)
   ret void
@@ -4409,7 +4427,7 @@ res_chroma_mc:
   %cgy1_r = load i32, ptr %p_cgy1, align 4
   %has_g1c = icmp ne ptr %gold, null
   %crm1 = select i1 %has_g1c, i32 %crm1_r, i32 0
-  call void @qt_mc_apply_ref(ptr %prev, ptr %gold, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx1, i32 %mvy1, i32 %cgx1_r, i32 %cgy1_r, i32 %crm1)
+  call void @qt_mc_apply_ref(ptr %prev, ptr %gold, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx1, i32 %mvy1, i32 %cgx1_r, i32 %cgy1_r, i32 %crm1, i32 %dt)
   br label %res_dct_go
 res_luma_mv:
   %rlm_x0 = load i32, ptr %last_mv, align 4
@@ -4657,7 +4675,7 @@ dec_chroma_mc:
   %dc_gy = load i32, ptr %p_dc4, align 4
   %has_gdc = icmp ne ptr %gold, null
   %dc_rm = select i1 %has_gdc, i32 %dc_rm0, i32 0
-  call void @qt_mc_apply_ref(ptr %prev, ptr %gold, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %dc_mx, i32 %dc_my, i32 %dc_gx, i32 %dc_gy, i32 %dc_rm)
+  call void @qt_mc_apply_ref(ptr %prev, ptr %gold, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %dc_mx, i32 %dc_my, i32 %dc_gx, i32 %dc_gy, i32 %dc_rm, i32 %dt)
   br label %dec_hr_go
 dec_luma_mc:
   %dlm_x0 = load i32, ptr %last_mv, align 4
@@ -4710,7 +4728,7 @@ dec_ref1_mv:
   %dgmvx = add i32 %dpmvx1, %ddmx1
   %dgmvy = add i32 %dpmvy1, %ddmy1
   call void @qt_mvgrid_store(ptr %mv_grid, i32 %gw, i32 %gh, i32 %x, i32 %y, i32 %sz, i32 %mvx, i32 %mvy, i32 %rmd, i32 %dgmvx, i32 %dgmvy)
-  call void @qt_mc_apply_ref(ptr %prev, ptr %gold, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy, i32 %dgmvx, i32 %dgmvy, i32 %rmd)
+  call void @qt_mc_apply_ref(ptr %prev, ptr %gold, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy, i32 %dgmvx, i32 %dgmvy, i32 %rmd, i32 %dt)
   call void @qt_obmc_blend(ptr %prev, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy, i32 %dlm_x0, i32 %dlm_y0, i32 %dtm_x0, i32 %dtm_y0)
   br label %dec_hr_go
 dec_single_ref:

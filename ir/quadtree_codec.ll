@@ -1081,7 +1081,7 @@ define internal void @qt_rdoq_opt_eob_8x8(
 entry:
   %ac64 = sext i32 %ac_q to i64
   %ac2 = mul i64 %ac64, %ac64
-  %ac2_14 = mul i64 %ac2, 20
+  %ac2_14 = mul i64 %ac2, 28
   %lam16 = ashr i64 %ac2_14, 12
   %lam_ok = icmp sgt i64 %lam16, 0
   br i1 %lam_ok, label %find_eob, label %done
@@ -1299,7 +1299,7 @@ e32_tx:
   %dc32 = select i1 %dc32_lt, i32 4, i32 %qstep
   %dc32_r = lshr i32 %dc32, 1
   %ac32_r = lshr i32 %q32_ac, 1
-  %q32_half = lshr i32 %q32_ac, 1
+  %q32_half = lshr i32 %q32_ac, 2
   %q32_hf2 = add i32 %q32_ac, %q32_half
   %ac32_r2 = lshr i32 %q32_hf2, 1
   call void @av2_fdct32x32(ptr %r32, ptr %c32)
@@ -1686,7 +1686,7 @@ p16ye:
   br i1 %p16yc, label %p16y, label %p16_hf2_init
 p16_hf2_init:
   ; Quantize HR(0..3,8..11) and VB(8..11,0..3) at 1.5x perceptual QM step
-  %q16_half = lshr i32 %q16_ac, 1
+  %q16_half = lshr i32 %q16_ac, 2
   %q16_hf2 = add i32 %q16_ac, %q16_half
   %ac16_m7 = mul i32 %q16_hf2, 7
   %ac16_r2 = lshr i32 %ac16_m7, 4
@@ -2169,7 +2169,7 @@ dec32_body:
   %dq32_ac = select i1 %dq32_ac_lt, i32 4, i32 %dq32_ac0
   %ddc32_lt = icmp slt i32 %qstep, 4
   %ddc32 = select i1 %ddc32_lt, i32 4, i32 %qstep
-  %dq32_half = lshr i32 %dq32_ac, 1
+  %dq32_half = lshr i32 %dq32_ac, 2
   %dq32_hf2 = add i32 %dq32_ac, %dq32_half
   br label %du32y
 du32y:
@@ -2365,7 +2365,7 @@ du16_hf2_ye:
   br i1 %dh16yc, label %du16_hf2_y, label %d16_inv
 d16_inv:
   %dq16_ac = shl i32 %qstep, 2
-  %dq16_half = lshr i32 %dq16_ac, 1
+  %dq16_half = lshr i32 %dq16_ac, 2
   %dq16_hf2 = add i32 %dq16_ac, %dq16_half
   %ddc16_0 = shl i32 %qstep, 1
   %ddc16_lt = icmp slt i32 %ddc16_0, 8

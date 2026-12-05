@@ -119,7 +119,8 @@
   ptr,               ; 10: ref_u (i32 recon buffer cw*ch)
   ptr,               ; 11: ref_v (i32 recon buffer cw*ch)
   i32,               ; 12: alloc_w
-  i32                ; 13: alloc_h
+  i32,               ; 13: alloc_h
+  ptr                ; 14: mt_pool (%AvmMtPool*)
 }
 
 ; All 10 AV2 Decoder Specification Properties (40 bytes, 10 x i32)
@@ -151,7 +152,8 @@
   ptr,               ; 10: qt_ru   (i32 buffer cw*ch)
   ptr,               ; 11: qt_rv   (i32 buffer cw*ch)
   i32,               ; 12: alloc_w
-  i32                ; 13: alloc_h
+  i32,               ; 13: alloc_h
+  ptr                ; 14: mt_pool (%AvmMtPool*)
 }
 
 ; ============================================================================
@@ -202,8 +204,13 @@ declare void @gst_mini_object_unref(ptr)
 ; IronAV2 Pure LLVM IR + MLIR Codec Entrypoints
 declare i64 @av2_qt_encode_yuv420_frame(ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, i32, i32, i32, i32, ptr, i64)
 declare i32 @av2_qt_decode_yuv420_frame(ptr, i64, ptr, ptr, ptr, i32, i32)
+declare i64 @av2_qt_encode_yuv420_frame_mt(ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, i32, i32, i32, i32, ptr, i64, i32)
+declare i32 @av2_qt_decode_yuv420_frame_mt(ptr, i64, ptr, ptr, ptr, i32, i32, i32)
 declare void @av2_inloop_cdef_lr_frame(ptr, i32, i32, i32)
 declare void @avm_v15_dec_init(ptr, ptr, ptr, ptr, i64, i64)
+declare void @avm_v15_dec_set_mt_pool(ptr, ptr)
+declare ptr @avm_mt_pool_create(i32)
+declare void @avm_mt_pool_destroy(ptr)
 declare i32 @avm_v15_dec_frame(ptr, ptr, i64, ptr, ptr, ptr, i32, i32, ptr, ptr)
 
 ; ============================================================================
@@ -692,11 +699,13 @@ run_qt:
 
   %pay = getelementptr inbounds i8, ptr %out_buf, i64 12
   %pay_cap = sub i64 %out_cap, 12
-  %n_pay = call i64 @av2_qt_encode_yuv420_frame(
+  %p_ethr = getelementptr inbounds %IronAv2GstEncCfg, ptr %st, i32 0, i32 0, i64 13
+  %e_thr = load i32, ptr %p_ethr, align 4
+  %n_pay = call i64 @av2_qt_encode_yuv420_frame_mt(
     ptr %src_y, ptr %src_u, ptr %src_v,
     ptr %ref_y, ptr %ref_u, ptr %ref_v,
     i32 %w, i32 %h, i32 %is_inter, i32 %qp, i32 4, i32 %skp_th,
-    ptr %pay, i64 %pay_cap)
+    ptr %pay, i64 %pay_cap, i32 %e_thr)
   %fc_n = add i64 %fc, 1
   store i64 %fc_n, ptr %p_fc, align 8
   %tot = add i64 %n_pay, 12
@@ -708,13 +717,17 @@ err:
 
 define void @ironav2_gst_dec_state_init(ptr %st) {
 entry:
-  call void @llvm.memset.p0.i64(ptr align 8 %st, i8 0, i64 120, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 8 %st, i8 0, i64 128, i1 false)
   call void @ironav2_gst_dec_cfg_init(ptr %st)
   ret void
 }
 
 define void @ironav2_gst_dec_state_free(ptr %st) {
 entry:
+  %p14 = getelementptr inbounds %IronAv2GstDecState, ptr %st, i32 0, i32 14
+  %b14 = load ptr, ptr %p14, align 8
+  call void @avm_mt_pool_destroy(ptr %b14)
+  store ptr null, ptr %p14, align 8
   %p5  = getelementptr inbounds %IronAv2GstDecState, ptr %st, i32 0, i32 5
   %p6  = getelementptr inbounds %IronAv2GstDecState, ptr %st, i32 0, i32 6
   %p7  = getelementptr inbounds %IronAv2GstDecState, ptr %st, i32 0, i32 7
@@ -825,7 +838,9 @@ run_qt_dec:
   %rv = load ptr, ptr %p11, align 8
   %pay = getelementptr inbounds i8, ptr %tu, i64 12
   %plen = sub i64 %tu_len, 12
-  %rc = call i32 @av2_qt_decode_yuv420_frame(ptr %pay, i64 %plen, ptr %ry, ptr %ru, ptr %rv, i32 %w, i32 %h)
+  %p_dthr0 = getelementptr inbounds %IronAv2GstDecCfg, ptr %st, i32 0, i32 0, i64 0
+  %d_thr0 = load i32, ptr %p_dthr0, align 4
+  %rc = call i32 @av2_qt_decode_yuv420_frame_mt(ptr %pay, i64 %plen, ptr %ry, ptr %ru, ptr %rv, i32 %w, i32 %h, i32 %d_thr0)
   %ok = icmp eq i32 %rc, 0
   br i1 %ok, label %post_qt, label %fail
 
@@ -869,6 +884,17 @@ init_avm:
   store ptr %mig,  ptr %p7, align 8
   store ptr %dpb,  ptr %p8, align 8
   call void @avm_v15_dec_init(ptr %ictx, ptr %core, ptr %mig, ptr %dpb, i64 8294400, i64 2073600)
+  %p_dthr1 = getelementptr inbounds %IronAv2GstDecCfg, ptr %st, i32 0, i32 0, i64 0
+  %d_thr1 = load i32, ptr %p_dthr1, align 4
+  %use_mt_d = icmp sgt i32 %d_thr1, 1
+  br i1 %use_mt_d, label %mk_dpool, label %no_dpool
+mk_dpool:
+  %dpool = call ptr @avm_mt_pool_create(i32 %d_thr1)
+  call void @avm_v15_dec_set_mt_pool(ptr %ictx, ptr %dpool)
+  %p14_s = getelementptr inbounds %IronAv2GstDecState, ptr %st, i32 0, i32 14
+  store ptr %dpool, ptr %p14_s, align 8
+  br label %no_dpool
+no_dpool:
   store i32 1, ptr %p_init, align 4
   br label %call_avm
 
@@ -1406,7 +1432,7 @@ reg:
   %is_a0 = add i32 %is, 7
   %is_a = and i32 %is_a0, -8
   store i32 %is_a, ptr @g_dec_priv_off, align 4
-  %tot_is = add i32 %is_a, 120
+  %tot_is = add i32 %is_a, 128
   %t = call i64 @g_type_register_static_simple(i64 %pt, ptr @.str.dec_type, i32 %cs,
                                               ptr @gst_ironav2_dec_class_init, i32 %tot_is,
                                               ptr @gst_ironav2_dec_init, i32 0)

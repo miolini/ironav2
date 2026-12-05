@@ -66,7 +66,8 @@
   [40 x i32], i32, i32,
   [8 x i32], [8 x [15292 x i8]], [8 x [1534 x i8]],
   [72 x i16], [8 x [144 x i8]], [8 x [12 x i8]],
-  ptr
+  ptr,
+  [8 x ptr], [8 x ptr], [8 x ptr]
 }
 
 ; External default inter CDF tables (ir/avm_v15_cdf_core.ll)
@@ -167,16 +168,115 @@ dpb_loop:
   %p_dy = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 7, i64 %s64
   %p_du = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 8, i64 %s64
   %p_dv = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 9, i64 %s64
+  %p_py = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 45, i64 %s64
+  %p_pu = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 46, i64 %s64
+  %p_pv = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 47, i64 %s64
   %p_val = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 12, i64 %s64
   store ptr %py, ptr %p_dy, align 8
   store ptr %pu, ptr %p_du, align 8
   store ptr %pv, ptr %p_dv, align 8
+  store ptr %py, ptr %p_py, align 8
+  store ptr %pu, ptr %p_pu, align 8
+  store ptr %pv, ptr %p_pv, align 8
   store i32 0, ptr %p_val, align 4
   %s_n = add i32 %s, 1
   %done = icmp sge i32 %s_n, 8
   br i1 %done, label %exit, label %dpb_loop
 exit:
   ret void
+}
+
+; Find a DPB pool buffer index (0..7) not held by any unrefreshed valid DPB slot
+define internal i32 @avm_dpb_find_free_buf(ptr %ictx, i32 %rff) {
+entry:
+  br label %bloop
+bloop:
+  %b = phi i32 [ 0, %entry ], [ %b_n, %bnext ]
+  %bd = icmp sge i32 %b, 8
+  br i1 %bd, label %ret0, label %bchk
+bchk:
+  %b64 = zext i32 %b to i64
+  %p_py = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 45, i64 %b64
+  %cand = load ptr, ptr %p_py, align 8
+  br label %sloop
+sloop:
+  %s = phi i32 [ 0, %bchk ], [ %s_n, %snext ]
+  %sd = icmp sge i32 %s, 8
+  br i1 %sd, label %ret_b, label %schk
+schk:
+  %bit = shl i32 1, %s
+  %ref = and i32 %rff, %bit
+  %is_ref = icmp ne i32 %ref, 0
+  br i1 %is_ref, label %snext, label %schk_v
+schk_v:
+  %s64 = zext i32 %s to i64
+  %p_v = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 12, i64 %s64
+  %v = load i32, ptr %p_v, align 4
+  %is_v = icmp ne i32 %v, 0
+  br i1 %is_v, label %schk_p, label %snext
+schk_p:
+  %p_dy = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 7, i64 %s64
+  %dy = load ptr, ptr %p_dy, align 8
+  %eq = icmp eq ptr %dy, %cand
+  br i1 %eq, label %bnext, label %snext
+snext:
+  %s_n = add nuw nsw i32 %s, 1
+  br label %sloop
+bnext:
+  %b_n = add nuw nsw i32 %b, 1
+  br label %bloop
+ret_b:
+  ret i32 %b
+ret0:
+  ret i32 0
+}
+
+; Return pointers to a completely unused DPB pool buffer (not held by any valid DPB slot).
+; Returns 1 if found (zero-copy direct decode safe), 0 if all 8 distinct buffers are live.
+define i32 @avm_v15_dec_get_free_dpb(ptr %ictx, ptr %out_y, ptr %out_u, ptr %out_v) {
+entry:
+  br label %bloop
+bloop:
+  %b = phi i32 [ 0, %entry ], [ %b_n, %bnext ]
+  %bd = icmp sge i32 %b, 8
+  br i1 %bd, label %none, label %bchk
+bchk:
+  %b64 = zext i32 %b to i64
+  %p_py = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 45, i64 %b64
+  %cand = load ptr, ptr %p_py, align 8
+  br label %sloop
+sloop:
+  %s = phi i32 [ 0, %bchk ], [ %s_n, %snext ]
+  %sd = icmp sge i32 %s, 8
+  br i1 %sd, label %found, label %schk
+schk:
+  %s64 = zext i32 %s to i64
+  %p_v = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 12, i64 %s64
+  %v = load i32, ptr %p_v, align 4
+  %is_v = icmp ne i32 %v, 0
+  br i1 %is_v, label %schk_p, label %snext
+schk_p:
+  %p_dy = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 7, i64 %s64
+  %dy = load ptr, ptr %p_dy, align 8
+  %eq = icmp eq ptr %dy, %cand
+  br i1 %eq, label %bnext, label %snext
+snext:
+  %s_n = add nuw nsw i32 %s, 1
+  br label %sloop
+bnext:
+  %b_n = add nuw nsw i32 %b, 1
+  br label %bloop
+found:
+  %p_pu = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 46, i64 %b64
+  %p_pv = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 47, i64 %b64
+  %pu = load ptr, ptr %p_pu, align 8
+  %pv = load ptr, ptr %p_pv, align 8
+  store ptr %cand, ptr %out_y, align 8
+  store ptr %pu, ptr %out_u, align 8
+  store ptr %pv, ptr %out_v, align 8
+  ret i32 1
+none:
+  ret i32 0
 }
 
 ; Attach (or detach with null) an %AvmMtPool for parallel MC/IDCT/deblocking
@@ -2472,12 +2572,6 @@ setup_frame:
   %sb_msk_f = sub i32 %sb_mi_f, 1
   call void @avm_v15_set_sb_mask(ptr %core, i32 %sb_msk_f)
   call void @avm_inter_reset_cdfs(ptr %ictx)
-  %p_mig_clr = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 31
-  %mig_clr = load ptr, ptr %p_mig_clr, align 8
-  %mig_cells = mul i32 %mir, %mic
-  %mig_bytes32 = shl i32 %mig_cells, 4
-  %mig_bytes = zext i32 %mig_bytes32 to i64
-  call void @llvm.memset.p0.i64(ptr align 4 %mig_clr, i8 0, i64 %mig_bytes, i1 false)
 
   ; Init MSAC on tile payload
   %toff64 = sext i32 %toff to i64
@@ -2636,20 +2730,39 @@ run_db_st:
   call void @avm_v15_deblock_plane_8bit(ptr %v_out, i32 %uv_stride, i32 %uvw_db, i32 %uvh_db, i32 2, i32 %dbv, i32 %dbv, i32 %qv_t, i32 %sv_t, i32 %qv_t, i32 %sv_t, ptr %mig_db, i32 %mic, i32 %mir)
   br label %update_dpb
 
-  ; Reset CDF symbol counters & copy decoded frame + CDFs into every DPB slot selected by rff
+  ; Reset CDF symbol counters & copy decoded frame ONCE into a free DPB pool buffer, sharing pointers across all rff slots
 update_dpb:
   call void @avm_v15_reset_core_cdf_counts(ptr %core)
   call void @avm_inter_reset_cdf_counts(ptr %ictx)
+  %has_rff = icmp ne i32 %rff, 0
+  br i1 %has_rff, label %dpb_prep, label %ret_ok
+
+dpb_prep:
+  %fb = call i32 @avm_dpb_find_free_buf(ptr %ictx, i32 %rff)
+  %fb64 = zext i32 %fb to i64
+  %p_fby = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 45, i64 %fb64
+  %p_fbu = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 46, i64 %fb64
+  %p_fbv = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 47, i64 %fb64
+  %fby = load ptr, ptr %p_fby, align 8
+  %fbu = load ptr, ptr %p_fbu, align 8
+  %fbv = load ptr, ptr %p_fbv, align 8
+  %same_y = icmp eq ptr %fby, %y_out
+  br i1 %same_y, label %dpb_upd, label %dpb_copy_once
+
+dpb_copy_once:
   %y_bytes = mul i32 %y_stride, %fh_v
   %y_b64 = sext i32 %y_bytes to i64
   %fh1 = add i32 %fh_v, 1
   %uv_h = ashr i32 %fh1, 1
   %uv_bytes = mul i32 %uv_stride, %uv_h
   %uv_b64 = sext i32 %uv_bytes to i64
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %fby, ptr align 1 %y_out, i64 %y_b64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %fbu, ptr align 1 %u_out, i64 %uv_b64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %fbv, ptr align 1 %v_out, i64 %uv_b64, i1 false)
   br label %dpb_upd
 
 dpb_upd:
-  %ds = phi i32 [ 0, %update_dpb ], [ %ds_n, %dpb_next ]
+  %ds = phi i32 [ 0, %dpb_prep ], [ 0, %dpb_copy_once ], [ %ds_n, %dpb_next ]
   %ds_d = icmp sge i32 %ds, 8
   br i1 %ds_d, label %ret_ok, label %dpb_chk
 
@@ -2664,12 +2777,9 @@ dpb_cp:
   %p_dy = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 7, i64 %ds64
   %p_du = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 8, i64 %ds64
   %p_dv = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 9, i64 %ds64
-  %dy = load ptr, ptr %p_dy, align 8
-  %du = load ptr, ptr %p_du, align 8
-  %dv = load ptr, ptr %p_dv, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %dy, ptr align 1 %y_out, i64 %y_b64, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %du, ptr align 1 %u_out, i64 %uv_b64, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %dv, ptr align 1 %v_out, i64 %uv_b64, i1 false)
+  store ptr %fby, ptr %p_dy, align 8
+  store ptr %fbu, ptr %p_du, align 8
+  store ptr %fbv, ptr %p_dv, align 8
   %p_do = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 10, i64 %ds64
   %p_dq = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 11, i64 %ds64
   %p_dvld = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 12, i64 %ds64

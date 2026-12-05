@@ -138,12 +138,12 @@ Measured on identical real AVM v15.0.0 AV2 streams (`1920x1080` and `3840x2160`,
 
 ### AV2 Decode Throughput (IronAV2 Pure LLVM IR vs AOMedia `avmdec` & VideoLAN `dav2d`)
 
-| Stream | Resolution | `avmdec` 1T | `dav2d` 1T (ASM) | IronAV2 1T (Pure IR) | IronAV2 MT (Pure IR) | `dav2d` 4T (ASM) | Speedup vs `avmdec` |
-|---|---|---|---|---|---|---|---|
-| `street_500k` | 1920x1080 (120f) | 62.1 fps | 618.8 fps | **325.2 fps** (674 MPix/s) | **1,470.3 fps** (3,049 MPix/s) | 1,554.2 fps | **23.7x** |
-| `street_5000k` | 1920x1080 (120f) | 51.2 fps | 339.2 fps | **187.6 fps** (389 MPix/s) | **787.7 fps** (1,633 MPix/s) | 840.7 fps | **15.4x** |
-| `dogs_500k` | 1920x1080 (100f) | 58.0 fps | 605.3 fps | **308.0 fps** (639 MPix/s) | **1,315.9 fps** (2,729 MPix/s) | 1,463.1 fps | **22.7x** |
-| `horse_5000k` | 3840x2160 (60f, 1-GOP) | 16.0 fps | 129.7 fps | **69.4 fps** (575 MPix/s) | **187.0 fps** (1,551 MPix/s) | 330.1 fps | **11.7x** |
+| Stream | Resolution | `avmdec` 1T | `dav2d` 1T (ASM) | `dav2d` 4T (ASM) | IronAV2 1T (Pure IR) | IronAV2 MT (Pure IR) | vs `dav2d` 4T | vs `avmdec` |
+|---|---|---|---|---|---|---|---|---|
+| `street_500k` | 1920x1080 (120f) | 62.1 fps | 618.8 fps | 1,554.2 fps | **382.3 fps** (793 MPix/s) | **1,635.6 fps** (3,392 MPix/s) | **1.05x faster** | **26.3x** |
+| `street_5000k` | 1920x1080 (120f) | 51.2 fps | 339.2 fps | 840.7 fps | **209.1 fps** (434 MPix/s) | **857.7 fps** (1,779 MPix/s) | **1.02x faster** | **16.8x** |
+| `dogs_500k` | 1920x1080 (100f) | 58.0 fps | 605.3 fps | 1,463.1 fps | **353.5 fps** (733 MPix/s) | **1,593.2 fps** (3,304 MPix/s) | **1.09x faster** | **27.5x** |
+| `horse_5000k` | 3840x2160 (60f, 1-GOP) | 16.0 fps | 129.7 fps | 330.1 fps | **73.0 fps** (606 MPix/s) | **193.1 fps** (1,601 MPix/s) | 1-GOP | **12.1x** |
 
 ### AV2 Encode Throughput (1920x1080, `qp=40`)
 
@@ -153,7 +153,9 @@ Measured on identical real AVM v15.0.0 AV2 streams (`1920x1080` and `3840x2160`,
 | AOMedia `avmenc` (`--cpu-used=8`) | 4T | 0.06 fps | 0.12 MPix/s | 2.0x |
 | libaom `aomenc` (AV1, `cpu=6`) | 1T | 3.44 fps | 7.13 MPix/s | 115x |
 | SVT-AV1 v4.2 (AV1, `preset 8`) | 1T | 27.53 fps | 57.09 MPix/s | 918x |
-| **IronAV2 `ironav2enc` (Pure IR)** | **1T** | **39.06 fps** | **81.00 MPix/s** | **1,300x** |
+| **IronAV2 `ironav2enc` (Pure IR)** | **1T** | **61.4 fps** | **127.3 MPix/s** | **2,047x** |
+| **IronAV2 `ironav2enc` (Pure IR)** | **4T** | **140.2 fps** | **290.6 MPix/s** | **4,673x** |
+| **IronAV2 `ironav2enc` (Pure IR)** | **8T** | **197.9 fps** | **410.3 MPix/s** | **6,597x** |
 
 ### GStreamer 1.0 Plugin (`ironav2enc` / `ironav2dec`)
 

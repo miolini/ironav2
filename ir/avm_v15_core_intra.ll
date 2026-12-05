@@ -287,7 +287,83 @@ entry:
   %c   = trunc i64 %c64 to i32
   %rr  = lshr i32 %r, 8
   %is_bin = icmp eq i32 %nsyms, 2
-  br i1 %is_bin, label %bin_fast, label %gen_init
+  br i1 %is_bin, label %bin_fast, label %chk_q4
+
+chk_q4:
+  %is_q4 = icmp eq i32 %nsyms, 4
+  br i1 %is_q4, label %q4_fast, label %gen_init
+
+; Fast branchless <4 x i32> SIMD path for nsyms == 4 (coeff_base, coeff_br, partition, mv_joint)
+q4_fast:
+  %qp16 = load <4 x i16>, ptr %cdf, align 2
+  %qp32 = zext <4 x i16> %qp16 to <4 x i32>
+  %qpp0 = lshr <4 x i32> %qp32, <i32 7, i32 7, i32 7, i32 7>
+  %qpp1 = shl <4 x i32> %qpp0, <i32 4, i32 4, i32 4, i32 4>
+  %qpp = add nuw nsw <4 x i32> %qpp1, <i32 12, i32 8, i32 4, i32 0>
+  %qrr_i = insertelement <4 x i32> poison, i32 %rr, i64 0
+  %qrr = shufflevector <4 x i32> %qrr_i, <4 x i32> poison, <4 x i32> zeroinitializer
+  %qprod = mul nuw <4 x i32> %qrr, %qpp
+  %qv0 = lshr <4 x i32> %qprod, <i32 7, i32 7, i32 7, i32 7>
+  %qv = shl <4 x i32> %qv0, <i32 3, i32 3, i32 3, i32 3>
+  %qc_i = insertelement <4 x i32> poison, i32 %c, i64 0
+  %qc = shufflevector <4 x i32> %qc_i, <4 x i32> poison, <4 x i32> zeroinitializer
+  %qlt = icmp ult <4 x i32> %qc, %qv
+  %qlt0 = extractelement <4 x i1> %qlt, i64 0
+  %qlt1 = extractelement <4 x i1> %qlt, i64 1
+  %qlt2 = extractelement <4 x i1> %qlt, i64 2
+  %qret0 = zext i1 %qlt0 to i32
+  %qret1 = zext i1 %qlt1 to i32
+  %qret2 = zext i1 %qlt2 to i32
+  %qret01 = add nuw nsw i32 %qret0, %qret1
+  %qret = add nuw nsw i32 %qret01, %qret2
+  %qv_0 = extractelement <4 x i32> %qv, i64 0
+  %qv_1 = extractelement <4 x i32> %qv, i64 1
+  %qv_2 = extractelement <4 x i32> %qv, i64 2
+  %qu_a = select i1 %qlt0, i32 %qv_0, i32 %r
+  %qu_b = select i1 %qlt1, i32 %qv_1, i32 %qu_a
+  %qu_f = select i1 %qlt2, i32 %qv_2, i32 %qu_b
+  %qv_a = select i1 %qlt0, i32 %qv_1, i32 %qv_0
+  %qv_b = select i1 %qlt1, i32 %qv_2, i32 %qv_a
+  %qv_f = select i1 %qlt2, i32 0, i32 %qv_b
+  %qr_new = sub i32 %qu_f, %qv_f
+  %qv_f64 = zext i32 %qv_f to i64
+  %qv_fsh = shl i64 %qv_f64, 48
+  %qdif_new = sub i64 %dif, %qv_fsh
+  call void @avm_msac_normalize(ptr %m, i64 %qdif_new, i32 %qr_new)
+  %q_upd = icmp ne i32 %allow_upd, 0
+  br i1 %q_upd, label %q4_upd, label %q4_exit
+
+q4_upd:
+  %qp_cnt = getelementptr inbounds i16, ptr %cdf, i64 4
+  %qcnt16 = load i16, ptr %qp_cnt, align 2
+  %qcnt = zext i16 %qcnt16 to i32
+  %qgt31 = icmp ugt i32 %qcnt, 31
+  %qgt15 = icmp ugt i32 %qcnt, 15
+  %qti1 = select i1 %qgt15, i64 6, i64 5
+  %qti  = select i1 %qgt31, i64 7, i64 %qti1
+  %qprate = getelementptr inbounds i16, ptr %cdf, i64 %qti
+  %qro16 = load i16, ptr %qprate, align 2
+  %qro = zext i16 %qro16 to i32
+  %qrate = add nuw nsw i32 2, %qro
+  %qrate_i = insertelement <4 x i32> poison, i32 %qrate, i64 0
+  %qrate_v = shufflevector <4 x i32> %qrate_i, <4 x i32> poison, <4 x i32> zeroinitializer
+  %qd_sub = lshr <4 x i32> %qp32, %qrate_v
+  %qv_sub = sub <4 x i32> %qp32, %qd_sub
+  %qd_add0 = sub <4 x i32> <i32 32768, i32 32768, i32 32768, i32 32768>, %qp32
+  %qd_add = lshr <4 x i32> %qd_add0, %qrate_v
+  %qv_add = add <4 x i32> %qp32, %qd_add
+  %qcv_n = select <4 x i1> %qlt, <4 x i32> %qv_add, <4 x i32> %qv_sub
+  %qcv_n16 = trunc <4 x i32> %qcv_n to <4 x i16>
+  store <4 x i16> %qcv_n16, ptr %cdf, align 2
+  %qinc_c = icmp ult i32 %qcnt, 32
+  %qadd_c = zext i1 %qinc_c to i32
+  %qcnt_n = add nuw nsw i32 %qcnt, %qadd_c
+  %qcnt_n16 = trunc i32 %qcnt_n to i16
+  store i16 %qcnt_n16, ptr %qp_cnt, align 2
+  ret i32 %qret
+
+q4_exit:
+  ret i32 %qret
 
 ; Fast branchless path for nsyms == 2 (binary symbol, ~60% of all MSAC calls)
 bin_fast:
@@ -295,9 +371,7 @@ bin_fast:
   %bp32 = zext i16 %bp16 to i32
   %bpp0 = lshr i32 %bp32, 7
   %bpp1 = shl i32 %bpp0, 4
-  %binc16 = load i16, ptr @avm_prob_inc_tbl, align 2
-  %binc32 = zext i16 %binc16 to i32
-  %bpp = add nuw nsw i32 %bpp1, %binc32
+  %bpp = add nuw nsw i32 %bpp1, 8
   %bprod = mul nuw i32 %rr, %bpp
   %bv0 = lshr i32 %bprod, 7
   %bv  = shl i32 %bv0, 3

@@ -78,6 +78,7 @@ declare void @av2_quantize16x16(ptr, ptr, i32, i32)
 declare void @av2_dequantize16x16(ptr, ptr, i32, i32)
 declare void @av2_fdct32x32(ptr, ptr)
 declare void @av2_idct32x32(ptr, ptr)
+declare void @av2_idct32x32_8x8(ptr, ptr)
 declare i32 @av2_qindex_to_step(i32)
 
 define internal i32 @qt_clamp(i32 %v, i32 %lo, i32 %hi) alwaysinline {
@@ -1541,10 +1542,15 @@ e32_hf2:
   call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q32_vb, ptr %p_txb8_e32, i32 0)
   br label %e32_inv
 e32_inv:
+  br i1 %has_hf2_32, label %e32_inv16, label %e32_inv8
+e32_inv16:
   call void @av2_idct32x32(ptr %dq32, ptr %ir32)
   br label %s32y
+e32_inv8:
+  call void @av2_idct32x32_8x8(ptr %dq32, ptr %ir32)
+  br label %s32y
 s32y:
-  %s32j = phi i32 [ 0, %e32_inv ], [ %s32jn, %s32ye ]
+  %s32j = phi i32 [ 0, %e32_inv16 ], [ 0, %e32_inv8 ], [ %s32jn, %s32ye ]
   %s32yy = add i32 %y, %s32j
   %s32row = mul i32 %s32yy, %w
   %s32base = add i32 %s32row, %x
@@ -2216,10 +2222,15 @@ dh32ye:
   %dh32yc = icmp slt i32 %dh32jn, 8
   br i1 %dh32yc, label %dh32y, label %d32_inv
 d32_inv:
+  br i1 %dhas_hf2_32, label %d32_inv16, label %d32_inv8
+d32_inv16:
   call void @av2_idct32x32(ptr %dq32_d, ptr %ir32_d)
   br label %d32y
+d32_inv8:
+  call void @av2_idct32x32_8x8(ptr %dq32_d, ptr %ir32_d)
+  br label %d32y
 d32y:
-  %d32j = phi i32 [ 0, %d32_inv ], [ %d32jn, %d32ye ]
+  %d32j = phi i32 [ 0, %d32_inv16 ], [ 0, %d32_inv8 ], [ %d32jn, %d32ye ]
   %d32yy = add i32 %y, %d32j
   %d32row = mul i32 %d32yy, %w
   %d32base = add i32 %d32row, %x

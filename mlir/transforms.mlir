@@ -1529,6 +1529,64 @@ module {
     return
   }
 
+  // Fast bit-exact 32x32 IDCT when only top-left 8x8 coefficients are non-zero (4x fewer MACs)
+  func.func @av2_idct32x32_8x8(%in: memref<1024xi32>, %out: memref<1024xi32>) {
+    %tab = memref.alloca() : memref<33xi32>
+    %tmp = memref.alloca() : memref<256xi32> // 32 rows x 8 non-zero cols
+    func.call @fill_cos64_tab(%tab) : (memref<33xi32>) -> ()
+
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c8 = arith.constant 8 : index
+    %c32 = arith.constant 32 : index
+    %c0_i32 = arith.constant 0 : i32
+
+    scf.for %c = %c0 to %c8 step %c1 {
+      scf.for %n = %c0 to %c32 step %c1 {
+        %n_i32 = arith.index_cast %n : index to i32
+        %sum = scf.for %k = %c0 to %c8 step %c1 iter_args(%acc = %c0_i32) -> (i32) {
+          %k_i32 = arith.index_cast %k : index to i32
+          %kb32 = arith.muli %k, %c32 : index
+          %iidx = arith.addi %kb32, %c : index
+          %v = memref.load %in[%iidx] : memref<1024xi32>
+          %w = func.call @dct32_coeff(%tab, %k_i32, %n_i32) : (memref<33xi32>, i32, i32) -> i32
+          %p = arith.muli %v, %w : i32
+          %na = arith.addi %acc, %p : i32
+          scf.yield %na : i32
+        }
+        %x = func.call @round_shift12(%sum) : (i32) -> i32
+        %nb8 = arith.muli %n, %c8 : index
+        %tidx = arith.addi %nb8, %c : index
+        memref.store %x, %tmp[%tidx] : memref<256xi32>
+      }
+    }
+
+    scf.for %r = %c0 to %c32 step %c1 {
+      %rb8 = arith.muli %r, %c8 : index
+      %rb32 = arith.muli %r, %c32 : index
+      scf.for %n = %c0 to %c32 step %c1 {
+        %n_i32 = arith.index_cast %n : index to i32
+        %sum = scf.for %k = %c0 to %c8 step %c1 iter_args(%acc = %c0_i32) -> (i32) {
+          %k_i32 = arith.index_cast %k : index to i32
+          %tidx = arith.addi %rb8, %k : index
+          %v = memref.load %tmp[%tidx] : memref<256xi32>
+          %w = func.call @dct32_coeff(%tab, %k_i32, %n_i32) : (memref<33xi32>, i32, i32) -> i32
+          %p = arith.muli %v, %w : i32
+          %na = arith.addi %acc, %p : i32
+          scf.yield %na : i32
+        }
+        %x = func.call @round_shift12(%sum) : (i32) -> i32
+        %c256_i32 = arith.constant 256 : i32
+        %c9_i32 = arith.constant 9 : i32
+        %xr = arith.addi %x, %c256_i32 : i32
+        %val = arith.shrsi %xr, %c9_i32 : i32
+        %oidx = arith.addi %rb32, %n : index
+        memref.store %val, %out[%oidx] : memref<1024xi32>
+      }
+    }
+    return
+  }
+
   // =========================================================================
   // AV2 Exact Reversible 4x4 Walsh-Hadamard Transform (WHT4x4) for Lossless Mode
   // Exact AOM/AV2 reversible lifting butterfly (zero rounding error: iwht(fwht(x)) == x)

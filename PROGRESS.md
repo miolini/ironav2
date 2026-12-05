@@ -1038,3 +1038,16 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `c68b_chroma_mv_inherit`: `4893.9 kbps` (`lvl=235`, `enc=124s`) | `VMAF = 45.53` | `SSIM = 0.8445` | `PSNR = 27.55 dB`
   - **`c70_rdo_split_rdoq32` (HEAD)**: `4993.0 kbps` (`lvl=231`, `enc=125s`) | **`VMAF = 46.79` (+18.56 from baseline; +3.41 above `libx264 -preset medium` 43.38)** | **`SSIM = 0.8468` (+0.1118; vs `libx264` 0.8527)** | **`PSNR = 27.61 dB` (+3.12 dB; vs `libx264` 27.75 dB)**
   - `make verify && make test && make gst wasm`: 72/72 `.ll` + 11/11 `.mlir` verified, 32/32 native tests pass (`test_quadtree` `bytes=185 diff_enc_dec=0 mse_src=0.00`, `test_gst_ironav2` `MSE=0.00`).
+
+
+### Milestone 95 - Per-256x256 AV2 Wiener Loop Restoration Units, 16x16 HR/VB HF Bands & SVT-AV1 Benchmark (PASS)
+- **Files modified**: `ir/quadtree_codec.ll`, `PROGRESS.md`.
+- **Implementation**:
+  - **Per-`256x256` AV2 Wiener Loop Restoration Units (`ir/quadtree_codec.ll`, commit `be9568a`)**: Upgraded `@qt_wiener_enc_plane` / `@qt_wiener_dec_plane` from one global filter per tile to independent `256x256` Restoration Units (`@qt_ru_copy_out`, `@qt_ru_copy_in`), fitting local 5-tap separable edge-gated Wiener taps across each `256x256` region.
+  - **16x16 Extended High-Frequency Bands (`HR` + `VB`, `1.5x` QM step) (`ir/quadtree_codec.ll`, commit `be9568a`)**: Added `HR (0..3, 8..11)` and `VB (8..11, 0..3)` sub-bands (96/256 coeffs vs 64/256) to `dct16` gated by `has_hf2` and coded with context-adaptive `4x4` TXB (`txb4_cdf`).
+  - **Evaluated & Reverted**: `root_sz = 64` (fell into coarse `4x4` bilinear leaf path without ME/64x64 DCT, dropping VMAF to `41.56`) and 4-frame hierarchical `AV2B` mini-GOP (`I0 -> P4 -> B2 -> B1, B3`: improved over 2-frame B-frames to `45.67 VMAF / 27.57 dB`, but `dt=4` `P4` anchors still trailed our `LAST+GOLDEN` P-frame pyramid by `-2.49 VMAF`).
+- **Verification (2s 2560x1440 30fps `water.mp4` @ 5000 kbps)**:
+  - `c70` (previous): `4993.0 kbps` (`lvl=231`, `enc=125s`) | `VMAF = 46.79` | `SSIM = 0.8468` | `PSNR = 27.61 dB`
+  - **`c72c` (`HEAD`, `be9568a`)**: `4957.4 kbps` (`lvl=233`, `enc=123s`) | **`VMAF = 48.16` (+1.37; +4.78 above `libx264` 43.38)** | `SSIM = 0.8451` | `PSNR = 27.56 dB`
+  - *Reference `libsvtav1` v4.3.0 (`<= 5000 kbps`, `-g 60`)*: `preset 8` `64.55 / 0.9047 / 30.23 dB` | `preset 6` `65.42 / 0.9089 / 30.50 dB` | `preset 4` `67.57 / 0.9155 / 30.85 dB`.
+  - `make verify && make test && make gst wasm`: 72/72 `.ll` + 11/11 `.mlir` verified, 32/32 native tests pass (`test_quadtree` `bytes=185 diff_enc_dec=0 mse_src=0.00`, `test_gst_ironav2` `MSE=0.00`).

@@ -45,8 +45,10 @@ module {
       %is_dc = arith.cmpi eq, %i, %c0 : index
       %q = arith.select %is_dc, %dc_safe, %ac_safe : i32
       %dc_r = arith.shrsi %q, %c1_i32 : i32
-      %c3_i32 = arith.constant 3 : i32
-      %ac_r = arith.divsi %q, %c3_i32 : i32
+      %c7_i32 = arith.constant 7 : i32
+      %c4_i32 = arith.constant 4 : i32
+      %q7 = arith.muli %q, %c7_i32 : i32
+      %ac_r = arith.shrsi %q7, %c4_i32 : i32
       %round = arith.select %is_dc, %dc_r, %ac_r : i32
 
       %v = memref.load %coeff[%i] : memref<16xi32>
@@ -100,8 +102,10 @@ module {
       %is_dc = arith.cmpi eq, %i, %c0 : index
       %q = arith.select %is_dc, %dc_safe, %ac_safe : i32
       %dc_r = arith.shrsi %q, %c1_i32 : i32
-      %c3_i32 = arith.constant 3 : i32
-      %ac_r = arith.divsi %q, %c3_i32 : i32
+      %c7_i32 = arith.constant 7 : i32
+      %c4_i32 = arith.constant 4 : i32
+      %q7 = arith.muli %q, %c7_i32 : i32
+      %ac_r = arith.shrsi %q7, %c4_i32 : i32
       %round = arith.select %is_dc, %dc_r, %ac_r : i32
       %v = memref.load %coeff[%i] : memref<64xi32>
       %is_neg = arith.cmpi slt, %v, %c0_i32 : i32
@@ -152,8 +156,10 @@ module {
       %is_dc = arith.cmpi eq, %i, %c0 : index
       %q = arith.select %is_dc, %dc_safe, %ac_safe : i32
       %dc_r = arith.shrsi %q, %c1_i32 : i32
-      %c3_i32 = arith.constant 3 : i32
-      %ac_r = arith.divsi %q, %c3_i32 : i32
+      %c7_i32 = arith.constant 7 : i32
+      %c4_i32 = arith.constant 4 : i32
+      %q7 = arith.muli %q, %c7_i32 : i32
+      %ac_r = arith.shrsi %q7, %c4_i32 : i32
       %round = arith.select %is_dc, %dc_r, %ac_r : i32
       %v = memref.load %coeff[%i] : memref<256xi32>
       %is_neg = arith.cmpi slt, %v, %c0_i32 : i32

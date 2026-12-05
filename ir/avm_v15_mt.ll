@@ -1088,6 +1088,9 @@ entry:
   ret ptr null
 }
 
+@g_qt_enc_tmp_ptr = internal global ptr null, align 8
+@g_qt_enc_tmp_cap = internal global i64 0, align 8
+
 define i64 @av2_qt_encode_yuv420_frame_mt(
     ptr %y_src, ptr %u_src, ptr %v_src,
     ptr %ry_io, ptr %ru_io, ptr %rv_io,
@@ -1132,14 +1135,27 @@ mt_go:
   %tcap = add i64 %tcap0, 65536
   %nt64 = zext i32 %ntiles to i64
   %tot_tmp = mul i64 %nt64, %tcap
-  %tmp_buf = call ptr @malloc(i64 %tot_tmp)
+  %cur_cap = load i64, ptr @g_qt_enc_tmp_cap, align 8
+  %cur_ptr = load ptr, ptr @g_qt_enc_tmp_ptr, align 8
+  %cap_ok = icmp uge i64 %cur_cap, %tot_tmp
+  br i1 %cap_ok, label %have_tmp, label %grow_tmp
+
+grow_tmp:
+  call void @free(ptr %cur_ptr)
+  %new_tmp = call ptr @malloc(i64 %tot_tmp)
+  store ptr %new_tmp, ptr @g_qt_enc_tmp_ptr, align 8
+  store i64 %tot_tmp, ptr @g_qt_enc_tmp_cap, align 8
+  br label %have_tmp
+
+have_tmp:
+  %tmp_buf = phi ptr [ %cur_ptr, %mt_go ], [ %new_tmp, %grow_tmp ]
 
   %tasks = alloca [16 x %QtEncTileTask], align 8
   %tids  = alloca [16 x ptr], align 8
   br label %tspawn
 
 tspawn:
-  %t = phi i32 [ 0, %mt_go ], [ %t_n, %tspawn_next ]
+  %t = phi i32 [ 0, %have_tmp ], [ %t_n, %tspawn_next ]
   %td = icmp sge i32 %t, %ntiles
   br i1 %td, label %trun0, label %tspawn_b
 
@@ -1261,7 +1277,6 @@ pack_b:
   br label %pack_loop
 
 pack_done:
-  call void @free(ptr %tmp_buf)
   ret i64 %pos
 }
 

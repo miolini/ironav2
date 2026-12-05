@@ -965,3 +965,19 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
     - `horse_5000k` (4K, 60f, 1-GOP): 1T **`73.0 fps`** (606 MPix/s) | 4T **`186.6 fps`** | 8T **`193.1 fps` (`1,601 MPix/s`)** — **12.1x faster than `avmdec`**.
   - **Encode throughput (1080p `street_500k`, `qp=40`, GStreamer `ironav2enc`)**: 1T **`61.4 fps`** (127.3 MPix/s) | 4T **`140.2 fps`** (290.6 MPix/s) | 8T **`197.9 fps` (`410.3 MPix/s`)** — **6,597x faster than AOMedia `avmenc` 1T (`0.03 fps`)**, **3,298x faster than `avmenc` 4T (`0.06 fps`)**.
   - `make verify && make test && make wasm && make gst`: 71/71 `.ll` + 11/11 `.mlir` verified, 36/36 native tests pass, `ironav2.wasm` (232 KB `+simd128 -O3`) copied to `ironav2.github.io`, `libgstironav2.dylib` (399 KB) built and verified end-to-end with `gst-launch-1.0`.
+
+### Milestone 90 - 6-Tap/4-Tap SMLAL MC + Row-Skipping 2D MC, Unrolled 4x4 IDCT, SIMD Quadtree Encoder & Strictly Fair 1T/4T/8T Benchmarks (PASS)
+- **Files modified**: `ir/avm_v15_recon_txfm.ll`, `ir/quadtree_codec.ll`, `ir/avm_v15_mt.ll`, `README.md`, `PROGRESS.md`.
+- **Implementation**:
+  - **6-Tap & 4-Tap SMLAL SIMD MC + Row-Skipping `do_2d` (`ir/avm_v15_recon_txfm.ll`)**: Exploited zero outer taps (`t0 == 0 && t7 == 0`) in AV2 REGULAR/SMOOTH filters (~95% of blocks) with dedicated 6-tap fast paths in `@avm_mc_2d_h_fast`, `@avm_mc_2d_v_fast`, `@avm_mc_h_fast`, and `@avm_mc_v_fast`, reduced `bw == 4` to 4-tap single `<8 x i8>` load, and skipped 2 unused intermediate rows (`im_h = bh + 5` instead of `bh + 7`) in `do_2d_fast` (verified 10.8% A/B 1T speedup).
+  - **Preloaded Unrolled 4x4 IDCT (`ir/avm_v15_recon_txfm.ll`)**: Preloaded all 4 basis rows of the 4x4 DCT matrix into SIMD registers once per block and unrolled the `nz_in <= 4` MAC chain branchlessly.
+  - **SIMD Encoder SAD/RMAD + `llvm.memset` + Cached Tile Scratch (`ir/quadtree_codec.ll`, `ir/avm_v15_mt.ll`)**: Replaced byte-by-byte `qt_fill_rect` with `llvm.memset.p0.i64`, vectorized P-frame `calc_sad` and `calc_rmad` with `<8 x i8>` -> `<8 x i16>` `llvm.abs.v8i16` + `llvm.vector.reduce.add.v8i16`, and cached the reusable tile scratch buffer in `@av2_qt_encode_yuv420_frame_mt` (eliminating 460 MB of per-frame `malloc`/`free`/`vm_fault` over 120 1080p frames).
+- **Strictly Fair Back-to-Back Verification (Apple M2 Pro, `aarch64-apple-darwin`, same thread counts)**:
+  - **Bit-exactness**: `street_500k.mp4` (120f 1080p) `diffs=0/373,248,000 == avmdec == dav2d`.
+  - **Decode (1T vs 1T / 4T vs 4T / 8T vs 8T)**:
+    - `street_500k`: 1T **365.6** vs `dav2d` 576.1 fps (0.63x) | 4T **1,100.2** vs `dav2d` 1,388.9 fps (0.79x) | 8T **1,486.3** vs `dav2d` 1,948.3 fps (0.76x)
+    - `street_5000k`: 1T **198.6** vs `dav2d` 315.2 fps (0.63x) | 4T **650.5** vs `dav2d` 800.4 fps (0.81x) | 8T **799.6** vs `dav2d` 939.8 fps (0.85x)
+    - `dogs_500k`: 1T **345.4** vs `dav2d` 528.6 fps (0.65x) | 4T **924.4** vs `dav2d` 1,284.9 fps (0.72x) | 8T **1,401.5** vs `dav2d` 1,792.0 fps (0.78x)
+    - `horse_5000k` (4K, 1-GOP): 1T **70.2** vs `dav2d` 118.2 fps (0.59x) | 4T **161.3** vs `dav2d` 298.9 fps (0.54x) | 8T **174.1** vs `dav2d` 403.2 fps (0.43x)
+  - **Encode (1080p `street_500k`, `qp=40`, GStreamer `ironav2enc`)**: 1T **54.8 fps** (1,827x vs `avmenc` 1T) | 4T **134.3 fps** (2,238x vs `avmenc` 4T) | 8T **190.6 fps** (395.3 MPix/s).
+  - `make verify && make test && make wasm && make gst`: 71/71 `.ll` + 11/11 `.mlir` verified, 36/36 native tests pass, `ironav2.wasm` (234 KB `+simd128 -O3`) copied to `ironav2.github.io`, `libgstironav2.dylib` (399 KB) built.

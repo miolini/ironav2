@@ -275,27 +275,28 @@ do_def:
   ret i32 128
 }
 
-; Fill rectangle [x..x+bw, y..y+bh) in u8 plane with constant val
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg)
+declare <8 x i16> @llvm.abs.v8i16(<8 x i16>, i1 immarg)
+declare i16 @llvm.vector.reduce.add.v8i16(<8 x i16>)
+
+; Fill rectangle [x..x+bw, y..y+bh) in u8 plane with constant val using fast llvm.memset
 define internal void @qt_fill_rect(ptr %dst, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %val) {
 entry:
   %bval = trunc i32 %val to i8
+  %bw64 = zext i32 %bw to i64
+  %w64 = zext i32 %w to i64
+  %y64 = zext i32 %y to i64
+  %x64 = zext i32 %x to i64
+  %r0 = mul i64 %y64, %w64
+  %b0 = add i64 %r0, %x64
+  %p0 = getelementptr inbounds i8, ptr %dst, i64 %b0
   br label %ry
 ry:
-  %j = phi i32 [ 0, %entry ], [ %jn, %ry_e ]
-  %yy = add i32 %y, %j
-  %row = mul i32 %yy, %w
-  %base = add i32 %row, %x
-  br label %rx
-rx:
-  %i = phi i32 [ 0, %ry ], [ %in, %rx ]
-  %idx = add i32 %base, %i
-  %p = getelementptr inbounds i8, ptr %dst, i32 %idx
-  store i8 %bval, ptr %p, align 1
-  %in = add i32 %i, 1
-  %xc = icmp slt i32 %in, %bw
-  br i1 %xc, label %rx, label %ry_e
-ry_e:
-  %jn = add i32 %j, 1
+  %j = phi i32 [ 0, %entry ], [ %jn, %ry ]
+  %p = phi ptr [ %p0, %entry ], [ %pn, %ry ]
+  call void @llvm.memset.p0.i64(ptr align 1 %p, i8 %bval, i64 %bw64, i1 false)
+  %pn = getelementptr inbounds i8, ptr %p, i64 %w64
+  %jn = add nuw nsw i32 %j, 1
   %yc = icmp slt i32 %jn, %bh
   br i1 %yc, label %ry, label %done
 done:
@@ -648,7 +649,51 @@ ret_now:
 calc_sad:
   %big = icmp sge i32 %sz, 32
   %step = select i1 %big, i32 2, i32 1
-  br label %sy
+  ; Fast <8 x i8> SIMD SAD+Sdiff path when bw >= 8 and step == 1 (8x8, 16x16) or bw >= 16 (32..256)
+  %bw_ge8 = icmp sge i32 %bw, 8
+  %bw_m8 = and i32 %bw, 7
+  %bw_ok8 = icmp eq i32 %bw_m8, 0
+  %use_simd = and i1 %bw_ge8, %bw_ok8
+  br i1 %use_simd, label %sy_v, label %sy
+
+sy_v:
+  %jv = phi i32 [ 0, %calc_sad ], [ %jvn, %sy_ve ]
+  %sadv_y = phi i32 [ 0, %calc_sad ], [ %sadv_x, %sy_ve ]
+  %sdiffv_y = phi i32 [ 0, %calc_sad ], [ %sdiffv_x, %sy_ve ]
+  %cntv_y = phi i32 [ 0, %calc_sad ], [ %cntv_x, %sy_ve ]
+  %yyv = add i32 %y, %jv
+  %rowv = mul i32 %yyv, %w
+  %basev = add i32 %rowv, %x
+  br label %sx_v
+sx_v:
+  %iv = phi i32 [ 0, %sy_v ], [ %ivn, %sx_v ]
+  %sadv_c = phi i32 [ %sadv_y, %sy_v ], [ %sadv_x, %sx_v ]
+  %sdiffv_c = phi i32 [ %sdiffv_y, %sy_v ], [ %sdiffv_x, %sx_v ]
+  %cntv_c = phi i32 [ %cntv_y, %sy_v ], [ %cntv_x, %sx_v ]
+  %idxv = add i32 %basev, %iv
+  %psv = getelementptr inbounds i8, ptr %src, i32 %idxv
+  %prv = getelementptr inbounds i8, ptr %ref_io, i32 %idxv
+  %vs8 = load <8 x i8>, ptr %psv, align 1
+  %vr8 = load <8 x i8>, ptr %prv, align 1
+  %vs16 = zext <8 x i8> %vs8 to <8 x i16>
+  %vr16 = zext <8 x i8> %vr8 to <8 x i16>
+  %df16 = sub nsw <8 x i16> %vs16, %vr16
+  %adf16 = call <8 x i16> @llvm.abs.v8i16(<8 x i16> %df16, i1 false)
+  %r_sad16 = call i16 @llvm.vector.reduce.add.v8i16(<8 x i16> %adf16)
+  %r_df16 = call i16 @llvm.vector.reduce.add.v8i16(<8 x i16> %df16)
+  %r_sad = zext i16 %r_sad16 to i32
+  %r_df = sext i16 %r_df16 to i32
+  %sadv_x = add i32 %sadv_c, %r_sad
+  %sdiffv_x = add i32 %sdiffv_c, %r_df
+  %cntv_x = add i32 %cntv_c, 8
+  %ivn = add nuw nsw i32 %iv, 8
+  %xcv = icmp slt i32 %ivn, %bw
+  br i1 %xcv, label %sx_v, label %sy_ve
+sy_ve:
+  %jvn = add i32 %jv, %step
+  %ycv = icmp slt i32 %jvn, %bh
+  br i1 %ycv, label %sy_v, label %decide
+
 sy:
   %j = phi i32 [ 0, %calc_sad ], [ %jn, %sy_e ]
   %sad_y = phi i32 [ 0, %calc_sad ], [ %sad_x, %sy_e ]
@@ -684,8 +729,11 @@ sy_e:
   br i1 %yc, label %sy, label %decide
 
 decide:
-  %mean_sad = sdiv i32 %sad_x, %cnt_x
-  %mean_diff = sdiv i32 %sdiff_x, %cnt_x
+  %sad_f = phi i32 [ %sadv_x, %sy_ve ], [ %sad_x, %sy_e ]
+  %sdiff_f = phi i32 [ %sdiffv_x, %sy_ve ], [ %sdiff_x, %sy_e ]
+  %cnt_f = phi i32 [ %cntv_x, %sy_ve ], [ %cnt_x, %sy_e ]
+  %mean_sad = sdiv i32 %sad_f, %cnt_f
+  %mean_diff = sdiv i32 %sdiff_f, %cnt_f
   %p_pm = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 1, i32 %depth
   %can_split = icmp sgt i32 %sz, 4
   %nsyms = select i1 %can_split, i32 2, i32 1
@@ -700,7 +748,44 @@ chk_split:
   br i1 %can_split, label %calc_rmad, label %emit_leaf
 
 calc_rmad:
-  br label %ry2
+  br i1 %use_simd, label %ry2_v_init, label %ry2
+
+ry2_v_init:
+  %md16 = trunc i32 %mean_diff to i16
+  %vmd_i = insertelement <8 x i16> poison, i16 %md16, i64 0
+  %vmd = shufflevector <8 x i16> %vmd_i, <8 x i16> poison, <8 x i32> zeroinitializer
+  br label %ry2_v
+ry2_v:
+  %rjv = phi i32 [ 0, %ry2_v_init ], [ %rjvn, %ry2_ve ]
+  %rmv_y = phi i32 [ 0, %ry2_v_init ], [ %rmv_x, %ry2_ve ]
+  %ryyv = add i32 %y, %rjv
+  %rrowv = mul i32 %ryyv, %w
+  %rbasev = add i32 %rrowv, %x
+  br label %rx2_v
+rx2_v:
+  %riv = phi i32 [ 0, %ry2_v ], [ %rivn, %rx2_v ]
+  %rmv_c = phi i32 [ %rmv_y, %ry2_v ], [ %rmv_x, %rx2_v ]
+  %ridxv = add i32 %rbasev, %riv
+  %rpsv = getelementptr inbounds i8, ptr %src, i32 %ridxv
+  %rprv = getelementptr inbounds i8, ptr %ref_io, i32 %ridxv
+  %rvs8 = load <8 x i8>, ptr %rpsv, align 1
+  %rvr8 = load <8 x i8>, ptr %rprv, align 1
+  %rvs16 = zext <8 x i8> %rvs8 to <8 x i16>
+  %rvr16 = zext <8 x i8> %rvr8 to <8 x i16>
+  %rdf16 = sub nsw <8 x i16> %rvs16, %rvr16
+  %rd2_16 = sub nsw <8 x i16> %rdf16, %vmd
+  %ard2_16 = call <8 x i16> @llvm.abs.v8i16(<8 x i16> %rd2_16, i1 false)
+  %r_rm16 = call i16 @llvm.vector.reduce.add.v8i16(<8 x i16> %ard2_16)
+  %r_rm = zext i16 %r_rm16 to i32
+  %rmv_x = add i32 %rmv_c, %r_rm
+  %rivn = add nuw nsw i32 %riv, 8
+  %rxcv = icmp slt i32 %rivn, %bw
+  br i1 %rxcv, label %rx2_v, label %ry2_ve
+ry2_ve:
+  %rjvn = add i32 %rjv, %step
+  %rycv = icmp slt i32 %rjvn, %bh
+  br i1 %rycv, label %ry2_v, label %dec_sp
+
 ry2:
   %rj = phi i32 [ 0, %calc_rmad ], [ %rjn, %ry2_e ]
   %rm_y = phi i32 [ 0, %calc_rmad ], [ %rm_x, %ry2_e ]
@@ -731,7 +816,8 @@ ry2_e:
   br i1 %ryc, label %ry2, label %dec_sp
 
 dec_sp:
-  %rmad = sdiv i32 %rm_x, %cnt_x
+  %rm_f = phi i32 [ %rmv_x, %ry2_ve ], [ %rm_x, %ry2_e ]
+  %rmad = sdiv i32 %rm_f, %cnt_f
   %do_sp = icmp sgt i32 %rmad, %split_th
   br i1 %do_sp, label %emit_split, label %emit_leaf
 

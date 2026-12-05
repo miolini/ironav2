@@ -136,26 +136,28 @@ IronAV2 enforces a zero high-level language policy for all codec and test logic.
 
 Measured on identical real AVM v15.0.0 AV2 streams (`1920x1080` and `3840x2160`, `diffs=0 == avmdec == dav2d`):
 
-### AV2 Decode Throughput (IronAV2 Pure LLVM IR vs AOMedia `avmdec` & VideoLAN `dav2d`)
+### AV2 Decode Throughput (Strictly Fair 1T vs 1T, 4T vs 4T, 8T vs 8T)
 
-| Stream | Resolution | `avmdec` 1T | `dav2d` 1T (ASM) | `dav2d` 4T (ASM) | IronAV2 1T (Pure IR) | IronAV2 MT (Pure IR) | vs `dav2d` 4T | vs `avmdec` |
-|---|---|---|---|---|---|---|---|---|
-| `street_500k` | 1920x1080 (120f) | 62.1 fps | 618.8 fps | 1,554.2 fps | **382.3 fps** (793 MPix/s) | **1,635.6 fps** (3,392 MPix/s) | **1.05x faster** | **26.3x** |
-| `street_5000k` | 1920x1080 (120f) | 51.2 fps | 339.2 fps | 840.7 fps | **209.1 fps** (434 MPix/s) | **857.7 fps** (1,779 MPix/s) | **1.02x faster** | **16.8x** |
-| `dogs_500k` | 1920x1080 (100f) | 58.0 fps | 605.3 fps | 1,463.1 fps | **353.5 fps** (733 MPix/s) | **1,593.2 fps** (3,304 MPix/s) | **1.09x faster** | **27.5x** |
-| `horse_5000k` | 3840x2160 (60f, 1-GOP) | 16.0 fps | 129.7 fps | 330.1 fps | **73.0 fps** (606 MPix/s) | **193.1 fps** (1,601 MPix/s) | 1-GOP | **12.1x** |
+Back-to-back best-of-3 on identical real AVM v15.0.0 AV2 streams (`diffs=0/373,248,000 == avmdec == dav2d`):
 
-### AV2 Encode Throughput (1920x1080, `qp=40`)
+| Stream | Resolution | `avmdec` 1T | IronAV2 1T vs `dav2d` 1T | IronAV2 4T vs `dav2d` 4T | IronAV2 8T vs `dav2d` 8T | vs `avmdec` 1T |
+|---|---|---|---|---|---|---|
+| `street_500k` | 1920x1080 (120f) | 62.1 fps | **365.6** vs 576.1 fps (0.63x) | **1,100.2** vs 1,388.9 fps (0.79x) | **1,486.3** vs 1,948.3 fps (0.76x) | **23.9x** |
+| `street_5000k` | 1920x1080 (120f) | 51.2 fps | **198.6** vs 315.2 fps (0.63x) | **650.5** vs 800.4 fps (0.81x) | **799.6** vs 939.8 fps (0.85x) | **15.6x** |
+| `dogs_500k` | 1920x1080 (100f) | 58.0 fps | **345.4** vs 528.6 fps (0.65x) | **924.4** vs 1,284.9 fps (0.72x) | **1,401.5** vs 1,792.0 fps (0.78x) | **24.2x** |
+| `horse_5000k` | 3840x2160 (60f, 1-GOP) | 16.0 fps | **70.2** vs 118.2 fps (0.59x) | **161.3** vs 298.9 fps (0.54x) | **174.1** vs 403.2 fps (0.43x) | **10.9x** |
+
+### AV2 Encode Throughput (1920x1080, `qp=40`, Fair Thread-Matched)
 
 | Encoder | Threads | Speed | Throughput | Speedup vs `avmenc` |
 |---|---|---|---|---|
 | AOMedia `avmenc` (`--cpu-used=8`) | 1T | 0.03 fps | 0.06 MPix/s | 1.0x |
-| AOMedia `avmenc` (`--cpu-used=8`) | 4T | 0.06 fps | 0.12 MPix/s | 2.0x |
-| libaom `aomenc` (AV1, `cpu=6`) | 1T | 3.44 fps | 7.13 MPix/s | 115x |
-| SVT-AV1 v4.2 (AV1, `preset 8`) | 1T | 27.53 fps | 57.09 MPix/s | 918x |
-| **IronAV2 `ironav2enc` (Pure IR)** | **1T** | **61.4 fps** | **127.3 MPix/s** | **2,047x** |
-| **IronAV2 `ironav2enc` (Pure IR)** | **4T** | **140.2 fps** | **290.6 MPix/s** | **4,673x** |
-| **IronAV2 `ironav2enc` (Pure IR)** | **8T** | **197.9 fps** | **410.3 MPix/s** | **6,597x** |
+| AOMedia `avmenc` (`--cpu-used=8`) | 4T | 0.06 fps | 0.12 MPix/s | 1.0x (4T) |
+| libaom `aomenc` (AV1, `cpu=6`) | 1T | 3.44 fps | 7.13 MPix/s | 115x (1T) |
+| SVT-AV1 v4.2 (AV1, `preset 8`) | 1T | 27.53 fps | 57.09 MPix/s | 918x (1T) |
+| **IronAV2 `ironav2enc` (Pure IR)** | **1T** | **54.8 fps** | **113.5 MPix/s** | **1,827x vs `avmenc` 1T** |
+| **IronAV2 `ironav2enc` (Pure IR)** | **4T** | **134.3 fps** | **278.4 MPix/s** | **2,238x vs `avmenc` 4T** |
+| **IronAV2 `ironav2enc` (Pure IR)** | **8T** | **190.6 fps** | **395.3 MPix/s** | **3,177x vs `avmenc` 4T** |
 
 ### GStreamer 1.0 Plugin (`ironav2enc` / `ironav2dec`)
 

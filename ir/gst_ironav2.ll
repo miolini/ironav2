@@ -765,14 +765,23 @@ run_qt:
   %gold_y_p = getelementptr inbounds i8, ptr %ref_y, i64 %ny_enc64
   %gold_u_p = getelementptr inbounds i8, ptr %ref_u, i64 %nc_enc64
   %gold_v_p = getelementptr inbounds i8, ptr %ref_v, i64 %nc_enc64
-  %gy_arg = select i1 %is_key_q, ptr null, ptr %gold_y_p
-  %gu_arg = select i1 %is_key_q, ptr null, ptr %gold_u_p
-  %gv_arg = select i1 %is_key_q, ptr null, ptr %gold_v_p
+  ; Skip redundant dual-ref on (fc & 3)==1 where LAST == GOLDEN; encode dt = ((fc-1)&3)+1 in bits 2..3
+  %is_dt1 = icmp eq i64 %fc_m4, 1
+  %no_gold = or i1 %is_key_q, %is_dt1
+  %gy_arg = select i1 %no_gold, ptr null, ptr %gold_y_p
+  %gu_arg = select i1 %no_gold, ptr null, ptr %gold_u_p
+  %gv_arg = select i1 %no_gold, ptr null, ptr %gold_v_p
+  %fc_m1 = sub i64 %fc, 1
+  %dt_c64 = and i64 %fc_m1, 3
+  %dt_c32 = trunc i64 %dt_c64 to i32
+  %dt_sh = shl i32 %dt_c32, 2
+  %isi_p = or i32 1, %dt_sh
+  %isi_arg = select i1 %is_key_q, i32 0, i32 %isi_p
   %n_pay = call i64 @av2_qt_encode_yuv420_frame_mt_ref(
     ptr %src_y, ptr %src_u, ptr %src_v,
     ptr %ref_y, ptr %ref_u, ptr %ref_v,
     ptr %gy_arg, ptr %gu_arg, ptr %gv_arg,
-    i32 %w, i32 %h, i32 %is_inter, i32 %eff_qp, i32 %sp_th, i32 %skp_th,
+    i32 %w, i32 %h, i32 %isi_arg, i32 %eff_qp, i32 %sp_th, i32 %skp_th,
     ptr %pay, i64 %pay_cap, i32 %e_thr)
   br i1 %do_ref_g, label %enc_upd_gold, label %enc_done_gold
 enc_upd_gold:

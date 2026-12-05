@@ -2642,7 +2642,7 @@ done:
 ; ============================================================================
 define internal void @qt_mc_apply_ref(
     ptr %prev, ptr %gold, ptr %ref_io, i32 %w, i32 %h,
-    i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy, i32 %ref_mode) {
+    i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy, i32 %ref_mode, i32 %dt) {
 entry:
   %is0 = icmp eq i32 %ref_mode, 0
   br i1 %is0, label %do_last, label %chk1
@@ -2650,10 +2650,14 @@ do_last:
   call void @qt_mc_copy(ptr %prev, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy)
   ret void
 chk1:
+  %mvx_g0 = mul i32 %mvx, %dt
+  %mvy_g0 = mul i32 %mvy, %dt
+  %mvx_g = call i32 @qt_clamp(i32 %mvx_g0, i32 -64, i32 64)
+  %mvy_g = call i32 @qt_clamp(i32 %mvy_g0, i32 -64, i32 64)
   %is1 = icmp eq i32 %ref_mode, 1
   br i1 %is1, label %do_gold, label %do_comp
 do_gold:
-  call void @qt_mc_copy(ptr %gold, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy)
+  call void @qt_mc_copy(ptr %gold, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx_g, i32 %mvy_g)
   ret void
 do_comp:
   %lbuf = alloca [1024 x i8], align 16
@@ -2682,7 +2686,7 @@ sv_ye:
   %syc = icmp slt i32 %syn, %bh
   br i1 %syc, label %sv_y, label %do_g2
 do_g2:
-  call void @qt_mc_copy(ptr %gold, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy)
+  call void @qt_mc_copy(ptr %gold, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx_g, i32 %mvy_g)
   br label %bl_y
 bl_y:
   %by = phi i32 [ 0, %do_g2 ], [ %byn, %bl_ye ]
@@ -2719,7 +2723,7 @@ done:
 
 define internal i32 @qt_pick_apply_ref(
     ptr %src, ptr %prev, ptr %gold, ptr %ref_io, i32 %w, i32 %h,
-    i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy) {
+    i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy, i32 %dt) {
 entry:
   %lbuf = alloca [1024 x i8], align 16
   call void @qt_mc_copy(ptr %prev, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy)
@@ -2757,7 +2761,11 @@ l0_ye:
   %y0c = icmp slt i32 %y0n, %bh
   br i1 %y0c, label %l0_y, label %eval_gc
 eval_gc:
-  call void @qt_mc_copy(ptr %gold, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy)
+  %mvx_g0 = mul i32 %mvx, %dt
+  %mvy_g0 = mul i32 %mvy, %dt
+  %mvx_g = call i32 @qt_clamp(i32 %mvx_g0, i32 -64, i32 64)
+  %mvy_g = call i32 @qt_clamp(i32 %mvy_g0, i32 -64, i32 64)
+  call void @qt_mc_copy(ptr %gold, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx_g, i32 %mvy_g)
   br label %l1_y
 l1_y:
   %y1 = phi i32 [ 0, %eval_gc ], [ %y1n, %l1_ye ]
@@ -2854,7 +2862,7 @@ define internal void @qt_enc_p_node(
     ptr %enc, ptr %bank, ptr %txb_cdf,
     ptr %src, ptr %prev, ptr %gold, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h,
     i32 %x, i32 %y, i32 %sz, i32 %depth,
-    i32 %qstep, i32 %split_th, i32 %skip_th) {
+    i32 %qstep, i32 %split_th, i32 %skip_th, i32 %dt) {
 entry:
   %rx_rem = sub i32 %w, %x
   %ry_rem = sub i32 %h, %y
@@ -2995,10 +3003,10 @@ emit_split8_mc:
   %nd8 = add i32 %depth, 1
   %xh8 = add i32 %x, 4
   %yh8 = add i32 %y, 4
-  call void @qt_enc_p_node(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %src, ptr %ref_io, ptr null, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %x,   i32 %y,   i32 4, i32 %nd8, i32 %qstep, i32 %split_th, i32 %skip_th)
-  call void @qt_enc_p_node(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %src, ptr %ref_io, ptr null, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %xh8, i32 %y,   i32 4, i32 %nd8, i32 %qstep, i32 %split_th, i32 %skip_th)
-  call void @qt_enc_p_node(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %src, ptr %ref_io, ptr null, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %x,   i32 %yh8, i32 4, i32 %nd8, i32 %qstep, i32 %split_th, i32 %skip_th)
-  call void @qt_enc_p_node(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %src, ptr %ref_io, ptr null, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %xh8, i32 %yh8, i32 4, i32 %nd8, i32 %qstep, i32 %split_th, i32 %skip_th)
+  call void @qt_enc_p_node(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %src, ptr %ref_io, ptr null, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %x,   i32 %y,   i32 4, i32 %nd8, i32 %qstep, i32 %split_th, i32 %skip_th, i32 %dt)
+  call void @qt_enc_p_node(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %src, ptr %ref_io, ptr null, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %xh8, i32 %y,   i32 4, i32 %nd8, i32 %qstep, i32 %split_th, i32 %skip_th, i32 %dt)
+  call void @qt_enc_p_node(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %src, ptr %ref_io, ptr null, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %x,   i32 %yh8, i32 4, i32 %nd8, i32 %qstep, i32 %split_th, i32 %skip_th, i32 %dt)
+  call void @qt_enc_p_node(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %src, ptr %ref_io, ptr null, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %xh8, i32 %yh8, i32 4, i32 %nd8, i32 %qstep, i32 %split_th, i32 %skip_th, i32 %dt)
   ret void
 
 emit_mc_pure:
@@ -3052,7 +3060,7 @@ do_mc_res:
   %has_g1 = icmp ne ptr %gold, null
   br i1 %has_g1, label %res_dual_ref, label %res_single_ref
 res_dual_ref:
-  %rm1 = call i32 @qt_pick_apply_ref(ptr %src, ptr %prev, ptr %gold, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx1, i32 %mvy1)
+  %rm1 = call i32 @qt_pick_apply_ref(ptr %src, ptr %prev, ptr %gold, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx1, i32 %mvy1, i32 %dt)
   %p_rm1 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 10
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %rm1, ptr %p_rm1, i32 2)
   br label %res_dct_go
@@ -3070,10 +3078,10 @@ emit_split:
   %nd = add i32 %depth, 1
   %xh = add i32 %x, %hsz
   %yh = add i32 %y, %hsz
-  call void @qt_enc_p_node(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %src, ptr %prev, ptr %gold, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %x,  i32 %y,  i32 %hsz, i32 %nd, i32 %qstep, i32 %split_th, i32 %skip_th)
-  call void @qt_enc_p_node(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %src, ptr %prev, ptr %gold, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %xh, i32 %y,  i32 %hsz, i32 %nd, i32 %qstep, i32 %split_th, i32 %skip_th)
-  call void @qt_enc_p_node(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %src, ptr %prev, ptr %gold, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %x,  i32 %yh, i32 %hsz, i32 %nd, i32 %qstep, i32 %split_th, i32 %skip_th)
-  call void @qt_enc_p_node(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %src, ptr %prev, ptr %gold, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %xh, i32 %yh, i32 %hsz, i32 %nd, i32 %qstep, i32 %split_th, i32 %skip_th)
+  call void @qt_enc_p_node(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %src, ptr %prev, ptr %gold, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %x,  i32 %y,  i32 %hsz, i32 %nd, i32 %qstep, i32 %split_th, i32 %skip_th, i32 %dt)
+  call void @qt_enc_p_node(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %src, ptr %prev, ptr %gold, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %xh, i32 %y,  i32 %hsz, i32 %nd, i32 %qstep, i32 %split_th, i32 %skip_th, i32 %dt)
+  call void @qt_enc_p_node(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %src, ptr %prev, ptr %gold, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %x,  i32 %yh, i32 %hsz, i32 %nd, i32 %qstep, i32 %split_th, i32 %skip_th, i32 %dt)
+  call void @qt_enc_p_node(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %src, ptr %prev, ptr %gold, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %xh, i32 %yh, i32 %hsz, i32 %nd, i32 %qstep, i32 %split_th, i32 %skip_th, i32 %dt)
   ret void
 
 emit_leaf:
@@ -3104,7 +3112,7 @@ run_dct:
 define internal void @qt_dec_p_node(
     ptr %dec, ptr %bank, ptr %txb_cdf,
     ptr %prev, ptr %gold, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h,
-    i32 %x, i32 %y, i32 %sz, i32 %depth, i32 %qstep) {
+    i32 %x, i32 %y, i32 %sz, i32 %depth, i32 %qstep, i32 %dt) {
 entry:
   %rx_rem = sub i32 %w, %x
   %ry_rem = sub i32 %h, %y
@@ -3167,10 +3175,10 @@ rec_sp8_mc:
   %dnd8 = add i32 %depth, 1
   %dxh8 = add i32 %x, 4
   %dyh8 = add i32 %y, 4
-  call void @qt_dec_p_node(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %ref_io, ptr null, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %x,    i32 %y,    i32 4, i32 %dnd8, i32 %qstep)
-  call void @qt_dec_p_node(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %ref_io, ptr null, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %dxh8, i32 %y,    i32 4, i32 %dnd8, i32 %qstep)
-  call void @qt_dec_p_node(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %ref_io, ptr null, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %x,    i32 %dyh8, i32 4, i32 %dnd8, i32 %qstep)
-  call void @qt_dec_p_node(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %ref_io, ptr null, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %dxh8, i32 %dyh8, i32 4, i32 %dnd8, i32 %qstep)
+  call void @qt_dec_p_node(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %ref_io, ptr null, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %x,    i32 %y,    i32 4, i32 %dnd8, i32 %qstep, i32 %dt)
+  call void @qt_dec_p_node(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %ref_io, ptr null, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %dxh8, i32 %y,    i32 4, i32 %dnd8, i32 %qstep, i32 %dt)
+  call void @qt_dec_p_node(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %ref_io, ptr null, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %x,    i32 %dyh8, i32 4, i32 %dnd8, i32 %qstep, i32 %dt)
+  call void @qt_dec_p_node(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %ref_io, ptr null, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %dxh8, i32 %dyh8, i32 4, i32 %dnd8, i32 %qstep, i32 %dt)
   ret void
 
 rec_norm:
@@ -3178,10 +3186,10 @@ rec_norm:
   %nd = add i32 %depth, 1
   %xh = add i32 %x, %hsz
   %yh = add i32 %y, %hsz
-  call void @qt_dec_p_node(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %prev, ptr %gold, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %x,  i32 %y,  i32 %hsz, i32 %nd, i32 %qstep)
-  call void @qt_dec_p_node(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %prev, ptr %gold, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %xh, i32 %y,  i32 %hsz, i32 %nd, i32 %qstep)
-  call void @qt_dec_p_node(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %prev, ptr %gold, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %x,  i32 %yh, i32 %hsz, i32 %nd, i32 %qstep)
-  call void @qt_dec_p_node(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %prev, ptr %gold, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %xh, i32 %yh, i32 %hsz, i32 %nd, i32 %qstep)
+  call void @qt_dec_p_node(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %prev, ptr %gold, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %x,  i32 %y,  i32 %hsz, i32 %nd, i32 %qstep, i32 %dt)
+  call void @qt_dec_p_node(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %prev, ptr %gold, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %xh, i32 %y,  i32 %hsz, i32 %nd, i32 %qstep, i32 %dt)
+  call void @qt_dec_p_node(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %prev, ptr %gold, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %x,  i32 %yh, i32 %hsz, i32 %nd, i32 %qstep, i32 %dt)
+  call void @qt_dec_p_node(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %prev, ptr %gold, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %xh, i32 %yh, i32 %hsz, i32 %nd, i32 %qstep, i32 %dt)
   ret void
 
 do_leaf:
@@ -3223,7 +3231,7 @@ run_mc:
 dec_dual_ref:
   %p_rmd = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 10
   %rmd = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_rmd, i32 2)
-  call void @qt_mc_apply_ref(ptr %prev, ptr %gold, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy, i32 %rmd)
+  call void @qt_mc_apply_ref(ptr %prev, ptr %gold, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy, i32 %rmd, i32 %dt)
   br label %dec_hr_go
 dec_single_ref:
   call void @qt_mc_copy(ptr %prev, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy)
@@ -3690,7 +3698,7 @@ apply:
 define internal void @qt_enc_plane(
     ptr %enc, ptr %bank, ptr %txb_cdf,
     ptr %src, ptr %ref_io, ptr %gold, i32 %w, i32 %h, i32 %root_sz,
-    i32 %is_inter, i32 %qstep, i32 %split_th, i32 %skip_th) {
+    i32 %is_inter, i32 %qstep, i32 %split_th, i32 %skip_th, i32 %dt) {
 entry:
   %is128 = icmp eq i32 %root_sz, 128
   %d0 = select i1 %is128, i32 1, i32 0
@@ -3730,7 +3738,7 @@ do_i:
   call void @qt_enc_i_node(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %src, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %root_sz, i32 %d0, i32 %qstep, i32 %split_th)
   br label %xe
 do_p:
-  call void @qt_enc_p_node(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %src, ptr %prev, ptr %gold, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %x, i32 %y, i32 %root_sz, i32 %d0, i32 %qstep, i32 %split_th, i32 %skip_th)
+  call void @qt_enc_p_node(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %src, ptr %prev, ptr %gold, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %x, i32 %y, i32 %root_sz, i32 %d0, i32 %qstep, i32 %split_th, i32 %skip_th, i32 %dt)
   br label %xe
 xe:
   %xn = add i32 %x, %root_sz
@@ -3756,7 +3764,7 @@ do_dbf:
 define internal void @qt_dec_plane(
     ptr %dec, ptr %bank, ptr %txb_cdf,
     ptr %ref_io, ptr %gold, i32 %w, i32 %h, i32 %root_sz,
-    i32 %is_inter, i32 %qstep) {
+    i32 %is_inter, i32 %qstep, i32 %dt) {
 entry:
   %is128 = icmp eq i32 %root_sz, 128
   %d0 = select i1 %is128, i32 1, i32 0
@@ -3796,7 +3804,7 @@ do_i:
   call void @qt_dec_i_node(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %root_sz, i32 %d0, i32 %qstep)
   br label %xe
 do_p:
-  call void @qt_dec_p_node(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %prev, ptr %gold, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %x, i32 %y, i32 %root_sz, i32 %d0, i32 %qstep)
+  call void @qt_dec_p_node(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %prev, ptr %gold, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %x, i32 %y, i32 %root_sz, i32 %d0, i32 %qstep, i32 %dt)
   br label %xe
 xe:
   %xn = add i32 %x, %root_sz
@@ -3837,12 +3845,18 @@ entry:
   %bank = alloca %QtCdfBank, align 4
   %enc = alloca %Av2MsacEnc, align 8
 
-  %is_p = icmp ne i32 %is_inter, 0
+  %is_p_bit = and i32 %is_inter, 1
+  %is_p = icmp ne i32 %is_p_bit, 0
+  %dt_sh = lshr i32 %is_inter, 2
+  %dt_code = and i32 %dt_sh, 3
+  %dt = add i32 %dt_code, 1
   %has_g0 = icmp ne ptr %gy_in, null
   %use_g = and i1 %is_p, %has_g0
   %b0 = select i1 %is_p, i32 1, i32 0
   %b1 = select i1 %use_g, i32 2, i32 0
-  %fl32 = or i32 %b0, %b1
+  %b23 = shl i32 %dt_code, 2
+  %fl32_0 = or i32 %b0, %b1
+  %fl32 = or i32 %fl32_0, %b23
   %fl8 = trunc i32 %fl32 to i8
   %q8 = trunc i32 %base_q to i8
   %p0 = getelementptr inbounds i8, ptr %out_buf, i64 0
@@ -3867,9 +3881,9 @@ entry:
   %gu = select i1 %use_g, ptr %gu_in, ptr null
   %gv = select i1 %use_g, ptr %gv_in, ptr null
   %c_qstep = shl i32 %qstep, 1
-  call void @qt_enc_plane(ptr %enc, ptr %bank, ptr %p_txb, ptr %y_src, ptr %ry_io, ptr %gy, i32 %w,  i32 %h,  i32 32, i32 %is_inter, i32 %qstep,   i32 %split_th, i32 %skip_th)
-  call void @qt_enc_plane(ptr %enc, ptr %bank, ptr %p_txb, ptr %u_src, ptr %ru_io, ptr %gu, i32 %cw, i32 %ch, i32 32, i32 %is_inter, i32 %c_qstep, i32 %c_split,  i32 %c_skip)
-  call void @qt_enc_plane(ptr %enc, ptr %bank, ptr %p_txb, ptr %v_src, ptr %rv_io, ptr %gv, i32 %cw, i32 %ch, i32 32, i32 %is_inter, i32 %c_qstep, i32 %c_split,  i32 %c_skip)
+  call void @qt_enc_plane(ptr %enc, ptr %bank, ptr %p_txb, ptr %y_src, ptr %ry_io, ptr %gy, i32 %w,  i32 %h,  i32 32, i32 %b0, i32 %qstep,   i32 %split_th, i32 %skip_th, i32 %dt)
+  call void @qt_enc_plane(ptr %enc, ptr %bank, ptr %p_txb, ptr %u_src, ptr %ru_io, ptr %gu, i32 %cw, i32 %ch, i32 32, i32 %b0, i32 %c_qstep, i32 %c_split,  i32 %c_skip, i32 %dt)
+  call void @qt_enc_plane(ptr %enc, ptr %bank, ptr %p_txb, ptr %v_src, ptr %rv_io, ptr %gv, i32 %cw, i32 %ch, i32 32, i32 %b0, i32 %c_qstep, i32 %c_split,  i32 %c_skip, i32 %dt)
 
   %mb = call i64 @av2_msac_enc_finish(ptr %enc)
   %tot = add i64 %mb, 2
@@ -3917,6 +3931,9 @@ run:
   %is_inter = and i32 %fl32, 1
   %g_bit = and i32 %fl32, 2
   %use_g = icmp ne i32 %g_bit, 0
+  %dt_sh = lshr i32 %fl32, 2
+  %dt_code = and i32 %dt_sh, 3
+  %dt = add i32 %dt_code, 1
   %base_q = zext i8 %q8 to i32
 
   %p_msac = getelementptr inbounds i8, ptr %in_buf, i64 2
@@ -3934,9 +3951,9 @@ run:
   %gu = select i1 %use_g, ptr %gu_in, ptr null
   %gv = select i1 %use_g, ptr %gv_in, ptr null
   %c_qstep = shl i32 %qstep, 1
-  call void @qt_dec_plane(ptr %dec, ptr %bank, ptr %p_txb, ptr %ry_io, ptr %gy, i32 %w,  i32 %h,  i32 32, i32 %is_inter, i32 %qstep)
-  call void @qt_dec_plane(ptr %dec, ptr %bank, ptr %p_txb, ptr %ru_io, ptr %gu, i32 %cw, i32 %ch, i32 32, i32 %is_inter, i32 %c_qstep)
-  call void @qt_dec_plane(ptr %dec, ptr %bank, ptr %p_txb, ptr %rv_io, ptr %gv, i32 %cw, i32 %ch, i32 32, i32 %is_inter, i32 %c_qstep)
+  call void @qt_dec_plane(ptr %dec, ptr %bank, ptr %p_txb, ptr %ry_io, ptr %gy, i32 %w,  i32 %h,  i32 32, i32 %is_inter, i32 %qstep, i32 %dt)
+  call void @qt_dec_plane(ptr %dec, ptr %bank, ptr %p_txb, ptr %ru_io, ptr %gu, i32 %cw, i32 %ch, i32 32, i32 %is_inter, i32 %c_qstep, i32 %dt)
+  call void @qt_dec_plane(ptr %dec, ptr %bank, ptr %p_txb, ptr %rv_io, ptr %gv, i32 %cw, i32 %ch, i32 32, i32 %is_inter, i32 %c_qstep, i32 %dt)
   ret i32 0
 }
 

@@ -1201,3 +1201,21 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Verification (`water_2s.yuv` 2560x1440 60f @ `4998.1 kbps`, `threads=8`, Apple Metal GPU)**:
   - **GStreamer GPU decode**: **`70.6 fps`** (`+10.6 fps` above `60 fps` target)
   - **Quality**: **`VMAF = 58.62`** (`+8.62` over session start, `+15.24` above `libx264`), **`SSIM = 0.8646`** (new record), **`PSNR = 28.51 dB`** (new record)
+
+### M109 — True Rectangular `HORZ`/`VERT` Partitions (`64×32`, `32×16`, `32×64`, `16×32`) & Metal GPU `gold` ME Seed
+- **Date**: 2026-12-05
+- **Status**: Complete (`a9880a6`)
+- **Files**: `ir/quadtree_codec.ll`, `ir/gst_ironav2.ll`
+- **Summary**:
+  - Wired Apple Metal GPU ME lookup seeding for `gold`/`FUTURE` (`ref1`) inside `@qt_pick_apply_ref` (`-6.2 kbps` at zero decode cost).
+  - Implemented true rectangular `HORZ` (`64×32`, `32×16`) and `VERT` (`32×64`, `16×32`) inter partitions with full bidirectional compound + OPFL support, `2×32×32` / `2×16×16` DCT leaf coding, and chroma MV-grid inheritance (`@qt_enc_p_rect_leaf` / `@qt_dec_p_rect_leaf`).
+  - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4994.0 kbps`**, **`VMAF=58.76` (+0.14)**, **`SSIM=0.8655` (+0.0009)**, **`PSNR=28.57 dB` (+0.06 dB)**, GStreamer GPU decode **`68.2 fps`**, `make test` **35/35 pass**.
+
+### M110 — 2-Pass Alternating Joint Compound MV Refinement (`mv1 -> mv0`) for `B1` Frames
+- **Date**: 2026-12-05
+- **Status**: Complete (`0c837c3`)
+- **Files**: `ir/quadtree_codec.ll`
+- **Summary**:
+  - Added encoder-only 2-pass alternating joint compound MV refinement in `@qt_enc_p_node` (`res_dual_ref`): when a `B1` compound block (`rm == 2, dt == -1`) is chosen, extracts `gold(gmvx, gmvy)` and re-refines `mv0` on `prev` against `gold(mv1)` via `@qt_me_refine_comp`, then recomputes `dmx1/dmy1` and re-applies OPFL compound prediction.
+  - Zero bitstream syntax change and zero decoder overhead.
+  - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4985.6 kbps` (-8.4 kbps)**, **`VMAF=58.76`**, **`SSIM=0.8657` (+0.00022)**, **`PSNR=28.58 dB` (+0.009 dB)**, GStreamer GPU decode **`73.9 fps`** (`+13.9 fps` above `60 fps` target).

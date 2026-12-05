@@ -1574,7 +1574,20 @@ e32_hf2:
   %p_txbhf_e32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 17
   %p_txbvb_e32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 19
   call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q32_hr, ptr %p_txbhf_e32, i32 0)
-  call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q32_vb, ptr %p_txbvb_e32, i32 0)
+  br label %chk_hrz_e
+chk_hrz_e:
+  %hze_i = phi i32 [ 0, %e32_hf2 ], [ %hze_in, %chk_hrz_e ]
+  %hze_a = phi i32 [ 0, %e32_hf2 ], [ %hze_an, %chk_hrz_e ]
+  %hze_p = getelementptr inbounds [64 x i32], ptr %q32_hr, i32 0, i32 %hze_i
+  %hze_v = load i32, ptr %hze_p, align 4
+  %hze_an = or i32 %hze_a, %hze_v
+  %hze_in = add i32 %hze_i, 1
+  %hze_c = icmp slt i32 %hze_in, 64
+  br i1 %hze_c, label %chk_hrz_e, label %e32_vb_go
+e32_vb_go:
+  %hr_is0_e = icmp eq i32 %hze_an, 0
+  %vb_knz_e = zext i1 %hr_is0_e to i32
+  call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q32_vb, ptr %p_txbvb_e32, i32 %vb_knz_e)
   br label %e32_inv
 e32_inv:
   br i1 %has_hf2_32, label %e32_inv16, label %e32_inv8
@@ -2199,7 +2212,20 @@ dec32_hf2:
   %p_txbhf_d32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 17
   %p_txbvb_d32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 19
   call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q32_hr_d, ptr %p_txbhf_d32, i32 0)
-  call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q32_vb_d, ptr %p_txbvb_d32, i32 0)
+  br label %chk_hrz_d
+chk_hrz_d:
+  %hzd_i = phi i32 [ 0, %dec32_hf2 ], [ %hzd_in, %chk_hrz_d ]
+  %hzd_a = phi i32 [ 0, %dec32_hf2 ], [ %hzd_an, %chk_hrz_d ]
+  %hzd_p = getelementptr inbounds [64 x i32], ptr %q32_hr_d, i32 0, i32 %hzd_i
+  %hzd_v = load i32, ptr %hzd_p, align 4
+  %hzd_an = or i32 %hzd_a, %hzd_v
+  %hzd_in = add i32 %hzd_i, 1
+  %hzd_c = icmp slt i32 %hzd_in, 64
+  br i1 %hzd_c, label %chk_hrz_d, label %d32_vb_go
+d32_vb_go:
+  %hr_is0_d = icmp eq i32 %hzd_an, 0
+  %vb_knz_d = zext i1 %hr_is0_d to i32
+  call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q32_vb_d, ptr %p_txbvb_d32, i32 %vb_knz_d)
   br label %dec32_body
 dec32_z2:
   call void @llvm.memset.p0.i64(ptr align 16 %q32_hr_d, i8 0, i64 256, i1 false)

@@ -36,7 +36,8 @@
 ;  14: %Av2Txb8Cdfs txb4_cdf  (AV2 4x4 context-adaptive Level-Map TXB for fast4/coarse/dct32-HR/VB)
 ;  15: %Av2Txb8Cdfs txb8_cdf  (AV2 dedicated 8x8 context-adaptive Level-Map TXB for dct8)
 ;  16: [9 x i16] mv_class_cdf (8-ary AV2 MV_CLASS 0..7 for non-zero MV magnitudes)
-%QtCdfBank = type { [7 x [3 x i16]], [7 x [5 x i16]], [3 x i16], [3 x i16], [3 x i16], [3 x i16], [3 x i16], [6 x i16], [3 x i16], %Av2TxbCdfs, [4 x i16], [5 x i16], [5 x i16], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [9 x i16] }
+;  17: %Av2Txb8Cdfs txb_hf_cdf (dedicated 8x8 context-adaptive Level-Map TXB for sparse HR/VB bands)
+%QtCdfBank = type { [7 x [3 x i16]], [7 x [5 x i16]], [3 x i16], [3 x i16], [3 x i16], [3 x i16], [3 x i16], [6 x i16], [3 x i16], %Av2TxbCdfs, [4 x i16], [5 x i16], [5 x i16], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [9 x i16], %Av2Txb8Cdfs }
 
 declare ptr @malloc(i64)
 declare void @free(ptr)
@@ -242,6 +243,8 @@ rest:
   call void @av2_txb8_cdfs_init(ptr %p_txb8s_init, i32 1)
   %p_mvc_init = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 16
   store [9 x i16] [i16 20480, i16 13312, i16 8192, i16 4096, i16 2048, i16 1024, i16 512, i16 0, i16 0], ptr %p_mvc_init, align 2
+  %p_txbhf_init = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 17
+  call void @av2_txb8_cdfs_init(ptr %p_txbhf_init, i32 1)
   ret void
 }
 
@@ -1539,8 +1542,9 @@ e32_ent:
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %hf2_32_s, ptr %p_hf2_32, i32 1)
   br i1 %has_hf2_32, label %e32_hf2, label %e32_inv
 e32_hf2:
-  call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q32_hr, ptr %p_txb8_e32, i32 0)
-  call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q32_vb, ptr %p_txb8_e32, i32 0)
+  %p_txbhf_e32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 17
+  call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q32_hr, ptr %p_txbhf_e32, i32 0)
+  call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q32_vb, ptr %p_txbhf_e32, i32 0)
   br label %e32_inv
 e32_inv:
   br i1 %has_hf2_32, label %e32_inv16, label %e32_inv8
@@ -1781,8 +1785,9 @@ e16_inv:
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %hf2_16_s, ptr %p_hf2_16, i32 1)
   br i1 %has_hf2_16, label %e16_hf2, label %e16_dq
 e16_hf2:
-  call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q16_hr, ptr %p_txb8_e16, i32 0)
-  call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q16_vb, ptr %p_txb8_e16, i32 0)
+  %p_txbhf_e16 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 17
+  call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q16_hr, ptr %p_txbhf_e16, i32 0)
+  call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q16_vb, ptr %p_txbhf_e16, i32 0)
   br label %e16_dq
 e16_dq:
   call void @av2_dequantize16x16(ptr %q16, ptr %dq16, i32 %dc16, i32 %q16_ac)
@@ -2156,8 +2161,9 @@ dec32:
   %dhas_hf2_32 = icmp ne i32 %dhf2_32, 0
   br i1 %dhas_hf2_32, label %dec32_hf2, label %dec32_z2
 dec32_hf2:
-  call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q32_hr_d, ptr %p_txb8_d32, i32 0)
-  call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q32_vb_d, ptr %p_txb8_d32, i32 0)
+  %p_txbhf_d32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 17
+  call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q32_hr_d, ptr %p_txbhf_d32, i32 0)
+  call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q32_vb_d, ptr %p_txbhf_d32, i32 0)
   br label %dec32_body
 dec32_z2:
   call void @llvm.memset.p0.i64(ptr align 16 %q32_hr_d, i8 0, i64 256, i1 false)
@@ -2307,8 +2313,9 @@ dec16:
   %dhas_hf2_16 = icmp ne i32 %dhf2_16, 0
   br i1 %dhas_hf2_16, label %dec16_hf2, label %dec16_z2
 dec16_hf2:
-  call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q16_hr_d, ptr %p_txb8_d16, i32 0)
-  call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q16_vb_d, ptr %p_txb8_d16, i32 0)
+  %p_txbhf_d16 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 17
+  call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q16_hr_d, ptr %p_txbhf_d16, i32 0)
+  call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q16_vb_d, ptr %p_txbhf_d16, i32 0)
   br label %dec16_unpack
 dec16_z2:
   call void @llvm.memset.p0.i64(ptr align 16 %q16_hr_d, i8 0, i64 256, i1 false)

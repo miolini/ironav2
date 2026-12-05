@@ -1105,3 +1105,16 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - **GStreamer GPU decode**: **`68.4 fps`** (`+8.4 fps` above `60 fps` target including startup)
   - **Quality**: **`VMAF = 51.24`**, **`SSIM = 0.8536`** (new high), **`PSNR = 27.91 dB`** (new high)
   - `make test`: 35/35 native pure LLVM IR + MLIR tests passing.
+
+
+### Milestone 100: Sub-Pel OBMC + 8-Frame Golden Refresh + Center GPU ME Seed + Tuned EOB RDOQ + 16x16 DBF (`71.2 fps` GPU Decode, `51.60 VMAF`, `0.8511 SSIM`, `27.85 dB PSNR`)
+- **Completed**:
+  - **Quarter-Pel Bilinear Sub-Pel OBMC (`b965c91`)** ([ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll)): Upgraded `@qt_obmc_blend` from integer-pel to quarter-pel bilinear neighbor prediction (`+0.094 VMAF`, `68.1 fps`).
+  - **8-Frame Golden Anchor Refresh (`c06ee92`)** ([ir/gst_ironav2.ll](file:///Users/mio/work/ironav2/ir/gst_ironav2.ll)): Aligned Golden refresh with `L0/L1` anchors for `87.5%` `DIFFWTD_COMP` coverage (`SSIM 0.8538`, `PSNR 27.93 dB`).
+  - **Center-Block Metal GPU ME Seed (`acb18bb`)** ([ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll)): Queried center `16x16` cell of `32x32`/`64x64` blocks in the Apple Metal GPU ME map (`-20.9 kbps`, `PSNR 27.93 dB`).
+  - **Tuned EOB RDOQ Lambda (`a0cb449`)** ([ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll)): Tuned `@qt_rdoq_opt_eob_8x8` lambda to `20/4096 * q^2` (`+0.22 VMAF`, `+5.2 fps` decode).
+  - **16x16-Grid In-Loop Deblocking (`36a4d1d`)** ([ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll)): Aligned `@qt_deblock_plane` to `16x16` block boundaries to avoid blurring interior lines of `32x32`/`64x64` blocks (`+0.08 VMAF`, `71.2 fps` decode).
+- **Verification (`water_2s.yuv` 2560x1440 60f @ `4898.5 kbps`, `threads=8`, Apple Metal GPU)**:
+  - **GStreamer GPU decode**: **`71.2 fps`** (`+11.2 fps` above `60 fps` target including startup)
+  - **Quality**: **`VMAF = 51.60`** (`+8.22` above `libx264`), **`SSIM = 0.8511`**, **`PSNR = 27.85 dB`**
+  - `make test`: 35/35 native pure LLVM IR + MLIR tests passing.

@@ -2771,7 +2771,118 @@ chk_sep2d:
   %in_xy = and i1 %in_x, %in_y
   %s2d_0 = and i1 %both_h, %sz_ok
   %s2d_ok = and i1 %s2d_0, %in_xy
-  br i1 %s2d_ok, label %sep2d_init, label %yl
+  br i1 %s2d_ok, label %sep2d_init, label %chk_sep1d_h
+chk_sep1d_h:
+  %not_hy = xor i1 %is_hy, true
+  %only_hx = and i1 %is_hx, %not_hy
+  %y_in0 = icmp sge i32 %y_s1, 0
+  %y_in1 = icmp sle i32 %y_e0, %rh
+  %yin_ok = and i1 %y_in0, %y_in1
+  %s1h_0 = and i1 %only_hx, %in_x
+  %s1h_ok = and i1 %s1h_0, %yin_ok
+  br i1 %s1h_ok, label %s1h_y, label %chk_sep1d_v
+s1h_y:
+  %shj = phi i32 [ 0, %chk_sep1d_h ], [ %shjn, %s1h_ye ]
+  %sh_ry = add i32 %y_s1, %shj
+  %sh_dy = add i32 %y, %shj
+  %sh_rrow = mul i32 %sh_ry, %w
+  %sh_drow = mul i32 %sh_dy, %w
+  %sh_sbase = add i32 %sh_rrow, %x_s0
+  %sh_dbase = add i32 %sh_drow, %x
+  br label %s1h_x
+s1h_x:
+  %shi = phi i32 [ 0, %s1h_y ], [ %shin, %s1h_x ]
+  %sh_si = add i32 %sh_sbase, %shi
+  %sh_m2 = sub i32 %sh_si, 2
+  %sh_m1 = sub i32 %sh_si, 1
+  %sh_p1 = add i32 %sh_si, 1
+  %sh_p2 = add i32 %sh_si, 2
+  %sh_p3 = add i32 %sh_si, 3
+  %shp0 = getelementptr inbounds i8, ptr %prev, i32 %sh_m2
+  %shp1 = getelementptr inbounds i8, ptr %prev, i32 %sh_m1
+  %shp2 = getelementptr inbounds i8, ptr %prev, i32 %sh_si
+  %shp3 = getelementptr inbounds i8, ptr %prev, i32 %sh_p1
+  %shp4 = getelementptr inbounds i8, ptr %prev, i32 %sh_p2
+  %shp5 = getelementptr inbounds i8, ptr %prev, i32 %sh_p3
+  %shb0 = load i8, ptr %shp0, align 1
+  %shb1 = load i8, ptr %shp1, align 1
+  %shb2 = load i8, ptr %shp2, align 1
+  %shb3 = load i8, ptr %shp3, align 1
+  %shb4 = load i8, ptr %shp4, align 1
+  %shb5 = load i8, ptr %shp5, align 1
+  %shv0 = zext i8 %shb0 to i32
+  %shv1 = zext i8 %shb1 to i32
+  %shv2 = zext i8 %shb2 to i32
+  %shv3 = zext i8 %shb3 to i32
+  %shv4 = zext i8 %shb4 to i32
+  %shv5 = zext i8 %shb5 to i32
+  %sh_o32 = call i32 @qt_w6_p(i32 %shv0, i32 %shv1, i32 %shv2, i32 %shv3, i32 %shv4, i32 %shv5, i32 %fx)
+  %sh_o8 = trunc i32 %sh_o32 to i8
+  %sh_di = add i32 %sh_dbase, %shi
+  %sh_dp = getelementptr inbounds i8, ptr %dst, i32 %sh_di
+  store i8 %sh_o8, ptr %sh_dp, align 1
+  %shin = add i32 %shi, 1
+  %shxc = icmp slt i32 %shin, %bw
+  br i1 %shxc, label %s1h_x, label %s1h_ye
+s1h_ye:
+  %shjn = add i32 %shj, 1
+  %shyc = icmp slt i32 %shjn, %bh
+  br i1 %shyc, label %s1h_y, label %done
+chk_sep1d_v:
+  %not_hx = xor i1 %is_hx, true
+  %only_hy = and i1 %is_hy, %not_hx
+  %s1v_0 = and i1 %only_hy, %in_y
+  %s1v_ok = and i1 %s1v_0, %xin_ok
+  br i1 %s1v_ok, label %s1v_y, label %yl
+s1v_y:
+  %svj = phi i32 [ 0, %chk_sep1d_v ], [ %svjn, %s1v_ye ]
+  %sv_ry = add i32 %y_s1, %svj
+  %sv_dy = add i32 %y, %svj
+  %sv_rrow = mul i32 %sv_ry, %w
+  %sv_drow = mul i32 %sv_dy, %w
+  %sv_sbase = add i32 %sv_rrow, %x_s0
+  %sv_dbase = add i32 %sv_drow, %x
+  %w2 = shl i32 %w, 1
+  %w3 = add i32 %w2, %w
+  br label %s1v_x
+s1v_x:
+  %svi = phi i32 [ 0, %s1v_y ], [ %svin, %s1v_x ]
+  %sv_si = add i32 %sv_sbase, %svi
+  %sv_m2 = sub i32 %sv_si, %w2
+  %sv_m1 = sub i32 %sv_si, %w
+  %sv_p1 = add i32 %sv_si, %w
+  %sv_p2 = add i32 %sv_si, %w2
+  %sv_p3 = add i32 %sv_si, %w3
+  %svp0 = getelementptr inbounds i8, ptr %prev, i32 %sv_m2
+  %svp1 = getelementptr inbounds i8, ptr %prev, i32 %sv_m1
+  %svp2 = getelementptr inbounds i8, ptr %prev, i32 %sv_si
+  %svp3 = getelementptr inbounds i8, ptr %prev, i32 %sv_p1
+  %svp4 = getelementptr inbounds i8, ptr %prev, i32 %sv_p2
+  %svp5 = getelementptr inbounds i8, ptr %prev, i32 %sv_p3
+  %svb0 = load i8, ptr %svp0, align 1
+  %svb1 = load i8, ptr %svp1, align 1
+  %svb2 = load i8, ptr %svp2, align 1
+  %svb3 = load i8, ptr %svp3, align 1
+  %svb4 = load i8, ptr %svp4, align 1
+  %svb5 = load i8, ptr %svp5, align 1
+  %svv0 = zext i8 %svb0 to i32
+  %svv1 = zext i8 %svb1 to i32
+  %svv2 = zext i8 %svb2 to i32
+  %svv3 = zext i8 %svb3 to i32
+  %svv4 = zext i8 %svb4 to i32
+  %svv5 = zext i8 %svb5 to i32
+  %sv_o32 = call i32 @qt_w6_p(i32 %svv0, i32 %svv1, i32 %svv2, i32 %svv3, i32 %svv4, i32 %svv5, i32 %fy)
+  %sv_o8 = trunc i32 %sv_o32 to i8
+  %sv_di = add i32 %sv_dbase, %svi
+  %sv_dp = getelementptr inbounds i8, ptr %dst, i32 %sv_di
+  store i8 %sv_o8, ptr %sv_dp, align 1
+  %svin = add i32 %svi, 1
+  %svxc = icmp slt i32 %svin, %bw
+  br i1 %svxc, label %s1v_x, label %s1v_ye
+s1v_ye:
+  %svjn = add i32 %svj, 1
+  %svyc = icmp slt i32 %svjn, %bh
+  br i1 %svyc, label %s1v_y, label %done
 sep2d_init:
   %htmp = alloca [1216 x i32], align 16
   %bh_p5 = add i32 %bh, 5
@@ -2878,7 +2989,7 @@ fint_y:
   %fyc = icmp slt i32 %fjn, %bh
   br i1 %fyc, label %fint_y, label %done
 yl:
-  %j = phi i32 [ 0, %chk_sep2d ], [ %jn, %ye ]
+  %j = phi i32 [ 0, %chk_sep1d_v ], [ %jn, %ye ]
   %dy = add i32 %y, %j
   %ry_g = add i32 %dy, %y0
   %ry0 = add i32 %ry_g, %iy

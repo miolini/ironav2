@@ -1298,10 +1298,12 @@ e32_tx:
   %dc32_lt = icmp slt i32 %qstep, 4
   %dc32 = select i1 %dc32_lt, i32 4, i32 %qstep
   %dc32_r = lshr i32 %dc32, 1
-  %ac32_r = sdiv i32 %q32_ac, 3
+  %ac32_m7 = mul i32 %q32_ac, 7
+  %ac32_r = lshr i32 %ac32_m7, 4
   %q32_half = lshr i32 %q32_ac, 1
   %q32_hf2 = add i32 %q32_ac, %q32_half
-  %ac32_r2 = sdiv i32 %q32_hf2, 3
+  %ac32_m7b = mul i32 %q32_hf2, 7
+  %ac32_r2 = lshr i32 %ac32_m7b, 4
   call void @av2_fdct32x32(ptr %r32, ptr %c32)
   call void @llvm.memset.p0.i64(ptr align 16 %dq32, i8 0, i64 4096, i1 false)
   br label %p32y
@@ -1688,7 +1690,8 @@ p16_hf2_init:
   ; Quantize HR(0..3,8..11) and VB(8..11,0..3) at 1.5x perceptual QM step
   %q16_half = lshr i32 %q16_ac, 1
   %q16_hf2 = add i32 %q16_ac, %q16_half
-  %ac16_r2 = sdiv i32 %q16_hf2, 3
+  %ac16_m7 = mul i32 %q16_hf2, 7
+  %ac16_r2 = lshr i32 %ac16_m7, 4
   br label %p16_hf2_y
 p16_hf2_y:
   %h16j = phi i32 [ 0, %p16_hf2_init ], [ %h16jn, %p16_hf2_ye ]

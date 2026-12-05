@@ -745,7 +745,7 @@ run_qt:
   %e_thr = load i32, ptr %p_ethr, align 4
   ; 4-Layer Hierarchical QP: Key (qp-50), L0 (fc%16==0: qp-40), L1 (fc%8==0: qp-28), L2 (fc%4==0: qp-18), L3 P (qp+10)
   %is_key_q = icmp eq i32 %is_inter, 0
-  %qp_m70 = sub i32 %qp, 52
+  %qp_m70 = sub i32 %qp, 56
   %qp_lt16 = icmp slt i32 %qp_m70, 16
   %qp_k = select i1 %qp_lt16, i32 16, i32 %qp_m70
   %fc_m16 = and i64 %fc, 15
@@ -892,8 +892,8 @@ entry:
   %sp_p2_d = lshr i32 %sp_p2_q2, 11
   %sp_p2 = add i32 %sp_p2_d, 4
 
-  ; B1 non-reference bidirectional QP: qp + 5 (paired with strong Key -52 / P2 -18 anchors)
-  %qp_b1_0 = add i32 %qp, 5
+  ; B1 non-reference bidirectional QP: qp + 7 (paired with strong Key -56 / P2 -18 anchors)
+  %qp_b1_0 = add i32 %qp, 7
   %qp_b1_gt = icmp sgt i32 %qp_b1_0, 255
   %qp_b1 = select i1 %qp_b1_gt, i32 255, i32 %qp_b1_0
   %sp_b1_q2 = mul i32 %qp_b1, %qp_b1

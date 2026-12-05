@@ -1093,3 +1093,15 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `make test`: 35/35 native pure LLVM IR + MLIR tests passing.
 - **Next**:
   - Continue closing the remaining quality gap to `libsvtav1` (`64.55 VMAF / 0.9047 SSIM / 30.23 dB`) via MCTF temporal filtering, true Lagrangian RDO rectangular partitioning (`HORZ`/`VERT`), `TX_TYPE` (`ADST`), and bidirectional hierarchical B-frames.
+
+
+### Milestone 99: Causal 8-Row AV2 OBMC + 4-Dir Metal GPU CDEF + Median-3 PMV + AV2 `DIFFWTD_COMP` (`27.91 dB PSNR`, `0.8536 SSIM`, `51.24 VMAF`, `68.4 fps` GPU Decode)
+- **Completed**:
+  - **Causal AV2 OBMC (`7d9dcfa`, `aea3002`)** ([ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll)): Bit-exact top+left Overlapped Block Motion Compensation (`8` rows/cols on `32x32`/`64x64`, `4` rows/cols on `16x16`, 0 extra bits).
+  - **Per-Pixel 4-Direction Local-Gradient CDEF (`44394ba`)** ([ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll), [ir/metal_gpu_runtime.ll](file:///Users/mio/work/ironav2/ir/metal_gpu_runtime.ll)): Zero cross-edge blur, 1.5x along-edge deringing, bit-exact across CPU and Apple Metal GPU (`@av2_gpu_cdef_u8`), breaking `0.850 SSIM`.
+  - **Median-3 MV Predictor (`ec0c2b6`)** ([ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll)): Upgraded `@qt_get_pmv` from 2-tap average to causal `median3(left, top, top_left)` (0 extra bits).
+  - **AV2 Distance-Weighted & Difference-Modulated Compound Prediction (`fbf4d99`, `053c18f`)** ([ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll)): `50%/50%` when `|LAST - GOLDEN| <= 12`, `75% LAST + 25% GOLDEN` when `|LAST - GOLDEN| > 12` and `dt >= 2` (0 extra bits; `+0.55 VMAF`, `+0.0029 SSIM`, `+0.14 dB PSNR`).
+- **Verification (`water_2s.yuv` 2560x1440 60f @ `4992.5 kbps`, `threads=8`, Apple Metal GPU)**:
+  - **GStreamer GPU decode**: **`68.4 fps`** (`+8.4 fps` above `60 fps` target including startup)
+  - **Quality**: **`VMAF = 51.24`**, **`SSIM = 0.8536`** (new high), **`PSNR = 27.91 dB`** (new high)
+  - `make test`: 35/35 native pure LLVM IR + MLIR tests passing.

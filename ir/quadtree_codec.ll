@@ -3871,6 +3871,10 @@ bl_x:
   %gv = zext i8 %gv8 to i32
   %lv = zext i8 %lv8 to i32
   %dw_ge2 = icmp sge i32 %dt, 2
+  %d_lg = sub i32 %lv, %gv
+  %ad_lg = call i32 @qt_abs(i32 %d_lg)
+  %use_75 = icmp sgt i32 %ad_lg, 12
+  %dw_75 = and i1 %dw_ge2, %use_75
   %lv3 = mul i32 %lv, 3
   %s_dw0 = add i32 %lv3, %gv
   %s_dw1 = add i32 %s_dw0, 2
@@ -3878,7 +3882,7 @@ bl_x:
   %sm = add i32 %lv, %gv
   %sm1 = add i32 %sm, 1
   %avg_eq = lshr i32 %sm1, 1
-  %avg = select i1 %dw_ge2, i32 %avg_dw, i32 %avg_eq
+  %avg = select i1 %dw_75, i32 %avg_dw, i32 %avg_eq
   %avg8 = trunc i32 %avg to i8
   store i8 %avg8, ptr %bp, align 1
   %bxn = add i32 %bx, 1
@@ -3977,6 +3981,10 @@ l1_x:
   %adg = call i32 @qt_abs(i32 %dg)
   %s1_n = add i32 %s1, %adg
   %dw_ge2_p = icmp sge i32 %dt, 2
+  %d_lg_p = sub i32 %vl1, %vg1
+  %ad_lg_p = call i32 @qt_abs(i32 %d_lg_p)
+  %use_75_p = icmp sgt i32 %ad_lg_p, 12
+  %dw_75_p = and i1 %dw_ge2_p, %use_75_p
   %vl1_3 = mul i32 %vl1, 3
   %lg_dw0 = add i32 %vl1_3, %vg1
   %lg_dw1 = add i32 %lg_dw0, 2
@@ -3984,7 +3992,7 @@ l1_x:
   %lg = add i32 %vl1, %vg1
   %lg1 = add i32 %lg, 1
   %vc_eq = lshr i32 %lg1, 1
-  %vc = select i1 %dw_ge2_p, i32 %vc_dw, i32 %vc_eq
+  %vc = select i1 %dw_75_p, i32 %vc_dw, i32 %vc_eq
   %dc = sub i32 %vs1, %vc
   %adc = call i32 @qt_abs(i32 %dc)
   %s2_n = add i32 %s2, %adc
@@ -4031,6 +4039,10 @@ w_x:
   %lv_w = zext i8 %lv_w8 to i32
   %gv_w = zext i8 %gv_w8 to i32
   %dw_ge2_w = icmp sge i32 %dt, 2
+  %d_lg_w = sub i32 %lv_w, %gv_w
+  %ad_lg_w = call i32 @qt_abs(i32 %d_lg_w)
+  %use_75_w = icmp sgt i32 %ad_lg_w, 12
+  %dw_75_w = and i1 %dw_ge2_w, %use_75_w
   %lv_w3 = mul i32 %lv_w, 3
   %sm_dw0 = add i32 %lv_w3, %gv_w
   %sm_dw1 = add i32 %sm_dw0, 2
@@ -4038,7 +4050,7 @@ w_x:
   %sm_w = add i32 %lv_w, %gv_w
   %sm_w1 = add i32 %sm_w, 1
   %av_eq = lshr i32 %sm_w1, 1
-  %av_w = select i1 %dw_ge2_w, i32 %av_dw, i32 %av_eq
+  %av_w = select i1 %dw_75_w, i32 %av_dw, i32 %av_eq
   %av_w8 = trunc i32 %av_w to i8
   %out8 = select i1 %is_c, i8 %av_w8, i8 %lv_w8
   store i8 %out8, ptr %wp, align 1

@@ -1182,3 +1182,13 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Verification (`water_2s.yuv` 2560x1440 60f @ `4988.1 kbps`, `threads=8`, Apple Metal GPU)**:
   - **GStreamer GPU decode**: **`70.9 fps`** (`+10.9 fps` above `60 fps` target)
   - **Quality**: **`VMAF = 57.92`** (`+7.92` over session start, `+14.54` above `libx264`), **`SSIM = 0.8638`** (new record), **`PSNR = 28.49 dB`** (new record)
+
+
+### Milestone 107: Warm-Started TXB8 CDFs + `VB` `skip_known_nz` + `Key -56 / B1 +7` QP Hierarchy (`VMAF 58.47`, `SSIM 0.8645`, `PSNR 28.50 dB`, `71.5 fps` GPU Decode)
+- **Completed**:
+  - **Warm-Started TXB8 Initial CDFs (`2542ac5`)** ([ir/txb_msac.ll](file:///Users/mio/work/ironav2/ir/txb_msac.ll)): Tuned `base_eob`, `base`, and `br` initial CDFs in `@av2_txb8_cdfs_init` (`-2.5 kbps` bit-exact across tile resets).
+  - **`dct32` `VB 8x8` `skip_known_nz` (`071d245`)** ([ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll)): Elided redundant `txb_skip` on `VB 8x8` when `HR 8x8` is all-zero (`-1.1 kbps` bit-exact).
+  - **`Key -56 / B1 +7` Hierarchical Anchor QP (`96ca13c`, `4e67bbe`)** ([ir/gst_ironav2.ll](file:///Users/mio/work/ironav2/ir/gst_ironav2.ll)): Strengthened Keyframe QP (`-50 -> -56`) paired with non-reference bidirectional `B1 (+7)`, smashing through **`58.47 VMAF`**, **`0.8645 SSIM`**, and **`28.50 dB PSNR`** at **`71.5 fps`** 1440p GPU decode.
+- **Verification (`water_2s.yuv` 2560x1440 60f @ `4992.6 kbps`, `threads=8`, Apple Metal GPU)**:
+  - **GStreamer GPU decode**: **`71.5 fps`** (`+11.5 fps` above `60 fps` target)
+  - **Quality**: **`VMAF = 58.47`** (`+8.47` over session start, `+15.09` above `libx264`), **`SSIM = 0.8645`** (new record), **`PSNR = 28.50 dB`** (new record)

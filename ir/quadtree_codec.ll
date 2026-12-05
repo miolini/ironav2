@@ -3236,6 +3236,10 @@ top_init:
   %hm1 = sub i32 %rh, 1
   %tix = ashr i32 %tmx, 2
   %tiy = ashr i32 %tmy, 2
+  %tfx = and i32 %tmx, 3
+  %tfy = and i32 %tmy, 3
+  %tfx_c = sub i32 4, %tfx
+  %tfy_c = sub i32 4, %tfy
   br label %top_y
 top_y:
   %tj = phi i32 [ 0, %top_init ], [ %tjn, %top_ye ]
@@ -3252,22 +3256,50 @@ top_y:
   %try0 = add i32 %tdy_r, %y0
   %try1 = add i32 %try0, %tiy
   %try = call i32 @qt_clamp(i32 %try1, i32 0, i32 %hm1)
+  %try_p1_0 = add i32 %try1, 1
+  %try_p1 = call i32 @qt_clamp(i32 %try_p1_0, i32 0, i32 %hm1)
   %tdrow = mul i32 %tdy_r, %w
   %trrow = mul i32 %try, %w
+  %trrow1 = mul i32 %try_p1, %w
   br label %top_x
 top_x:
   %ti = phi i32 [ 0, %top_y ], [ %tin, %top_x ]
   %tdx_r = add i32 %x, %ti
   %trx0 = add i32 %tdx_r, %tix
   %trx = call i32 @qt_clamp(i32 %trx0, i32 0, i32 %wm1)
+  %trx_p1_0 = add i32 %trx0, 1
+  %trx_p1 = call i32 @qt_clamp(i32 %trx_p1_0, i32 0, i32 %wm1)
   %tdi = add i32 %tdrow, %tdx_r
-  %tri = add i32 %trrow, %trx
+  %tri00 = add i32 %trrow, %trx
+  %tri01 = add i32 %trrow, %trx_p1
+  %tri10 = add i32 %trrow1, %trx
+  %tri11 = add i32 %trrow1, %trx_p1
   %tdp = getelementptr inbounds i8, ptr %dst, i32 %tdi
-  %trp = getelementptr inbounds i8, ptr %prev, i32 %tri
+  %trp00 = getelementptr inbounds i8, ptr %prev, i32 %tri00
+  %trp01 = getelementptr inbounds i8, ptr %prev, i32 %tri01
+  %trp10 = getelementptr inbounds i8, ptr %prev, i32 %tri10
+  %trp11 = getelementptr inbounds i8, ptr %prev, i32 %tri11
   %tdb = load i8, ptr %tdp, align 1
-  %trb = load i8, ptr %trp, align 1
+  %tb00 = load i8, ptr %trp00, align 1
+  %tb01 = load i8, ptr %trp01, align 1
+  %tb10 = load i8, ptr %trp10, align 1
+  %tb11 = load i8, ptr %trp11, align 1
   %tdv = zext i8 %tdb to i32
-  %trv = zext i8 %trb to i32
+  %tv00 = zext i8 %tb00 to i32
+  %tv01 = zext i8 %tb01 to i32
+  %tv10 = zext i8 %tb10 to i32
+  %tv11 = zext i8 %tb11 to i32
+  %th0_a = mul i32 %tv00, %tfx_c
+  %th0_b = mul i32 %tv01, %tfx
+  %th0 = add i32 %th0_a, %th0_b
+  %th1_a = mul i32 %tv10, %tfx_c
+  %th1_b = mul i32 %tv11, %tfx
+  %th1 = add i32 %th1_a, %th1_b
+  %tv_a = mul i32 %th0, %tfy_c
+  %tv_b = mul i32 %th1, %tfy
+  %tv_s = add i32 %tv_a, %tv_b
+  %tv_r = add i32 %tv_s, 8
+  %trv = lshr i32 %tv_r, 4
   %tp0 = mul i32 %tdv, %tw
   %tp1 = mul i32 %trv, %tw_c
   %tsum = add i32 %tp0, %tp1
@@ -3296,6 +3328,10 @@ left_init:
   %lhm1 = sub i32 %rh, 1
   %lix = ashr i32 %lmx, 2
   %liy = ashr i32 %lmy, 2
+  %lfx = and i32 %lmx, 3
+  %lfy = and i32 %lmy, 3
+  %lfx_c = sub i32 4, %lfx
+  %lfy_c = sub i32 4, %lfy
   br label %left_y
 left_y:
   %lj = phi i32 [ 0, %left_init ], [ %ljn, %left_ye ]
@@ -3303,8 +3339,11 @@ left_y:
   %lry0 = add i32 %ldy_r, %y0
   %lry1 = add i32 %lry0, %liy
   %lry = call i32 @qt_clamp(i32 %lry1, i32 0, i32 %lhm1)
+  %lry_p1_0 = add i32 %lry1, 1
+  %lry_p1 = call i32 @qt_clamp(i32 %lry_p1_0, i32 0, i32 %lhm1)
   %ldrow = mul i32 %ldy_r, %w
   %lrrow = mul i32 %lry, %w
+  %lrrow1 = mul i32 %lry_p1, %w
   br label %left_x
 left_x:
   %li = phi i32 [ 0, %left_y ], [ %lin, %left_x ]
@@ -3320,14 +3359,39 @@ left_x:
   %ldx_r = add i32 %x, %li
   %lrx0 = add i32 %ldx_r, %lix
   %lrx = call i32 @qt_clamp(i32 %lrx0, i32 0, i32 %lwm1)
+  %lrx_p1_0 = add i32 %lrx0, 1
+  %lrx_p1 = call i32 @qt_clamp(i32 %lrx_p1_0, i32 0, i32 %lwm1)
   %ldi = add i32 %ldrow, %ldx_r
-  %lri = add i32 %lrrow, %lrx
+  %lri00 = add i32 %lrrow, %lrx
+  %lri01 = add i32 %lrrow, %lrx_p1
+  %lri10 = add i32 %lrrow1, %lrx
+  %lri11 = add i32 %lrrow1, %lrx_p1
   %ldp = getelementptr inbounds i8, ptr %dst, i32 %ldi
-  %lrp = getelementptr inbounds i8, ptr %prev, i32 %lri
+  %lrp00 = getelementptr inbounds i8, ptr %prev, i32 %lri00
+  %lrp01 = getelementptr inbounds i8, ptr %prev, i32 %lri01
+  %lrp10 = getelementptr inbounds i8, ptr %prev, i32 %lri10
+  %lrp11 = getelementptr inbounds i8, ptr %prev, i32 %lri11
   %ldb = load i8, ptr %ldp, align 1
-  %lrb = load i8, ptr %lrp, align 1
+  %lb00 = load i8, ptr %lrp00, align 1
+  %lb01 = load i8, ptr %lrp01, align 1
+  %lb10 = load i8, ptr %lrp10, align 1
+  %lb11 = load i8, ptr %lrp11, align 1
   %ldv = zext i8 %ldb to i32
-  %lrv = zext i8 %lrb to i32
+  %lv00 = zext i8 %lb00 to i32
+  %lv01 = zext i8 %lb01 to i32
+  %lv10 = zext i8 %lb10 to i32
+  %lv11 = zext i8 %lb11 to i32
+  %lh0_a = mul i32 %lv00, %lfx_c
+  %lh0_b = mul i32 %lv01, %lfx
+  %lh0 = add i32 %lh0_a, %lh0_b
+  %lh1_a = mul i32 %lv10, %lfx_c
+  %lh1_b = mul i32 %lv11, %lfx
+  %lh1 = add i32 %lh1_a, %lh1_b
+  %lv_a = mul i32 %lh0, %lfy_c
+  %lv_b = mul i32 %lh1, %lfy
+  %lv_s = add i32 %lv_a, %lv_b
+  %lv_r = add i32 %lv_s, 8
+  %lrv = lshr i32 %lv_r, 4
   %lp0 = mul i32 %ldv, %lw
   %lp1 = mul i32 %lrv, %lw_c
   %lsum = add i32 %lp0, %lp1

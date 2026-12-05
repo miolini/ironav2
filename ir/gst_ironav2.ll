@@ -162,6 +162,7 @@
 
 declare ptr @malloc(i64)
 declare ptr @calloc(i64, i64)
+declare ptr @realloc(ptr, i64)
 declare void @free(ptr)
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
@@ -198,8 +199,24 @@ declare i32 @gst_video_decoder_finish_frame(ptr, ptr)
 declare void @gst_video_codec_state_unref(ptr)
 declare i32 @gst_buffer_map(ptr, ptr, i32)
 declare void @gst_buffer_unmap(ptr, ptr)
+declare i32 @gst_video_frame_map(ptr, ptr, ptr, i32)
+declare void @gst_video_frame_unmap(ptr)
 declare void @gst_buffer_set_size(ptr, i64)
+declare ptr @gst_buffer_new_allocate(ptr, i64, ptr)
 declare void @gst_mini_object_unref(ptr)
+declare ptr @gst_pad_new_from_static_template(ptr, ptr)
+declare i32 @gst_element_add_pad(ptr, ptr)
+declare void @gst_pad_set_chain_function_full(ptr, ptr, ptr, ptr)
+declare void @gst_pad_set_event_function_full(ptr, ptr, ptr, ptr)
+declare i32 @gst_pad_push(ptr, ptr)
+declare i32 @gst_pad_push_event(ptr, ptr)
+declare i32 @gst_pad_event_default(ptr, ptr, ptr)
+declare void @gst_event_parse_caps(ptr, ptr)
+declare ptr @gst_event_new_caps(ptr)
+declare ptr @gst_caps_get_structure(ptr, i32)
+declare i32 @gst_structure_get_int(ptr, ptr, ptr)
+declare i32 @gst_structure_get_fraction(ptr, ptr, ptr, ptr)
+declare i64 @av2_mp4_mux(ptr, ptr, i32, i32, i32, i32, ptr, i32, ptr, i64)
 
 ; IronAV2 Pure LLVM IR + MLIR Codec Entrypoints
 declare i64 @av2_qt_encode_yuv420_frame(ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, i32, i32, i32, i32, ptr, i64)
@@ -238,6 +255,16 @@ declare i32 @avm_v15_dec_frame(ptr, ptr, i64, ptr, ptr, ptr, i32, i32, ptr, ptr)
 @.str.dec_long  = private unnamed_addr constant [20 x i8] c"IronAV2 AV2 Decoder\00", align 1
 @.str.dec_klass = private unnamed_addr constant [20 x i8] c"Codec/Decoder/Video\00", align 1
 @.str.dec_desc  = private unnamed_addr constant [66 x i8] c"Decode AV2 (AVM v15.0.0 & IronAV2) bitstreams via IronAV2 LLVM IR\00", align 1
+
+@.str.mux_name  = private unnamed_addr constant [14 x i8] c"ironav2mp4mux\00", align 1
+@.str.mux_type  = private unnamed_addr constant [17 x i8] c"GstIronAV2Mp4Mux\00", align 1
+@.str.mux_long  = private unnamed_addr constant [22 x i8] c"IronAV2 AV2 MP4 Muxer\00", align 1
+@.str.mux_klass = private unnamed_addr constant [18 x i8] c"Codec/Muxer/Video\00", align 1
+@.str.mux_desc  = private unnamed_addr constant [61 x i8] c"Mux AV2 bitstreams into ISOBMFF av02 MP4 via IronAV2 LLVM IR\00", align 1
+@.str.caps_mp4  = private unnamed_addr constant [37 x i8] c"video/quicktime, variant=(string)iso\00", align 1
+@.str.width     = private unnamed_addr constant [6 x i8] c"width\00", align 1
+@.str.height    = private unnamed_addr constant [7 x i8] c"height\00", align 1
+@.str.framerate = private unnamed_addr constant [10 x i8] c"framerate\00", align 1
 
 @.str.sink      = private unnamed_addr constant [5 x i8] c"sink\00", align 1
 @.str.src       = private unnamed_addr constant [4 x i8] c"src\00", align 1
@@ -701,10 +728,29 @@ run_qt:
   %pay_cap = sub i64 %out_cap, 12
   %p_ethr = getelementptr inbounds %IronAv2GstEncCfg, ptr %st, i32 0, i32 0, i64 13
   %e_thr = load i32, ptr %p_ethr, align 4
+  ; Hierarchical QP: Keyframe (qp-25), Layer-1 anchor every 4th P-frame (qp-14), regular P (qp+4)
+  %is_key_q = icmp eq i32 %is_inter, 0
+  %qp_m70 = sub i32 %qp, 25
+  %qp_lt16 = icmp slt i32 %qp_m70, 16
+  %qp_k = select i1 %qp_lt16, i32 16, i32 %qp_m70
+  %fc_m4 = and i64 %fc, 3
+  %is_l1 = icmp eq i64 %fc_m4, 0
+  %qp_l1_0 = sub i32 %qp, 14
+  %qp_l1_lt = icmp slt i32 %qp_l1_0, 16
+  %qp_l1 = select i1 %qp_l1_lt, i32 16, i32 %qp_l1_0
+  %qp_l2_0 = add i32 %qp, 4
+  %qp_l2_gt = icmp sgt i32 %qp_l2_0, 255
+  %qp_l2 = select i1 %qp_l2_gt, i32 255, i32 %qp_l2_0
+  %qp_p = select i1 %is_l1, i32 %qp_l1, i32 %qp_l2
+  %eff_qp = select i1 %is_key_q, i32 %qp_k, i32 %qp_p
+  ; Quadratic quadtree split threshold from eff_qp (4..36)
+  %sp_q2 = mul i32 %eff_qp, %eff_qp
+  %sp_d = lshr i32 %sp_q2, 11
+  %sp_th = add i32 %sp_d, 4
   %n_pay = call i64 @av2_qt_encode_yuv420_frame_mt(
     ptr %src_y, ptr %src_u, ptr %src_v,
     ptr %ref_y, ptr %ref_u, ptr %ref_v,
-    i32 %w, i32 %h, i32 %is_inter, i32 %qp, i32 4, i32 %skp_th,
+    i32 %w, i32 %h, i32 %is_inter, i32 %eff_qp, i32 %sp_th, i32 %skp_th,
     ptr %pay, i64 %pay_cap, i32 %e_thr)
   %fc_n = add i64 %fc, 1
   store i64 %fc_n, ptr %p_fc, align 8
@@ -1061,6 +1107,19 @@ define internal i32 @gst_ironav2_enc_set_format(ptr %enc, ptr %state) {
   %p_h = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 2
   store i32 %sw, ptr %p_w, align 4
   store i32 %sh, ptr %p_h, align 4
+  ; Save 152-byte GstVideoInfo (state + 8) in field 14 for exact GstVideoFrame stride/offset mapping
+  %p_vi = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 14
+  %old_vi = load ptr, ptr %p_vi, align 8
+  %has_old = icmp ne ptr %old_vi, null
+  br i1 %has_old, label %free_vi, label %alloc_vi
+free_vi:
+  call void @free(ptr %old_vi)
+  br label %alloc_vi
+alloc_vi:
+  %vi_buf = call ptr @malloc(i64 152)
+  %src_vi = getelementptr inbounds i8, ptr %state, i64 8
+  call void @llvm.memcpy.p0.p0.i64(ptr %vi_buf, ptr %src_vi, i64 152, i1 false)
+  store ptr %vi_buf, ptr %p_vi, align 8
   ; Negotiate video/x-av2 output caps with downstream
   %caps = call ptr @gst_caps_from_string(ptr @.str.caps_av2_out)
   %out_st = call ptr @gst_video_encoder_set_output_state(ptr %enc, ptr %caps, ptr %state)
@@ -1091,21 +1150,32 @@ entry:
   br i1 %has_ib, label %map_in, label %finish
 
 map_in:
-  %imap = alloca %GstMapInfo, align 8
+  %vframe = alloca [664 x i8], align 8
   %omap = alloca %GstMapInfo, align 8
-  %mok = call i32 @gst_buffer_map(ptr %ibuf, ptr %imap, i32 1) ; GST_MAP_READ=1
+  %p_vi2 = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 14
+  %vinfo = load ptr, ptr %p_vi2, align 8
+  %has_vi = icmp ne ptr %vinfo, null
+  br i1 %has_vi, label %do_vmap, label %finish
+
+do_vmap:
+  %mok = call i32 @gst_video_frame_map(ptr %vframe, ptr %vinfo, ptr %ibuf, i32 1) ; GST_MAP_READ=1
   %m_ok = icmp ne i32 %mok, 0
   br i1 %m_ok, label %alloc_out, label %finish
 
 alloc_out:
-  %p_idata = getelementptr inbounds %GstMapInfo, ptr %imap, i32 0, i32 3
-  %idata = load ptr, ptr %p_idata, align 8
+  ; Extract exact GstVideoMeta-aware plane pointers (data[0..2] @ +184,+192,+200) and strides (+104,+108)
+  %p_yptr = getelementptr inbounds i8, ptr %vframe, i64 184
+  %p_uptr = getelementptr inbounds i8, ptr %vframe, i64 192
+  %p_vptr = getelementptr inbounds i8, ptr %vframe, i64 200
+  %p_ystr = getelementptr inbounds i8, ptr %vframe, i64 104
+  %p_ustr = getelementptr inbounds i8, ptr %vframe, i64 108
+  %y_in   = load ptr, ptr %p_yptr, align 8
+  %u_in   = load ptr, ptr %p_uptr, align 8
+  %v_in   = load ptr, ptr %p_vptr, align 8
+  %y_str  = load i32, ptr %p_ystr, align 4
+  %uv_str = load i32, ptr %p_ustr, align 4
   %ysz32 = mul i32 %w, %h
-  %uvsz32 = lshr i32 %ysz32, 2
   %ysz64 = zext i32 %ysz32 to i64
-  %uvsz64 = zext i32 %uvsz32 to i64
-  %u_in = getelementptr inbounds i8, ptr %idata, i64 %ysz64
-  %v_in = getelementptr inbounds i8, ptr %u_in, i64 %uvsz64
   %cap0 = add i64 %ysz64, 65536
   %obuf = call ptr @gst_video_encoder_allocate_output_buffer(ptr %enc, i64 %cap0)
   %has_ob = icmp ne ptr %obuf, null
@@ -1119,9 +1189,8 @@ map_out:
 do_encode:
   %p_odata = getelementptr inbounds %GstMapInfo, ptr %omap, i32 0, i32 3
   %odata = load ptr, ptr %p_odata, align 8
-  %uv_s = lshr i32 %w, 1
-  %nbytes = call i64 @ironav2_gst_enc_encode_frame(ptr %st, ptr %idata, ptr %u_in, ptr %v_in,
-                                                   i32 %w, i32 %uv_s, i32 %w, i32 %h,
+  %nbytes = call i64 @ironav2_gst_enc_encode_frame(ptr %st, ptr %y_in, ptr %u_in, ptr %v_in,
+                                                   i32 %y_str, i32 %uv_str, i32 %w, i32 %h,
                                                    ptr %odata, i64 %cap0)
   call void @gst_buffer_unmap(ptr %obuf, ptr %omap)
   %valid_n = icmp sgt i64 %nbytes, 0
@@ -1132,7 +1201,7 @@ do_encode:
   br label %unmap_in
 
 unmap_in:
-  call void @gst_buffer_unmap(ptr %ibuf, ptr %imap)
+  call void @gst_video_frame_unmap(ptr %vframe)
   br label %finish
 
 finish:
@@ -1442,7 +1511,352 @@ ret_t:
   ret i64 %cur
 }
 
-; GStreamer plugin_init callback: registers both ironav2enc and ironav2dec (GST_RANK_PRIMARY = 256)
+; GStreamer plugin_init callback: registers ironav2enc, ironav2dec, and ironav2mp4mux (GST_RANK_PRIMARY = 256)
+%IronAv2GstMp4MuxState = type {
+  ptr, ; 0: sinkpad
+  ptr, ; 1: srcpad
+  ptr, ; 2: sample_ptrs (ptr*)
+  ptr, ; 3: sample_szs (i32*)
+  i32, ; 4: n_samples
+  i32, ; 5: cap_samples
+  i32, ; 6: width
+  i32, ; 7: height
+  i32, ; 8: fps
+  i64  ; 9: total_bytes
+}
+
+@mux_sink_tmpl = internal global %GstStaticPadTemplate {
+  ptr @.str.sink, i32 2, i32 0,
+  %GstStaticCaps { ptr null, ptr @.str.caps_av2, [4 x ptr] zeroinitializer }
+}, align 8
+
+@mux_src_tmpl = internal global %GstStaticPadTemplate {
+  ptr @.str.src, i32 1, i32 0,
+  %GstStaticCaps { ptr null, ptr @.str.caps_mp4, [4 x ptr] zeroinitializer }
+}, align 8
+
+@g_mux_type     = internal global i64 0, align 8
+@g_mux_priv_off = internal global i32 0, align 4
+
+define internal ptr @mux_priv(ptr %obj) alwaysinline {
+  %off = load i32, ptr @g_mux_priv_off, align 4
+  %off64 = zext i32 %off to i64
+  %p = getelementptr inbounds i8, ptr %obj, i64 %off64
+  ret ptr %p
+}
+
+define internal i32 @gst_ironav2_mp4mux_chain(ptr %pad, ptr %parent, ptr %buf) {
+entry:
+  %st = call ptr @mux_priv(ptr %parent)
+  %map = alloca %GstMapInfo, align 8
+  %ok = call i32 @gst_buffer_map(ptr %buf, ptr %map, i32 1)
+  %mapped = icmp ne i32 %ok, 0
+  br i1 %mapped, label %got_buf, label %drop
+
+got_buf:
+  %p_data = getelementptr inbounds %GstMapInfo, ptr %map, i32 0, i32 3
+  %p_size = getelementptr inbounds %GstMapInfo, ptr %map, i32 0, i32 4
+  %data = load ptr, ptr %p_data, align 8
+  %size = load i64, ptr %p_size, align 8
+  %nonempty = icmp ugt i64 %size, 0
+  br i1 %nonempty, label %store_s, label %unmap_ret
+
+store_s:
+  %p_n = getelementptr inbounds %IronAv2GstMp4MuxState, ptr %st, i32 0, i32 4
+  %p_c = getelementptr inbounds %IronAv2GstMp4MuxState, ptr %st, i32 0, i32 5
+  %n = load i32, ptr %p_n, align 4
+  %cap = load i32, ptr %p_c, align 4
+  ; Probe width/height from AV2I header if width == 0
+  %p_w = getelementptr inbounds %IronAv2GstMp4MuxState, ptr %st, i32 0, i32 6
+  %cur_w = load i32, ptr %p_w, align 4
+  %need_wh = icmp sle i32 %cur_w, 0
+  %ge12 = icmp uge i64 %size, 12
+  %do_probe = and i1 %need_wh, %ge12
+  br i1 %do_probe, label %probe_av2i, label %chk_grow
+
+probe_av2i:
+  %magic = load i32, ptr %data, align 1
+  %is_av2i = icmp eq i32 %magic, 1228035649 ; "AV2I" LE
+  br i1 %is_av2i, label %set_wh, label %chk_grow
+
+set_wh:
+  %pw16 = getelementptr inbounds i8, ptr %data, i64 4
+  %ph16 = getelementptr inbounds i8, ptr %data, i64 6
+  %w16 = load i16, ptr %pw16, align 1
+  %h16 = load i16, ptr %ph16, align 1
+  %w32 = zext i16 %w16 to i32
+  %h32 = zext i16 %h16 to i32
+  %p_h = getelementptr inbounds %IronAv2GstMp4MuxState, ptr %st, i32 0, i32 7
+  store i32 %w32, ptr %p_w, align 4
+  store i32 %h32, ptr %p_h, align 4
+  br label %chk_grow
+
+chk_grow:
+  %need_g = icmp sge i32 %n, %cap
+  br i1 %need_g, label %grow, label %append
+
+grow:
+  %cap0 = icmp eq i32 %cap, 0
+  %cap2 = shl i32 %cap, 1
+  %ncap = select i1 %cap0, i32 256, i32 %cap2
+  %ncap64 = zext i32 %ncap to i64
+  %p_ptrs = getelementptr inbounds %IronAv2GstMp4MuxState, ptr %st, i32 0, i32 2
+  %p_szs  = getelementptr inbounds %IronAv2GstMp4MuxState, ptr %st, i32 0, i32 3
+  %old_p = load ptr, ptr %p_ptrs, align 8
+  %old_s = load ptr, ptr %p_szs, align 8
+  %pb_sz = shl i64 %ncap64, 3
+  %sb_sz = shl i64 %ncap64, 2
+  %new_p = call ptr @realloc(ptr %old_p, i64 %pb_sz)
+  %new_s = call ptr @realloc(ptr %old_s, i64 %sb_sz)
+  store ptr %new_p, ptr %p_ptrs, align 8
+  store ptr %new_s, ptr %p_szs, align 8
+  store i32 %ncap, ptr %p_c, align 4
+  br label %append
+
+append:
+  %cp = call ptr @malloc(i64 %size)
+  call void @llvm.memcpy.p0.p0.i64(ptr %cp, ptr %data, i64 %size, i1 false)
+  %p_ptrs2 = getelementptr inbounds %IronAv2GstMp4MuxState, ptr %st, i32 0, i32 2
+  %p_szs2  = getelementptr inbounds %IronAv2GstMp4MuxState, ptr %st, i32 0, i32 3
+  %ptrs = load ptr, ptr %p_ptrs2, align 8
+  %szs  = load ptr, ptr %p_szs2, align 8
+  %n64 = zext i32 %n to i64
+  %ep = getelementptr inbounds ptr, ptr %ptrs, i64 %n64
+  %es = getelementptr inbounds i32, ptr %szs, i64 %n64
+  store ptr %cp, ptr %ep, align 8
+  %sz32 = trunc i64 %size to i32
+  store i32 %sz32, ptr %es, align 4
+  %n_next = add i32 %n, 1
+  store i32 %n_next, ptr %p_n, align 4
+  %p_tot = getelementptr inbounds %IronAv2GstMp4MuxState, ptr %st, i32 0, i32 9
+  %tot = load i64, ptr %p_tot, align 8
+  %tot_n = add i64 %tot, %size
+  store i64 %tot_n, ptr %p_tot, align 8
+  br label %unmap_ret
+
+unmap_ret:
+  call void @gst_buffer_unmap(ptr %buf, ptr %map)
+  br label %drop
+
+drop:
+  call void @gst_mini_object_unref(ptr %buf)
+  ret i32 0
+}
+
+define internal i32 @gst_ironav2_mp4mux_sink_event(ptr %pad, ptr %parent, ptr %event) {
+entry:
+  %st = call ptr @mux_priv(ptr %parent)
+  %p_src = getelementptr inbounds %IronAv2GstMp4MuxState, ptr %st, i32 0, i32 1
+  %srcpad = load ptr, ptr %p_src, align 8
+  %p_et = getelementptr inbounds i8, ptr %event, i64 64
+  %et = load i32, ptr %p_et, align 4
+  %is_caps = icmp eq i32 %et, 12814 ; GST_EVENT_CAPS
+  br i1 %is_caps, label %on_caps, label %chk_eos
+
+on_caps:
+  %caps_p = alloca ptr, align 8
+  call void @gst_event_parse_caps(ptr %event, ptr %caps_p)
+  %caps = load ptr, ptr %caps_p, align 8
+  %has_c = icmp ne ptr %caps, null
+  br i1 %has_c, label %parse_s, label %push_mp4_caps
+
+parse_s:
+  %s = call ptr @gst_caps_get_structure(ptr %caps, i32 0)
+  %has_s = icmp ne ptr %s, null
+  br i1 %has_s, label %read_fields, label %push_mp4_caps
+
+read_fields:
+  %w_box = alloca i32, align 4
+  %h_box = alloca i32, align 4
+  %fn_box = alloca i32, align 4
+  %fd_box = alloca i32, align 4
+  %gw = call i32 @gst_structure_get_int(ptr %s, ptr @.str.width, ptr %w_box)
+  %ok_w = icmp ne i32 %gw, 0
+  br i1 %ok_w, label %st_w, label %get_h
+st_w:
+  %wv = load i32, ptr %w_box, align 4
+  %p_w = getelementptr inbounds %IronAv2GstMp4MuxState, ptr %st, i32 0, i32 6
+  store i32 %wv, ptr %p_w, align 4
+  br label %get_h
+get_h:
+  %gh = call i32 @gst_structure_get_int(ptr %s, ptr @.str.height, ptr %h_box)
+  %ok_h = icmp ne i32 %gh, 0
+  br i1 %ok_h, label %st_h, label %get_fps
+st_h:
+  %hv = load i32, ptr %h_box, align 4
+  %p_h = getelementptr inbounds %IronAv2GstMp4MuxState, ptr %st, i32 0, i32 7
+  store i32 %hv, ptr %p_h, align 4
+  br label %get_fps
+get_fps:
+  %gf = call i32 @gst_structure_get_fraction(ptr %s, ptr @.str.framerate, ptr %fn_box, ptr %fd_box)
+  %ok_f = icmp ne i32 %gf, 0
+  br i1 %ok_f, label %st_fps, label %push_mp4_caps
+st_fps:
+  %fn = load i32, ptr %fn_box, align 4
+  %fd = load i32, ptr %fd_box, align 4
+  %ok_fd = icmp sgt i32 %fd, 0
+  %ok_fn = icmp sgt i32 %fn, 0
+  %ok_fr = and i1 %ok_fd, %ok_fn
+  br i1 %ok_fr, label %calc_fps, label %push_mp4_caps
+calc_fps:
+  %fd_h = lshr i32 %fd, 1
+  %fn_r = add i32 %fn, %fd_h
+  %fps_v = sdiv i32 %fn_r, %fd
+  %fps_ok = icmp sgt i32 %fps_v, 0
+  %fps_f = select i1 %fps_ok, i32 %fps_v, i32 30
+  %p_fps = getelementptr inbounds %IronAv2GstMp4MuxState, ptr %st, i32 0, i32 8
+  store i32 %fps_f, ptr %p_fps, align 4
+  br label %push_mp4_caps
+
+push_mp4_caps:
+  call void @gst_mini_object_unref(ptr %event)
+  %mcaps = call ptr @gst_caps_from_string(ptr @.str.caps_mp4)
+  %mev = call ptr @gst_event_new_caps(ptr %mcaps)
+  call void @gst_mini_object_unref(ptr %mcaps)
+  %rc_c = call i32 @gst_pad_push_event(ptr %srcpad, ptr %mev)
+  ret i32 %rc_c
+
+chk_eos:
+  %is_eos = icmp eq i32 %et, 28174 ; GST_EVENT_EOS
+  br i1 %is_eos, label %on_eos, label %def_ev
+
+on_eos:
+  %p_n = getelementptr inbounds %IronAv2GstMp4MuxState, ptr %st, i32 0, i32 4
+  %n = load i32, ptr %p_n, align 4
+  %has_n = icmp sgt i32 %n, 0
+  br i1 %has_n, label %do_mux, label %fwd_eos
+
+do_mux:
+  %p_ptrs = getelementptr inbounds %IronAv2GstMp4MuxState, ptr %st, i32 0, i32 2
+  %p_szs  = getelementptr inbounds %IronAv2GstMp4MuxState, ptr %st, i32 0, i32 3
+  %p_w2   = getelementptr inbounds %IronAv2GstMp4MuxState, ptr %st, i32 0, i32 6
+  %p_h2   = getelementptr inbounds %IronAv2GstMp4MuxState, ptr %st, i32 0, i32 7
+  %p_fps2 = getelementptr inbounds %IronAv2GstMp4MuxState, ptr %st, i32 0, i32 8
+  %p_tot  = getelementptr inbounds %IronAv2GstMp4MuxState, ptr %st, i32 0, i32 9
+  %ptrs = load ptr, ptr %p_ptrs, align 8
+  %szs  = load ptr, ptr %p_szs, align 8
+  %w    = load i32, ptr %p_w2, align 4
+  %h    = load i32, ptr %p_h2, align 4
+  %fps  = load i32, ptr %p_fps2, align 4
+  %tot  = load i64, ptr %p_tot, align 8
+  %n64 = zext i32 %n to i64
+  %hdr_ov = shl i64 %n64, 4
+  %cap0 = add i64 %tot, %hdr_ov
+  %out_cap = add i64 %cap0, 65536
+  %out_buf = call ptr @malloc(i64 %out_cap)
+  %p0 = load ptr, ptr %ptrs, align 8
+  %s0 = load i32, ptr %szs, align 4
+  %lt64 = icmp slt i32 %s0, 64
+  %sh_len = select i1 %lt64, i32 %s0, i32 64
+  %mp4_len = call i64 @av2_mp4_mux(ptr %ptrs, ptr %szs, i32 %n, i32 %w, i32 %h, i32 %fps, ptr %p0, i32 %sh_len, ptr %out_buf, i64 %out_cap)
+  %ok_m = icmp ugt i64 %mp4_len, 0
+  br i1 %ok_m, label %push_mp4, label %free_all
+
+push_mp4:
+  %gbuf = call ptr @gst_buffer_new_allocate(ptr null, i64 %mp4_len, ptr null)
+  %omap = alloca %GstMapInfo, align 8
+  %mok = call i32 @gst_buffer_map(ptr %gbuf, ptr %omap, i32 2)
+  %mok_b = icmp ne i32 %mok, 0
+  br i1 %mok_b, label %copy_push, label %unref_gbuf
+
+copy_push:
+  %p_od = getelementptr inbounds %GstMapInfo, ptr %omap, i32 0, i32 3
+  %od = load ptr, ptr %p_od, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr %od, ptr %out_buf, i64 %mp4_len, i1 false)
+  call void @gst_buffer_unmap(ptr %gbuf, ptr %omap)
+  %_pr = call i32 @gst_pad_push(ptr %srcpad, ptr %gbuf)
+  br label %free_all
+
+unref_gbuf:
+  call void @gst_mini_object_unref(ptr %gbuf)
+  br label %free_all
+
+free_all:
+  call void @free(ptr %out_buf)
+  br label %free_loop
+
+free_loop:
+  %fi = phi i32 [ 0, %free_all ], [ %fi_n, %free_loop ]
+  %fi64 = zext i32 %fi to i64
+  %fp = getelementptr inbounds ptr, ptr %ptrs, i64 %fi64
+  %fb = load ptr, ptr %fp, align 8
+  call void @free(ptr %fb)
+  %fi_n = add i32 %fi, 1
+  %fdone = icmp sge i32 %fi_n, %n
+  br i1 %fdone, label %free_arrs, label %free_loop
+
+free_arrs:
+  call void @free(ptr %ptrs)
+  call void @free(ptr %szs)
+  store ptr null, ptr %p_ptrs, align 8
+  store ptr null, ptr %p_szs, align 8
+  store i32 0, ptr %p_n, align 4
+  store i64 0, ptr %p_tot, align 8
+  br label %fwd_eos
+
+fwd_eos:
+  %rc_e = call i32 @gst_pad_push_event(ptr %srcpad, ptr %event)
+  ret i32 %rc_e
+
+def_ev:
+  %rc_d = call i32 @gst_pad_event_default(ptr %pad, ptr %parent, ptr %event)
+  ret i32 %rc_d
+}
+
+define internal void @gst_ironav2_mp4mux_class_init(ptr %klass, ptr %data) {
+entry:
+  call void @gst_element_class_set_static_metadata(ptr %klass,
+    ptr @.str.mux_long, ptr @.str.mux_klass, ptr @.str.mux_desc, ptr @.str.author)
+  call void @gst_element_class_add_static_pad_template(ptr %klass, ptr @mux_sink_tmpl)
+  call void @gst_element_class_add_static_pad_template(ptr %klass, ptr @mux_src_tmpl)
+  ret void
+}
+
+define internal void @gst_ironav2_mp4mux_init(ptr %obj, ptr %klass) {
+entry:
+  %st = call ptr @mux_priv(ptr %obj)
+  call void @llvm.memset.p0.i64(ptr align 8 %st, i8 0, i64 64, i1 false)
+  %p_fps = getelementptr inbounds %IronAv2GstMp4MuxState, ptr %st, i32 0, i32 8
+  store i32 30, ptr %p_fps, align 4
+  %sink = call ptr @gst_pad_new_from_static_template(ptr @mux_sink_tmpl, ptr @.str.sink)
+  %src  = call ptr @gst_pad_new_from_static_template(ptr @mux_src_tmpl, ptr @.str.src)
+  call void @gst_pad_set_chain_function_full(ptr %sink, ptr @gst_ironav2_mp4mux_chain, ptr null, ptr null)
+  call void @gst_pad_set_event_function_full(ptr %sink, ptr @gst_ironav2_mp4mux_sink_event, ptr null, ptr null)
+  %_a1 = call i32 @gst_element_add_pad(ptr %obj, ptr %sink)
+  %_a2 = call i32 @gst_element_add_pad(ptr %obj, ptr %src)
+  %p_sk = getelementptr inbounds %IronAv2GstMp4MuxState, ptr %st, i32 0, i32 0
+  %p_sr = getelementptr inbounds %IronAv2GstMp4MuxState, ptr %st, i32 0, i32 1
+  store ptr %sink, ptr %p_sk, align 8
+  store ptr %src,  ptr %p_sr, align 8
+  ret void
+}
+
+define dllexport i64 @gst_ironav2_mp4mux_get_type() {
+entry:
+  %cur = load i64, ptr @g_mux_type, align 8
+  %done = icmp ne i64 %cur, 0
+  br i1 %done, label %ret_t, label %reg
+reg:
+  %eq = alloca %GTypeQuery, align 8
+  %et = call i64 @gst_element_get_type()
+  call void @g_type_query(i64 %et, ptr %eq)
+  %p_cs = getelementptr inbounds %GTypeQuery, ptr %eq, i32 0, i32 2
+  %p_is = getelementptr inbounds %GTypeQuery, ptr %eq, i32 0, i32 3
+  %cs = load i32, ptr %p_cs, align 4
+  %is = load i32, ptr %p_is, align 4
+  %is_a0 = add i32 %is, 7
+  %is_a = and i32 %is_a0, -8
+  store i32 %is_a, ptr @g_mux_priv_off, align 4
+  %tot_is = add i32 %is_a, 64
+  %t = call i64 @g_type_register_static_simple(i64 %et, ptr @.str.mux_type, i32 %cs,
+                                              ptr @gst_ironav2_mp4mux_class_init, i32 %tot_is,
+                                              ptr @gst_ironav2_mp4mux_init, i32 0)
+  store i64 %t, ptr @g_mux_type, align 8
+  ret i64 %t
+ret_t:
+  ret i64 %cur
+}
+
 define i32 @ironav2_gst_plugin_init(ptr %plugin) {
 entry:
   %te = call i64 @gst_ironav2_enc_get_type()
@@ -1452,7 +1866,12 @@ entry:
 reg_dec:
   %td = call i64 @gst_ironav2_dec_get_type()
   %r2 = call i32 @gst_element_register(ptr %plugin, ptr @.str.dec_name, i32 256, i64 %td)
-  ret i32 %r2
+  %ok2 = icmp ne i32 %r2, 0
+  br i1 %ok2, label %reg_mux, label %fail
+reg_mux:
+  %tm = call i64 @gst_ironav2_mp4mux_get_type()
+  %r3 = call i32 @gst_element_register(ptr %plugin, ptr @.str.mux_name, i32 256, i64 %tm)
+  ret i32 %r3
 fail:
   ret i32 0
 }

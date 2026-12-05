@@ -15,12 +15,17 @@ module {
     %q_lo = arith.maxsi %qindex, %c0 : i32
     %q = arith.minsi %q_lo, %c255 : i32
 
-    // step = 1 + (q >> 2) + ((q * q) >> 8)
+    // AV2-like exponential/cubic curve: step = 1 + (q >> 2) + ((q*q) >> 8) + ((q*q*q) >> 13)
+    // Covers q=0..255 -> qstep=1..2342 (smoothly covers 4K/1440p without skip_th saturation!)
+    %c13_i32 = arith.constant 13 : i32
     %q_div4 = arith.shrsi %q, %c2_i32 : i32
     %q2 = arith.muli %q, %q : i32
     %q2_s = arith.shrsi %q2, %c8_i32 : i32
+    %q3 = arith.muli %q2, %q : i32
+    %q3_s = arith.shrsi %q3, %c13_i32 : i32
     %s1 = arith.addi %c1, %q_div4 : i32
-    %step = arith.addi %s1, %q2_s : i32
+    %s2 = arith.addi %s1, %q2_s : i32
+    %step = arith.addi %s2, %q3_s : i32
     return %step : i32
   }
 
@@ -39,7 +44,10 @@ module {
     scf.for %i = %c0 to %c16 step %c1 {
       %is_dc = arith.cmpi eq, %i, %c0 : index
       %q = arith.select %is_dc, %dc_safe, %ac_safe : i32
-      %round = arith.shrsi %q, %c1_i32 : i32
+      %dc_r = arith.shrsi %q, %c1_i32 : i32
+      %c3_i32 = arith.constant 3 : i32
+      %ac_r = arith.divsi %q, %c3_i32 : i32
+      %round = arith.select %is_dc, %dc_r, %ac_r : i32
 
       %v = memref.load %coeff[%i] : memref<16xi32>
       %is_neg = arith.cmpi slt, %v, %c0_i32 : i32
@@ -91,7 +99,10 @@ module {
     scf.for %i = %c0 to %c64 step %c1 {
       %is_dc = arith.cmpi eq, %i, %c0 : index
       %q = arith.select %is_dc, %dc_safe, %ac_safe : i32
-      %round = arith.shrsi %q, %c1_i32 : i32
+      %dc_r = arith.shrsi %q, %c1_i32 : i32
+      %c3_i32 = arith.constant 3 : i32
+      %ac_r = arith.divsi %q, %c3_i32 : i32
+      %round = arith.select %is_dc, %dc_r, %ac_r : i32
       %v = memref.load %coeff[%i] : memref<64xi32>
       %is_neg = arith.cmpi slt, %v, %c0_i32 : i32
       %neg_v = arith.subi %c0_i32, %v : i32
@@ -140,7 +151,10 @@ module {
     scf.for %i = %c0 to %c256 step %c1 {
       %is_dc = arith.cmpi eq, %i, %c0 : index
       %q = arith.select %is_dc, %dc_safe, %ac_safe : i32
-      %round = arith.shrsi %q, %c1_i32 : i32
+      %dc_r = arith.shrsi %q, %c1_i32 : i32
+      %c3_i32 = arith.constant 3 : i32
+      %ac_r = arith.divsi %q, %c3_i32 : i32
+      %round = arith.select %is_dc, %dc_r, %ac_r : i32
       %v = memref.load %coeff[%i] : memref<256xi32>
       %is_neg = arith.cmpi slt, %v, %c0_i32 : i32
       %neg_v = arith.subi %c0_i32, %v : i32

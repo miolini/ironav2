@@ -1024,3 +1024,17 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `c64_av2_rdoq_eob`: `4964.4 kbps` (`lvl=235`, `enc=126s`) | `VMAF = 45.53` | `SSIM = 0.8446` | `PSNR = 27.55 dB`
   - **`c67_txb_split_cdf_skip_nz` (HEAD)**: `4963.2 kbps` (`lvl=235`, `enc=127s`) | **`VMAF = 45.53` (+17.30 from baseline; +2.15 above `libx264 -preset medium` 43.38)** | **`SSIM = 0.8446` (+0.1096; vs `libx264` 0.8527)** | **`PSNR = 27.55 dB` (+3.06 dB; vs `libx264` 27.75 dB)**
   - `make verify && make test`: 72/72 `.ll` + 11/11 `.mlir` verified, 32/32 native tests pass (`test_quadtree` `bytes=185 diff_enc_dec=0 mse_src=0.00`, `test_gst_ironav2` `MSE=0.00`).
+
+
+### Milestone 94 - AV2 8-ary MV_CLASS, Zero-Bit Chroma MV Inheritance, Rate-Aware Split Scaling & `dct32` RDOQ (PASS)
+- **Files modified**: `ir/quadtree_codec.ll`, `PROGRESS.md`.
+- **Implementation**:
+  - **AV2 Spec 6.10.24 8-ary `MV_CLASS` (`ir/quadtree_codec.ll`, commit `7fbd4a9`)**: Replaced unary `mag_cdf` prefix coding in `@qt_enc_nz_sint`/`@qt_dec_nz_sint` with 8-ary adaptive `mv_class_cdf` (field 16 of `%QtCdfBank`, classes `0..6` for `|mv| = 1..127` plus class `7` unary escape), delivering **`-67.4 kbps` pure lossless savings** (`4963.2 -> 4895.8 kbps` at identical reconstructed pixels).
+  - **Zero-Bit Luma->Chroma `16x16` MV & `ref_mode` Inheritance (`ir/quadtree_codec.ll`, commit `d5e953b`)**: Added `@qt_mvgrid_store`/`@qt_mvgrid_load` over a per-tile `16x16` Luma MV grid so `U` and `V` inter blocks inherit scaled Luma MVs (`mv >> 1`) and `ref_mode` for 0 MV/ref bits and zero chroma ME search (`enc=126s -> 124s`).
+  - **Rate-Aware P-Frame Split Scaling (`1.25x` / `1.75x`) & `dct32` RDOQ EOB Pruning (`ir/quadtree_codec.ll`, commit `40afefb`)**: Applied `@qt_rdoq_opt_eob_8x8` to `dct32` (syncing `dq32` and `has_res`) and tuned P-frame split thresholds (`32->16` 1.25x, `16->8` 1.75x) so unified `8x8` TXB `dct32`/`dct16` leaves avoid over-splitting into 4x MV/header overhead, dropping quantizer level **`lvl=235 -> 231`**.
+  - **Evaluated & Reverted**: 4-ary and zero-bit `3:1` CWP (`+0.0012 SSIM / +0.08 dB PSNR` but `-0.07..-0.18 VMAF`), `1.5x/2.0x` split scaling (`-0.15 VMAF`), and 2-frame `AV2B` hierarchical B-frames (`44.68 VMAF`, `0.8422 SSIM`, `27.47 dB`, `lvl=236` — single-ref `dt=2` P2 anchors still trailed our 4-frame `LAST+GOLDEN` P-frame pyramid).
+- **Verification (2s 2560x1440 30fps `water.mp4` @ 5000 kbps, GStreamer `ironav2enc threads=4` -> `ironav2.wasm` decode)**:
+  - `c68_av2_mv_class`: `4895.8 kbps` (`lvl=235`, `enc=126s`) | `VMAF = 45.53` | `SSIM = 0.8446` | `PSNR = 27.55 dB`
+  - `c68b_chroma_mv_inherit`: `4893.9 kbps` (`lvl=235`, `enc=124s`) | `VMAF = 45.53` | `SSIM = 0.8445` | `PSNR = 27.55 dB`
+  - **`c70_rdo_split_rdoq32` (HEAD)**: `4993.0 kbps` (`lvl=231`, `enc=125s`) | **`VMAF = 46.79` (+18.56 from baseline; +3.41 above `libx264 -preset medium` 43.38)** | **`SSIM = 0.8468` (+0.1118; vs `libx264` 0.8527)** | **`PSNR = 27.61 dB` (+3.12 dB; vs `libx264` 27.75 dB)**
+  - `make verify && make test && make gst wasm`: 72/72 `.ll` + 11/11 `.mlir` verified, 32/32 native tests pass (`test_quadtree` `bytes=185 diff_enc_dec=0 mse_src=0.00`, `test_gst_ironav2` `MSE=0.00`).

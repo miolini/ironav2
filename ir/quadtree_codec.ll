@@ -4237,6 +4237,122 @@ run_dct:
   ret void
 }
 
+define internal i32 @qt_cdef_tap(i32 %d, i32 %s) alwaysinline {
+entry:
+  %neg = icmp slt i32 %d, 0
+  %ad = call i32 @qt_abs(i32 %d)
+  %ad_s = ashr i32 %ad, 2
+  %rem0 = sub i32 %s, %ad_s
+  %rem_ok = icmp sgt i32 %rem0, 0
+  %rem = select i1 %rem_ok, i32 %rem0, i32 0
+  %m = call i32 @qt_min(i32 %ad, i32 %rem)
+  %nm = sub i32 0, %m
+  %res = select i1 %neg, i32 %nm, i32 %m
+  ret i32 %res
+}
+
+define internal void @qt_cdef_plane(ptr %buf, i32 %w, i32 %h, i32 %qstep) {
+entry:
+  %s0 = ashr i32 %qstep, 6
+  %s = call i32 @qt_clamp(i32 %s0, i32 0, i32 6)
+  %ok_s = icmp sgt i32 %s, 0
+  %ok_w = icmp sge i32 %w, 4
+  %ok_h = icmp sge i32 %h, 4
+  %ok1 = and i1 %ok_s, %ok_w
+  %ok = and i1 %ok1, %ok_h
+  br i1 %ok, label %run, label %done
+run:
+  %w64 = zext i32 %w to i64
+  %h64 = zext i32 %h to i64
+  %sz = mul i64 %w64, %h64
+  %tmp = call ptr @malloc(i64 %sz)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %tmp, ptr align 1 %buf, i64 %sz, i1 false)
+  %wm1 = sub i32 %w, 1
+  %hm1 = sub i32 %h, 1
+  br label %yl
+yl:
+  %y = phi i32 [ 1, %run ], [ %yn, %ye ]
+  %row = mul i32 %y, %w
+  %row_u = sub i32 %row, %w
+  %row_d = add i32 %row, %w
+  br label %xl
+xl:
+  %x = phi i32 [ 1, %yl ], [ %xn, %xl ]
+  %ic = add i32 %row, %x
+  %iu = add i32 %row_u, %x
+  %id = add i32 %row_d, %x
+  %pc = getelementptr inbounds i8, ptr %tmp, i32 %ic
+  %pl = getelementptr inbounds i8, ptr %pc, i32 -1
+  %pr = getelementptr inbounds i8, ptr %pc, i32 1
+  %pu = getelementptr inbounds i8, ptr %tmp, i32 %iu
+  %pul = getelementptr inbounds i8, ptr %pu, i32 -1
+  %pur = getelementptr inbounds i8, ptr %pu, i32 1
+  %pd = getelementptr inbounds i8, ptr %tmp, i32 %id
+  %pdl = getelementptr inbounds i8, ptr %pd, i32 -1
+  %pdr = getelementptr inbounds i8, ptr %pd, i32 1
+  %vc8 = load i8, ptr %pc, align 1
+  %vl8 = load i8, ptr %pl, align 1
+  %vr8 = load i8, ptr %pr, align 1
+  %vu8 = load i8, ptr %pu, align 1
+  %vd8 = load i8, ptr %pd, align 1
+  %vul8 = load i8, ptr %pul, align 1
+  %vur8 = load i8, ptr %pur, align 1
+  %vdl8 = load i8, ptr %pdl, align 1
+  %vdr8 = load i8, ptr %pdr, align 1
+  %vc = zext i8 %vc8 to i32
+  %vl = zext i8 %vl8 to i32
+  %vr = zext i8 %vr8 to i32
+  %vu = zext i8 %vu8 to i32
+  %vd = zext i8 %vd8 to i32
+  %vul = zext i8 %vul8 to i32
+  %vur = zext i8 %vur8 to i32
+  %vdl = zext i8 %vdl8 to i32
+  %vdr = zext i8 %vdr8 to i32
+  %dl = sub i32 %vl, %vc
+  %dr = sub i32 %vr, %vc
+  %du = sub i32 %vu, %vc
+  %dd = sub i32 %vd, %vc
+  %dul = sub i32 %vul, %vc
+  %dur = sub i32 %vur, %vc
+  %ddl = sub i32 %vdl, %vc
+  %ddr = sub i32 %vdr, %vc
+  %fl = call i32 @qt_cdef_tap(i32 %dl, i32 %s)
+  %fr = call i32 @qt_cdef_tap(i32 %dr, i32 %s)
+  %fu = call i32 @qt_cdef_tap(i32 %du, i32 %s)
+  %fd = call i32 @qt_cdef_tap(i32 %dd, i32 %s)
+  %ful = call i32 @qt_cdef_tap(i32 %dul, i32 %s)
+  %fur = call i32 @qt_cdef_tap(i32 %dur, i32 %s)
+  %fdl = call i32 @qt_cdef_tap(i32 %ddl, i32 %s)
+  %fdr = call i32 @qt_cdef_tap(i32 %ddr, i32 %s)
+  %sc1 = add i32 %fl, %fr
+  %sc2 = add i32 %fu, %fd
+  %sc = add i32 %sc1, %sc2
+  %sc2x = shl i32 %sc, 1
+  %sd1 = add i32 %ful, %fur
+  %sd2 = add i32 %fdl, %fdr
+  %sd = add i32 %sd1, %sd2
+  %tot = add i32 %sc2x, %sd
+  %tot_r = add i32 %tot, 8
+  %delta = ashr i32 %tot_r, 4
+  %out0 = add i32 %vc, %delta
+  %out = call i32 @qt_clamp255(i32 %out0)
+  %out8 = trunc i32 %out to i8
+  %po = getelementptr inbounds i8, ptr %buf, i32 %ic
+  store i8 %out8, ptr %po, align 1
+  %xn = add i32 %x, 1
+  %xc = icmp slt i32 %xn, %wm1
+  br i1 %xc, label %xl, label %ye
+ye:
+  %yn = add i32 %y, 1
+  %yc = icmp slt i32 %yn, %hm1
+  br i1 %yc, label %yl, label %fin
+fin:
+  call void @free(ptr %tmp)
+  br label %done
+done:
+  ret void
+}
+
 ; ============================================================================
 ; AV2-Style 5-Tap Separable Wiener Loop Restoration (Exact 2x2 LSQ + Bit-Exact)
 ; ============================================================================
@@ -4944,6 +5060,12 @@ free_prev:
   br label %do_dbf
 do_dbf:
   call void @qt_deblock_plane(ptr %ref_io, i32 %w, i32 %h, i32 %qstep)
+  %e_do_cdef = icmp eq i32 %is_chroma, 0
+  br i1 %e_do_cdef, label %e_cdef_go, label %e_wiener_go
+e_cdef_go:
+  call void @qt_cdef_plane(ptr %ref_io, i32 %w, i32 %h, i32 %qstep)
+  br label %e_wiener_go
+e_wiener_go:
   call void @qt_wiener_enc_plane(ptr %enc, ptr %bank, ptr %src, ptr %ref_io, i32 %w, i32 %h)
   ret void
 }
@@ -5018,6 +5140,12 @@ free_prev:
   br label %do_dbf
 do_dbf:
   call void @qt_deblock_plane(ptr %ref_io, i32 %w, i32 %h, i32 %qstep)
+  %d_do_cdef = icmp eq i32 %is_chroma, 0
+  br i1 %d_do_cdef, label %d_cdef_go, label %d_wiener_go
+d_cdef_go:
+  call void @qt_cdef_plane(ptr %ref_io, i32 %w, i32 %h, i32 %qstep)
+  br label %d_wiener_go
+d_wiener_go:
   call void @qt_wiener_dec_plane(ptr %dec, ptr %bank, ptr %ref_io, i32 %w, i32 %h)
   ret void
 }

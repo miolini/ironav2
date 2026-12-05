@@ -3208,6 +3208,140 @@ done:
 }
 
 ; ============================================================================
+; AV2 Causal Overlapped Block Motion Compensation (OBMC, top-4 + left-4)
+; Bit-exact in encoder & decoder, 0 extra bits!
+; ============================================================================
+define internal void @qt_obmc_blend(
+    ptr %prev, ptr %dst, i32 %w, i32 %rh, i32 %y0,
+    i32 %x, i32 %y, i32 %bw, i32 %bh,
+    i32 %mvx, i32 %mvy, i32 %lmx, i32 %lmy, i32 %tmx, i32 %tmy) {
+entry:
+  %ge16w = icmp sge i32 %bw, 16
+  %ge16h = icmp sge i32 %bh, 16
+  %ok_sz = and i1 %ge16w, %ge16h
+  br i1 %ok_sz, label %chk_top, label %obmc_done
+
+chk_top:
+  %has_y = icmp sgt i32 %y, 0
+  %tdx = icmp ne i32 %tmx, %mvx
+  %tdy = icmp ne i32 %tmy, %mvy
+  %tdiff = or i1 %tdx, %tdy
+  %do_top = and i1 %has_y, %tdiff
+  br i1 %do_top, label %top_init, label %chk_left
+
+top_init:
+  %wm1 = sub i32 %w, 1
+  %hm1 = sub i32 %rh, 1
+  %tix = ashr i32 %tmx, 2
+  %tiy = ashr i32 %tmy, 2
+  br label %top_y
+top_y:
+  %tj = phi i32 [ 0, %top_init ], [ %tjn, %top_ye ]
+  %tw_0 = icmp eq i32 %tj, 0
+  %tw_1 = icmp eq i32 %tj, 1
+  %tw_2 = icmp eq i32 %tj, 2
+  %tw_a = select i1 %tw_2, i32 58, i32 62
+  %tw_b = select i1 %tw_1, i32 52, i32 %tw_a
+  %tw   = select i1 %tw_0, i32 45, i32 %tw_b
+  %tw_c = sub i32 64, %tw
+  %tdy_r = add i32 %y, %tj
+  %try0 = add i32 %tdy_r, %y0
+  %try1 = add i32 %try0, %tiy
+  %try = call i32 @qt_clamp(i32 %try1, i32 0, i32 %hm1)
+  %tdrow = mul i32 %tdy_r, %w
+  %trrow = mul i32 %try, %w
+  br label %top_x
+top_x:
+  %ti = phi i32 [ 0, %top_y ], [ %tin, %top_x ]
+  %tdx_r = add i32 %x, %ti
+  %trx0 = add i32 %tdx_r, %tix
+  %trx = call i32 @qt_clamp(i32 %trx0, i32 0, i32 %wm1)
+  %tdi = add i32 %tdrow, %tdx_r
+  %tri = add i32 %trrow, %trx
+  %tdp = getelementptr inbounds i8, ptr %dst, i32 %tdi
+  %trp = getelementptr inbounds i8, ptr %prev, i32 %tri
+  %tdb = load i8, ptr %tdp, align 1
+  %trb = load i8, ptr %trp, align 1
+  %tdv = zext i8 %tdb to i32
+  %trv = zext i8 %trb to i32
+  %tp0 = mul i32 %tdv, %tw
+  %tp1 = mul i32 %trv, %tw_c
+  %tsum = add i32 %tp0, %tp1
+  %tsum32 = add i32 %tsum, 32
+  %tout = lshr i32 %tsum32, 6
+  %tout8 = trunc i32 %tout to i8
+  store i8 %tout8, ptr %tdp, align 1
+  %tin = add i32 %ti, 1
+  %txc = icmp slt i32 %tin, %bw
+  br i1 %txc, label %top_x, label %top_ye
+top_ye:
+  %tjn = add i32 %tj, 1
+  %tyc = icmp slt i32 %tjn, 4
+  br i1 %tyc, label %top_y, label %chk_left
+
+chk_left:
+  %has_x = icmp sgt i32 %x, 0
+  %ldx = icmp ne i32 %lmx, %mvx
+  %ldy = icmp ne i32 %lmy, %mvy
+  %ldiff = or i1 %ldx, %ldy
+  %do_left = and i1 %has_x, %ldiff
+  br i1 %do_left, label %left_init, label %obmc_done
+
+left_init:
+  %lwm1 = sub i32 %w, 1
+  %lhm1 = sub i32 %rh, 1
+  %lix = ashr i32 %lmx, 2
+  %liy = ashr i32 %lmy, 2
+  br label %left_y
+left_y:
+  %lj = phi i32 [ 0, %left_init ], [ %ljn, %left_ye ]
+  %ldy_r = add i32 %y, %lj
+  %lry0 = add i32 %ldy_r, %y0
+  %lry1 = add i32 %lry0, %liy
+  %lry = call i32 @qt_clamp(i32 %lry1, i32 0, i32 %lhm1)
+  %ldrow = mul i32 %ldy_r, %w
+  %lrrow = mul i32 %lry, %w
+  br label %left_x
+left_x:
+  %li = phi i32 [ 0, %left_y ], [ %lin, %left_x ]
+  %lw_0 = icmp eq i32 %li, 0
+  %lw_1 = icmp eq i32 %li, 1
+  %lw_2 = icmp eq i32 %li, 2
+  %lw_a = select i1 %lw_2, i32 58, i32 62
+  %lw_b = select i1 %lw_1, i32 52, i32 %lw_a
+  %lw   = select i1 %lw_0, i32 45, i32 %lw_b
+  %lw_c = sub i32 64, %lw
+  %ldx_r = add i32 %x, %li
+  %lrx0 = add i32 %ldx_r, %lix
+  %lrx = call i32 @qt_clamp(i32 %lrx0, i32 0, i32 %lwm1)
+  %ldi = add i32 %ldrow, %ldx_r
+  %lri = add i32 %lrrow, %lrx
+  %ldp = getelementptr inbounds i8, ptr %dst, i32 %ldi
+  %lrp = getelementptr inbounds i8, ptr %prev, i32 %lri
+  %ldb = load i8, ptr %ldp, align 1
+  %lrb = load i8, ptr %lrp, align 1
+  %ldv = zext i8 %ldb to i32
+  %lrv = zext i8 %lrb to i32
+  %lp0 = mul i32 %ldv, %lw
+  %lp1 = mul i32 %lrv, %lw_c
+  %lsum = add i32 %lp0, %lp1
+  %lsum32 = add i32 %lsum, 32
+  %lout = lshr i32 %lsum32, 6
+  %lout8 = trunc i32 %lout to i8
+  store i8 %lout8, ptr %ldp, align 1
+  %lin = add i32 %li, 1
+  %lxc = icmp slt i32 %lin, 4
+  br i1 %lxc, label %left_x, label %left_ye
+left_ye:
+  %ljn = add i32 %lj, 1
+  %lyc = icmp slt i32 %ljn, %bh
+  br i1 %lyc, label %left_y, label %obmc_done
+
+obmc_done:
+  ret void
+}
+
+; ============================================================================
 ; In-Loop 4-Tap Edge-Adaptive Deblocking Filter (bit-exact in enc & dec)
 ; ============================================================================
 define internal void @qt_deblock_plane(ptr %buf, i32 %w, i32 %h, i32 %qstep) {
@@ -4181,6 +4315,16 @@ pure_chroma_mc:
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 0, ptr %p_hr0c, i32 1)
   ret void
 pure_luma_mv:
+  %plm_x0 = load i32, ptr %last_mv, align 4
+  %plm_yp = getelementptr inbounds i32, ptr %last_mv, i64 1
+  %plm_y0 = load i32, ptr %plm_yp, align 4
+  %ptm_c0 = lshr i32 %x, 3
+  %ptm_i0 = shl i32 %ptm_c0, 1
+  %ptm_xp = getelementptr inbounds i32, ptr %top_mv, i32 %ptm_i0
+  %ptm_x0 = load i32, ptr %ptm_xp, align 4
+  %ptm_i1 = or i32 %ptm_i0, 1
+  %ptm_yp = getelementptr inbounds i32, ptr %top_mv, i32 %ptm_i1
+  %ptm_y0 = load i32, ptr %ptm_yp, align 4
   %dmx0 = sub i32 %mvx0, %pmvx
   %dmy0 = sub i32 %mvy0, %pmvy
   %p_mj0 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 11
@@ -4195,6 +4339,7 @@ pure_rm:
   br label %pure_mc
 pure_mc:
   call void @qt_mc_copy(ptr %prev, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx0, i32 %mvy0)
+  call void @qt_obmc_blend(ptr %prev, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx0, i32 %mvy0, i32 %plm_x0, i32 %plm_y0, i32 %ptm_x0, i32 %ptm_y0)
   %p_hr0 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 5
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 0, ptr %p_hr0, i32 1)
   ret void
@@ -4239,6 +4384,16 @@ res_chroma_mc:
   call void @qt_mc_apply_ref(ptr %prev, ptr %gold, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx1, i32 %mvy1, i32 %cgx1_r, i32 %cgy1_r, i32 %crm1)
   br label %res_dct_go
 res_luma_mv:
+  %rlm_x0 = load i32, ptr %last_mv, align 4
+  %rlm_yp = getelementptr inbounds i32, ptr %last_mv, i64 1
+  %rlm_y0 = load i32, ptr %rlm_yp, align 4
+  %rtm_c0 = lshr i32 %x, 3
+  %rtm_i0 = shl i32 %rtm_c0, 1
+  %rtm_xp = getelementptr inbounds i32, ptr %top_mv, i32 %rtm_i0
+  %rtm_x0 = load i32, ptr %rtm_xp, align 4
+  %rtm_i1 = or i32 %rtm_i0, 1
+  %rtm_yp = getelementptr inbounds i32, ptr %top_mv, i32 %rtm_i1
+  %rtm_y0 = load i32, ptr %rtm_yp, align 4
   %dmx1 = sub i32 %mvx1, %pmvx
   %dmy1 = sub i32 %mvy1, %pmvy
   %p_mj1 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 11
@@ -4256,6 +4411,7 @@ res_dual_ref:
   br i1 %rm1_nz, label %enc_ref1_mv, label %st_r0_only
 st_r0_only:
   call void @qt_mvgrid_store(ptr %mv_grid, i32 %gw, i32 %gh, i32 %x, i32 %y, i32 %sz, i32 %mvx1, i32 %mvy1, i32 0, i32 0, i32 0)
+  call void @qt_obmc_blend(ptr %prev, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx1, i32 %mvy1, i32 %rlm_x0, i32 %rlm_y0, i32 %rtm_x0, i32 %rtm_y0)
   br label %res_dct_go
 enc_ref1_mv:
   %edmx1 = load i32, ptr %dmx1_p, align 4
@@ -4269,10 +4425,12 @@ enc_ref1_mv:
   %egx1 = add i32 %epx1, %edmx1
   %egy1 = add i32 %epy1, %edmy1
   call void @qt_mvgrid_store(ptr %mv_grid, i32 %gw, i32 %gh, i32 %x, i32 %y, i32 %sz, i32 %mvx1, i32 %mvy1, i32 %rm1, i32 %egx1, i32 %egy1)
+  call void @qt_obmc_blend(ptr %prev, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx1, i32 %mvy1, i32 %rlm_x0, i32 %rlm_y0, i32 %rtm_x0, i32 %rtm_y0)
   br label %res_dct_go
 res_single_ref:
   call void @qt_mvgrid_store(ptr %mv_grid, i32 %gw, i32 %gh, i32 %x, i32 %y, i32 %sz, i32 %mvx1, i32 %mvy1, i32 0, i32 0, i32 0)
   call void @qt_mc_copy(ptr %prev, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx1, i32 %mvy1)
+  call void @qt_obmc_blend(ptr %prev, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx1, i32 %mvy1, i32 %rlm_x0, i32 %rlm_y0, i32 %rtm_x0, i32 %rtm_y0)
   br label %res_dct_go
 res_dct_go:
   %p_hr1 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 5
@@ -4474,6 +4632,16 @@ dec_chroma_mc:
   call void @qt_mc_apply_ref(ptr %prev, ptr %gold, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %dc_mx, i32 %dc_my, i32 %dc_gx, i32 %dc_gy, i32 %dc_rm)
   br label %dec_hr_go
 dec_luma_mc:
+  %dlm_x0 = load i32, ptr %last_mv, align 4
+  %dlm_yp = getelementptr inbounds i32, ptr %last_mv, i64 1
+  %dlm_y0 = load i32, ptr %dlm_yp, align 4
+  %dtm_c0 = lshr i32 %x, 3
+  %dtm_i0 = shl i32 %dtm_c0, 1
+  %dtm_xp = getelementptr inbounds i32, ptr %top_mv, i32 %dtm_i0
+  %dtm_x0 = load i32, ptr %dtm_xp, align 4
+  %dtm_i1 = or i32 %dtm_i0, 1
+  %dtm_yp = getelementptr inbounds i32, ptr %top_mv, i32 %dtm_i1
+  %dtm_y0 = load i32, ptr %dtm_yp, align 4
   %dpmx_p = alloca i32, align 4
   %dpmy_p = alloca i32, align 4
   call void @qt_get_pmv(ptr %last_mv, ptr %top_mv, i32 %x, i32 %y, ptr %dpmx_p, ptr %dpmy_p)
@@ -4498,6 +4666,7 @@ dec_dual_ref:
 dec_ref0_only:
   call void @qt_mvgrid_store(ptr %mv_grid, i32 %gw, i32 %gh, i32 %x, i32 %y, i32 %sz, i32 %mvx, i32 %mvy, i32 0, i32 0, i32 0)
   call void @qt_mc_copy(ptr %prev, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy)
+  call void @qt_obmc_blend(ptr %prev, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy, i32 %dlm_x0, i32 %dlm_y0, i32 %dtm_x0, i32 %dtm_y0)
   br label %dec_hr_go
 dec_ref1_mv:
   %p_dmjr1 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 12
@@ -4514,10 +4683,12 @@ dec_ref1_mv:
   %dgmvy = add i32 %dpmvy1, %ddmy1
   call void @qt_mvgrid_store(ptr %mv_grid, i32 %gw, i32 %gh, i32 %x, i32 %y, i32 %sz, i32 %mvx, i32 %mvy, i32 %rmd, i32 %dgmvx, i32 %dgmvy)
   call void @qt_mc_apply_ref(ptr %prev, ptr %gold, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy, i32 %dgmvx, i32 %dgmvy, i32 %rmd)
+  call void @qt_obmc_blend(ptr %prev, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy, i32 %dlm_x0, i32 %dlm_y0, i32 %dtm_x0, i32 %dtm_y0)
   br label %dec_hr_go
 dec_single_ref:
   call void @qt_mvgrid_store(ptr %mv_grid, i32 %gw, i32 %gh, i32 %x, i32 %y, i32 %sz, i32 %mvx, i32 %mvy, i32 0, i32 0, i32 0)
   call void @qt_mc_copy(ptr %prev, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy)
+  call void @qt_obmc_blend(ptr %prev, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy, i32 %dlm_x0, i32 %dlm_y0, i32 %dtm_x0, i32 %dtm_y0)
   br label %dec_hr_go
 dec_hr_go:
   %p_hr = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 5

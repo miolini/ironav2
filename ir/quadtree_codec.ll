@@ -2991,8 +2991,453 @@ run_dct:
 }
 
 ; ============================================================================
-; Top-level Plane Grid Drivers (256x256 root for Y, 128x128 root for U/V)
+; AV2-Style 5-Tap Separable Wiener Loop Restoration (Exact 2x2 LSQ + Bit-Exact)
 ; ============================================================================
+define internal void @qt_wiener_apply_h(ptr %in, ptr %out, i32 %w, i32 %h, i32 %w1, i32 %w2) {
+entry:
+  %z1 = icmp eq i32 %w1, 0
+  %z2 = icmp eq i32 %w2, 0
+  %z12 = and i1 %z1, %z2
+  br i1 %z12, label %copy_only, label %run
+copy_only:
+  %w64 = zext i32 %w to i64
+  %h64 = zext i32 %h to i64
+  %sz = mul i64 %w64, %h64
+  call void @llvm.memcpy.p0.p0.i64(ptr %out, ptr %in, i64 %sz, i1 false)
+  ret void
+run:
+  %wm1 = sub i32 %w, 1
+  br label %yl
+yl:
+  %y = phi i32 [ 0, %run ], [ %yn, %ye ]
+  %row = mul i32 %y, %w
+  br label %xl
+xl:
+  %x = phi i32 [ 0, %yl ], [ %xn, %xl ]
+  %xm2_0 = sub i32 %x, 2
+  %xm1_0 = sub i32 %x, 1
+  %xp1_0 = add i32 %x, 1
+  %xp2_0 = add i32 %x, 2
+  %cxm2 = call i32 @qt_clamp(i32 %xm2_0, i32 0, i32 %wm1)
+  %cxm1 = call i32 @qt_clamp(i32 %xm1_0, i32 0, i32 %wm1)
+  %cxp1 = call i32 @qt_clamp(i32 %xp1_0, i32 0, i32 %wm1)
+  %cxp2 = call i32 @qt_clamp(i32 %xp2_0, i32 0, i32 %wm1)
+  %i0  = add i32 %row, %x
+  %im2 = add i32 %row, %cxm2
+  %im1 = add i32 %row, %cxm1
+  %ip1 = add i32 %row, %cxp1
+  %ip2 = add i32 %row, %cxp2
+  %q0  = getelementptr inbounds i8, ptr %in, i32 %i0
+  %qm2 = getelementptr inbounds i8, ptr %in, i32 %im2
+  %qm1 = getelementptr inbounds i8, ptr %in, i32 %im1
+  %qp1 = getelementptr inbounds i8, ptr %in, i32 %ip1
+  %qp2 = getelementptr inbounds i8, ptr %in, i32 %ip2
+  %b0  = load i8, ptr %q0, align 1
+  %bm2 = load i8, ptr %qm2, align 1
+  %bm1 = load i8, ptr %qm1, align 1
+  %bp1 = load i8, ptr %qp1, align 1
+  %bp2 = load i8, ptr %qp2, align 1
+  %p0  = zext i8 %b0 to i32
+  %pm2 = zext i8 %bm2 to i32
+  %pm1 = zext i8 %bm1 to i32
+  %pp1 = zext i8 %bp1 to i32
+  %pp2 = zext i8 %bp2 to i32
+  %p0_2 = shl i32 %p0, 1
+  %s1 = add i32 %pm1, %pp1
+  %d1 = sub i32 %s1, %p0_2
+  %s2 = add i32 %pm2, %pp2
+  %d2 = sub i32 %s2, %p0_2
+  %t1 = mul i32 %w1, %d1
+  %t2 = mul i32 %w2, %d2
+  %ts = add i32 %t1, %t2
+  %tr = add i32 %ts, 64
+  %delta0 = ashr i32 %tr, 7
+  %d1_neg = sub i32 0, %d1
+  %d1_isneg = icmp slt i32 %d1, 0
+  %ad1 = select i1 %d1_isneg, i32 %d1_neg, i32 %d1
+  %is_edge = icmp sge i32 %ad1, 24
+  %delta = select i1 %is_edge, i32 0, i32 %delta0
+  %res0 = add i32 %p0, %delta
+  %res = call i32 @qt_clamp255(i32 %res0)
+  %res8 = trunc i32 %res to i8
+  %qo = getelementptr inbounds i8, ptr %out, i32 %i0
+  store i8 %res8, ptr %qo, align 1
+  %xn = add i32 %x, 1
+  %xc = icmp slt i32 %xn, %w
+  br i1 %xc, label %xl, label %ye
+ye:
+  %yn = add i32 %y, 1
+  %yc = icmp slt i32 %yn, %h
+  br i1 %yc, label %yl, label %done
+done:
+  ret void
+}
+
+define internal void @qt_wiener_apply_v(ptr %in, ptr %out, i32 %w, i32 %h, i32 %v1, i32 %v2) {
+entry:
+  %z1 = icmp eq i32 %v1, 0
+  %z2 = icmp eq i32 %v2, 0
+  %z12 = and i1 %z1, %z2
+  br i1 %z12, label %copy_only, label %run
+copy_only:
+  %w64 = zext i32 %w to i64
+  %h64 = zext i32 %h to i64
+  %sz = mul i64 %w64, %h64
+  call void @llvm.memcpy.p0.p0.i64(ptr %out, ptr %in, i64 %sz, i1 false)
+  ret void
+run:
+  %hm1 = sub i32 %h, 1
+  br label %yl
+yl:
+  %y = phi i32 [ 0, %run ], [ %yn, %ye ]
+  %ym2_0 = sub i32 %y, 2
+  %ym1_0 = sub i32 %y, 1
+  %yp1_0 = add i32 %y, 1
+  %yp2_0 = add i32 %y, 2
+  %cym2 = call i32 @qt_clamp(i32 %ym2_0, i32 0, i32 %hm1)
+  %cym1 = call i32 @qt_clamp(i32 %ym1_0, i32 0, i32 %hm1)
+  %cyp1 = call i32 @qt_clamp(i32 %yp1_0, i32 0, i32 %hm1)
+  %cyp2 = call i32 @qt_clamp(i32 %yp2_0, i32 0, i32 %hm1)
+  %r0  = mul i32 %y, %w
+  %rm2 = mul i32 %cym2, %w
+  %rm1 = mul i32 %cym1, %w
+  %rp1 = mul i32 %cyp1, %w
+  %rp2 = mul i32 %cyp2, %w
+  br label %xl
+xl:
+  %x = phi i32 [ 0, %yl ], [ %xn, %xl ]
+  %i0  = add i32 %r0, %x
+  %im2 = add i32 %rm2, %x
+  %im1 = add i32 %rm1, %x
+  %ip1 = add i32 %rp1, %x
+  %ip2 = add i32 %rp2, %x
+  %q0  = getelementptr inbounds i8, ptr %in, i32 %i0
+  %qm2 = getelementptr inbounds i8, ptr %in, i32 %im2
+  %qm1 = getelementptr inbounds i8, ptr %in, i32 %im1
+  %qp1 = getelementptr inbounds i8, ptr %in, i32 %ip1
+  %qp2 = getelementptr inbounds i8, ptr %in, i32 %ip2
+  %b0  = load i8, ptr %q0, align 1
+  %bm2 = load i8, ptr %qm2, align 1
+  %bm1 = load i8, ptr %qm1, align 1
+  %bp1 = load i8, ptr %qp1, align 1
+  %bp2 = load i8, ptr %qp2, align 1
+  %p0  = zext i8 %b0 to i32
+  %pm2 = zext i8 %bm2 to i32
+  %pm1 = zext i8 %bm1 to i32
+  %pp1 = zext i8 %bp1 to i32
+  %pp2 = zext i8 %bp2 to i32
+  %p0_2 = shl i32 %p0, 1
+  %s1 = add i32 %pm1, %pp1
+  %d1 = sub i32 %s1, %p0_2
+  %s2 = add i32 %pm2, %pp2
+  %d2 = sub i32 %s2, %p0_2
+  %t1 = mul i32 %v1, %d1
+  %t2 = mul i32 %v2, %d2
+  %ts = add i32 %t1, %t2
+  %tr = add i32 %ts, 64
+  %delta0 = ashr i32 %tr, 7
+  %d1_neg = sub i32 0, %d1
+  %d1_isneg = icmp slt i32 %d1, 0
+  %ad1 = select i1 %d1_isneg, i32 %d1_neg, i32 %d1
+  %is_edge = icmp sge i32 %ad1, 24
+  %delta = select i1 %is_edge, i32 0, i32 %delta0
+  %res0 = add i32 %p0, %delta
+  %res = call i32 @qt_clamp255(i32 %res0)
+  %res8 = trunc i32 %res to i8
+  %qo = getelementptr inbounds i8, ptr %out, i32 %i0
+  store i8 %res8, ptr %qo, align 1
+  %xn = add i32 %x, 1
+  %xc = icmp slt i32 %xn, %w
+  br i1 %xc, label %xl, label %ye
+ye:
+  %yn = add i32 %y, 1
+  %yc = icmp slt i32 %yn, %h
+  br i1 %yc, label %yl, label %done
+done:
+  ret void
+}
+
+define internal void @qt_wiener_solve2x2(
+    i64 %a00, i64 %a01, i64 %a11, i64 %b0, i64 %b1,
+    ptr %out1, ptr %out2) {
+entry:
+  %s00_0 = ashr i64 %a00, 8
+  %s01 = ashr i64 %a01, 8
+  %s11_0 = ashr i64 %a11, 8
+  %sb0 = ashr i64 %b0, 8
+  %sb1 = ashr i64 %b1, 8
+  %s00 = add i64 %s00_0, 64
+  %s11 = add i64 %s11_0, 64
+  %p00 = mul i64 %s00, %s11
+  %p01 = mul i64 %s01, %s01
+  %det = sub i64 %p00, %p01
+  %bad = icmp sle i64 %det, 0
+  br i1 %bad, label %ret_zero, label %solve
+ret_zero:
+  store i32 0, ptr %out1, align 4
+  store i32 0, ptr %out2, align 4
+  ret void
+solve:
+  %m1a = mul i64 %sb0, %s11
+  %m1b = mul i64 %sb1, %s01
+  %n1_0 = sub i64 %m1a, %m1b
+  %n1 = mul i64 %n1_0, 96
+  %q1 = sdiv i64 %n1, %det
+  %w1_0 = trunc i64 %q1 to i32
+  %w1 = call i32 @qt_clamp(i32 %w1_0, i32 -24, i32 24)
+  %m2a = mul i64 %s00, %sb1
+  %m2b = mul i64 %s01, %sb0
+  %n2_0 = sub i64 %m2a, %m2b
+  %n2 = mul i64 %n2_0, 96
+  %q2 = sdiv i64 %n2, %det
+  %w2_0 = trunc i64 %q2 to i32
+  %w2 = call i32 @qt_clamp(i32 %w2_0, i32 -24, i32 24)
+  store i32 %w1, ptr %out1, align 4
+  store i32 %w2, ptr %out2, align 4
+  ret void
+}
+
+define internal void @qt_wiener_fit_h(
+    ptr %src, ptr %in, i32 %w, i32 %h, ptr %out1, ptr %out2) {
+entry:
+  %wm2 = sub i32 %w, 2
+  %hm2 = sub i32 %h, 2
+  br label %yl
+yl:
+  %y = phi i32 [ 2, %entry ], [ %yn, %ye ]
+  %a00_y = phi i64 [ 0, %entry ], [ %a00_e, %ye ]
+  %a01_y = phi i64 [ 0, %entry ], [ %a01_e, %ye ]
+  %a11_y = phi i64 [ 0, %entry ], [ %a11_e, %ye ]
+  %b0_y  = phi i64 [ 0, %entry ], [ %b0_e, %ye ]
+  %b1_y  = phi i64 [ 0, %entry ], [ %b1_e, %ye ]
+  %row = mul i32 %y, %w
+  br label %xl
+xl:
+  %x = phi i32 [ 2, %yl ], [ %xn, %xl ]
+  %a00 = phi i64 [ %a00_y, %yl ], [ %a00_n, %xl ]
+  %a01 = phi i64 [ %a01_y, %yl ], [ %a01_n, %xl ]
+  %a11 = phi i64 [ %a11_y, %yl ], [ %a11_n, %xl ]
+  %b0  = phi i64 [ %b0_y, %yl ], [ %b0_n, %xl ]
+  %b1  = phi i64 [ %b1_y, %yl ], [ %b1_n, %xl ]
+  %i0  = add i32 %row, %x
+  %im2 = sub i32 %i0, 2
+  %im1 = sub i32 %i0, 1
+  %ip1 = add i32 %i0, 1
+  %ip2 = add i32 %i0, 2
+  %qs  = getelementptr inbounds i8, ptr %src, i32 %i0
+  %q0  = getelementptr inbounds i8, ptr %in, i32 %i0
+  %qm2 = getelementptr inbounds i8, ptr %in, i32 %im2
+  %qm1 = getelementptr inbounds i8, ptr %in, i32 %im1
+  %qp1 = getelementptr inbounds i8, ptr %in, i32 %ip1
+  %qp2 = getelementptr inbounds i8, ptr %in, i32 %ip2
+  %bs  = load i8, ptr %qs, align 1
+  %b_0 = load i8, ptr %q0, align 1
+  %bm2 = load i8, ptr %qm2, align 1
+  %bm1 = load i8, ptr %qm1, align 1
+  %bp1 = load i8, ptr %qp1, align 1
+  %bp2 = load i8, ptr %qp2, align 1
+  %ps  = zext i8 %bs to i32
+  %p0  = zext i8 %b_0 to i32
+  %pm2 = zext i8 %bm2 to i32
+  %pm1 = zext i8 %bm1 to i32
+  %pp1 = zext i8 %bp1 to i32
+  %pp2 = zext i8 %bp2 to i32
+  %p0_2 = shl i32 %p0, 1
+  %s1 = add i32 %pm1, %pp1
+  %d1_32 = sub i32 %s1, %p0_2
+  %d1_neg = sub i32 0, %d1_32
+  %d1_isneg = icmp slt i32 %d1_32, 0
+  %ad1 = select i1 %d1_isneg, i32 %d1_neg, i32 %d1_32
+  %is_edge = icmp sge i32 %ad1, 24
+  %s2 = add i32 %pm2, %pp2
+  %d2_32 = sub i32 %s2, %p0_2
+  %e_32 = sub i32 %ps, %p0
+  %d1_m = select i1 %is_edge, i32 0, i32 %d1_32
+  %d2_m = select i1 %is_edge, i32 0, i32 %d2_32
+  %d1 = sext i32 %d1_m to i64
+  %d2 = sext i32 %d2_m to i64
+  %ev = sext i32 %e_32 to i64
+  %d11 = mul i64 %d1, %d1
+  %d12 = mul i64 %d1, %d2
+  %d22 = mul i64 %d2, %d2
+  %d1e = mul i64 %d1, %ev
+  %d2e = mul i64 %d2, %ev
+  %a00_n = add i64 %a00, %d11
+  %a01_n = add i64 %a01, %d12
+  %a11_n = add i64 %a11, %d22
+  %b0_n  = add i64 %b0, %d1e
+  %b1_n  = add i64 %b1, %d2e
+  %xn = add i32 %x, 2
+  %xc = icmp slt i32 %xn, %wm2
+  br i1 %xc, label %xl, label %ye
+ye:
+  %a00_e = phi i64 [ %a00_n, %xl ]
+  %a01_e = phi i64 [ %a01_n, %xl ]
+  %a11_e = phi i64 [ %a11_n, %xl ]
+  %b0_e  = phi i64 [ %b0_n, %xl ]
+  %b1_e  = phi i64 [ %b1_n, %xl ]
+  %yn = add i32 %y, 2
+  %yc = icmp slt i32 %yn, %hm2
+  br i1 %yc, label %yl, label %done
+done:
+  call void @qt_wiener_solve2x2(i64 %a00_e, i64 %a01_e, i64 %a11_e, i64 %b0_e, i64 %b1_e, ptr %out1, ptr %out2)
+  ret void
+}
+
+define internal void @qt_wiener_fit_v(
+    ptr %src, ptr %in, i32 %w, i32 %h, ptr %out1, ptr %out2) {
+entry:
+  %wm2 = sub i32 %w, 2
+  %hm2 = sub i32 %h, 2
+  %w2x = shl i32 %w, 1
+  br label %yl
+yl:
+  %y = phi i32 [ 2, %entry ], [ %yn, %ye ]
+  %a00_y = phi i64 [ 0, %entry ], [ %a00_e, %ye ]
+  %a01_y = phi i64 [ 0, %entry ], [ %a01_e, %ye ]
+  %a11_y = phi i64 [ 0, %entry ], [ %a11_e, %ye ]
+  %b0_y  = phi i64 [ 0, %entry ], [ %b0_e, %ye ]
+  %b1_y  = phi i64 [ 0, %entry ], [ %b1_e, %ye ]
+  %row = mul i32 %y, %w
+  br label %xl
+xl:
+  %x = phi i32 [ 2, %yl ], [ %xn, %xl ]
+  %a00 = phi i64 [ %a00_y, %yl ], [ %a00_n, %xl ]
+  %a01 = phi i64 [ %a01_y, %yl ], [ %a01_n, %xl ]
+  %a11 = phi i64 [ %a11_y, %yl ], [ %a11_n, %xl ]
+  %b0  = phi i64 [ %b0_y, %yl ], [ %b0_n, %xl ]
+  %b1  = phi i64 [ %b1_y, %yl ], [ %b1_n, %xl ]
+  %i0  = add i32 %row, %x
+  %im2 = sub i32 %i0, %w2x
+  %im1 = sub i32 %i0, %w
+  %ip1 = add i32 %i0, %w
+  %ip2 = add i32 %i0, %w2x
+  %qs  = getelementptr inbounds i8, ptr %src, i32 %i0
+  %q0  = getelementptr inbounds i8, ptr %in, i32 %i0
+  %qm2 = getelementptr inbounds i8, ptr %in, i32 %im2
+  %qm1 = getelementptr inbounds i8, ptr %in, i32 %im1
+  %qp1 = getelementptr inbounds i8, ptr %in, i32 %ip1
+  %qp2 = getelementptr inbounds i8, ptr %in, i32 %ip2
+  %bs  = load i8, ptr %qs, align 1
+  %b_0 = load i8, ptr %q0, align 1
+  %bm2 = load i8, ptr %qm2, align 1
+  %bm1 = load i8, ptr %qm1, align 1
+  %bp1 = load i8, ptr %qp1, align 1
+  %bp2 = load i8, ptr %qp2, align 1
+  %ps  = zext i8 %bs to i32
+  %p0  = zext i8 %b_0 to i32
+  %pm2 = zext i8 %bm2 to i32
+  %pm1 = zext i8 %bm1 to i32
+  %pp1 = zext i8 %bp1 to i32
+  %pp2 = zext i8 %bp2 to i32
+  %p0_2 = shl i32 %p0, 1
+  %s1 = add i32 %pm1, %pp1
+  %d1_32 = sub i32 %s1, %p0_2
+  %d1_neg = sub i32 0, %d1_32
+  %d1_isneg = icmp slt i32 %d1_32, 0
+  %ad1 = select i1 %d1_isneg, i32 %d1_neg, i32 %d1_32
+  %is_edge = icmp sge i32 %ad1, 24
+  %s2 = add i32 %pm2, %pp2
+  %d2_32 = sub i32 %s2, %p0_2
+  %e_32 = sub i32 %ps, %p0
+  %d1_m = select i1 %is_edge, i32 0, i32 %d1_32
+  %d2_m = select i1 %is_edge, i32 0, i32 %d2_32
+  %d1 = sext i32 %d1_m to i64
+  %d2 = sext i32 %d2_m to i64
+  %ev = sext i32 %e_32 to i64
+  %d11 = mul i64 %d1, %d1
+  %d12 = mul i64 %d1, %d2
+  %d22 = mul i64 %d2, %d2
+  %d1e = mul i64 %d1, %ev
+  %d2e = mul i64 %d2, %ev
+  %a00_n = add i64 %a00, %d11
+  %a01_n = add i64 %a01, %d12
+  %a11_n = add i64 %a11, %d22
+  %b0_n  = add i64 %b0, %d1e
+  %b1_n  = add i64 %b1, %d2e
+  %xn = add i32 %x, 2
+  %xc = icmp slt i32 %xn, %wm2
+  br i1 %xc, label %xl, label %ye
+ye:
+  %a00_e = phi i64 [ %a00_n, %xl ]
+  %a01_e = phi i64 [ %a01_n, %xl ]
+  %a11_e = phi i64 [ %a11_n, %xl ]
+  %b0_e  = phi i64 [ %b0_n, %xl ]
+  %b1_e  = phi i64 [ %b1_n, %xl ]
+  %yn = add i32 %y, 2
+  %yc = icmp slt i32 %yn, %hm2
+  br i1 %yc, label %yl, label %done
+done:
+  call void @qt_wiener_solve2x2(i64 %a00_e, i64 %a01_e, i64 %a11_e, i64 %b0_e, i64 %b1_e, ptr %out1, ptr %out2)
+  ret void
+}
+
+define internal void @qt_wiener_enc_plane(
+    ptr %enc, ptr %bank, ptr %src, ptr %ref_io, i32 %w, i32 %h) {
+entry:
+  %ok_w = icmp sge i32 %w, 16
+  %ok_h = icmp sge i32 %h, 16
+  %ok = and i1 %ok_w, %ok_h
+  br i1 %ok, label %run, label %ret_now
+ret_now:
+  ret void
+run:
+  %pw1 = alloca i32, align 4
+  %pw2 = alloca i32, align 4
+  %pv1 = alloca i32, align 4
+  %pv2 = alloca i32, align 4
+  call void @qt_wiener_fit_h(ptr %src, ptr %ref_io, i32 %w, i32 %h, ptr %pw1, ptr %pw2)
+  %w1 = load i32, ptr %pw1, align 4
+  %w2 = load i32, ptr %pw2, align 4
+  %w64 = zext i32 %w to i64
+  %h64 = zext i32 %h to i64
+  %sz = mul i64 %w64, %h64
+  %tmp = call ptr @malloc(i64 %sz)
+  call void @qt_wiener_apply_h(ptr %ref_io, ptr %tmp, i32 %w, i32 %h, i32 %w1, i32 %w2)
+  call void @qt_wiener_fit_v(ptr %src, ptr %tmp, i32 %w, i32 %h, ptr %pv1, ptr %pv2)
+  %v1 = load i32, ptr %pv1, align 4
+  %v2 = load i32, ptr %pv2, align 4
+  call void @qt_wiener_apply_v(ptr %tmp, ptr %ref_io, i32 %w, i32 %h, i32 %v1, i32 %v2)
+  call void @free(ptr %tmp)
+  call void @qt_enc_sint(ptr %enc, ptr %bank, i32 %w1)
+  call void @qt_enc_sint(ptr %enc, ptr %bank, i32 %w2)
+  call void @qt_enc_sint(ptr %enc, ptr %bank, i32 %v1)
+  call void @qt_enc_sint(ptr %enc, ptr %bank, i32 %v2)
+  ret void
+}
+
+define internal void @qt_wiener_dec_plane(
+    ptr %dec, ptr %bank, ptr %ref_io, i32 %w, i32 %h) {
+entry:
+  %ok_w = icmp sge i32 %w, 16
+  %ok_h = icmp sge i32 %h, 16
+  %ok = and i1 %ok_w, %ok_h
+  br i1 %ok, label %run, label %ret_now
+ret_now:
+  ret void
+run:
+  %w1 = call i32 @qt_dec_sint(ptr %dec, ptr %bank)
+  %w2 = call i32 @qt_dec_sint(ptr %dec, ptr %bank)
+  %v1 = call i32 @qt_dec_sint(ptr %dec, ptr %bank)
+  %v2 = call i32 @qt_dec_sint(ptr %dec, ptr %bank)
+  %z1 = icmp eq i32 %w1, 0
+  %z2 = icmp eq i32 %w2, 0
+  %z3 = icmp eq i32 %v1, 0
+  %z4 = icmp eq i32 %v2, 0
+  %z12 = and i1 %z1, %z2
+  %z34 = and i1 %z3, %z4
+  %all_z = and i1 %z12, %z34
+  br i1 %all_z, label %ret_now, label %apply
+apply:
+  %w64 = zext i32 %w to i64
+  %h64 = zext i32 %h to i64
+  %sz = mul i64 %w64, %h64
+  %tmp = call ptr @malloc(i64 %sz)
+  call void @qt_wiener_apply_h(ptr %ref_io, ptr %tmp, i32 %w, i32 %h, i32 %w1, i32 %w2)
+  call void @qt_wiener_apply_v(ptr %tmp, ptr %ref_io, i32 %w, i32 %h, i32 %v1, i32 %v2)
+  call void @free(ptr %tmp)
+  ret void
+}
 define internal void @qt_enc_plane(
     ptr %enc, ptr %bank, ptr %txb_cdf,
     ptr %src, ptr %ref_io, i32 %w, i32 %h, i32 %root_sz,
@@ -3055,6 +3500,7 @@ free_prev:
   br label %do_dbf
 do_dbf:
   call void @qt_deblock_plane(ptr %ref_io, i32 %w, i32 %h, i32 %qstep)
+  call void @qt_wiener_enc_plane(ptr %enc, ptr %bank, ptr %src, ptr %ref_io, i32 %w, i32 %h)
   ret void
 }
 
@@ -3120,6 +3566,7 @@ free_prev:
   br label %do_dbf
 do_dbf:
   call void @qt_deblock_plane(ptr %ref_io, i32 %w, i32 %h, i32 %qstep)
+  call void @qt_wiener_dec_plane(ptr %dec, ptr %bank, ptr %ref_io, i32 %w, i32 %h)
   ret void
 }
 

@@ -2819,13 +2819,49 @@ gpu_c2_eval:
   %ix_g2 = select i1 %use_g2, i32 %gmx2, i32 %ix_g0
   %iy_g2 = select i1 %use_g2, i32 %gmy2, i32 %iy_g0
   %is_g2 = select i1 %use_g2, i32 %sg2, i32 %is_g0
+  ; Also check TR (gx_c2, gy_c) and BL (gx_c, gy_c2) quadrants
+  %gh3 = call i32 @ironav2_metal_me_lookup(ptr %prev, i32 %gx_c2, i32 %gy_c, ptr %gmx_p, ptr %gmy_p)
+  %hg3 = icmp ne i32 %gh3, 0
+  br i1 %hg3, label %gpu_c3_eval, label %gpu_c4_chk
+gpu_c3_eval:
+  %gmx3_0 = load i32, ptr %gmx_p, align 4
+  %gmy3_0 = load i32, ptr %gmy_p, align 4
+  %gmx3 = call i32 @qt_clamp(i32 %gmx3_0, i32 -124, i32 124)
+  %gmy3 = call i32 @qt_clamp(i32 %gmy3_0, i32 -124, i32 124)
+  %sg3_r = call i32 @qt_mc_sad(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %gmx3, i32 %gmy3)
+  %cg3 = call i32 @qt_mv_cost(i32 %gmx3, i32 %gmy3, i32 %seed_x, i32 %seed_y, i32 %lam)
+  %sg3 = add i32 %sg3_r, %cg3
+  %use_g3 = icmp slt i32 %sg3, %is_g2
+  %ix_g3 = select i1 %use_g3, i32 %gmx3, i32 %ix_g2
+  %iy_g3 = select i1 %use_g3, i32 %gmy3, i32 %iy_g2
+  %is_g3 = select i1 %use_g3, i32 %sg3, i32 %is_g2
+  br label %gpu_c4_chk
+gpu_c4_chk:
+  %ix_g3p = phi i32 [ %ix_g2, %gpu_c2_eval ], [ %ix_g3, %gpu_c3_eval ]
+  %iy_g3p = phi i32 [ %iy_g2, %gpu_c2_eval ], [ %iy_g3, %gpu_c3_eval ]
+  %is_g3p = phi i32 [ %is_g2, %gpu_c2_eval ], [ %is_g3, %gpu_c3_eval ]
+  %gh4 = call i32 @ironav2_metal_me_lookup(ptr %prev, i32 %gx_c, i32 %gy_c2, ptr %gmx_p, ptr %gmy_p)
+  %hg4 = icmp ne i32 %gh4, 0
+  br i1 %hg4, label %gpu_c4_eval, label %step_l
+gpu_c4_eval:
+  %gmx4_0 = load i32, ptr %gmx_p, align 4
+  %gmy4_0 = load i32, ptr %gmy_p, align 4
+  %gmx4 = call i32 @qt_clamp(i32 %gmx4_0, i32 -124, i32 124)
+  %gmy4 = call i32 @qt_clamp(i32 %gmy4_0, i32 -124, i32 124)
+  %sg4_r = call i32 @qt_mc_sad(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %gmx4, i32 %gmy4)
+  %cg4 = call i32 @qt_mv_cost(i32 %gmx4, i32 %gmy4, i32 %seed_x, i32 %seed_y, i32 %lam)
+  %sg4 = add i32 %sg4_r, %cg4
+  %use_g4 = icmp slt i32 %sg4, %is_g3p
+  %ix_g4 = select i1 %use_g4, i32 %gmx4, i32 %ix_g3p
+  %iy_g4 = select i1 %use_g4, i32 %gmy4, i32 %iy_g3p
+  %is_g4 = select i1 %use_g4, i32 %sg4, i32 %is_g3p
   br label %step_l
 step_l:
   ; Steps in quarter-pel units: 64..1 on CPU-only, or 32..1 when seeded by Metal GPU 2D search!
-  %step = phi i32 [ 64, %entry ], [ 32, %gpu_cand ], [ 32, %gpu_cand2 ], [ 32, %gpu_c2_eval ], [ %step_n, %step_e ]
-  %bx = phi i32 [ %ix0, %entry ], [ %ix_g0, %gpu_cand ], [ %ix_g0, %gpu_cand2 ], [ %ix_g2, %gpu_c2_eval ], [ %bx_e, %step_e ]
-  %by = phi i32 [ %iy0, %entry ], [ %iy_g0, %gpu_cand ], [ %iy_g0, %gpu_cand2 ], [ %iy_g2, %gpu_c2_eval ], [ %by_e, %step_e ]
-  %bs = phi i32 [ %is0, %entry ], [ %is_g0, %gpu_cand ], [ %is_g0, %gpu_cand2 ], [ %is_g2, %gpu_c2_eval ], [ %bs_e, %step_e ]
+  %step = phi i32 [ 64, %entry ], [ 32, %gpu_cand ], [ 32, %gpu_cand2 ], [ 32, %gpu_c4_chk ], [ 32, %gpu_c4_eval ], [ %step_n, %step_e ]
+  %bx = phi i32 [ %ix0, %entry ], [ %ix_g0, %gpu_cand ], [ %ix_g0, %gpu_cand2 ], [ %ix_g3p, %gpu_c4_chk ], [ %ix_g4, %gpu_c4_eval ], [ %bx_e, %step_e ]
+  %by = phi i32 [ %iy0, %entry ], [ %iy_g0, %gpu_cand ], [ %iy_g0, %gpu_cand2 ], [ %iy_g3p, %gpu_c4_chk ], [ %iy_g4, %gpu_c4_eval ], [ %by_e, %step_e ]
+  %bs = phi i32 [ %is0, %entry ], [ %is_g0, %gpu_cand ], [ %is_g0, %gpu_cand2 ], [ %is_g3p, %gpu_c4_chk ], [ %is_g4, %gpu_c4_eval ], [ %bs_e, %step_e ]
   %x_l0 = sub i32 %bx, %step
   %x_l = call i32 @qt_clamp(i32 %x_l0, i32 -124, i32 124)
   %sl_r = call i32 @qt_mc_sad(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %x_l, i32 %by)

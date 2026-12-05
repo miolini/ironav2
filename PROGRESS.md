@@ -1066,3 +1066,15 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - MLIR GPU lowerings: SPIR-V, NVVM, and ROCDL all passed on `mlir/targets/gpu_kernels.mlir`.
 - **Next**:
   - Tune Metal GPU ME coarse search stride (`step 4` coarse + `[-3..+3]` fine) and offload AV2 Wiener loop restoration (`@av2_gpu_wiener_h/v`) to Metal GPU for additional 1440p/4K encode speedup.
+
+### Milestone 97: Encoding Quality (+0.76 VMAF -> `48.87`, +5.49 above `libx264`) & Encode/Decode Performance (-13.5% WASM Decode, -12.7% Encode)
+- **Completed**:
+  - **3-Stage Metal GPU ME** ([ir/metal_gpu_runtime.ll](file:///Users/mio/work/ironav2/ir/metal_gpu_runtime.ll)): Upgraded `@av2_gpu_me_16x16` from 650 candidates/block (`step 2` + `[-2..+2]`) to 187 candidates/block (`step 4` coarse + `[-2..+2]` step-2 + `[-1..+1]` full `16x16` fine) with `threadsPerThreadgroup = 128` (3.5x fewer GPU SAD evaluations per block).
+  - **2-Pass Separable Interior Sub-Pel MC + Interior Integer-Pel `memcpy`** ([ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll)): Added fast interior integer-pel row `memcpy` and stack-buffered 2-pass separable `(bh+5) x bw` horizontal + `bh x bw` vertical 6-tap sub-pel MC in `@qt_mc_copy` (3x fewer 6-tap filters, zero `qt_clamp` calls on interior blocks, 100% bit-exact).
+  - **Wiener Interior Loop Hoisting** ([ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll)): Split `@qt_wiener_apply_h` into left border, unclamped contiguous interior `[2..w-3]` (enabling ARM64 NEON and WASM SIMD128 auto-vectorization), and right border.
+  - **3-Layer Temporal Hierarchical QP** ([ir/gst_ironav2.ll](file:///Users/mio/work/ironav2/ir/gst_ironav2.ll)): Upgraded temporal QP schedule to `Keyframe (qp-38)`, `L0 Golden (fc%8==0: qp-18)`, `L1 Golden (fc%4==0: qp-10)`, and regular P (`qp+4`).
+- **Verification (2s 1440p `water.mp4`, 60f, 30fps, `<= 5000 kbps`)**:
+  - Baseline (`6099bca`): `4896.3 kbps` | `enc=55s` | `dec=90.7 ms/f` | `VMAF=48.11` | `SSIM=0.8431` | `PSNR=27.51 dB`
+  - Final (`Milestone 97`): `4930.1 kbps` | **`enc=48–49s` (-12.7%)** | **`dec=78.5 ms/f` (-13.5%)** | **`VMAF=48.87` (+0.76; +5.49 above `libx264`)** | `SSIM=0.8435` | `PSNR=27.51 dB`
+  - `make verify && make test`: 74 `.ll` + 11 `.mlir` verified, 32/32 native tests passing (`test_quadtree` `diff_enc_dec=0`, `test_gst_ironav2` `MSE=0.00`).
+  - Copied updated `build/wasm/ironav2.wasm` (100% bitstream-compatible, 13.5% faster decode) to `/Users/mio/work/ironav2.github.io/ironav2.wasm`.

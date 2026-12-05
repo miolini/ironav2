@@ -996,3 +996,15 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `c49_dual_ref_golden_cwp`: `4962.7 kbps` | `VMAF = 44.10` | `SSIM = 0.8422` | `PSNR = 27.36 dB`
   - **`c52_fix_zero_mv_gold` (HEAD)**: `4963.5 kbps` | **`VMAF = 44.28` (+16.05; +0.90 above `libx264 -preset medium` 43.38)** | **`SSIM = 0.8429` (+0.1079; vs `libx264` 0.8527)** | **`PSNR = 27.48 dB` (+2.99 dB; vs `libx264` 27.75 dB)**
   - `make verify && make test && make gst && make wasm`: 72/72 `.ll` + 11/11 `.mlir` verified, 32/32 native tests pass (`test_quadtree` `diff_enc_dec=0 mse_src=0.00`, `test_gst_ironav2` `MSE=0.00`).
+
+
+### Milestone 92 - Independent 2nd-Ref MV Refinement, 5-Mode AV2 Intra (Paeth + Diag45), Full 8x8 16x16 DCT & AV2B Multi-Frame B-Frame TU Decoder (PASS)
+- **Files modified**: `ir/quadtree_codec.ll`, `ir/wasm_webcodec.ll`, `PROGRESS.md`.
+- **Implementation**:
+  - **Signed Temporal MV Scaling & Independent 2nd-Ref MV Refinement (`ir/quadtree_codec.ll`, commit `11504da`)**: Added `@qt_me_refine` (5-step diamond search 16..1 qpel around projected `mv * dt` and `(0,0)`) and 3-bit signed `dt` (`1..4` forward, `-1` symmetric bidirectional mirror), signaling `(dmx1, dmy1)` via MSAC only when `ref_mode != 0`.
+  - **5-Mode AV2 Intra Prediction & Full 8x8 (64-coeff) `16x16` DCT (`ir/quadtree_codec.ll`)**: Upgraded `imode_cdf` to 5-ary (`Planar`, `V`, `H`, AV2 Section 7.11.2.9 `Paeth`, and `Diag45`), and added the `BR (4..7 x 4..7)` diagonal high-frequency sub-block to `16x16` DCT behind the existing `has_hf` flag using `hf_txb_cdf`.
+  - **AV2B Multi-Frame Temporal Unit + `SHOW_EXISTING_FRAME` Decoder (`ir/wasm_webcodec.ll`)**: Implemented `"AV2B"` multi-op DPB slot decoding and 12-byte `SHOW_EXISTING_FRAME` + slot promotion in WASM, verified bit-exact end-to-end with 2-frame and 4-frame hierarchical B-frame prototypes (deferred turning B-frames on by default in the encoder until full Lagrangian RDO split/MV cost modeling lands to avoid 2x MV overhead on over-split leaf B-frames).
+- **Verification (2s 2560x1440 30fps `water.mp4` @ 5000 kbps)**:
+  - `c54_ref1_mv_refine`: `4958.2 kbps` | `VMAF = 44.80` | `SSIM = 0.8438` | `PSNR = 27.54 dB`
+  - **`c57_intra5_paeth_dct16br` (HEAD)**: `4980.7 kbps` | **`VMAF = 45.00` (+1.62 above `libx264 -preset medium` 43.38)** | **`SSIM = 0.8438`** | **`PSNR = 27.54 dB`**
+  - `make verify && make test`: 72/72 `.ll` + 11/11 `.mlir` verified, 32/32 native tests pass (`test_quadtree` `diff_enc_dec=0 mse_src=0.00`, `test_gst_ironav2` `MSE=0.00`).

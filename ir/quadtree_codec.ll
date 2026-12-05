@@ -6028,6 +6028,7 @@ e_alloc_mg:
 e_run_planes:
   %emg = phi ptr [ null, %entry ], [ %emg_buf, %e_alloc_mg ]
   call void @qt_enc_plane(ptr %enc, ptr %bank, ptr %p_txb, ptr %y_src, ptr %ry_io, ptr %py_full, ptr %gy, i32 %w,  i32 %h,  i32 %full_h, i32 %y0,  i32 64, i32 %b0, i32 %qstep,   i32 %split_th, i32 %skip_th, i32 %dt, ptr %emg, i32 %egw, i32 %egh, i32 0)
+  call void @qt_cdf_init(ptr %bank)
   call void @qt_enc_plane(ptr %enc, ptr %bank, ptr %p_txb, ptr %u_src, ptr %ru_io, ptr %pu_full, ptr %gu, i32 %cw, i32 %ch, i32 %cfh,    i32 %cy0, i32 32, i32 %b0, i32 %c_qstep, i32 %c_split,  i32 %c_skip, i32 %dt, ptr %emg, i32 %egw, i32 %egh, i32 %b0)
   call void @qt_enc_plane(ptr %enc, ptr %bank, ptr %p_txb, ptr %v_src, ptr %rv_io, ptr %pv_full, ptr %gv, i32 %cw, i32 %ch, i32 %cfh,    i32 %cy0, i32 32, i32 %b0, i32 %c_qstep, i32 %c_split,  i32 %c_skip, i32 %dt, ptr %emg, i32 %egw, i32 %egh, i32 %b0)
   br i1 %is_p, label %e_free_mg, label %e_fin
@@ -6142,6 +6143,7 @@ d_alloc_mg:
 d_run_planes:
   %dmg = phi ptr [ null, %run ], [ %dmg_buf, %d_alloc_mg ]
   call void @qt_dec_plane(ptr %dec, ptr %bank, ptr %p_txb, ptr %ry_io, ptr %py_full, ptr %gy, i32 %w,  i32 %h,  i32 %full_h, i32 %y0,  i32 64, i32 %is_inter, i32 %qstep,   i32 %dt, ptr %dmg, i32 %dgw, i32 %dgh, i32 0)
+  call void @qt_cdf_init(ptr %bank)
   call void @qt_dec_plane(ptr %dec, ptr %bank, ptr %p_txb, ptr %ru_io, ptr %pu_full, ptr %gu, i32 %cw, i32 %ch, i32 %cfh,    i32 %cy0, i32 32, i32 %is_inter, i32 %c_qstep, i32 %dt, ptr %dmg, i32 %dgw, i32 %dgh, i32 %is_inter)
   call void @qt_dec_plane(ptr %dec, ptr %bank, ptr %p_txb, ptr %rv_io, ptr %pv_full, ptr %gv, i32 %cw, i32 %ch, i32 %cfh,    i32 %cy0, i32 32, i32 %is_inter, i32 %c_qstep, i32 %dt, ptr %dmg, i32 %dgw, i32 %dgh, i32 %is_inter)
   br i1 %dis_p, label %d_free_mg, label %d_fin

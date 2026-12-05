@@ -1020,6 +1020,7 @@ module {
       %w: i32, %x0: i32, %y0: i32, %bw: i32, %bh: i32) {
     %c0 = arith.constant 0 : index
     %c1 = arith.constant 1 : index
+    %c2 = arith.constant 2 : index
     %c8 = arith.constant 8 : index
     %c0_i32 = arith.constant 0 : i32
     %c1_i32 = arith.constant 1 : i32
@@ -1051,8 +1052,8 @@ module {
         %ey_idx = arith.index_cast %ey : i32 to index
         %ex_idx = arith.index_cast %ex : i32 to index
 
-        // 1. Accumulate s_gx2, s_gy2, s_gxdt, s_gydt over 8x8 sub-block
-        %acc:4 = scf.for %j = %by to %ey_idx step %c1
+        // 1. Accumulate s_gx2, s_gy2, s_gxdt, s_gydt over 8x8 sub-block (2x2 subsampled for 4x speed)
+        %acc:4 = scf.for %j = %by to %ey_idx step %c2
             iter_args(%sgx2 = %c0_i32, %sgy2 = %c0_i32, %sgxdt = %c0_i32, %sgydt = %c0_i32)
             -> (i32, i32, i32, i32) {
           %ji = arith.index_cast %j : index to i32
@@ -1072,7 +1073,7 @@ module {
           %r1_u = arith.muli %y_u, %w : i32
           %r1_d = arith.muli %y_d, %w : i32
 
-          %row_acc:4 = scf.for %i = %bx to %ex_idx step %c1
+          %row_acc:4 = scf.for %i = %bx to %ex_idx step %c2
               iter_args(%agx2 = %sgx2, %agy2 = %sgy2, %agxdt = %sgxdt, %agydt = %sgydt)
               -> (i32, i32, i32, i32) {
             %ii = arith.index_cast %i : index to i32

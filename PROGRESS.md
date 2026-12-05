@@ -1192,3 +1192,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Verification (`water_2s.yuv` 2560x1440 60f @ `4992.6 kbps`, `threads=8`, Apple Metal GPU)**:
   - **GStreamer GPU decode**: **`71.5 fps`** (`+11.5 fps` above `60 fps` target)
   - **Quality**: **`VMAF = 58.47`** (`+8.47` over session start, `+15.09` above `libx264`), **`SSIM = 0.8645`** (new record), **`PSNR = 28.50 dB`** (new record)
+
+
+### Milestone 108: 4-Quadrant Apple Metal GPU ME Seeding + `Key -57 / L1 -32` QP Reinvestment (`VMAF 58.62`, `SSIM 0.8646`, `PSNR 28.51 dB`, `70.6 fps` GPU Decode)
+- **Completed**:
+  - **4-Quadrant Apple Metal GPU ME Seeding (`56b2463`, `3c22090`)** ([ir/quadtree_codec.ll](file:///Users/mio/work/ironav2/ir/quadtree_codec.ll)): Queried all 4 quadrants (`TL, BR, TR, BL`) in the Apple Metal GPU ME pre-pass map for `32x32`/`64x64` blocks in `@qt_me_search`, saving **`-32.8 kbps`** with zero decoder overhead and faster encode (`72s`).
+  - **`Key -57 / L1 -32` Anchor QP Reinvestment (`ed928e5`)** ([ir/gst_ironav2.ll](file:///Users/mio/work/ironav2/ir/gst_ironav2.ll)): Reinvested the `-32.8 kbps` GPU ME savings into stronger Keyframe (`-57`) and `L1` (`-32`) anchors.
+- **Verification (`water_2s.yuv` 2560x1440 60f @ `4998.1 kbps`, `threads=8`, Apple Metal GPU)**:
+  - **GStreamer GPU decode**: **`70.6 fps`** (`+10.6 fps` above `60 fps` target)
+  - **Quality**: **`VMAF = 58.62`** (`+8.62` over session start, `+15.24` above `libx264`), **`SSIM = 0.8646`** (new record), **`PSNR = 28.51 dB`** (new record)

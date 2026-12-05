@@ -489,7 +489,7 @@ init_eob4:
   br label %init_rest
 init_rest:
   %p2 = getelementptr inbounds %Av2Txb8Cdfs, ptr %c, i32 0, i32 2
-  store [4 x i16] [i16 21845, i16 10922, i16 18688, i16 0], ptr %p2, align 2
+  store [4 x i16] [i16 4096, i16 1024, i16 18688, i16 0], ptr %p2, align 2
   br label %bl
 bl:
   %bi = phi i32 [ 0, %init_rest ], [ %bin, %b_next ]
@@ -497,10 +497,10 @@ bl:
   %is_zctx = icmp eq i32 %bi, 1
   br i1 %is_zctx, label %b_sparse, label %b_norm
 b_sparse:
-  store [5 x i16] [i16 6553, i16 2048, i16 512, i16 18688, i16 0], ptr %pb, align 2
+  store [5 x i16] [i16 4096, i16 1024, i16 256, i16 18688, i16 0], ptr %pb, align 2
   br label %b_next
 b_norm:
-  store [5 x i16] [i16 20480, i16 10240, i16 4096, i16 18688, i16 0], ptr %pb, align 2
+  store [5 x i16] [i16 12288, i16 4096, i16 1536, i16 18688, i16 0], ptr %pb, align 2
   br label %b_next
 b_next:
   %bin = add i32 %bi, 1
@@ -509,7 +509,7 @@ b_next:
 brl:
   %ri = phi i32 [ 0, %b_next ], [ %rin, %brl ]
   %pr = getelementptr inbounds %Av2Txb8Cdfs, ptr %c, i32 0, i32 4, i32 %ri
-  store [5 x i16] [i16 24576, i16 16384, i16 8192, i16 18688, i16 0], ptr %pr, align 2
+  store [5 x i16] [i16 10240, i16 4096, i16 1536, i16 18688, i16 0], ptr %pr, align 2
   %rin = add i32 %ri, 1
   %rc = icmp slt i32 %rin, 3
   br i1 %rc, label %brl, label %init_dc

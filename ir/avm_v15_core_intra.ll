@@ -429,9 +429,8 @@ entry:
   %c64 = lshr i64 %dif, 48
   %c   = trunc i64 %c64 to i32
   %rr  = lshr i32 %r, 8
-  %q8p16 = load <8 x i16>, ptr %cdf, align 2
-  ; Fast path for ret == 0 (c >= v[0], ~75% of all LF coefficients!)
-  %p0_16 = extractelement <8 x i16> %q8p16, i64 0
+  ; Scalar ldrh on critical path (avoids NEON->GPR umov.h bubble on every LF symbol!)
+  %p0_16 = load i16, ptr %cdf, align 2
   %p0_32 = zext i16 %p0_16 to i32
   %pp0_a = lshr i32 %p0_32, 7
   %pp0_b = shl i32 %pp0_a, 4
@@ -451,6 +450,7 @@ ret0_path:
   %u0 = icmp ne i32 %allow_upd, 0
   br i1 %u0, label %upd0, label %exit0
 upd0:
+  %q8p16_0 = load <8 x i16>, ptr %cdf, align 2
   %p_cnt0 = getelementptr inbounds i16, ptr %cdf, i64 6
   %cnt0_16 = load i16, ptr %p_cnt0, align 2
   %cnt0 = zext i16 %cnt0_16 to i32
@@ -463,9 +463,9 @@ upd0:
   %rate_0 = add nuw nsw i16 2, %ro_0
   %rv0_i = insertelement <8 x i16> poison, i16 %rate_0, i64 0
   %rv0 = shufflevector <8 x i16> %rv0_i, <8 x i16> poison, <8 x i32> zeroinitializer
-  %dsub0 = lshr <8 x i16> %q8p16, %rv0
-  %sub0 = sub <8 x i16> %q8p16, %dsub0
-  %out0 = select <8 x i1> <i1 true, i1 true, i1 true, i1 true, i1 true, i1 false, i1 false, i1 false>, <8 x i16> %sub0, <8 x i16> %q8p16
+  %dsub0 = lshr <8 x i16> %q8p16_0, %rv0
+  %sub0 = sub <8 x i16> %q8p16_0, %dsub0
+  %out0 = select <8 x i1> <i1 true, i1 true, i1 true, i1 true, i1 true, i1 false, i1 false, i1 false>, <8 x i16> %sub0, <8 x i16> %q8p16_0
   store <8 x i16> %out0, ptr %cdf, align 2
   %inc0 = icmp ult i32 %cnt0, 32
   %add0 = zext i1 %inc0 to i16
@@ -476,6 +476,7 @@ exit0:
   ret i32 0
 
 nz_path:
+  %q8p16 = load <8 x i16>, ptr %cdf, align 2
   %q8p32 = zext <8 x i16> %q8p16 to <8 x i32>
   %q8pp0 = lshr <8 x i32> %q8p32, <i32 7, i32 7, i32 7, i32 7, i32 7, i32 7, i32 7, i32 7>
   %q8pp1 = shl <8 x i32> %q8pp0, <i32 4, i32 4, i32 4, i32 4, i32 4, i32 4, i32 4, i32 4>
@@ -3315,8 +3316,7 @@ entry:
   %ydc = icmp eq i32 %eob_y, 1
   %ytk0 = select i1 %ydc, i32 5, i32 1
   %ytk = select i1 %hy, i32 %ytk0, i32 0
-  %y_bfl = select i1 %do_uv, i32 1, i32 3
-  call void %ei_fn(ptr %pool, ptr %ybuf, i32 %ys, i32 %w, i32 %h, i32 %px, i32 %py, i32 %n, i32 %px_tr_y, i32 %px_bl_y, i32 %y_mode_p, i32 %y_hh, i32 %ytk, i32 %bsl, ptr %dq, i32 %y_bfl)
+  call void %ei_fn(ptr %pool, ptr %ybuf, i32 %ys, i32 %w, i32 %h, i32 %px, i32 %py, i32 %n, i32 %px_tr_y, i32 %px_bl_y, i32 %y_mode_p, i32 %y_hh, i32 %ytk, i32 %bsl, ptr %dq, i32 1)
   br i1 %do_uv, label %dec_uv, label %exit
 
 dec_uv:
@@ -3353,7 +3353,7 @@ dec_uv:
   %vdc = icmp eq i32 %eob_v, 1
   %vtk0 = select i1 %vdc, i32 5, i32 1
   %vtk = select i1 %hv, i32 %vtk0, i32 0
-  call void %ei_fn(ptr %pool, ptr %vbuf, i32 %uvs, i32 %uw, i32 %uh, i32 %upx, i32 %upy, i32 %uv_n, i32 %px_tr_uv, i32 %px_bl_uv, i32 %uv_mode_p, i32 %uv_hh, i32 %vtk, i32 %uv_tx_idx, ptr %dq, i32 2)
+  call void %ei_fn(ptr %pool, ptr %vbuf, i32 %uvs, i32 %uw, i32 %uh, i32 %upx, i32 %upy, i32 %uv_n, i32 %px_tr_uv, i32 %px_bl_uv, i32 %uv_mode_p, i32 %uv_hh, i32 %vtk, i32 %uv_tx_idx, ptr %dq, i32 0)
   br label %exit
 
 exit:

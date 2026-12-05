@@ -981,3 +981,18 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
     - `horse_5000k` (4K, 1-GOP): 1T **70.2** vs `dav2d` 118.2 fps (0.59x) | 4T **161.3** vs `dav2d` 298.9 fps (0.54x) | 8T **174.1** vs `dav2d` 403.2 fps (0.43x)
   - **Encode (1080p `street_500k`, `qp=40`, GStreamer `ironav2enc`)**: 1T **54.8 fps** (1,827x vs `avmenc` 1T) | 4T **134.3 fps** (2,238x vs `avmenc` 4T) | 8T **190.6 fps** (395.3 MPix/s).
   - `make verify && make test && make wasm && make gst`: 71/71 `.ll` + 11/11 `.mlir` verified, 36/36 native tests pass, `ironav2.wasm` (234 KB `+simd128 -O3`) copied to `ironav2.github.io`, `libgstironav2.dylib` (399 KB) built.
+
+
+### Milestone 91 - AV2 Quality Restoration Loop on 2560x1440 `water.mp4` @ 5000 kbps: Edge-Preserving Wiener LR, Dual-Ref (LAST+GOLDEN) + Compound CWP & Temporal MV Projection (PASS)
+- **Files modified**: `ir/quadtree_codec.ll`, `ir/avm_v15_mt.ll`, `ir/gst_ironav2.ll`, `ir/wasm_webcodec.ll`, `mlir/transforms.mlir`, `mlir/quant.mlir`, `PROGRESS.md`.
+- **Implementation**:
+  - **Edge-Preserving 5-Tap Separable Wiener Loop Restoration (`ir/quadtree_codec.ll`, commit `995c187`)**: Implemented AV2 Section 7.20 inspired horizontal + vertical symmetric 5-tap Wiener loop restoration (`@qt_wiener_apply_h/v`, `@qt_wiener_fit_h/v`, `@qt_wiener_solve2x2`) with an exact CDEF-style Laplacian edge gate (`|d1| < 24`) matched across both LSQ fitting and pixel filtering, preserving high-frequency water ripples without recursive inter-frame blur across 60-frame P-frame GOPs.
+  - **AV2 Dual-Reference (`LAST` + `GOLDEN`) & Compound Weighted Prediction (`CWP`) (`ir/quadtree_codec.ll`, `ir/avm_v15_mt.ll`, `ir/gst_ironav2.ll`, `ir/wasm_webcodec.ll`, commit `857dd33`)**: Added 3-ary adaptive `ref_mode_cdf` (`0=LAST, 1=GOLDEN, 2=COMPOUND (LAST+GOLDEN+1)>>1`), `@av2_qt_encode_yuv420_frame_ref` / `@av2_qt_decode_yuv420_frame_ref` and MT tile variants, zero-ABI-change GOLDEN buffers in GStreamer and WASM, and `AV2I` header bit 2 (`0x04`) `refresh_gold` signaling on keyframes and Layer-1 anchor frames.
+  - **AV2 Temporal MV Projection & Zero-MV GOLDEN Fix (`ir/quadtree_codec.ll`, `ir/gst_ironav2.ll`, commits `da52e58`, `c2e885d`)**: Added AV2 Section 7.10.2.11 temporal MV scaling onto GOLDEN (`mv_gold = clamp(mv * dt, -64, 64)`), skipped redundant dual-ref overhead when `LAST == GOLDEN` (`(fc & 3) == 1`), and fixed `@qt_mc_copy` to explicitly memcpy when `mv == (0,0)` and `prev != dst`, unlocking GOLDEN/CWP across all static blocks.
+- **Verification (2s 2560x1440 30fps `water.mp4` @ 5000 kbps, GStreamer `ironav2enc threads=4` -> `ironav2.wasm` decode)**:
+  - `c32_baseline`: `4534.2 kbps` | `VMAF = 28.23` | `SSIM = 0.7350` | `PSNR = 24.49 dB`
+  - `c46_dct32_qm1_5x`: `4983.5 kbps` | `VMAF = 45.49` | `SSIM = 0.8053` | `PSNR = 25.14 dB`
+  - `c47e_wiener_edge_exact`: `4921.6 kbps` | `VMAF = 43.52` | `SSIM = 0.8390` | `PSNR = 27.03 dB`
+  - `c49_dual_ref_golden_cwp`: `4962.7 kbps` | `VMAF = 44.10` | `SSIM = 0.8422` | `PSNR = 27.36 dB`
+  - **`c52_fix_zero_mv_gold` (HEAD)**: `4963.5 kbps` | **`VMAF = 44.28` (+16.05; +0.90 above `libx264 -preset medium` 43.38)** | **`SSIM = 0.8429` (+0.1079; vs `libx264` 0.8527)** | **`PSNR = 27.48 dB` (+2.99 dB; vs `libx264` 27.75 dB)**
+  - `make verify && make test && make gst && make wasm`: 72/72 `.ll` + 11/11 `.mlir` verified, 32/32 native tests pass (`test_quadtree` `diff_enc_dec=0 mse_src=0.00`, `test_gst_ironav2` `MSE=0.00`).

@@ -308,9 +308,8 @@ entry:
   %c64 = lshr i64 %dif, 48
   %c   = trunc i64 %c64 to i32
   %rr  = lshr i32 %r, 8
-  %qp16 = load <4 x i16>, ptr %cdf, align 2
-  ; Fast path for ret == 0 (c >= v[0], 80-90% of all HF/BR coefficients!)
-  %p0_16 = extractelement <4 x i16> %qp16, i64 0
+  ; Scalar ldrh on critical path (avoids NEON->GPR umov.h bubble on every symbol!)
+  %p0_16 = load i16, ptr %cdf, align 2
   %p0_32 = zext i16 %p0_16 to i32
   %pp0_a = lshr i32 %p0_32, 7
   %pp0_b = shl i32 %pp0_a, 4
@@ -330,6 +329,7 @@ ret0_path:
   %u0 = icmp ne i32 %allow_upd, 0
   br i1 %u0, label %upd0, label %exit0
 upd0:
+  %qp16_0 = load <4 x i16>, ptr %cdf, align 2
   %p_cnt0 = getelementptr inbounds i16, ptr %cdf, i64 4
   %cnt0_16 = load i16, ptr %p_cnt0, align 2
   %cnt0 = zext i16 %cnt0_16 to i32
@@ -342,8 +342,8 @@ upd0:
   %rate_0 = add nuw nsw i16 2, %ro_0
   %rv0_i = insertelement <4 x i16> poison, i16 %rate_0, i64 0
   %rv0 = shufflevector <4 x i16> %rv0_i, <4 x i16> poison, <4 x i32> zeroinitializer
-  %dsub0 = lshr <4 x i16> %qp16, %rv0
-  %out0 = sub <4 x i16> %qp16, %dsub0
+  %dsub0 = lshr <4 x i16> %qp16_0, %rv0
+  %out0 = sub <4 x i16> %qp16_0, %dsub0
   store <4 x i16> %out0, ptr %cdf, align 2
   %inc0 = icmp ult i32 %cnt0, 32
   %add0 = zext i1 %inc0 to i16
@@ -354,35 +354,33 @@ exit0:
   ret i32 0
 
 nz_path:
-  %qp32 = zext <4 x i16> %qp16 to <4 x i32>
-  %qpp0 = lshr <4 x i32> %qp32, <i32 7, i32 7, i32 7, i32 7>
-  %qpp1 = shl <4 x i32> %qpp0, <i32 4, i32 4, i32 4, i32 4>
-  %qpp = add nuw nsw <4 x i32> %qpp1, <i32 12, i32 8, i32 4, i32 0>
-  %qrr_i = insertelement <4 x i32> poison, i32 %rr, i64 0
-  %qrr = shufflevector <4 x i32> %qrr_i, <4 x i32> poison, <4 x i32> zeroinitializer
-  %qprod = mul nuw <4 x i32> %qrr, %qpp
-  %qv0 = lshr <4 x i32> %qprod, <i32 7, i32 7, i32 7, i32 7>
-  %qv = shl <4 x i32> %qv0, <i32 3, i32 3, i32 3, i32 3>
-  %qc_i = insertelement <4 x i32> poison, i32 %c, i64 0
-  %qc = shufflevector <4 x i32> %qc_i, <4 x i32> poison, <4 x i32> zeroinitializer
-  %qlt = icmp ult <4 x i32> %qc, %qv
-  %qlt0 = extractelement <4 x i1> %qlt, i64 0
-  %qlt1 = extractelement <4 x i1> %qlt, i64 1
-  %qlt2 = extractelement <4 x i1> %qlt, i64 2
-  %qret0 = zext i1 %qlt0 to i32
-  %qret1 = zext i1 %qlt1 to i32
-  %qret2 = zext i1 %qlt2 to i32
-  %qret01 = add nuw nsw i32 %qret0, %qret1
-  %qret = add nuw nsw i32 %qret01, %qret2
-  %qv_0 = extractelement <4 x i32> %qv, i64 0
-  %qv_1 = extractelement <4 x i32> %qv, i64 1
-  %qv_2 = extractelement <4 x i32> %qv, i64 2
-  %qu_a = select i1 %qlt0, i32 %qv_0, i32 %r
-  %qu_b = select i1 %qlt1, i32 %qv_1, i32 %qu_a
-  %qu_f = select i1 %qlt2, i32 %qv_2, i32 %qu_b
-  %qv_a = select i1 %qlt0, i32 %qv_1, i32 %qv_0
-  %qv_b = select i1 %qlt1, i32 %qv_2, i32 %qv_a
-  %qv_f = select i1 %qlt2, i32 0, i32 %qv_b
+  ; Branchless pure scalar GPR check for ret = 1, 2, 3 (zero branch mispredicts, zero NEON->GPR umov!)
+  %pc1 = getelementptr inbounds i16, ptr %cdf, i64 1
+  %pc2 = getelementptr inbounds i16, ptr %cdf, i64 2
+  %p1_16 = load i16, ptr %pc1, align 2
+  %p2_16 = load i16, ptr %pc2, align 2
+  %p1_32 = zext i16 %p1_16 to i32
+  %p2_32 = zext i16 %p2_16 to i32
+  %pp1_a = lshr i32 %p1_32, 7
+  %pp1_b = shl i32 %pp1_a, 4
+  %pp1_c = add nuw nsw i32 %pp1_b, 8
+  %pr1   = mul nuw i32 %rr, %pp1_c
+  %v1_a  = lshr i32 %pr1, 7
+  %v1_s  = shl i32 %v1_a, 3
+  %pp2_a = lshr i32 %p2_32, 7
+  %pp2_b = shl i32 %pp2_a, 4
+  %pp2_c = add nuw nsw i32 %pp2_b, 4
+  %pr2   = mul nuw i32 %rr, %pp2_c
+  %v2_a  = lshr i32 %pr2, 7
+  %v2_s  = shl i32 %v2_a, 3
+  %qlt1  = icmp ult i32 %c, %v1_s
+  %qlt2  = icmp ult i32 %c, %v2_s
+  %qret1 = select i1 %qlt1, i32 2, i32 1
+  %qret  = select i1 %qlt2, i32 3, i32 %qret1
+  %qu1   = select i1 %qlt1, i32 %v1_s, i32 %v0_s
+  %qu_f  = select i1 %qlt2, i32 %v2_s, i32 %qu1
+  %qv1   = select i1 %qlt1, i32 %v2_s, i32 %v1_s
+  %qv_f  = select i1 %qlt2, i32 0, i32 %qv1
   %qr_new = sub i32 %qu_f, %qv_f
   %qv_f64 = zext i32 %qv_f to i64
   %qv_fsh = shl i64 %qv_f64, 48
@@ -391,6 +389,9 @@ nz_path:
   %q_upd = icmp ne i32 %allow_upd, 0
   br i1 %q_upd, label %upd, label %exit
 upd:
+  %qp16 = load <4 x i16>, ptr %cdf, align 2
+  %qlt_a = insertelement <4 x i1> <i1 true, i1 false, i1 false, i1 false>, i1 %qlt1, i64 1
+  %qlt   = insertelement <4 x i1> %qlt_a, i1 %qlt2, i64 2
   %qp_cnt = getelementptr inbounds i16, ptr %cdf, i64 4
   %qcnt16 = load i16, ptr %qp_cnt, align 2
   %qcnt = zext i16 %qcnt16 to i32
@@ -2119,33 +2120,27 @@ rev_y_body:
 
   %yp01 = add i32 %ylp, 1
   %yp10 = add i32 %ylp, %lstride
-  %yp11 = add i32 %yp10, 1
-  %yp02 = add i32 %ylp, 2
   %yp20 = add i32 %yp10, %lstride
   %yp01_64 = zext i32 %yp01 to i64
   %yp10_64 = zext i32 %yp10 to i64
-  %yp11_64 = zext i32 %yp11 to i64
-  %yp02_64 = zext i32 %yp02 to i64
   %yp20_64 = zext i32 %yp20 to i64
   %yptr01 = getelementptr inbounds [1600 x i8], ptr %levels, i64 0, i64 %yp01_64
   %yptr10 = getelementptr inbounds [1600 x i8], ptr %levels, i64 0, i64 %yp10_64
-  %yptr11 = getelementptr inbounds [1600 x i8], ptr %levels, i64 0, i64 %yp11_64
-  %yptr02 = getelementptr inbounds [1600 x i8], ptr %levels, i64 0, i64 %yp02_64
   %yptr20 = getelementptr inbounds [1600 x i8], ptr %levels, i64 0, i64 %yp20_64
-  %yn01 = load i8, ptr %yptr01, align 1
-  %yn10 = load i8, ptr %yptr10, align 1
-  %yn11 = load i8, ptr %yptr11, align 1
-  %yn02 = load i8, ptr %yptr02, align 1
+  %yw01 = load i16, ptr %yptr01, align 1
+  %yw10 = load i16, ptr %yptr10, align 1
   %yn20 = load i8, ptr %yptr20, align 1
-  %yv01 = zext i8 %yn01 to i32
-  %yv10 = zext i8 %yn10 to i32
-  %yv11 = zext i8 %yn11 to i32
-  %yv02 = zext i8 %yn02 to i32
+  %yw01_32 = zext i16 %yw01 to i32
+  %yw10_32 = zext i16 %yw10 to i32
   %yv20 = zext i8 %yn20 to i32
+  %yv01 = and i32 %yw01_32, 255
+  %yv02 = lshr i32 %yw01_32, 8
+  %yv10 = and i32 %yw10_32, 255
+  %yv11 = lshr i32 %yw10_32, 8
   br i1 %ry_is_lf, label %rev_y_lf, label %rev_y_hf
 
 rev_y_hf:
-  ; Luma HF (85%+ of coeffs): NO bm3 computed unless lvl > 2!
+  ; Luma HF (85%+ of coeffs): branchless 3-load neighbor sum, NO bm3 unless lvl > 2!
   %h01 = call i32 @min_i32(i32 %yv01, i32 3)
   %h10 = call i32 @min_i32(i32 %yv10, i32 3)
   %h11 = call i32 @min_i32(i32 %yv11, i32 3)

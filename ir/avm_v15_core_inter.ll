@@ -856,13 +856,98 @@ prep:
   %off0 = mul i64 %r0_64, %mic64
   %off1 = add i64 %off0, %c0_64
   %row0 = getelementptr inbounds i64, ptr %mig, i64 %off1
+  ; Exact sparse fill for large blocks (rows >= 8 && cols >= 8):
+  ; Only writes rows {0, 1, rows-1} (+ {15, 16} if rows > 16) in full, and
+  ; cols {0, 1, cols-3, cols-1} (+ {15, 16, 17} if cols > 16) on interior rows!
+  %sp_r = icmp sge i32 %rows, 8
+  %sp_c = icmp sge i32 %cols, 8
+  %sp_r0 = icmp sgt i32 %mi_row, 0
+  %sp_c0 = icmp sgt i32 %mi_col, 0
+  %sp_ok0 = and i1 %sp_r, %sp_c
+  %sp_ok1 = and i1 %sp_r0, %sp_c0
+  %sp_ok = and i1 %sp_ok0, %sp_ok1
+  br i1 %sp_ok, label %sp_prep, label %chk_m4
+
+sp_prep:
+  %rows_m1 = sub nsw i32 %rows, 1
+  %cols_m1 = sub nsw i32 %cols, 1
+  %cols_m3 = sub nsw i32 %cols, 3
+  %cols_m1_64 = sext i32 %cols_m1 to i64
+  %cols_m3_64 = sext i32 %cols_m3 to i64
+  %sp_rgt16 = icmp sgt i32 %rows, 16
+  %sp_cgt16 = icmp sgt i32 %cols, 16
+  %sp_cm4 = and i32 %cols, 3
+  %sp_is_m4 = icmp eq i32 %sp_cm4, 0
+  br label %sp_row
+
+sp_row:
+  %sr = phi i32 [ 0, %sp_prep ], [ %sr_n, %sp_row_n ]
+  %srp = phi ptr [ %row0, %sp_prep ], [ %srp_n, %sp_row_n ]
+  %sr_lt2 = icmp slt i32 %sr, 2
+  %sr_last = icmp eq i32 %sr, %rows_m1
+  %sr_full0 = or i1 %sr_lt2, %sr_last
+  %sr_eq15 = icmp eq i32 %sr, 15
+  %sr_eq16 = icmp eq i32 %sr, 16
+  %sr_mid = or i1 %sr_eq15, %sr_eq16
+  %sr_mid_ok = and i1 %sp_rgt16, %sr_mid
+  %sr_full = or i1 %sr_full0, %sr_mid_ok
+  br i1 %sr_full, label %sp_full_chk, label %sp_sparse
+
+sp_full_chk:
+  br i1 %sp_is_m4, label %sp_full4, label %sp_full1
+
+sp_full4:
+  %sc4 = phi i32 [ 0, %sp_full_chk ], [ %sc4_n, %sp_full4 ]
+  %scp4 = phi ptr [ %srp, %sp_full_chk ], [ %scp4_n, %sp_full4 ]
+  %scp4_1 = getelementptr inbounds <2 x i64>, ptr %scp4, i64 1
+  store <2 x i64> %vcell, ptr %scp4, align 4
+  store <2 x i64> %vcell, ptr %scp4_1, align 4
+  %scp4_n = getelementptr inbounds <2 x i64>, ptr %scp4, i64 2
+  %sc4_n = add nuw nsw i32 %sc4, 4
+  %sc4_d = icmp slt i32 %sc4_n, %cols
+  br i1 %sc4_d, label %sp_full4, label %sp_row_n
+
+sp_full1:
+  %sc1 = phi i32 [ 0, %sp_full_chk ], [ %sc1_n, %sp_full1 ]
+  %scp1 = phi ptr [ %srp, %sp_full_chk ], [ %scp1_n, %sp_full1 ]
+  store i64 %cell64, ptr %scp1, align 4
+  %scp1_n = getelementptr inbounds i64, ptr %scp1, i64 1
+  %sc1_n = add nuw nsw i32 %sc1, 1
+  %sc1_d = icmp slt i32 %sc1_n, %cols
+  br i1 %sc1_d, label %sp_full1, label %sp_row_n
+
+sp_sparse:
+  ; c = 0, 1 (single 16-byte vector store!)
+  store <2 x i64> %vcell, ptr %srp, align 4
+  ; c = cols - 3, cols - 2, cols - 1 (covers cm1, cm3 from +1/+2/+3 blocks to the right!)
+  %sp_pm3 = getelementptr inbounds i64, ptr %srp, i64 %cols_m3_64
+  %sp_pm1 = getelementptr inbounds i64, ptr %srp, i64 %cols_m1_64
+  store <2 x i64> %vcell, ptr %sp_pm3, align 4
+  store i64 %cell64, ptr %sp_pm1, align 4
+  br i1 %sp_cgt16, label %sp_mid_cols, label %sp_row_n
+
+sp_mid_cols:
+  ; c = 15, 16, 17 for 128px wide blocks
+  %sp_p15 = getelementptr inbounds i64, ptr %srp, i64 15
+  %sp_p17 = getelementptr inbounds i64, ptr %srp, i64 17
+  store <2 x i64> %vcell, ptr %sp_p15, align 4
+  store i64 %cell64, ptr %sp_p17, align 4
+  br label %sp_row_n
+
+sp_row_n:
+  %srp_n = getelementptr inbounds i64, ptr %srp, i64 %mic64
+  %sr_n = add nuw nsw i32 %sr, 1
+  %sr_d = icmp slt i32 %sr_n, %rows
+  br i1 %sr_d, label %sp_row, label %exit
+
+chk_m4:
   %cols_rem4 = and i32 %cols, 3
   %cols_m4 = icmp eq i32 %cols_rem4, 0
   br i1 %cols_m4, label %ry4, label %ry
 ; Fast 4-cell (32-byte stp q0, q0) unrolled MI fill for bw_mi in {4, 8, 16, 32}
 ry4:
-  %r4 = phi i32 [ 0, %prep ], [ %r4_n, %ry4_n ]
-  %rp4 = phi ptr [ %row0, %prep ], [ %rp4_n, %ry4_n ]
+  %r4 = phi i32 [ 0, %chk_m4 ], [ %r4_n, %ry4_n ]
+  %rp4 = phi ptr [ %row0, %chk_m4 ], [ %rp4_n, %ry4_n ]
   br label %rx4
 rx4:
   %c4 = phi i32 [ 0, %ry4 ], [ %c4_n, %rx4 ]
@@ -880,8 +965,8 @@ ry4_n:
   %r4d = icmp slt i32 %r4_n, %rows
   br i1 %r4d, label %ry4, label %exit
 ry:
-  %r = phi i32 [ 0, %prep ], [ %r_n, %ry_n ]
-  %rp = phi ptr [ %row0, %prep ], [ %rp_n, %ry_n ]
+  %r = phi i32 [ 0, %chk_m4 ], [ %r_n, %ry_n ]
+  %rp = phi ptr [ %row0, %chk_m4 ], [ %rp_n, %ry_n ]
   br label %rx
 rx:
   %c = phi i32 [ 0, %ry ], [ %c_n, %rx ]

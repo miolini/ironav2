@@ -684,11 +684,15 @@ entry:
   %p_done = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 11
   %p_dqo  = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 13
   %t0 = load i32, ptr %p_tail, align 4
+  %chk_fl = and i32 %t0, 63
+  %do_chk = icmp eq i32 %chk_fl, 0
+  br i1 %do_chk, label %chk_full, label %push
+chk_full:
   %d0 = load atomic i32, ptr %p_done acquire, align 4
   %in_fl = sub i32 %t0, %d0
   %full_j = icmp sge i32 %in_fl, 32000
   %dqo0 = load i32, ptr %p_dqo, align 4
-  %full_d = icmp sge i32 %dqo0, 8370000
+  %full_d = icmp sge i32 %dqo0, 16700000
   %need_fl = or i1 %full_j, %full_d
   br i1 %need_fl, label %do_fl, label %push
 do_fl:
@@ -791,7 +795,7 @@ entry:
   %in_fl = sub i32 %t0, %d0
   %full_j = icmp sge i32 %in_fl, 32000
   %dqo0 = load i32, ptr %p_dqo, align 4
-  %full_d = icmp sge i32 %dqo0, 8370000
+  %full_d = icmp sge i32 %dqo0, 16700000
   %need_fl = or i1 %full_j, %full_d
   br i1 %need_fl, label %do_fl, label %chk_b_pre
 do_fl:
@@ -1069,7 +1073,7 @@ entry:
   store ptr @avm_mt_enqueue_intra, ptr %p5_ei, align 8
 
   %jobs = call ptr @malloc(i64 4194304)
-  %slab = call ptr @malloc(i64 33554432)
+  %slab = call ptr @malloc(i64 67108864)
   %thrs = call ptr @calloc(i64 16, i64 8)
   %barr = call ptr @calloc(i64 4096, i64 4)
   %p10 = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 14

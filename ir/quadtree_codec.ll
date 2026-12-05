@@ -80,6 +80,7 @@ declare void @av2_fdct32x32(ptr, ptr)
 declare void @av2_idct32x32(ptr, ptr)
 declare void @av2_idct32x32_8x8(ptr, ptr)
 declare i32 @av2_qindex_to_step(i32)
+declare void @av2_inter_opfl_block_u8(ptr, ptr, i32, i32, i32, i32, i32)
 
 define internal i32 @qt_clamp(i32 %v, i32 %lo, i32 %hi) alwaysinline {
 entry:
@@ -4060,7 +4061,15 @@ sv_ye:
   br i1 %syc, label %sv_y, label %do_g2
 do_g2:
   call void @qt_mc_copy(ptr %gold, ptr %ref_io, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %gmvx, i32 %gmvy)
-  br label %bl_y
+  %opfl_dt = icmp eq i32 %dt, -1
+  %opfl_bw = icmp sge i32 %bw, 8
+  %opfl_bh = icmp sge i32 %bh, 8
+  %opfl_sz = and i1 %opfl_bw, %opfl_bh
+  %do_opfl = and i1 %opfl_dt, %opfl_sz
+  br i1 %do_opfl, label %run_opfl_d, label %bl_y
+run_opfl_d:
+  call void @av2_inter_opfl_block_u8(ptr %lbuf, ptr %ref_io, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh)
+  ret void
 bl_y:
   %by = phi i32 [ 0, %do_g2 ], [ %byn, %bl_ye ]
   %byy = add i32 %y, %by
@@ -4231,7 +4240,16 @@ choose:
   br i1 %is_g, label %ret_m, label %write_out
 write_out:
   %is_c = icmp eq i32 %best_m, 2
-  br label %w_y
+  %opfl_e_dt = icmp eq i32 %dt, -1
+  %opfl_e_bw = icmp sge i32 %bw, 8
+  %opfl_e_bh = icmp sge i32 %bh, 8
+  %opfl_e_sz = and i1 %opfl_e_bw, %opfl_e_bh
+  %opfl_e_1 = and i1 %is_c, %opfl_e_dt
+  %do_opfl_e = and i1 %opfl_e_1, %opfl_e_sz
+  br i1 %do_opfl_e, label %run_opfl_e, label %w_y
+run_opfl_e:
+  call void @av2_inter_opfl_block_u8(ptr %lbuf, ptr %ref_io, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh)
+  ret i32 %best_m
 w_y:
   %wy = phi i32 [ 0, %write_out ], [ %wyn, %w_ye ]
   %wyy = add i32 %y, %wy

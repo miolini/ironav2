@@ -739,26 +739,32 @@ run_qt:
   %pay_cap = sub i64 %out_cap, 12
   %p_ethr = getelementptr inbounds %IronAv2GstEncCfg, ptr %st, i32 0, i32 0, i64 13
   %e_thr = load i32, ptr %p_ethr, align 4
-  ; 3-Layer Hierarchical QP: Keyframe (qp-44), L0 Golden (fc%8==0: qp-32), L1 Golden (fc%4==0: qp-20), regular P (qp+8)
+  ; 4-Layer Hierarchical QP: Key (qp-50), L0 (fc%16==0: qp-40), L1 (fc%8==0: qp-28), L2 (fc%4==0: qp-18), L3 P (qp+10)
   %is_key_q = icmp eq i32 %is_inter, 0
-  %qp_m70 = sub i32 %qp, 44
+  %qp_m70 = sub i32 %qp, 50
   %qp_lt16 = icmp slt i32 %qp_m70, 16
   %qp_k = select i1 %qp_lt16, i32 16, i32 %qp_m70
+  %fc_m16 = and i64 %fc, 15
+  %is_l00 = icmp eq i64 %fc_m16, 0
   %fc_m8 = and i64 %fc, 7
   %is_l0 = icmp eq i64 %fc_m8, 0
   %fc_m4 = and i64 %fc, 3
   %is_l1 = icmp eq i64 %fc_m4, 0
-  %qp_l0_0 = sub i32 %qp, 32
+  %qp_l00_0 = sub i32 %qp, 40
+  %qp_l00_lt = icmp slt i32 %qp_l00_0, 16
+  %qp_l00 = select i1 %qp_l00_lt, i32 16, i32 %qp_l00_0
+  %qp_l0_0 = sub i32 %qp, 28
   %qp_l0_lt = icmp slt i32 %qp_l0_0, 16
   %qp_l0 = select i1 %qp_l0_lt, i32 16, i32 %qp_l0_0
-  %qp_l1_0 = sub i32 %qp, 20
+  %qp_l1_0 = sub i32 %qp, 18
   %qp_l1_lt = icmp slt i32 %qp_l1_0, 16
   %qp_l1 = select i1 %qp_l1_lt, i32 16, i32 %qp_l1_0
-  %qp_l2_0 = add i32 %qp, 8
+  %qp_l2_0 = add i32 %qp, 10
   %qp_l2_gt = icmp sgt i32 %qp_l2_0, 255
   %qp_l2 = select i1 %qp_l2_gt, i32 255, i32 %qp_l2_0
   %qp_p1 = select i1 %is_l1, i32 %qp_l1, i32 %qp_l2
-  %qp_p = select i1 %is_l0, i32 %qp_l0, i32 %qp_p1
+  %qp_p2 = select i1 %is_l0, i32 %qp_l0, i32 %qp_p1
+  %qp_p = select i1 %is_l00, i32 %qp_l00, i32 %qp_p2
   %eff_qp = select i1 %is_key_q, i32 %qp_k, i32 %qp_p
   ; Quadratic quadtree split threshold from eff_qp (4..36)
   %sp_q2 = mul i32 %eff_qp, %eff_qp

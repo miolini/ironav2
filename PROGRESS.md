@@ -1250,3 +1250,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Separated `has_res` by block size (`64/32/16/8/4`), `has_hf2` by transform size (`dct32` vs `dct16`), `ref_mode` by block size (`64/32/<=16`), and gave `dct16` dedicated `TL/HR/VB` TXB8 CDF banks persisting via `primary_ref_frame`: **`-32.4 kbps` bit-exact**.
   - Reinvested into `P2 -23` in `ir/gst_ironav2.ll`.
   - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4990.4 kbps`**, **`VMAF=60.72`** (`+0.21`), **`SSIM=0.8704`**, **`PSNR=28.76 dB`**, GStreamer GPU decode **`70.6 fps`** (`+10.6 fps` above `60 fps` target).
+
+### M114 — Even-Odd Butterfly + Contiguous Cosine Matrix `av2_fdct32x32` / `av2_idct32x32` / `av2_idct32x32_8x8` -> **`88.9 fps` 1440p GPU Decode!**
+- **Date**: 2026-12-05
+- **Status**: Complete
+- **Files**: `mlir/transforms.mlir`
+- **Summary**:
+  - Replaced the `O(N²)` inner-loop `@dct32_coeff` calls (`24,576` calls/block) in `@av2_fdct32x32`, `@av2_idct32x32`, and `@av2_idct32x32_8x8` with a one-time precomputed contiguous `[n][j]` cosine matrix plus exact even/odd butterfly symmetry (`out[n] = even + odd`, `out[31-n] = even - odd`), cutting MACs in half and enabling LLVM NEON vectorization.
+  - Verified **100% bit-exact** on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4990.4 kbps`**, **`VMAF=60.72`**, **`SSIM=0.8704`**, **`PSNR=28.76 dB`**, while jumping GStreamer GPU decode from `70.6 fps` to **`88.9 fps`** (`+18.3 fps`, **`+28.9 fps` headroom above `60 fps`!**) and cutting encode time by `14%` (`95s -> 82s`).
+  - `make test`: **35/35 pass**.

@@ -102,3 +102,13 @@ After **every small task**:
      - Pure LLVM IR / MLIR implementation details and lowering passes
      - Multi-target compilation & native test verification results
      - Updated progress status
+
+---
+
+## 6. Local Toolchain, macOS Build Guardrails & Reference Data
+
+- **LLVM 23 Binary Path**: Always invoke Homebrew LLVM 23 explicitly via `/opt/homebrew/opt/llvm/bin/llvm-as` (and sibling tools in `/opt/homebrew/opt/llvm/bin/`) rather than relying on bare `llvm-as` on `PATH`.
+- **macOS ARM64 GStreamer Plugin Rebuild**: Always run `rm -f build/gst/libgstironav2.dylib` **before** `make gst`. Overwriting an existing signed `.dylib` in place triggers macOS AMFI codesign cache invalidation (`Killed: 9` / exit 137) at runtime.
+- **Real GPU / MLIR Execution**: When testing or benchmarking GStreamer decode/encode with GPU acceleration (`ironav2dec threads=8 gpu-accel=true`), verify that the MLIR / Apple Metal GPU compute path is actively invoked rather than silently falling back to CPU-only execution.
+- **Official AV2 Spec Reference Data**: Precomputed AV2 Spec v1.0.0 tables (`docs/all_tables.h`, 245 tables) and the specification PDF (`docs/av2.pdf`) are available locally in `docs/` and may be referenced or embedded into `.ll` / `.mlir` modules.
+- **Diagnostic Scripts**: Host `python3` does not have `numpy` installed; write any one-off diagnostic scripts (in scratch only — never codec code) using pure Python stdlib.

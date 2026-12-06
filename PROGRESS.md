@@ -1797,3 +1797,18 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
     - **PSNR**: `30.0831 dB` (`+0.0201 dB` vs M168, new all-time high)
     - **GStreamer GPU Decode**: `67.4 fps` (`+7.4 fps` above 60 fps target)
   - Verified `make test`: 35/35 native tests PASS.
+
+### M170 — Synchronized Column-Major 8x8 TXB & RDOQ Scan (`32x32` `TL`+`VB`, `16x16` `VB`) — Beats SVT-AV1 SSIM (`0.904786 >= 0.9047`) & Hits `76.1 fps`!
+- **Date**: 2026-12-06
+- **Status**: Complete
+- **Files**: `ir/txb_msac.ll`, `ir/quadtree_codec.ll`
+- **Summary**:
+  - Diagnosed via 32x32 DCT spectral error decomposition of both `I0` (`MidW`/`BotW`) and `P2` (`MidW`) against SVT-AV1 that `80-92%` of the remaining MSE gap lay exclusively in vertical-frequency `VB` (`r=8..15, c=0..7`) and `VB2` (`r=16..23, c=0..7`), where diagonal zig-zag scan placed vertical-frequency coefficients `(7,0)..(5,0)` past scan index 28-35 behind 20+ zeros, inflating EOB bit cost and causing diagonal RDOQ to over-prune real vertical detail.
+  - Added causal column-major 8x8 scan `@av2_txb_col_scan_8x8` and `@av2_txb_msac_encode_8x8_col` / `@av2_txb_msac_decode_8x8_col` in `ir/txb_msac.ll` (preserving 100% causal 5-neighbor `txb_nbr_sum` context) and synchronized `@qt_rdoq_opt_eob_8x8_scan` in `ir/quadtree_codec.ll` for `32x32` `TL` (`q32_8`), `32x32` `VB` (`q32_vb`), and `16x16` `VB` (`q16_vb`) with zero extra syntax bits.
+  - Verified 60f 1440p GStreamer GPU benchmark (`bench_gst_fast.sh m170_colscan_tl_vb 5000`):
+    - **Bitrate**: `4971.1 kbps` (`lvl=250`, `28.9 kbps` under 5000 kbps — 2 QP levels finer than M169!)
+    - **VMAF (even)**: `64.772` (`+0.222` above SVT-AV1 `64.55`)
+    - **SSIM**: **`0.904786`** (**`+0.002671` vs M169 — BEATS SVT-AV1 `0.9047`!**)
+    - **PSNR**: **`30.1897 dB`** (**`+0.1066 dB` vs M169 — only `0.0403 dB` from SVT-AV1 `30.23 dB`!**)
+    - **GStreamer GPU Decode**: **`76.1 fps`** (`+16.1 fps` above 60 fps target, new all-time high)
+  - Verified `make verify && make test`: all IR/MLIR verified, 35/35 native tests PASS.

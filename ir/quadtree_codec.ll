@@ -123,6 +123,12 @@ declare void @av2_txb_msac_decode_4x4(ptr, ptr, ptr)
 declare void @av2_txb8_cdfs_init(ptr, i32)
 declare void @av2_txb_msac_encode_8x8_ctx(ptr, ptr, ptr, i32)
 declare void @av2_txb_msac_decode_8x8_ctx(ptr, ptr, ptr, i32)
+declare void @av2_txb_msac_encode_8x8_col(ptr, ptr, ptr, i32)
+declare void @av2_txb_msac_decode_8x8_col(ptr, ptr, ptr, i32)
+declare void @av2_txb_msac_encode_8x8_row(ptr, ptr, ptr, i32)
+declare void @av2_txb_msac_decode_8x8_row(ptr, ptr, ptr, i32)
+declare void @av2_txb_msac_encode_8x8_sc(ptr, ptr, ptr, i32, i32)
+declare void @av2_txb_msac_decode_8x8_sc(ptr, ptr, ptr, i32, i32)
 declare void @av2_txb_msac_encode_4x4_ctx(ptr, ptr, ptr, i32)
 declare void @av2_txb_msac_decode_4x4_ctx(ptr, ptr, ptr, i32)
 
@@ -1756,8 +1762,85 @@ done:
   i32 63
 ]
 
+@qt_col_scan_8x8 = private unnamed_addr constant [64 x i32] [
+  i32 0,  i32 8,  i32 16, i32 24, i32 32, i32 40, i32 48, i32 56,
+  i32 1,  i32 9,  i32 17, i32 25, i32 33, i32 41, i32 49, i32 57,
+  i32 2,  i32 10, i32 18, i32 26, i32 34, i32 42, i32 50, i32 58,
+  i32 3,  i32 11, i32 19, i32 27, i32 35, i32 43, i32 51, i32 59,
+  i32 4,  i32 12, i32 20, i32 28, i32 36, i32 44, i32 52, i32 60,
+  i32 5,  i32 13, i32 21, i32 29, i32 37, i32 45, i32 53, i32 61,
+  i32 6,  i32 14, i32 22, i32 30, i32 38, i32 46, i32 54, i32 62,
+  i32 7,  i32 15, i32 23, i32 31, i32 39, i32 47, i32 55, i32 63
+]
+
+@qt_row_scan_8x8 = private unnamed_addr constant [64 x i32] [
+  i32 0,  i32 1,  i32 2,  i32 3,  i32 4,  i32 5,  i32 6,  i32 7,
+  i32 8,  i32 9,  i32 10, i32 11, i32 12, i32 13, i32 14, i32 15,
+  i32 16, i32 17, i32 18, i32 19, i32 20, i32 21, i32 22, i32 23,
+  i32 24, i32 25, i32 26, i32 27, i32 28, i32 29, i32 30, i32 31,
+  i32 32, i32 33, i32 34, i32 35, i32 36, i32 37, i32 38, i32 39,
+  i32 40, i32 41, i32 42, i32 43, i32 44, i32 45, i32 46, i32 47,
+  i32 48, i32 49, i32 50, i32 51, i32 52, i32 53, i32 54, i32 55,
+  i32 56, i32 57, i32 58, i32 59, i32 60, i32 61, i32 62, i32 63
+]
+
+define internal i32 @qt_pick_scan_8x8(ptr %q_buf) {
+entry:
+  br label %l
+l:
+  %i = phi i32 [ 0, %entry ], [ %in, %l ]
+  %ed = phi i32 [ 0, %entry ], [ %edn, %l ]
+  %ec = phi i32 [ 0, %entry ], [ %ecn, %l ]
+  %er = phi i32 [ 0, %entry ], [ %ern, %l ]
+  %pd = getelementptr inbounds [64 x i32], ptr @qt_scan_8x8, i32 0, i32 %i
+  %pc = getelementptr inbounds [64 x i32], ptr @qt_col_scan_8x8, i32 0, i32 %i
+  %pr = getelementptr inbounds [64 x i32], ptr @qt_row_scan_8x8, i32 0, i32 %i
+  %id = load i32, ptr %pd, align 4
+  %ic = load i32, ptr %pc, align 4
+  %ir = load i32, ptr %pr, align 4
+  %qd_p = getelementptr inbounds i32, ptr %q_buf, i32 %id
+  %qc_p = getelementptr inbounds i32, ptr %q_buf, i32 %ic
+  %qr_p = getelementptr inbounds i32, ptr %q_buf, i32 %ir
+  %vd = load i32, ptr %qd_p, align 4
+  %vc = load i32, ptr %qc_p, align 4
+  %vr = load i32, ptr %qr_p, align 4
+  %ip1 = add i32 %i, 1
+  %nzd = icmp ne i32 %vd, 0
+  %nzc = icmp ne i32 %vc, 0
+  %nzr = icmp ne i32 %vr, 0
+  %edn = select i1 %nzd, i32 %ip1, i32 %ed
+  %ecn = select i1 %nzc, i32 %ip1, i32 %ec
+  %ern = select i1 %nzr, i32 %ip1, i32 %er
+  %in = add i32 %i, 1
+  %cnd = icmp slt i32 %in, 64
+  br i1 %cnd, label %l, label %done
+done:
+  %c_lt_d = icmp slt i32 %ecn, %edn
+  %m1 = select i1 %c_lt_d, i32 1, i32 0
+  %b1 = select i1 %c_lt_d, i32 %ecn, i32 %edn
+  %r_lt_b = icmp slt i32 %ern, %b1
+  %m2 = select i1 %r_lt_b, i32 2, i32 %m1
+  ret i32 %m2
+}
+
+define internal ptr @qt_scan_ptr(i32 %sc_mode) alwaysinline {
+entry:
+  %is_c = icmp eq i32 %sc_mode, 1
+  %is_r = icmp eq i32 %sc_mode, 2
+  %p0 = select i1 %is_c, ptr @qt_col_scan_8x8, ptr @qt_scan_8x8
+  %p1 = select i1 %is_r, ptr @qt_row_scan_8x8, ptr %p0
+  ret ptr %p1
+}
+
 define internal void @qt_rdoq_opt_eob_8x8(
     ptr %c_raw, ptr %q_buf, i32 %c_stride, i32 %q_stride, i32 %dc_q, i32 %ac_q) {
+entry:
+  call void @qt_rdoq_opt_eob_8x8_scan(ptr %c_raw, ptr %q_buf, i32 %c_stride, i32 %q_stride, i32 %dc_q, i32 %ac_q, ptr @qt_scan_8x8)
+  ret void
+}
+
+define internal void @qt_rdoq_opt_eob_8x8_scan(
+    ptr %c_raw, ptr %q_buf, i32 %c_stride, i32 %q_stride, i32 %dc_q, i32 %ac_q, ptr %scan) {
 entry:
   %ac64 = sext i32 %ac_q to i64
   %ac2 = mul i64 %ac64, %ac64
@@ -1771,7 +1854,7 @@ find_eob:
 fe_l:
   %fi = phi i32 [ 0, %find_eob ], [ %fin, %fe_l ]
   %eob = phi i32 [ 0, %find_eob ], [ %eob_n, %fe_l ]
-  %pfs = getelementptr inbounds [64 x i32], ptr @qt_scan_8x8, i32 0, i32 %fi
+  %pfs = getelementptr inbounds i32, ptr %scan, i32 %fi
   %fpos = load i32, ptr %pfs, align 4
   %fr = lshr i32 %fpos, 3
   %fc = and i32 %fpos, 7
@@ -1800,7 +1883,7 @@ bk_l:
   %acc_r = phi i64 [ 0, %back_init ], [ %acc_rn, %bk_next ]
   %best_g = phi i64 [ 0, %back_init ], [ %best_gn, %bk_next ]
   %best_eob = phi i32 [ %eob_n, %back_init ], [ %best_eobn, %bk_next ]
-  %pbs = getelementptr inbounds [64 x i32], ptr @qt_scan_8x8, i32 0, i32 %si
+  %pbs = getelementptr inbounds i32, ptr %scan, i32 %si
   %bpos = load i32, ptr %pbs, align 4
   %br = lshr i32 %bpos, 3
   %bc = and i32 %bpos, 7
@@ -1909,7 +1992,7 @@ apply_chk:
 
 prune_l:
   %pi = phi i32 [ %best_eobn, %apply_chk ], [ %pin, %prune_l ]
-  %pps = getelementptr inbounds [64 x i32], ptr @qt_scan_8x8, i32 0, i32 %pi
+  %pps = getelementptr inbounds i32, ptr %scan, i32 %pi
   %ppos = load i32, ptr %pps, align 4
   %pr = lshr i32 %ppos, 3
   %pc = and i32 %ppos, 7
@@ -2616,7 +2699,7 @@ h32ye:
   %h32yc = icmp slt i32 %h32jn, 8
   br i1 %h32yc, label %h32y, label %rdoq32_go
 rdoq32_go:
-  call void @qt_rdoq_opt_eob_8x8(ptr %c32, ptr %q32_8, i32 32, i32 8, i32 %dc32, i32 %q32_ac)
+  call void @qt_rdoq_opt_eob_8x8_scan(ptr %c32, ptr %q32_8, i32 32, i32 8, i32 %dc32, i32 %q32_ac, ptr @qt_col_scan_8x8)
   %c32_hr_p  = getelementptr inbounds [1024 x i32], ptr %c32, i32 0, i32 8
   %c32_vb_p  = getelementptr inbounds [1024 x i32], ptr %c32, i32 0, i32 256
   %c32_br_p  = getelementptr inbounds [1024 x i32], ptr %c32, i32 0, i32 264
@@ -2625,7 +2708,7 @@ rdoq32_go:
   %c32_mr2_p = getelementptr inbounds [1024 x i32], ptr %c32, i32 0, i32 272
   %c32_mb2_p = getelementptr inbounds [1024 x i32], ptr %c32, i32 0, i32 520
   call void @qt_rdoq_opt_eob_8x8(ptr %c32_hr_p,  ptr %q32_hr,  i32 32, i32 8, i32 %q32_hf2, i32 %q32_hf2)
-  call void @qt_rdoq_opt_eob_8x8(ptr %c32_vb_p,  ptr %q32_vb,  i32 32, i32 8, i32 %q32_hf2, i32 %q32_hf2)
+  call void @qt_rdoq_opt_eob_8x8_scan(ptr %c32_vb_p,  ptr %q32_vb,  i32 32, i32 8, i32 %q32_hf2, i32 %q32_hf2, ptr @qt_col_scan_8x8)
   call void @qt_rdoq_opt_eob_8x8(ptr %c32_br_p,  ptr %q32_br,  i32 32, i32 8, i32 %q32_hf2, i32 %q32_hf2)
   call void @qt_rdoq_opt_eob_8x8(ptr %c32_hr2_p, ptr %q32_hr2, i32 32, i32 8, i32 %q32_hf3, i32 %q32_hf3)
   call void @qt_rdoq_opt_eob_8x8(ptr %c32_vb2_p, ptr %q32_vb2, i32 32, i32 8, i32 %q32_hf3, i32 %q32_hf3)
@@ -2783,7 +2866,7 @@ e32_keep32:
   %tl32_nhf = xor i1 %has_hf2_32, true
   %tl32_k1  = and i1 %hr32_en, %tl32_nhf
   %tl32_knz = zext i1 %tl32_k1 to i32
-  call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q32_8, ptr %p_txb8_e32, i32 %tl32_knz)
+  call void @av2_txb_msac_encode_8x8_col(ptr %enc, ptr %q32_8, ptr %p_txb8_e32, i32 %tl32_knz)
   br i1 %has_hf2_32, label %e32_hf2, label %e32_inv
 e32_hf2:
   %p_txbhf_e32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 17
@@ -2814,7 +2897,7 @@ e32_vb_go:
   %vb_k_e0 = and i1 %hr_is0_e, %no_br32_e
   %vb_k_e = and i1 %vb_k_e0, %no_hf3_e
   %vb_knz_e = zext i1 %vb_k_e to i32
-  call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q32_vb, ptr %p_txbvb_e32, i32 %vb_knz_e)
+  call void @av2_txb_msac_encode_8x8_col(ptr %enc, ptr %q32_vb, ptr %p_txbvb_e32, i32 %vb_knz_e)
   br i1 %has_br32_e, label %e32_br_go, label %e32_hf3_chk
 e32_br_go:
   %p_txbbr_e32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 30
@@ -3071,7 +3154,7 @@ p16_rdoq_hf:
   %c16_hr_p = getelementptr inbounds [256 x i32], ptr %c16, i32 0, i32 8
   %c16_vb_p = getelementptr inbounds [256 x i32], ptr %c16, i32 0, i32 128
   call void @qt_rdoq_opt_eob_8x8(ptr %c16_hr_p, ptr %q16_hr, i32 16, i32 8, i32 %q16_hf2, i32 %q16_hf2)
-  call void @qt_rdoq_opt_eob_8x8(ptr %c16_vb_p, ptr %q16_vb, i32 16, i32 8, i32 %q16_hf2, i32 %q16_hf2)
+  call void @qt_rdoq_opt_eob_8x8_scan(ptr %c16_vb_p, ptr %q16_vb, i32 16, i32 8, i32 %q16_hf2, i32 %q16_hf2, ptr @qt_col_scan_8x8)
   br label %p16_hs_y
 p16_hs_y:
   %hs16j = phi i32 [ 0, %p16_rdoq_hf ], [ %hs16jn, %p16_hs_ye ]
@@ -3118,7 +3201,7 @@ e16_hf2:
   %p_txbhf_e16 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 23
   %p_txbvb_e16 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 24
   call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q16_hr, ptr %p_txbhf_e16, i32 0)
-  call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q16_vb, ptr %p_txbvb_e16, i32 0)
+  call void @av2_txb_msac_encode_8x8_col(ptr %enc, ptr %q16_vb, ptr %p_txbvb_e16, i32 0)
   br label %e16_dq
 e16_dq:
   call void @av2_dequantize16x16(ptr %q16, ptr %dq16, i32 %dc16, i32 %q16_ac)
@@ -3712,7 +3795,7 @@ d32_keep32:
   %dtl32_hsk = icmp ne i32 %known_nz, 0
   %dtl32_k1  = and i1 %dtl32_hsk, %dtl32_nhf
   %dtl32_knz = zext i1 %dtl32_k1 to i32
-  call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q32_8_d, ptr %p_txb8_d32, i32 %dtl32_knz)
+  call void @av2_txb_msac_decode_8x8_col(ptr %dec, ptr %q32_8_d, ptr %p_txb8_d32, i32 %dtl32_knz)
   br i1 %dhas_hf2_32, label %dec32_hf2, label %dec32_z2
 dec32_hf2:
   %p_txbhf_d32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 17
@@ -3741,7 +3824,7 @@ d32_vb_go:
   %vb_k_d0 = and i1 %hr_is0_d, %no_br32_d
   %vb_k_d = and i1 %vb_k_d0, %no_hf3_d
   %vb_knz_d = zext i1 %vb_k_d to i32
-  call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q32_vb_d, ptr %p_txbvb_d32, i32 %vb_knz_d)
+  call void @av2_txb_msac_decode_8x8_col(ptr %dec, ptr %q32_vb_d, ptr %p_txbvb_d32, i32 %vb_knz_d)
   br i1 %dhas_br32, label %d32_br_go, label %d32_br_z
 d32_br_go:
   %p_txbbr_d32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 30
@@ -3992,7 +4075,7 @@ dec16_hf2:
   %p_txbhf_d16 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 23
   %p_txbvb_d16 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 24
   call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q16_hr_d, ptr %p_txbhf_d16, i32 0)
-  call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q16_vb_d, ptr %p_txbvb_d16, i32 0)
+  call void @av2_txb_msac_decode_8x8_col(ptr %dec, ptr %q16_vb_d, ptr %p_txbvb_d16, i32 0)
   br label %dec16_unpack
 dec16_z2:
   call void @llvm.memset.p0.i64(ptr align 16 %q16_hr_d, i8 0, i64 256, i1 false)

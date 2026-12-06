@@ -1231,3 +1231,13 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
     - Directional `base_eob[8]`, directional `br_ctx[11]`, and AV2 adaptive MSB `eob_extra_cdf[6]`.
   - Total pure bit-exact entropy savings: **`~-150 kbps`**, reinvested into `P2 -21 / L2 -24 / L1 -32` anchor QPs in `ir/gst_ironav2.ll`.
   - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4988.7 kbps`**, **`VMAF=60.31`** (`+1.55` over M110, `+10.31` over session baseline!), **`SSIM=0.8695`**, **`PSNR=28.73 dB`**, GStreamer GPU decode **`68.6 fps`** (`+8.6 fps` above `60 fps` target).
+
+### M112 — AV2 Section 7.21 `primary_ref_frame` Per-Tile Temporal CDF Persistence & Separate X/Y `MV_CLASS`/`MV_SIGN` -> **`60.51 VMAF / 0.8700 SSIM`**!
+- **Date**: 2026-12-05
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`, `ir/gst_ironav2.ll`
+- **Summary**:
+  - Implemented AV2 Section 7.21 `primary_ref_frame` per-tile temporal CDF persistence (`@qt_cdf_load_persist` / `@qt_cdf_save_persist`) across all parallel tiles (`P2 -> P2`, `B1 -> B1`, separate Luma & Chroma banks, reset on every keyframe): **`-20.1 kbps` bit-exact**.
+  - Added separate X vs Y `MV_CLASS` and `MV_SIGN` CDFs for both `ref0` and `ref1` in `@qt_enc_mv_pair` / `@qt_dec_mv_pair`: **`-8.8 kbps` bit-exact**.
+  - Reinvested `-28.9 kbps` bit-exact savings into `P2 -22` in `ir/gst_ironav2.ll`.
+  - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4998.5 kbps`**, **`VMAF=60.51`** (`+0.20`), **`SSIM=0.8700`** (first `0.870+` SSIM!), **`PSNR=28.75 dB`**, GStreamer GPU decode **`67.2 fps`**, `make test` **35/35 pass**.

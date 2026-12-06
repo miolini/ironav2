@@ -5879,6 +5879,121 @@ done:
   ret void
 }
 
+; Cross-Tile Horizontal Seam Deblocking (<16 x i16> SIMD on y = step_h, 2*step_h, ...)
+define internal void @qt_deblock_seams_plane(ptr %buf, i32 %w, i32 %h, i32 %step_h, i32 %qstep) {
+entry:
+  %ok_sh = icmp sge i32 %step_h, 4
+  %h_m2 = sub i32 %h, 2
+  %ok_h = icmp slt i32 %step_h, %h_m2
+  %ok = and i1 %ok_sh, %ok_h
+  br i1 %ok, label %prep, label %done
+prep:
+  %t0 = sdiv i32 %qstep, 3
+  %thresh = call i32 @qt_clamp(i32 %t0, i32 6, i32 36)
+  %th2 = lshr i32 %thresh, 1
+  %l0 = lshr i32 %qstep, 3
+  %lim = call i32 @qt_clamp(i32 %l0, i32 2, i32 16)
+  %nlim = sub i32 0, %lim
+  %th16 = trunc i32 %thresh to i16
+  %th2_16 = trunc i32 %th2 to i16
+  %lim16 = trunc i32 %lim to i16
+  %nlim16 = trunc i32 %nlim to i16
+  %v_th0 = insertelement <16 x i16> poison, i16 %th16, i32 0
+  %v_th = shufflevector <16 x i16> %v_th0, <16 x i16> poison, <16 x i32> zeroinitializer
+  %v_th20 = insertelement <16 x i16> poison, i16 %th2_16, i32 0
+  %v_th2 = shufflevector <16 x i16> %v_th20, <16 x i16> poison, <16 x i32> zeroinitializer
+  %v_lim0 = insertelement <16 x i16> poison, i16 %lim16, i32 0
+  %v_lim = shufflevector <16 x i16> %v_lim0, <16 x i16> poison, <16 x i32> zeroinitializer
+  %v_nlim0 = insertelement <16 x i16> poison, i16 %nlim16, i32 0
+  %v_nlim = shufflevector <16 x i16> %v_nlim0, <16 x i16> poison, <16 x i32> zeroinitializer
+  %w_v = and i32 %w, -16
+  %has_hv = icmp sgt i32 %w_v, 0
+  br label %h_y
+h_y:
+  %hy = phi i32 [ %step_h, %prep ], [ %hyn, %h_ye ]
+  %hym2 = sub i32 %hy, 2
+  %hym1 = sub i32 %hy, 1
+  %hyp1 = add i32 %hy, 1
+  %rm2 = mul i32 %hym2, %w
+  %rm1 = mul i32 %hym1, %w
+  %r0  = mul i32 %hy, %w
+  %rp1 = mul i32 %hyp1, %w
+  br i1 %has_hv, label %h_xv, label %h_ye
+h_xv:
+  %hxv = phi i32 [ 0, %h_y ], [ %hxvn, %h_xv ]
+  %hm2v = add i32 %rm2, %hxv
+  %hm1v = add i32 %rm1, %hxv
+  %h0v  = add i32 %r0,  %hxv
+  %vhp1 = add i32 %rp1, %hxv
+  %vpp1 = getelementptr inbounds i8, ptr %buf, i32 %hm2v
+  %vpp0 = getelementptr inbounds i8, ptr %buf, i32 %hm1v
+  %vpq0 = getelementptr inbounds i8, ptr %buf, i32 %h0v
+  %vpq1 = getelementptr inbounds i8, ptr %buf, i32 %vhp1
+  %vp1_8 = load <16 x i8>, ptr %vpp1, align 1
+  %vp0_8 = load <16 x i8>, ptr %vpp0, align 1
+  %vq0_8 = load <16 x i8>, ptr %vpq0, align 1
+  %vq1_8 = load <16 x i8>, ptr %vpq1, align 1
+  %hvp1 = zext <16 x i8> %vp1_8 to <16 x i16>
+  %vp0 = zext <16 x i8> %vp0_8 to <16 x i16>
+  %vq0 = zext <16 x i8> %vq0_8 to <16 x i16>
+  %vq1 = zext <16 x i8> %vq1_8 to <16 x i16>
+  %vd0 = sub <16 x i16> %vq0, %vp0
+  %vad0 = call <16 x i16> @llvm.abs.v16i16(<16 x i16> %vd0, i1 false)
+  %hvm0 = icmp slt <16 x i16> %vad0, %v_th
+  %vdp = sub <16 x i16> %hvp1, %vp0
+  %vdq = sub <16 x i16> %vq1, %vq0
+  %vadp = call <16 x i16> @llvm.abs.v16i16(<16 x i16> %vdp, i1 false)
+  %vadq = call <16 x i16> @llvm.abs.v16i16(<16 x i16> %vdq, i1 false)
+  %hvm1 = icmp slt <16 x i16> %vadp, %v_th2
+  %hvm2 = icmp slt <16 x i16> %vadq, %v_th2
+  %hvm12 = and <16 x i1> %hvm1, %hvm2
+  %hvm = and <16 x i1> %hvm0, %hvm12
+  %vt3 = mul <16 x i16> %vd0, splat (i16 3)
+  %vdq1 = sub <16 x i16> %vq1, %hvp1
+  %vnum = sub <16 x i16> %vt3, %vdq1
+  %vnum4 = add <16 x i16> %vnum, splat (i16 4)
+  %vsh = ashr <16 x i16> %vnum4, splat (i16 3)
+  %vcl0 = call <16 x i16> @llvm.smax.v16i16(<16 x i16> %vsh, <16 x i16> %v_nlim)
+  %vcl = call <16 x i16> @llvm.smin.v16i16(<16 x i16> %vcl0, <16 x i16> %v_lim)
+  %vdl = select <16 x i1> %hvm, <16 x i16> %vcl, <16 x i16> zeroinitializer
+  %vdl2 = ashr <16 x i16> %vdl, splat (i16 1)
+  %vp0a = add <16 x i16> %vp0, %vdl
+  %vq0a = sub <16 x i16> %vq0, %vdl
+  %vp1a = add <16 x i16> %hvp1, %vdl2
+  %vq1a = sub <16 x i16> %vq1, %vdl2
+  %vp0b = call <16 x i8> @qt_clamp255_v16(<16 x i16> %vp0a)
+  %vq0b = call <16 x i8> @qt_clamp255_v16(<16 x i16> %vq0a)
+  %vp1b = call <16 x i8> @qt_clamp255_v16(<16 x i16> %vp1a)
+  %vq1b = call <16 x i8> @qt_clamp255_v16(<16 x i16> %vq1a)
+  store <16 x i8> %vp0b, ptr %vpp0, align 1
+  store <16 x i8> %vq0b, ptr %vpq0, align 1
+  store <16 x i8> %vp1b, ptr %vpp1, align 1
+  store <16 x i8> %vq1b, ptr %vpq1, align 1
+  %hxvn = add i32 %hxv, 16
+  %hxvc = icmp slt i32 %hxvn, %w_v
+  br i1 %hxvc, label %h_xv, label %h_ye
+h_ye:
+  %hyn = add i32 %hy, %step_h
+  %hyc = icmp slt i32 %hyn, %h_m2
+  br i1 %hyc, label %h_y, label %done
+done:
+  ret void
+}
+
+define void @av2_qt_deblock_tile_seams(
+    ptr %ry, ptr %ru, ptr %rv,
+    i32 %w, i32 %h, i32 %step_h, i32 %base_q) {
+entry:
+  %qstep = call i32 @av2_qindex_to_step(i32 %base_q)
+  %cw = lshr i32 %w, 1
+  %ch = lshr i32 %h, 1
+  %c_sh = lshr i32 %step_h, 1
+  call void @qt_deblock_seams_plane(ptr %ry, i32 %w, i32 %h, i32 %step_h, i32 %qstep)
+  call void @qt_deblock_seams_plane(ptr %ru, i32 %cw, i32 %ch, i32 %c_sh, i32 %qstep)
+  call void @qt_deblock_seams_plane(ptr %rv, i32 %cw, i32 %ch, i32 %c_sh, i32 %qstep)
+  ret void
+}
+
 ; ============================================================================
 ; Intra Keyframe Quadtree Encoder & Decoder (Planar Pred + Coarse 4x4 DCT)
 ; ============================================================================

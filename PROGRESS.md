@@ -1543,3 +1543,14 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `make test`: **35/35 native ARM64 tests passing**.
 - **Next**:
   - Continue stacking high-ROI AV2 coding tools (e.g., `TX_64X64` orthonormal scaling, `INTERINTRA` directional V/H/DC modes, `ADST`/`FlipADST` transform types, and `SB128` superblock) to close the remaining `-0.420 dB` PSNR and `-0.0117` SSIM gap to SVT-AV1 parity.
+
+### Milestone 145 — Cached Multi-Tile Snapshot Buffers & `<16 x i16>` SIMD Cross-Tile Seam Deblocking (`86.1 fps` GStreamer 1440p Decode) (PASS)
+- **Files modified**: `ir/avm_v15_mt.ll`, `ir/quadtree_codec.ll`, `PROGRESS.md`.
+- **Implementation**:
+  - Replaced per-frame 5.5 MB `malloc`/`free` snapshot allocations in `@av2_qt_decode_yuv420_frame_mt_ref` and `@av2_qt_encode_yuv420_frame_mt_ref` with persistent reusable buffers (`@g_qt_dec_snap_ptr`/`@g_qt_dec_snap_cap`, `@g_qt_enc_snap_ptr`/`@g_qt_enc_snap_cap`) to eliminate per-frame macOS `mmap`/`munmap` syscalls and soft page faults, and skipped the 5.5 MB snapshot `memcpy` on I-frames in the MT decoder.
+  - Added `<16 x i16>` SIMD `@qt_deblock_seams_plane` and exported `@av2_qt_deblock_tile_seams` in `ir/quadtree_codec.ll`, invoked after tile join on both encoder and decoder in `ir/avm_v15_mt.ll` to filter all horizontal tile seams (`y = step_h, 2*step_h, ...`) bit-identically with zero bitstream overhead.
+- **Verification**:
+  - Full 60-frame 1440p `bench_gst_fast.sh` (`<= 5000 kbps`): **`4986.7 kbps (lvl=238, gst_dec=86.1 fps, +21.9 fps!) | VMAF=64.70 | SSIM=0.893024 | PSNR=29.809 dB`**.
+  - `make test`: **35/35 native ARM64 tests passing**.
+- **Next**:
+  - Leverage the `+26.1 fps` decode headroom above 60 fps to close the remaining `-0.42 dB` Luma Y-PSNR and `-0.0117` SSIM gap to SVT-AV1 via higher-ROI coding tools (full-pixel SIMD ME, distance-weighted `INTERINTRA` / `WEDGE`, `ADST`/`FlipADST`, and `SB128` / `Delta-Q`).

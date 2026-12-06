@@ -58,6 +58,7 @@ declare i64 @av2_qt_encode_yuv420_frame_ref(ptr, ptr, ptr, ptr, ptr, ptr, ptr, p
 declare i32 @av2_qt_decode_yuv420_frame_ref(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32)
 declare i64 @av2_qt_encode_yuv420_tile_ref(ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, i32, i32, i32, i32, i32, i32, ptr, i64)
 declare i32 @av2_qt_decode_yuv420_tile_ref(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, i32, i32)
+declare void @av2_qt_deblock_tile_seams(ptr, ptr, ptr, i32, i32, i32, i32)
 
 ; 128-byte cache-line-aligned job descriptor
 %AvmMtJob = type {
@@ -1807,6 +1808,10 @@ entry:
 
 @g_qt_enc_tmp_ptr = internal global ptr null, align 8
 @g_qt_enc_tmp_cap = internal global i64 0, align 8
+@g_qt_enc_snap_ptr = internal global ptr null, align 8
+@g_qt_enc_snap_cap = internal global i64 0, align 8
+@g_qt_dec_snap_ptr = internal global ptr null, align 8
+@g_qt_dec_snap_cap = internal global i64 0, align 8
 
 define i64 @av2_qt_encode_yuv420_frame_mt(
     ptr %y_src, ptr %u_src, ptr %v_src,
@@ -1893,7 +1898,18 @@ have_tmp:
   %fc_sz = mul i64 %cw64, %ch64_s
   %fc_sz2 = shl i64 %fc_sz, 1
   %ff_sz = add i64 %fy_sz, %fc_sz2
-  %psnap = call ptr @malloc(i64 %ff_sz)
+  %es_cap = load i64, ptr @g_qt_enc_snap_cap, align 8
+  %es_ptr = load ptr, ptr @g_qt_enc_snap_ptr, align 8
+  %es_ok = icmp uge i64 %es_cap, %ff_sz
+  br i1 %es_ok, label %have_esnap, label %grow_esnap
+grow_esnap:
+  call void @free(ptr %es_ptr)
+  %new_es = call ptr @malloc(i64 %ff_sz)
+  store ptr %new_es, ptr @g_qt_enc_snap_ptr, align 8
+  store i64 %ff_sz, ptr @g_qt_enc_snap_cap, align 8
+  br label %have_esnap
+have_esnap:
+  %psnap = phi ptr [ %es_ptr, %have_tmp ], [ %new_es, %grow_esnap ]
   %psnap_u = getelementptr inbounds i8, ptr %psnap, i64 %fy_sz
   %psnap_v = getelementptr inbounds i8, ptr %psnap_u, i64 %fc_sz
   %isi_p0 = and i32 %is_inter, 1
@@ -2013,7 +2029,7 @@ tjoin_b:
 
 pack_hdr:
   call void @ironav2_metal_me_clear()
-  call void @free(ptr %psnap)
+  call void @av2_qt_deblock_tile_seams(ptr %ry_io, ptr %ru_io, ptr %rv_io, i32 %w, i32 %h, i32 %step_h, i32 %base_q)
   ; Header: [0]=0xFE, [1]=ntiles, [2..3]=step_h (u16 LE), [4..4+4*ntiles-1]=tile_len[t] (u32 LE)
   store i8 -2, ptr %out_buf, align 1
   %nt8 = trunc i32 %ntiles to i8
@@ -2149,20 +2165,40 @@ mt_dec:
   %dfc_sz = mul i64 %cw64, %dch64
   %dfc_sz2 = shl i64 %dfc_sz, 1
   %dff_sz = add i64 %dfy_sz, %dfc_sz2
-  %dsnap = call ptr @malloc(i64 %dff_sz)
+  %ds_cap = load i64, ptr @g_qt_dec_snap_cap, align 8
+  %ds_ptr = load ptr, ptr @g_qt_dec_snap_ptr, align 8
+  %ds_ok = icmp uge i64 %ds_cap, %dff_sz
+  br i1 %ds_ok, label %have_dsnap, label %grow_dsnap
+grow_dsnap:
+  call void @free(ptr %ds_ptr)
+  %new_ds = call ptr @malloc(i64 %dff_sz)
+  store ptr %new_ds, ptr @g_qt_dec_snap_ptr, align 8
+  store i64 %dff_sz, ptr @g_qt_dec_snap_cap, align 8
+  br label %have_dsnap
+have_dsnap:
+  %dsnap = phi ptr [ %ds_ptr, %mt_dec ], [ %new_ds, %grow_dsnap ]
   %dsnap_u = getelementptr inbounds i8, ptr %dsnap, i64 %dfy_sz
   %dsnap_v = getelementptr inbounds i8, ptr %dsnap_u, i64 %dfc_sz
+  %p_t0_fl = getelementptr inbounds i8, ptr %in_buf, i64 %hdr_sz
+  %t0_fl8 = load i8, ptr %p_t0_fl, align 1
+  %t0_fl = zext i8 %t0_fl8 to i32
+  %t0_isp = and i32 %t0_fl, 1
+  %need_dsnap = icmp ne i32 %t0_isp, 0
+  br i1 %need_dsnap, label %cp_dsnap, label %init_dtasks
+cp_dsnap:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %dsnap, ptr align 1 %ry_io, i64 %dfy_sz, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %dsnap_u, ptr align 1 %ru_io, i64 %dfc_sz, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %dsnap_v, ptr align 1 %rv_io, i64 %dfc_sz, i1 false)
+  br label %init_dtasks
+init_dtasks:
   %tasks = alloca [16 x %QtDecTileTask], align 8
   %tids  = alloca [16 x ptr], align 8
   %use_pth = icmp sgt i32 %nthreads, 1
   br label %dspawn
 
 dspawn:
-  %t = phi i32 [ 0, %mt_dec ], [ %t_n, %dspawn_next ]
-  %off = phi i64 [ %hdr_sz, %mt_dec ], [ %off_n, %dspawn_next ]
+  %t = phi i32 [ 0, %init_dtasks ], [ %t_n, %dspawn_next ]
+  %off = phi i64 [ %hdr_sz, %init_dtasks ], [ %off_n, %dspawn_next ]
   %td = icmp sge i32 %t, %ntiles
   br i1 %td, label %drun0, label %dspawn_b
 
@@ -2261,6 +2297,10 @@ djoin_b:
   br label %djoin
 
 ddone:
-  call void @free(ptr %dsnap)
+  %q_off = add i64 %hdr_sz, 1
+  %p_t0_q = getelementptr inbounds i8, ptr %in_buf, i64 %q_off
+  %t0_q8 = load i8, ptr %p_t0_q, align 1
+  %t0_q = zext i8 %t0_q8 to i32
+  call void @av2_qt_deblock_tile_seams(ptr %ry_io, ptr %ru_io, ptr %rv_io, i32 %w, i32 %h, i32 %step_h, i32 %t0_q)
   ret i32 0
 }

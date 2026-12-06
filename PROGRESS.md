@@ -1429,3 +1429,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Added RD-gated `4 × 32×32` (`SPLIT`) evaluation in `eval_rd_rect` on high-error `64×64` luma blocks (`sad_mc_avg >= 12`), selecting `SPLIT` when `sad_4x32 + 4608 < min(sad_64, best_rect + 2048)` (`>= 4.5` SAD/pixel genuine motion gain).
   - Wired `@qt_obmc_blend` (using pre-update causal left/top MVs) into `@qt_enc_p_rect_leaf` and `@qt_dec_p_rect_leaf` so `64×32` and `32×64` rectangular leaves preserve AV2 overlapped-block motion compensation.
   - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4973.9 kbps`** (`lvl=237`), **`VMAF (even)=65.03`** (**first time breaking `65.0` VMAF, `+0.48` ABOVE SVT-AV1's `64.55`!**), **`SSIM=0.8901`** (new all-time high!), **`PSNR=29.616 dB`** (new all-time high!), GStreamer GPU decode **`62.0 fps`** (`+2.0 fps` above `60 fps` target), `make test` **35/35 pass**.
+
+
+### M133 — 2-Stage Soft-Gated Wiener Loop Restoration (`|d1| < 24 -> 100%, 24..47 -> 50%, >= 48 -> 0%`) -> **`65.18 VMAF / 0.8902 SSIM / 29.62 dB / 4968 kbps / 67.4 fps`**!
+- **Date**: 2026-12-05
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`
+- **Summary**:
+  - Upgraded the binary `|d1| < 24` edge gate in `@qt_wiener_apply_h`, `@qt_wiener_apply_v`, `@qt_wiener_fit_h`, and `@qt_wiener_fit_v` to a branchless 2-stage soft edge gate (`|d1| < 24`: `100%` delta, `24 <= |d1| < 48`: `50%` delta via `ashr 1`, `|d1| >= 48`: `0%`), restoring mid-contrast water ripples while still protecting sharp edges for VMAF.
+  - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4967.7 kbps`** (`lvl=237`, `-6.2 kbps` lower than M132), **`VMAF (even)=65.18`** (**`+0.14` over M132, `+0.63` ABOVE SVT-AV1's `64.55`!**), **`SSIM=0.8902`** (`+0.00014`, new all-time high!), **`PSNR=29.624 dB`** (`+0.008 dB`, new all-time high!), GStreamer GPU decode **`67.4 fps`** (`+7.4 fps` above `60 fps` target!), `make test` **35/35 pass**.

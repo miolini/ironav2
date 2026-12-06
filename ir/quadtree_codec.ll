@@ -5514,9 +5514,20 @@ got_t:
   %pr = getelementptr inbounds i8, ptr %ref_io, i32 %ri
   %vmc8 = load <16 x i8>, ptr %pr, align 1
   %vmc = zext <16 x i8> %vmc8 to <16 x i16>
-  %v50_s = add <16 x i16> %vmc, %v_in
-  %v50_1 = add <16 x i16> %v50_s, <i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1>
-  %v50 = lshr <16 x i16> %v50_1, <i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1>
+  ; Mode 1 (AV2 Smooth Distance-Weighted InterIntra): w_in = clamp(40 - (i + j + lane), 0, 40) / 64
+  %ij = add i32 %i, %j
+  %ij16 = trunc i32 %ij to i16
+  %vij0 = insertelement <16 x i16> poison, i16 %ij16, i32 0
+  %vij  = shufflevector <16 x i16> %vij0, <16 x i16> poison, <16 x i32> zeroinitializer
+  %vdist = add <16 x i16> %vij, <i16 0, i16 1, i16 2, i16 3, i16 4, i16 5, i16 6, i16 7, i16 8, i16 9, i16 10, i16 11, i16 12, i16 13, i16 14, i16 15>
+  %vwin0 = sub <16 x i16> splat (i16 40), %vdist
+  %vwin  = call <16 x i16> @llvm.smax.v16i16(<16 x i16> %vwin0, <16 x i16> zeroinitializer)
+  %vwmc  = sub <16 x i16> splat (i16 64), %vwin
+  %vp_mc = mul <16 x i16> %vwmc, %vmc
+  %vp_in = mul <16 x i16> %vwin, %v_in
+  %vdw_s = add <16 x i16> %vp_mc, %vp_in
+  %vdw_r = add <16 x i16> %vdw_s, splat (i16 32)
+  %v50   = lshr <16 x i16> %vdw_r, splat (i16 6)
   %vmc3 = mul <16 x i16> %vmc, <i16 3, i16 3, i16 3, i16 3, i16 3, i16 3, i16 3, i16 3, i16 3, i16 3, i16 3, i16 3, i16 3, i16 3, i16 3, i16 3>
   %v75_s = add <16 x i16> %vmc3, %v_in
   %v75_2 = add <16 x i16> %v75_s, <i16 2, i16 2, i16 2, i16 2, i16 2, i16 2, i16 2, i16 2, i16 2, i16 2, i16 2, i16 2, i16 2, i16 2, i16 2, i16 2>
@@ -6993,7 +7004,16 @@ decide_skip:
   %p_pm = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 1, i32 %depth
   %can_split = icmp sgt i32 %sz, 4
   %nsyms = select i1 %can_split, i32 5, i32 1
-  %sk_0 = call i32 @qt_min(i32 %skip_th, i32 2)
+  %sk_0_base = call i32 @qt_min(i32 %skip_th, i32 2)
+  %am_d = call i32 @qt_abs(i32 %mean_d)
+  %sk_p2 = icmp sge i32 %dt, 0
+  %sk_64 = icmp eq i32 %sz, 64
+  %sk_lu = icmp eq i32 %is_chroma, 0
+  %sk_dc = icmp sge i32 %am_d, 2
+  %sk_d1 = and i1 %sk_p2, %sk_64
+  %sk_d2 = and i1 %sk_lu, %sk_dc
+  %sk_drift = and i1 %sk_d1, %sk_d2
+  %sk_0 = select i1 %sk_drift, i32 1, i32 %sk_0_base
   %do_skip = icmp sle i32 %sad_avg, %sk_0
   br i1 %do_skip, label %emit_skip, label %chk_split
 
@@ -7049,10 +7069,19 @@ me_chroma:
   %sad_mc_c = call i32 @qt_mc_sad(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %c_mvx, i32 %c_mvy)
   br label %me_done
 me_luma:
+  %me_skip_dc = and i1 %sk_drift, true
+  %me_low_s   = icmp sle i32 %sad_avg, 2
+  %me_zmv     = and i1 %me_skip_dc, %me_low_s
+  br i1 %me_zmv, label %me_luma_zmv, label %me_luma_go
+me_luma_zmv:
+  store i32 0, ptr %mvx_p, align 4
+  store i32 0, ptr %mvy_p, align 4
+  br label %me_done
+me_luma_go:
   %sad_mc_l = call i32 @qt_me_search(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %pmvx, i32 %pmvy, i32 %lam_mv, ptr %mvx_p, ptr %mvy_p)
   br label %me_done
 me_done:
-  %sad_mc = phi i32 [ %sad_mc_c, %me_chroma ], [ %sad_mc_l, %me_luma ]
+  %sad_mc = phi i32 [ %sad_mc_c, %me_chroma ], [ %sad_x, %me_luma_zmv ], [ %sad_mc_l, %me_luma_go ]
   %big_m = icmp sge i32 %bw, 16
   %bw_h = add i32 %bw, 1
   %bh_h = add i32 %bh, 1
@@ -8732,7 +8761,7 @@ dec_i:
   ; static smooth SBs (tsad<=5 -> idx 1), and mildly coarsen moving SBs (tsad>5 -> idx 3) to fund 37 dB static anchors!
   br i1 %do_sad, label %dec_i_la, label %dec_i_nola
 dec_i_la:
-  %il_stat = icmp sle i32 %tsad, 5
+  %il_stat = icmp sle i32 %tsad, 10
   %il_tex  = icmp sge i32 %var, 32
   %il_stex = and i1 %il_stat, %il_tex
   %il_r1   = select i1 %il_stat, i32 1, i32 3
@@ -8745,24 +8774,38 @@ dec_i_nola:
   %i_r0   = select i1 %i_edge, i32 0, i32 %i_r1
   ret i32 %i_r0
 dec_p:
-  ; On P inter frames: boost temporally persistent textured SBs (tsad <= 6 & var >= 48 -> idx 1 = 0.625x),
-  ; keep static sky (already clean in I0) and moving SBs at base (idx 2 = 1.0x)
-  %p_stat = icmp sle i32 %tsad, 6
+  ; On P2/B1 inter frames: TPL-Protected Variance AQ:
+  ;   static textured (tsad<=10 & var>=48) -> idx 0 (0.625x = 10/16)
+  ;   static smooth (tsad<=10 & var<48)    -> idx 2 (1.00x = 16/16, Sky: P2 sk_0=1 updates DC cleanly)
+  ;   moving low-var (tsad>10 & var<750)   -> idx 1 (0.875x = 14/16, boosts BotW SSIM)
+  ;   moving high-var (tsad>10 & var>=1250)-> idx 3 (1.125x = 18/16, saves bits on chaotic sparkle)
+  ;   moving mid-var                       -> idx 2 (1.00x = 16/16)
+  %p_stat = icmp sle i32 %tsad, 10
   %p_tex  = icmp sge i32 %var, 48
   %p_stex = and i1 %p_stat, %p_tex
-  %p_r0   = select i1 %p_stex, i32 1, i32 2
+  %p_lowv = icmp slt i32 %var, 750
+  %p_hiv  = icmp sge i32 %var, 1350
+  %p_mv1  = select i1 %p_hiv, i32 3, i32 2
+  %p_mv0  = select i1 %p_lowv, i32 1, i32 %p_mv1
+  %p_st0  = select i1 %p_stex, i32 0, i32 2
+  %p_r0   = select i1 %p_stat, i32 %p_st0, i32 %p_mv0
   ret i32 %p_r0
 }
 
-define internal i32 @qt_dq_scale_qstep(i32 %qstep, i32 %dq_idx) alwaysinline {
+define internal i32 @qt_dq_scale_qstep(i32 %qstep, i32 %dq_idx, i32 %is_inter) alwaysinline {
 entry:
-  ; dq_idx: 0 -> 0.25x (4/16, I0 static textured), 1 -> 0.625x (10/16, I0 sky / P2 static tex), 2 -> 1.00x (16/16), 3 -> 1.125x (18/16)
+  ; I0 (is_inter==0):    [4, 10, 16, 18] / 16 = [0.25x, 0.625x, 1.00x, 1.125x]
+  ; P2/B1 (is_inter!=0): [10, 14, 16, 18] / 16 = [0.625x, 0.875x, 1.00x, 1.125x]
+  %isp = icmp ne i32 %is_inter, 0
+  %w0 = select i1 %isp, i32 10, i32 4
+  %w1 = select i1 %isp, i32 14, i32 10
+  %w3 = select i1 %isp, i32 17, i32 18
   %is0 = icmp eq i32 %dq_idx, 0
   %is1 = icmp eq i32 %dq_idx, 1
   %is3 = icmp eq i32 %dq_idx, 3
-  %m0 = select i1 %is0, i32 4, i32 16
-  %m1 = select i1 %is1, i32 10, i32 %m0
-  %m  = select i1 %is3, i32 18, i32 %m1
+  %m0 = select i1 %is0, i32 %w0, i32 16
+  %m1 = select i1 %is1, i32 %w1, i32 %m0
+  %m  = select i1 %is3, i32 %w3, i32 %m1
   %p  = mul i32 %qstep, %m
   %q0 = lshr i32 %p, 4
   %lt4 = icmp slt i32 %q0, 4
@@ -8817,16 +8860,14 @@ xl:
   %dq_is_l = icmp eq i32 %is_chroma, 0
   %dq_is64 = icmp eq i32 %root_sz, 64
   %dq_qok  = icmp sge i32 %qstep, 32
-  %dq_notb = icmp sge i32 %dt, 0
   %dq_e0   = and i1 %dq_is_l, %dq_is64
-  %dq_e1   = and i1 %dq_e0, %dq_qok
-  %dq_en   = and i1 %dq_e1, %dq_notb
+  %dq_en   = and i1 %dq_e0, %dq_qok
   br i1 %dq_en, label %do_dq, label %got_q
 do_dq:
   %di = call i32 @qt_sb_tpl_dq_idx(ptr %src, ptr %prev, ptr %gold, i32 %w, i32 %h, i32 %y0_off, i32 %x, i32 %y, i32 %root_sz, i32 %is_inter)
   %p_dqc = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 33, i32 0
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %di, ptr %p_dqc, i32 3)
-  %sb_qs0 = call i32 @qt_dq_scale_qstep(i32 %qstep, i32 %di)
+  %sb_qs0 = call i32 @qt_dq_scale_qstep(i32 %qstep, i32 %di, i32 %is_inter)
   br label %got_q
 got_q:
   %sb_qstep = phi i32 [ %qstep, %xl ], [ %sb_qs0, %do_dq ]
@@ -8913,15 +8954,13 @@ xl:
   %ddq_is_l = icmp eq i32 %is_chroma, 0
   %ddq_is64 = icmp eq i32 %root_sz, 64
   %ddq_qok  = icmp sge i32 %qstep, 32
-  %ddq_notb = icmp sge i32 %dt, 0
   %ddq_e0   = and i1 %ddq_is_l, %ddq_is64
-  %ddq_e1   = and i1 %ddq_e0, %ddq_qok
-  %ddq_en   = and i1 %ddq_e1, %ddq_notb
+  %ddq_en   = and i1 %ddq_e0, %ddq_qok
   br i1 %ddq_en, label %dec_dq, label %dgot_q
 dec_dq:
   %dp_dqc = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 33, i32 0
   %ddi = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %dp_dqc, i32 3)
-  %dsb_qs0 = call i32 @qt_dq_scale_qstep(i32 %qstep, i32 %ddi)
+  %dsb_qs0 = call i32 @qt_dq_scale_qstep(i32 %qstep, i32 %ddi, i32 %is_inter)
   br label %dgot_q
 dgot_q:
   %dsb_qstep = phi i32 [ %qstep, %xl ], [ %dsb_qs0, %dec_dq ]

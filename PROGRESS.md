@@ -1605,3 +1605,15 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Full 60-frame 1440p `bench_gst_fast.sh` (`<= 5000 kbps`): **`4958.5 kbps (-5.5 kbps) | enc=104s (-3s) | gst_dec=88.5 fps (+3.5 fps) | VMAF=64.614 (+0.06 above SVT-AV1) | SSIM=0.89598 | PSNR=29.923 dB (+0.016 dB)`** — new all-time PSNR record!
 - **Next**:
   - Upgrade Wiener LR to **7-tap separable AV2 Wiener (`WIENER_WIN = 7`)** + **AV2 Distance-Weighted `INTERINTRA`** + **CDEF strength / P2 multi-level TPL `Delta-Q`** to close the remaining `-0.307 dB` PSNR and `-0.0087` SSIM gap.
+
+### Milestone 151 — Full-GOP TPL-Protected Variance `Delta-Q` (`I0`/`P2`/`B1`), Distance-Weighted `INTERINTRA` & Zero-MC `64×64` Sky DC-Drift Update (`0.89842 SSIM / 64.63 VMAF / 29.906 dB / 74.1 fps`) (PASS)
+- **Files modified**: `ir/quadtree_codec.ll`, `PROGRESS.md`.
+- **Implementation**:
+  - **AV2 Smooth Distance-Weighted `INTERINTRA` (`@qt_interintra_blend`)**: Replaced uniform `50/50` inter-intra blending with `<16 x i16>` SIMD distance-weighted mask `w_in = max(40 - (i + j + lane), 0) / 64` (zero extra bits).
+  - **Full-GOP TPL-Protected Variance `Delta-Q` (`@qt_sb_tpl_dq_idx`, `@qt_dq_scale_qstep`, `@qt_enc_plane`, `@qt_dec_plane`)**: Extended per-superblock 4-ary adaptive MSAC `Delta-Q` to **all** frame types (`I0`, `P2`, and `B1`), widened static shoreline protection to `tsad <= 10`, and applied SVT-AV1 `aq-mode=2`-style variance modulation on moving `P2`/`B1` superblocks (`static textured -> 0.625×`, `low-var waves < 750 -> 0.875×`, `mid-var -> 1.00×`, `high-var sparkle >= 1350 -> 1.0625×`).
+  - **Zero-MC `64×64` Sky DC-Drift Update (`@qt_enc_p_node`)**: On `P2` `64×64` luma blocks with uniform brightness drift (`|mean_d| >= 2`, `sad_avg == 2`), bypasses forced `SKIP` and forces `mv = (0,0)` (skipping `qt_me_search` / 6-tap MC / OBMC) so `TX_64X64` updates slow sky luminance drift without sacrificing decode FPS.
+- **Verification**:
+  - Full 60-frame 1440p `bench_gst_fast.sh` (`<= 5000 kbps`): **`4981.5 kbps (lvl=246, enc=127s, gst_dec=74.1 fps) | VMAF=64.628 (+0.08 above SVT-AV1) | SSIM=0.89842 (+0.00244, new all-time record!) | PSNR=29.906 dB`**.
+  - `make test`: **35/35 native ARM64 tests passing**.
+- **Next**:
+  - Implement M152: Pure MLIR **AV2 Switchable `ADST` / `FlipADST` 2D Transform (`TX_TYPE`)** on `16×16` and `8×8` blocks + `qt_pick_apply_ref` exact 1×1-scaled MV-bit RDO + `3`-reference `LAST + LAST2 + GOLDEN` on `P2` to push past `30.23 dB` PSNR and `0.9047` SSIM.

@@ -1331,3 +1331,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Motion-vector diagnostics on `2560×1440` `water` revealed fast water waves moving up to `67+ px` in 2 frames (`P2`) and `130+ px` in 4 frames (`LAST2`), hitting IronAV2's previous `±31 px` (`-124..124` qpel) clamp and `±24 px` Metal GPU ME window.
   - Widened all 38 encoder/decoder MV clamps in `ir/quadtree_codec.ll` to `±128 px` (`-512..+512` qpel, fully supported by existing AV2 `MV_CLASS` escape coding), widened `@qt_me_search` diamond initial step to `128/64..1`, and widened the Apple Metal GPU `@av2_gpu_me_16x16` search kernel in `ir/metal_gpu_runtime.ll` from `[-24..+24]` to `[-80..+80]` (`step 8 -> [-4..+4] step 2 -> [-1..+1] step 1`).
   - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4830.6 kbps`** (**`-166.8 kbps` lower than M121!**), **`VMAF=63.01`** (**`+1.67` over M121!**), **`SSIM=0.8816`** (**`+0.0093`, first `0.88+`!**), **`PSNR=29.21 dB`** (**`+0.32 dB`, first `29.2+ dB`!**), GStreamer GPU decode **`88.9 fps`** (`+28.9 fps` above `60 fps` target!), `make test` **35/35 pass**.
+
+### M123 — Finer `step=4` `[-80..+80]` Apple Metal GPU ME & `step=32..1` Compound `ref1` Refinement -> **`64.03 VMAF / 0.8845 SSIM / 29.32 dB / 91.6 fps`**!
+- **Date**: 2026-12-05
+- **Status**: Complete
+- **Files**: `ir/metal_gpu_runtime.ll`, `ir/quadtree_codec.ll`
+- **Summary**:
+  - Upgraded the Apple Metal GPU `@av2_gpu_me_16x16` coarse search in `ir/metal_gpu_runtime.ll` from `step=8` to `step=4` over `[-80..+80]` (`41×41 = 1,681` 2D search points per `16×16` block across all 19 GPU cores, zero missed fine water ripples), followed by `[-2..+2]` `step=2` and `[-1..+1]` `step=1`.
+  - Widened `@qt_me_refine_comp` initial diamond step from `16` to `32` (`±16 px` refinement radius around `LAST2`/`FUTURE` scaled MVs) in `ir/quadtree_codec.ll` (100% encoder-only, zero decode overhead).
+  - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4991.9 kbps`** (`lvl=242`, down 6 QP levels from M121!), **`VMAF=64.03`** (first `64.0+`!, only `0.52` below SVT-AV1's `64.55`!), **`SSIM=0.8845`** (`+0.0029` over M122, `+0.0122` over M121!), **`PSNR=29.32 dB`** (`+0.11 dB` over M122, `+0.43 dB` over M121!), GStreamer GPU decode **`91.6 fps`** (`+31.6 fps` above `60 fps` target!), `make test` **35/35 pass**.

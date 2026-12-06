@@ -3979,7 +3979,7 @@ entry:
   %is = add i32 %si_r, %ci
   br label %step_l
 step_l:
-  %step = phi i32 [ 16, %entry ], [ %step_n, %step_l ]
+  %step = phi i32 [ 32, %entry ], [ %step_n, %step_l ]
   %bx = phi i32 [ %init_x, %entry ], [ %bx4, %step_l ]
   %by = phi i32 [ %init_y, %entry ], [ %by4, %step_l ]
   %bs = phi i32 [ %is, %entry ], [ %bs4, %step_l ]

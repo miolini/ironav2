@@ -9720,7 +9720,9 @@ free_prev:
   br label %do_dbf
 do_dbf:
   call void @qt_deblock_plane(ptr %ref_io, i32 %w, i32 %h, i32 %qstep)
-  %e_do_cdef = icmp eq i32 %root_sz, 64
+  %e_is_luma = icmp eq i32 %root_sz, 64
+  %e_is_full = icmp eq i32 %h, %rh
+  %e_do_cdef = and i1 %e_is_luma, %e_is_full
   br i1 %e_do_cdef, label %e_cdef_go, label %e_done
 e_cdef_go:
   call void @qt_cdef_plane(ptr %ref_io, i32 %w, i32 %h, i32 %qstep)
@@ -9813,7 +9815,9 @@ free_prev:
   br label %do_dbf
 do_dbf:
   call void @qt_deblock_plane(ptr %ref_io, i32 %w, i32 %h, i32 %qstep)
-  %d_do_cdef = icmp eq i32 %root_sz, 64
+  %d_is_luma = icmp eq i32 %root_sz, 64
+  %d_is_full = icmp eq i32 %h, %rh
+  %d_do_cdef = and i1 %d_is_luma, %d_is_full
   br i1 %d_do_cdef, label %d_cdef_go, label %d_done
 d_cdef_go:
   call void @qt_cdef_plane(ptr %ref_io, i32 %w, i32 %h, i32 %qstep)
@@ -10090,6 +10094,36 @@ entry:
     ptr %gy_in, ptr %gu_in, ptr %gv_in,
     i32 %w, i32 %h, i32 %h, i32 0)
   ret i32 %r
+}
+
+define void @av2_qt_cdef_luma_plane(ptr %ry_io, i32 %w, i32 %h, i32 %base_q) {
+entry:
+  %qstep = call i32 @av2_qindex_to_step(i32 %base_q)
+  call void @qt_cdef_plane(ptr %ry_io, i32 %w, i32 %h, i32 %qstep)
+  ret void
+}
+
+define i64 @av2_qt_wiener_enc_luma(
+    ptr %y_src, ptr %ry_io, i32 %w, i32 %h, ptr %out_buf, i64 %cap) {
+entry:
+  %bank = alloca %QtCdfBank, align 4
+  %enc  = alloca %Av2MsacEnc, align 8
+  call void @qt_cdf_init(ptr %bank)
+  call void @av2_msac_enc_init(ptr %enc, ptr %out_buf, i64 %cap, i32 0)
+  call void @qt_wiener_enc_plane(ptr %enc, ptr %bank, ptr %y_src, ptr %ry_io, i32 %w, i32 %h)
+  %nb = call i64 @av2_msac_enc_finish(ptr %enc)
+  ret i64 %nb
+}
+
+define void @av2_qt_wiener_dec_luma(
+    ptr %in_buf, i64 %in_len, ptr %ry_io, i32 %w, i32 %h) {
+entry:
+  %bank = alloca %QtCdfBank, align 4
+  %dec  = alloca %Av2Msac, align 8
+  call void @qt_cdf_init(ptr %bank)
+  call void @av2_msac_init(ptr %dec, ptr %in_buf, i64 %in_len, i32 0)
+  call void @qt_wiener_dec_plane(ptr %dec, ptr %bank, ptr %ry_io, i32 %w, i32 %h)
+  ret void
 }
 
 define i32 @av2_qt_decode_yuv420_frame(

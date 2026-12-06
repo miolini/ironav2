@@ -59,6 +59,9 @@ declare i32 @av2_qt_decode_yuv420_frame_ref(ptr, i64, ptr, ptr, ptr, ptr, ptr, p
 declare i64 @av2_qt_encode_yuv420_tile_ref(ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, i32, i32, i32, i32, i32, i32, ptr, i64)
 declare i32 @av2_qt_decode_yuv420_tile_ref(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, i32, i32)
 declare void @av2_qt_deblock_tile_seams(ptr, ptr, ptr, i32, i32, i32, i32)
+declare void @av2_qt_cdef_luma_plane(ptr, i32, i32, i32)
+declare i64 @av2_qt_wiener_enc_luma(ptr, ptr, i32, i32, ptr, i64)
+declare void @av2_qt_wiener_dec_luma(ptr, i64, ptr, i32, i32)
 
 ; 128-byte cache-line-aligned job descriptor
 %AvmMtJob = type {
@@ -2030,6 +2033,7 @@ tjoin_b:
 pack_hdr:
   call void @ironav2_metal_me_clear()
   call void @av2_qt_deblock_tile_seams(ptr %ry_io, ptr %ru_io, ptr %rv_io, i32 %w, i32 %h, i32 %step_h, i32 %base_q)
+  call void @av2_qt_cdef_luma_plane(ptr %ry_io, i32 %w, i32 %h, i32 %base_q)
   ; Header: [0]=0xFE, [1]=ntiles, [2..3]=step_h (u16 LE), [4..4+4*ntiles-1]=tile_len[t] (u32 LE)
   store i8 -2, ptr %out_buf, align 1
   %nt8 = trunc i32 %ntiles to i8
@@ -2067,7 +2071,15 @@ pack_b:
   br label %pack_loop
 
 pack_done:
-  ret i64 %pos
+  %lr_hdr_p = getelementptr inbounds i8, ptr %out_buf, i64 %pos
+  %lr_pay_off = add i64 %pos, 2
+  %lr_pay_p = getelementptr inbounds i8, ptr %out_buf, i64 %lr_pay_off
+  %lr_cap = sub i64 %cap, %lr_pay_off
+  %lr_len = call i64 @av2_qt_wiener_enc_luma(ptr %y_src, ptr %ry_io, i32 %w, i32 %h, ptr %lr_pay_p, i64 %lr_cap)
+  %lr_len16 = trunc i64 %lr_len to i16
+  store i16 %lr_len16, ptr %lr_hdr_p, align 1
+  %pos_fin = add i64 %lr_pay_off, %lr_len
+  ret i64 %pos_fin
 }
 
 %QtDecTileTask = type {
@@ -2302,5 +2314,17 @@ ddone:
   %t0_q8 = load i8, ptr %p_t0_q, align 1
   %t0_q = zext i8 %t0_q8 to i32
   call void @av2_qt_deblock_tile_seams(ptr %ry_io, ptr %ru_io, ptr %rv_io, i32 %w, i32 %h, i32 %step_h, i32 %t0_q)
+  call void @av2_qt_cdef_luma_plane(ptr %ry_io, i32 %w, i32 %h, i32 %t0_q)
+  %lr_end_chk = add i64 %off, 2
+  %has_lr = icmp ule i64 %lr_end_chk, %in_len
+  br i1 %has_lr, label %do_lr, label %dec_ret
+do_lr:
+  %p_lr_hdr = getelementptr inbounds i8, ptr %in_buf, i64 %off
+  %lr_len16 = load i16, ptr %p_lr_hdr, align 1
+  %lr_len = zext i16 %lr_len16 to i64
+  %p_lr_pay = getelementptr inbounds i8, ptr %in_buf, i64 %lr_end_chk
+  call void @av2_qt_wiener_dec_luma(ptr %p_lr_pay, i64 %lr_len, ptr %ry_io, i32 %w, i32 %h)
+  br label %dec_ret
+dec_ret:
   ret i32 0
 }

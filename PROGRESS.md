@@ -1720,3 +1720,18 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Upgraded `@qt_pick_apply_ref` (`LAST / GOLDEN / LAST+GOLDEN / LAST2 / LAST+LAST2 / LAST+FUTURE`) from SAD to exact pixel-domain `SSE` (`(src - pred)^2`) with matching `area * 2 + (mvc << 4)` bias to properly reward variance reduction on compound references.
   - Tuned `@qt_wiener_solve2x2` ridge regularization (`64 -> 4`) and Q7 tap clamp (`[-31, 31] -> [-48, 48]`).
   - **Verification**: `make test` (35/35 native tests PASS); 60f 1440p GStreamer benchmark: **`4979.4 kbps (-12.8 kbps, lvl=250) | VMAF=64.771 (+0.053, all-time high, +0.221 above SVT-AV1!) | SSIM=0.901455 | PSNR=30.035 dB (+0.003 dB, all-time high) | gst_dec=83.5 fps`**.
+
+### M165 — Full-Frame Post-Tile Seam Deblocking, Single-Dispatch Apple Metal GPU CDEF & Cross-Tile Wiener LR
+- **Date**: 2026-12-06
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`, `ir/avm_v15_mt.ll`
+- **Summary**:
+  - Moved luma CDEF (`@av2_qt_cdef_luma_plane`) and 5-tap separable NEON Wiener LR (`@av2_qt_wiener_enc_luma` / `@av2_qt_wiener_dec_luma`) out of per-tile `qt_enc_plane` / `qt_dec_plane` when running in multi-tile mode (`h != rh`) into full-frame post-tile execution in `av2_qt_encode_yuv420_frame_mt_ref` and `av2_qt_decode_yuv420_frame_mt_ref`.
+  - Restored AV2-spec loop-filter ordering across all 5 horizontal tile seams (`y = 256, 512, 768, 1024, 1280`): per-tile deblock -> `@av2_qt_deblock_tile_seams` -> single full-frame Apple Metal GPU `@ironav2_metal_cdef_plane` dispatch (eliminating 6x/frame pthread Metal contention and unfiltered tile-border rows) -> full-frame continuous-DPCM 5-tap Wiener LR appended as a length-prefixed trailing MSAC payload.
+  - Verified 60f 1440p GStreamer GPU benchmark (`bench_gst_fast.sh m165_full_lf 5000`):
+    - **Bitrate**: `4970.4 kbps` (`-9.0 kbps` vs M163, `lvl=250`)
+    - **VMAF (even)**: `64.776` (`+0.005` vs M163, new all-time high, `+0.226` above SVT-AV1 `64.55`)
+    - **PSNR**: `30.0355 dB` (new all-time high)
+    - **SSIM**: `0.901428`
+    - **GStreamer GPU Decode**: `73.0 fps` (`+13.0 fps` above 60 fps target)
+  - Verified `make test`: 35/35 native tests PASS.

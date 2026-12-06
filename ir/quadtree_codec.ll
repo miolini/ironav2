@@ -2270,10 +2270,10 @@ e16ye:
   %e16yc = icmp slt i32 %e16jn, 16
   br i1 %e16yc, label %e16y, label %e16_tx
 e16_tx:
-  %q16_ac = shl i32 %qstep, 2
-  %dc16_0 = shl i32 %qstep, 1
-  %dc16_lt = icmp slt i32 %dc16_0, 8
-  %dc16 = select i1 %dc16_lt, i32 8, i32 %dc16_0
+  %q16_ac = shl i32 %qstep, 3
+  %dc16_0 = shl i32 %qstep, 2
+  %dc16_lt = icmp slt i32 %dc16_0, 16
+  %dc16 = select i1 %dc16_lt, i32 16, i32 %dc16_0
   call void @av2_fdct16x16(ptr %r16, ptr %c16)
   call void @av2_quantize16x16(ptr %c16, ptr %q16, i32 %dc16, i32 %q16_ac)
   call void @qt_rdoq_opt_eob_8x8(ptr %c16, ptr %q16, i32 16, i32 16, i32 %dc16, i32 %q16_ac)
@@ -2539,9 +2539,10 @@ e8ye:
   %e8yc = icmp slt i32 %e8jn, 8
   br i1 %e8yc, label %e8y, label %e8_tx
 e8_tx:
-  %q8_ac = shl i32 %qstep, 1
-  %dc_qs_lt = icmp slt i32 %qstep, 4
-  %dc_qs = select i1 %dc_qs_lt, i32 4, i32 %qstep
+  %q8_ac = shl i32 %qstep, 2
+  %dc_qs_0 = shl i32 %qstep, 1
+  %dc_qs_lt = icmp slt i32 %dc_qs_0, 8
+  %dc_qs = select i1 %dc_qs_lt, i32 8, i32 %dc_qs_0
   call void @av2_fdct8x8(ptr %r8, ptr %c8)
   call void @av2_quantize8x8(ptr %c8, ptr %q8, i32 %dc_qs, i32 %q8_ac)
   call void @qt_rdoq_opt_eob_8x8(ptr %c8, ptr %q8, i32 8, i32 8, i32 %dc_qs, i32 %q8_ac)
@@ -2704,11 +2705,11 @@ cy_e:
   br i1 %cyc, label %cy_l, label %do_tx
 
 do_tx:
-  %dc_qs40 = lshr i32 %qstep, 1
-  %dc_qs4_lt = icmp slt i32 %dc_qs40, 4
-  %dc_qs4 = select i1 %dc_qs4_lt, i32 4, i32 %dc_qs40
+  %q4_ac = shl i32 %qstep, 1
+  %dc_qs4_lt = icmp slt i32 %qstep, 4
+  %dc_qs4 = select i1 %dc_qs4_lt, i32 4, i32 %qstep
   call void @av2_fdct4x4(ptr %res_blk, ptr %coeff)
-  call void @av2_quantize4x4(ptr %coeff, ptr %qcoeff, i32 %dc_qs4, i32 %qstep)
+  call void @av2_quantize4x4(ptr %coeff, ptr %qcoeff, i32 %dc_qs4, i32 %q4_ac)
   %hr4_en = icmp ne ptr %p_hr_cdf, null
   br i1 %hr4_en, label %z4_l, label %do_tx_enc
 z4_l:
@@ -2733,7 +2734,7 @@ do_tx_enc:
   %p_txb4_e4 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 14
   %sk4 = zext i1 %hr4_en to i32
   call void @av2_txb_msac_encode_4x4_ctx(ptr %enc, ptr %qcoeff, ptr %p_txb4_e4, i32 %sk4)
-  call void @av2_dequantize4x4(ptr %qcoeff, ptr %dqcoeff, i32 %dc_qs4, i32 %qstep)
+  call void @av2_dequantize4x4(ptr %qcoeff, ptr %dqcoeff, i32 %dc_qs4, i32 %q4_ac)
   call void @av2_idct4x4(ptr %dqcoeff, ptr %inv_res)
   call void @qt_add_bilinear_4x4(ptr %rec, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, ptr %inv_res)
   ret void
@@ -3331,12 +3332,12 @@ du16_hf2_ye:
   %dh16yc = icmp slt i32 %dh16jn, 8
   br i1 %dh16yc, label %du16_hf2_y, label %d16_inv
 d16_inv:
-  %dq16_ac = shl i32 %qstep, 2
+  %dq16_ac = shl i32 %qstep, 3
   %dq16_half = lshr i32 %dq16_ac, 2
   %dq16_hf2 = add i32 %dq16_ac, %dq16_half
-  %ddc16_0 = shl i32 %qstep, 1
-  %ddc16_lt = icmp slt i32 %ddc16_0, 8
-  %ddc16 = select i1 %ddc16_lt, i32 8, i32 %ddc16_0
+  %ddc16_0 = shl i32 %qstep, 2
+  %ddc16_lt = icmp slt i32 %ddc16_0, 16
+  %ddc16 = select i1 %ddc16_lt, i32 16, i32 %ddc16_0
   call void @av2_dequantize16x16(ptr %q16, ptr %dq16, i32 %ddc16, i32 %dq16_ac)
   br label %dq16_hf_y
 dq16_hf_y:
@@ -3405,9 +3406,10 @@ dec8:
   %ir8 = alloca [64 x i32], align 16
   %p_txb8_d8 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 15
   call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q8, ptr %p_txb8_d8, i32 %known_nz)
-  %dq8_ac = shl i32 %qstep, 1
-  %ddc_qs_lt = icmp slt i32 %qstep, 4
-  %ddc_qs = select i1 %ddc_qs_lt, i32 4, i32 %qstep
+  %dq8_ac = shl i32 %qstep, 2
+  %ddc_qs_0 = shl i32 %qstep, 1
+  %ddc_qs_lt = icmp slt i32 %ddc_qs_0, 8
+  %ddc_qs = select i1 %ddc_qs_lt, i32 8, i32 %ddc_qs_0
   call void @av2_dequantize8x8(ptr %q8, ptr %dq8, i32 %ddc_qs, i32 %dq8_ac)
   call void @av2_idct8x8(ptr %dq8, ptr %ir8)
   br label %d8y
@@ -3447,10 +3449,10 @@ dec4:
   %inv_res = alloca [16 x i32], align 16
   %p_txb4_d4 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 14
   call void @av2_txb_msac_decode_4x4_ctx(ptr %dec, ptr %qcoeff, ptr %p_txb4_d4, i32 %known_nz)
-  %ddc4_0 = lshr i32 %qstep, 1
-  %ddc4_lt = icmp slt i32 %ddc4_0, 4
-  %ddc4 = select i1 %ddc4_lt, i32 4, i32 %ddc4_0
-  call void @av2_dequantize4x4(ptr %qcoeff, ptr %dqcoeff, i32 %ddc4, i32 %qstep)
+  %dq4_ac = shl i32 %qstep, 1
+  %ddc4_lt = icmp slt i32 %qstep, 4
+  %ddc4 = select i1 %ddc4_lt, i32 4, i32 %qstep
+  call void @av2_dequantize4x4(ptr %qcoeff, ptr %dqcoeff, i32 %ddc4, i32 %dq4_ac)
   call void @av2_idct4x4(ptr %dqcoeff, ptr %inv_res)
   call void @qt_add_bilinear_4x4(ptr %rec, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, ptr %inv_res)
   ret void

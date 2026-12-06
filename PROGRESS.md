@@ -1520,3 +1520,15 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Vectorized the horizontal edge loop (`y = 16, 32, 48, ...`) in `@qt_deblock_plane` to branchless 16-wide `<16 x i16>` SIMD using `@llvm.abs.v16i16`, `@llvm.smax.v16i16`, `@llvm.smin.v16i16`, and `@qt_clamp255_v16` (with scalar tail for non-16 widths), and removed a dead `@qt_clamp255` call in the vertical edge loop.
   - 100% bit-exact with M140/M141 (`1,243,276 B` = `4973.1 kbps` at `qp=239`), `make gst` clean, `make test` **35/35 pass**.
+
+### Milestone 143 — Exact Orthonormal Quantization Scaling Across `TX_16X16`, `TX_8X8`, and `TX_4X4` (`29.805 dB / 0.8930 SSIM / 64.61 VMAF / 75.8 fps`) (PASS)
+- **Files modified**: `ir/quadtree_codec.ll`, `PROGRESS.md`.
+- **Root Cause & Implementation**:
+  - Spatial MSE profiling (`Top(0-480)` vs `Mid` vs `Bot` on `water_2s.yuv` Frame 0) revealed a `2×` quantization scaling mismatch between `TX_32X32` (`av2_fdct32x32_24`, unit-L2 gain `32`, `q32_ac = 2*qstep` -> `qstep/16`) and smaller transforms (`av2_fdct16x16` gain `128`, `av2_fdct8x8` gain `64`, `av2_fdct4x4` gain `32`), which were previously quantized at `qstep/32` (`2×` too fine relative to `TX_32X32`), causing every block splitting below `32×32` to over-spend bits by `~4×`.
+  - Aligned encoder and decoder quantization steps to exact uniform orthonormal `qstep/16` across all transform sizes: `TX_16X16` (`q16_ac = 8*qstep, dc16 = 4*qstep`), `TX_8X8` (`q8_ac = 4*qstep, dc8 = 2*qstep`), and `TX_4X4` (`q4_ac = 2*qstep, dc4 = qstep`).
+- **Verification**:
+  - 1-frame `I0` at matched `91.8 KB` (`qp=230`): `PSNR Y` jumped `31.144 -> 31.503 dB` (`+0.359 dB`, surpassing SVT-AV1's `31.36 dB`), `SSIM Y` jumped `0.9152 -> 0.9233` (`+0.0081`), `VMAF` jumped `69.77 -> 70.99` (`+1.22`).
+  - Full 60-frame 1440p `bench_gst_fast.sh` (`<= 5000 kbps`): **`4996.0 kbps (lvl=238, gst_dec=75.8 fps) | VMAF=64.61 | SSIM=0.8930 (+0.0010) | PSNR=29.805 dB (+0.035 dB)`** — new all-time PSNR & SSIM record while preserving `VMAF >= 64.55` and `gst_dec >= 60 fps`.
+  - `make test`: **35/35 native ARM64 tests passing**.
+- **Next**:
+  - Recalibrate `I0` keyframe QP (`qp-64` to restore full `~92 KB` `31.50 dB` `GOLDEN=I0` anchor) and re-evaluate `32×16 / 16×32 / 4×16×16` P-frame partitioning & `TX_32X32` vs `4× TX_16X16` adaptive transform splitting now that `TX_16X16` and `TX_8X8` are exact orthonormal.

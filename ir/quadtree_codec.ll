@@ -7565,8 +7565,39 @@ done:
 }
 
 ; ============================================================================
-; AV2-Style 5-Tap Separable Wiener Loop Restoration (Exact 2x2 LSQ + Bit-Exact)
+; AV2-Style 5-Tap Separable <16 x i16> SIMD Wiener Loop Restoration (Bit-Exact)
 ; ============================================================================
+declare <16 x i16> @llvm.abs.v16i16(<16 x i16>, i1 immarg)
+
+define internal <16 x i8> @qt_wiener5_step_v16(
+    <16 x i16> %p0, <16 x i16> %pm1, <16 x i16> %pp1,
+    <16 x i16> %pm2, <16 x i16> %pp2,
+    <16 x i16> %vw1, <16 x i16> %vw2) alwaysinline {
+entry:
+  %p0_2 = shl <16 x i16> %p0, splat (i16 1)
+  %s1 = add <16 x i16> %pm1, %pp1
+  %d1 = sub <16 x i16> %s1, %p0_2
+  %s2 = add <16 x i16> %pm2, %pp2
+  %d2 = sub <16 x i16> %s2, %p0_2
+  %t1 = mul <16 x i16> %vw1, %d1
+  %t2 = mul <16 x i16> %vw2, %d2
+  %ts = add <16 x i16> %t1, %t2
+  %tr = add <16 x i16> %ts, splat (i16 64)
+  %delta0 = ashr <16 x i16> %tr, splat (i16 7)
+  %ad1 = call <16 x i16> @llvm.abs.v16i16(<16 x i16> %d1, i1 false)
+  %is_mid  = icmp sge <16 x i16> %ad1, splat (i16 24)
+  %is_hi   = icmp sge <16 x i16> %ad1, splat (i16 48)
+  %is_edge = icmp sge <16 x i16> %ad1, splat (i16 72)
+  %dh = ashr <16 x i16> %delta0, splat (i16 1)
+  %dq = ashr <16 x i16> %delta0, splat (i16 2)
+  %dm = select <16 x i1> %is_mid,  <16 x i16> %dh, <16 x i16> %delta0
+  %d2s = select <16 x i1> %is_hi,  <16 x i16> %dq, <16 x i16> %dm
+  %delta = select <16 x i1> %is_edge, <16 x i16> zeroinitializer, <16 x i16> %d2s
+  %res0 = add <16 x i16> %p0, %delta
+  %res8 = call <16 x i8> @qt_clamp255_v16(<16 x i16> %res0)
+  ret <16 x i8> %res8
+}
+
 define internal void @qt_wiener_apply_h(ptr %in, ptr %out, i32 %w, i32 %h, i32 %w1, i32 %w2) {
 entry:
   %z1 = icmp eq i32 %w1, 0
@@ -7582,7 +7613,14 @@ copy_only:
 run:
   %wm1 = sub i32 %w, 1
   %wm2 = sub i32 %w, 2
-  %use_fast_w = icmp sge i32 %w, 5
+  %w1_16 = trunc i32 %w1 to i16
+  %w2_16 = trunc i32 %w2 to i16
+  %v1_0 = insertelement <16 x i16> poison, i16 %w1_16, i32 0
+  %vw1  = shufflevector <16 x i16> %v1_0, <16 x i16> poison, <16 x i32> zeroinitializer
+  %v2_0 = insertelement <16 x i16> poison, i16 %w2_16, i32 0
+  %vw2  = shufflevector <16 x i16> %v2_0, <16 x i16> poison, <16 x i32> zeroinitializer
+  %vlim = sub i32 %wm2, 15
+  %use_fast_w = icmp sgt i32 %vlim, 2
   br label %yl
 yl:
   %y = phi i32 [ 0, %run ], [ %yn, %ye ]
@@ -7625,9 +7663,7 @@ xl_left:
   %lts = add i32 %lt1, %lt2
   %ltr = add i32 %lts, 64
   %ldelta0 = ashr i32 %ltr, 7
-  %ld1_neg = sub i32 0, %ld1
-  %ld1_isneg = icmp slt i32 %ld1, 0
-  %lad1 = select i1 %ld1_isneg, i32 %ld1_neg, i32 %ld1
+  %lad1 = call i32 @qt_abs(i32 %ld1)
   %lis_mid = icmp sge i32 %lad1, 24
   %lis_hi  = icmp sge i32 %lad1, 48
   %lis_edge = icmp sge i32 %lad1, 72
@@ -7645,7 +7681,7 @@ xl_left:
   %xl_lc = icmp slt i32 %xl_in, 2
   br i1 %xl_lc, label %xl_left, label %xl_mid
 xl_mid:
-  ; Unclamped contiguous interior loop [2..w-3] (auto-vectorizes to NEON & WASM SIMD128!)
+  ; 16-wide <16 x i16> SIMD interior loop (100% bit-exact!)
   %mx = phi i32 [ 2, %xl_left ], [ %mxn, %xl_mid ]
   %mi0 = add i32 %row, %mx
   %mq0  = getelementptr inbounds i8, ptr %in, i32 %mi0
@@ -7653,47 +7689,24 @@ xl_mid:
   %mqm1 = getelementptr inbounds i8, ptr %mq0, i32 -1
   %mqp1 = getelementptr inbounds i8, ptr %mq0, i32 1
   %mqp2 = getelementptr inbounds i8, ptr %mq0, i32 2
-  %mb0  = load i8, ptr %mq0, align 1
-  %mbm2 = load i8, ptr %mqm2, align 1
-  %mbm1 = load i8, ptr %mqm1, align 1
-  %mbp1 = load i8, ptr %mqp1, align 1
-  %mbp2 = load i8, ptr %mqp2, align 1
-  %mp0  = zext i8 %mb0 to i32
-  %mpm2 = zext i8 %mbm2 to i32
-  %mpm1 = zext i8 %mbm1 to i32
-  %mpp1 = zext i8 %mbp1 to i32
-  %mpp2 = zext i8 %mbp2 to i32
-  %mp0_2 = shl i32 %mp0, 1
-  %ms1 = add i32 %mpm1, %mpp1
-  %md1 = sub i32 %ms1, %mp0_2
-  %ms2 = add i32 %mpm2, %mpp2
-  %md2 = sub i32 %ms2, %mp0_2
-  %mt1 = mul i32 %w1, %md1
-  %mt2 = mul i32 %w2, %md2
-  %mts = add i32 %mt1, %mt2
-  %mtr = add i32 %mts, 64
-  %mdelta0 = ashr i32 %mtr, 7
-  %md1_neg = sub i32 0, %md1
-  %md1_isneg = icmp slt i32 %md1, 0
-  %mad1 = select i1 %md1_isneg, i32 %md1_neg, i32 %md1
-  %mis_mid = icmp sge i32 %mad1, 24
-  %mis_hi  = icmp sge i32 %mad1, 48
-  %mis_edge = icmp sge i32 %mad1, 72
-  %mdelta_h = ashr i32 %mdelta0, 1
-  %mdelta_q = ashr i32 %mdelta0, 2
-  %mdelta_m = select i1 %mis_mid, i32 %mdelta_h, i32 %mdelta0
-  %mdelta_2 = select i1 %mis_hi, i32 %mdelta_q, i32 %mdelta_m
-  %mdelta = select i1 %mis_edge, i32 0, i32 %mdelta_2
-  %mres0 = add i32 %mp0, %mdelta
-  %mres = call i32 @qt_clamp255(i32 %mres0)
-  %mres8 = trunc i32 %mres to i8
+  %vb0  = load <16 x i8>, ptr %mq0,  align 1
+  %vbm2 = load <16 x i8>, ptr %mqm2, align 1
+  %vbm1 = load <16 x i8>, ptr %mqm1, align 1
+  %vbp1 = load <16 x i8>, ptr %mqp1, align 1
+  %vbp2 = load <16 x i8>, ptr %mqp2, align 1
+  %vp0  = zext <16 x i8> %vb0  to <16 x i16>
+  %vpm2 = zext <16 x i8> %vbm2 to <16 x i16>
+  %vpm1 = zext <16 x i8> %vbm1 to <16 x i16>
+  %vpp1 = zext <16 x i8> %vbp1 to <16 x i16>
+  %vpp2 = zext <16 x i8> %vbp2 to <16 x i16>
+  %vr8 = call <16 x i8> @qt_wiener5_step_v16(<16 x i16> %vp0, <16 x i16> %vpm1, <16 x i16> %vpp1, <16 x i16> %vpm2, <16 x i16> %vpp2, <16 x i16> %vw1, <16 x i16> %vw2)
   %mqo = getelementptr inbounds i8, ptr %out, i32 %mi0
-  store i8 %mres8, ptr %mqo, align 1
-  %mxn = add i32 %mx, 1
-  %mxc = icmp slt i32 %mxn, %wm2
+  store <16 x i8> %vr8, ptr %mqo, align 1
+  %mxn = add i32 %mx, 16
+  %mxc = icmp slt i32 %mxn, %vlim
   br i1 %mxc, label %xl_mid, label %xl
 xl:
-  %x = phi i32 [ 0, %yl ], [ %wm2, %xl_mid ], [ %xn, %xl ]
+  %x = phi i32 [ 0, %yl ], [ %mxn, %xl_mid ], [ %xn, %xl ]
   %xm2_0 = sub i32 %x, 2
   %xm1_0 = sub i32 %x, 1
   %xp1_0 = add i32 %x, 1
@@ -7773,6 +7786,14 @@ copy_only:
   ret void
 run:
   %hm1 = sub i32 %h, 1
+  %v1_16 = trunc i32 %v1 to i16
+  %v2_16 = trunc i32 %v2 to i16
+  %s1_0 = insertelement <16 x i16> poison, i16 %v1_16, i32 0
+  %vv1  = shufflevector <16 x i16> %s1_0, <16 x i16> poison, <16 x i32> zeroinitializer
+  %s2_0 = insertelement <16 x i16> poison, i16 %v2_16, i32 0
+  %vv2  = shufflevector <16 x i16> %s2_0, <16 x i16> poison, <16 x i32> zeroinitializer
+  %w_vlim = and i32 %w, -16
+  %can_v = icmp sgt i32 %w_vlim, 0
   br label %yl
 yl:
   %y = phi i32 [ 0, %run ], [ %yn, %ye ]
@@ -7789,9 +7810,41 @@ yl:
   %rm1 = mul i32 %cym1, %w
   %rp1 = mul i32 %cyp1, %w
   %rp2 = mul i32 %cyp2, %w
-  br label %xl
+  br i1 %can_v, label %xl_simd, label %xl_chk
+xl_simd:
+  %vx = phi i32 [ 0, %yl ], [ %vxn, %xl_simd ]
+  %vi0  = add i32 %r0,  %vx
+  %vim2 = add i32 %rm2, %vx
+  %vim1 = add i32 %rm1, %vx
+  %vip1 = add i32 %rp1, %vx
+  %vip2 = add i32 %rp2, %vx
+  %vq0  = getelementptr inbounds i8, ptr %in, i32 %vi0
+  %vqm2 = getelementptr inbounds i8, ptr %in, i32 %vim2
+  %vqm1 = getelementptr inbounds i8, ptr %in, i32 %vim1
+  %vqp1 = getelementptr inbounds i8, ptr %in, i32 %vip1
+  %vqp2 = getelementptr inbounds i8, ptr %in, i32 %vip2
+  %vb0  = load <16 x i8>, ptr %vq0,  align 1
+  %vbm2 = load <16 x i8>, ptr %vqm2, align 1
+  %vbm1 = load <16 x i8>, ptr %vqm1, align 1
+  %vbp1 = load <16 x i8>, ptr %vqp1, align 1
+  %vbp2 = load <16 x i8>, ptr %vqp2, align 1
+  %vp0  = zext <16 x i8> %vb0  to <16 x i16>
+  %vpm2 = zext <16 x i8> %vbm2 to <16 x i16>
+  %vpm1 = zext <16 x i8> %vbm1 to <16 x i16>
+  %vpp1 = zext <16 x i8> %vbp1 to <16 x i16>
+  %vpp2 = zext <16 x i8> %vbp2 to <16 x i16>
+  %vr8 = call <16 x i8> @qt_wiener5_step_v16(<16 x i16> %vp0, <16 x i16> %vpm1, <16 x i16> %vpp1, <16 x i16> %vpm2, <16 x i16> %vpp2, <16 x i16> %vv1, <16 x i16> %vv2)
+  %vqo = getelementptr inbounds i8, ptr %out, i32 %vi0
+  store <16 x i8> %vr8, ptr %vqo, align 1
+  %vxn = add i32 %vx, 16
+  %vxc = icmp slt i32 %vxn, %w_vlim
+  br i1 %vxc, label %xl_simd, label %xl_chk
+xl_chk:
+  %x0 = phi i32 [ 0, %yl ], [ %w_vlim, %xl_simd ]
+  %has_tail = icmp slt i32 %x0, %w
+  br i1 %has_tail, label %xl, label %ye
 xl:
-  %x = phi i32 [ 0, %yl ], [ %xn, %xl ]
+  %x = phi i32 [ %x0, %xl_chk ], [ %xn, %xl ]
   %i0  = add i32 %r0, %x
   %im2 = add i32 %rm2, %x
   %im1 = add i32 %rm1, %x

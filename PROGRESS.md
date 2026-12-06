@@ -1502,3 +1502,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Added 3 dedicated `%Av2Txb8Cdfs` fields to `%QtCdfBank` (fields 30..32: `txb_br_cdf`, `txb_hf3h_cdf`, `txb_hf3v_cdf`) so sparse `BR` (`[8..15,8..15]`) and `HF3` (`k=16..23`) sub-bands no longer pollute `HF2` (`HR`/`VB`) probability distributions.
   - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4973.1 kbps`** (`lvl=239`, **`-20.5 kbps` lower** than M139 at 100% bit-exact quality: **`VMAF=64.76 | SSIM=0.8920 | PSNR=29.770 dB`**), `make test` **35/35 pass**.
+
+
+### M141 — Bit-Exact 16-Wide `<16 x i16>` SIMD 5-Tap Separable Wiener Loop Restoration (`@qt_wiener5_step_v16`)
+- **Date**: 2026-12-05
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`
+- **Summary**:
+  - Vectorized `@qt_wiener_apply_h` (interior `[2..w-3]` in 16-pixel chunks) and `@qt_wiener_apply_v` (`[0..w&~15]` in 16-pixel chunks) using `@qt_wiener5_step_v16` (`<16 x i16>` with `@llvm.abs.v16i16` + `@qt_clamp255_v16`, mathematically overflow-free for `w1,w2 in [-31,31]` since `62*510 + 64 = 31684 < 32767`).
+  - 100% bit-exact with M140 (`4973.1 kbps | VMAF=64.76 | SSIM=0.8920 | PSNR=29.770 dB`), `make test` **35/35 pass**.

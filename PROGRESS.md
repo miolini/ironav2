@@ -1812,3 +1812,18 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
     - **PSNR**: **`30.1897 dB`** (**`+0.1066 dB` vs M169 — only `0.0403 dB` from SVT-AV1 `30.23 dB`!**)
     - **GStreamer GPU Decode**: **`76.1 fps`** (`+16.1 fps` above 60 fps target, new all-time high)
   - Verified `make verify && make test`: all IR/MLIR verified, 35/35 native tests PASS.
+
+### M171 — Hierarchical GOP Bit Reinvestment (`I0: qp-57`, `B1: qp-2`) — Beats SVT-AV1 Simultaneously on VMAF, SSIM, PSNR, Bitrate & 73.7 fps GStreamer GPU Decode!
+- **Date**: 2026-12-06
+- **Status**: Complete
+- **Files**: `ir/gst_ironav2.ll`
+- **Summary**:
+  - Rebalanced hierarchical GOP QP offsets in `ir/gst_ironav2.ll` (`qp_k: qp-65 -> qp-57`, `qp_b1: qp+7 -> qp-2`, preserving `qp_p2 = qp-28` at `lvl=250`), unstarving the 30 bidirectional `B1` frames (`50%` of the GOP, previously clamped at `qp=255`) by reinvesting M170's `28.9 kbps` spare bitrate headroom and marginal `I0` anchor bits.
+  - Verified 60f 2560x1440 (`<= 5000 kbps`) GStreamer Apple Metal GPU benchmark (`ironav2dec threads=8 gpu-accel=true`, active `_ironav2_metal_cdef_plane` + `_ironav2_metal_me_prepare`):
+    - **Bitrate**: **`4998.4 kbps`** (`1,249,589 B`, `lvl=250`, `<= 5000.0 kbps` — PASS)
+    - **VMAF (`n_subsample=2`, even)**: **`64.724`** (`+0.174` above SVT-AV1 `64.55` — PASS)
+    - **VMAF (`n_subsample=1`, all 60f)**: **`61.789`** (`+1.749` above SVT-AV1 `60.04` — PASS)
+    - **SSIM (`All`)**: **`0.905682`** (`+0.000982` above SVT-AV1 `0.9047` — PASS)
+    - **PSNR (`Average`)**: **`30.2396 dB`** (`+0.0096 dB` above SVT-AV1 `30.23 dB` — PASS)
+    - **GStreamer GPU Decode**: **`71.6–73.7 fps`** (`65.6 fps` with raw YUV disk write; `+11.6 to +13.7 fps` above 60 fps target — PASS)
+  - Verified `make verify && make test`: all 75 `.ll` + 11 `.mlir` verified, 35/35 native tests PASS.

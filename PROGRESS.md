@@ -1350,3 +1350,13 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Fixed a real encoder-decoder prediction drift bug in `@qt_pick_apply_ref` (`w_x` output loop): the encoder was writing a `50/50` blend `(lv + gv + 1) >> 1` for `P2` (`dt >= 2`) compound blocks with `|lv - gv| <= 12`, while the decoder `@qt_mc_apply_ref` (and encoder scorer `l1_x`) used `(5*lv + 3*gv + 4) >> 3`.
   - Aligning `w_x` to `(5*lv + 3*gv + 4) >> 3` eliminated encoder-decoder drift on every `P2` compound block and lifted quality with zero decode overhead.
   - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4991.2 kbps`** (`lvl=242`), **`VMAF (even)=64.12`** (`+0.09` over M123, only `0.43` below SVT-AV1's `64.55`!), **`VMAF (all 60f)=59.73`** (only `0.31` below SVT-AV1's `60.04`!), **`SSIM=0.8846`**, **`PSNR=29.32 dB`**, GStreamer GPU decode **`92.7 fps`** (`+32.7 fps` above `60 fps` target!), `make test` **35/35 pass**.
+
+
+### M125 — Intra `32×32` / `16×16` Split Threshold Tuning (`1.5× / 2.5×`) -> **`64.14 VMAF / 0.8862 SSIM / 29.39 dB / 4955 kbps / 90.9 fps`**!
+- **Date**: 2026-12-05
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`
+- **Summary**:
+  - Frame-size diagnostics showed `I0` was `132 KB` (`2.1×` SVT-AV1's `62 KB`) because `@qt_enc_i_node` used `1.0× split_th` on `32×32` and `1.5×` on `16×16`, shattering textured water into `16×16`/`8×8` blocks and losing `TX_32X32` energy compaction.
+  - Raised `@qt_enc_i_node` split thresholds to `1.5× split_th` (`32 -> 16`), `2.5× split_th` (`16 -> 8`), and `2× split_th + 20` (`8 -> 4`), retaining `32×32` `TX_32X32` on smooth/mid-textured intra regions while still allowing `16×16` on sharp edges (100% encoder-only, zero bitstream or decoder overhead).
+  - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4955.4 kbps`** (`lvl=240`, `-2 QP` across all 59 inter frames and `-35.8 kbps` lower than M124!), **`VMAF=64.14`** (new all-time high, only `0.41` below SVT-AV1's `64.55`!), **`SSIM=0.8862`** (`+0.0016`, new all-time high!), **`PSNR=29.39 dB`** (`+0.068 dB`, new all-time high!), GStreamer GPU decode **`90.9 fps`** (`+30.9 fps` above `60 fps` target!), `make test` **35/35 pass** (`test_quadtree` shrunk from `212 B -> 151 B` at `MSE=0.00`!).

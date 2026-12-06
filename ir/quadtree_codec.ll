@@ -5014,15 +5014,17 @@ dy_e:
 
 decide_split:
   %mad = sdiv i32 %mad_x, %cnt_x
-  ; Size-aware split threshold: eager 32->16 (1x), moderate 16->8 (1.5x), conservative 8->4 (2x+12)
+  ; Keep 32x32 TX_32X32 on smooth/mid intra, allow 16x16 on sharp edges, avoid 8x8 shattering
+  %i_is32 = icmp eq i32 %sz, 32
   %i_is16 = icmp eq i32 %sz, 16
   %i_is8  = icmp eq i32 %sz, 8
-  %i_sp15 = add i32 %split_th, %split_th
-  %i_sp16 = add i32 %split_th, 0
   %i_sph  = lshr i32 %split_th, 1
-  %i_th16 = add i32 %i_sp16, %i_sph
-  %i_th8  = add i32 %i_sp15, 12
-  %i_th_a = select i1 %i_is16, i32 %i_th16, i32 %split_th
+  %i_sp2  = shl i32 %split_th, 1
+  %i_th32 = add i32 %split_th, %i_sph
+  %i_th16 = add i32 %i_sp2, %i_sph
+  %i_th8  = add i32 %i_sp2, 20
+  %i_th_0 = select i1 %i_is32, i32 %i_th32, i32 %split_th
+  %i_th_a = select i1 %i_is16, i32 %i_th16, i32 %i_th_0
   %i_eff_th = select i1 %i_is8, i32 %i_th8, i32 %i_th_a
   %do_sp = icmp sgt i32 %mad, %i_eff_th
   %p_sp = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 0, i32 %depth

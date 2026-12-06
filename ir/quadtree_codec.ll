@@ -1747,7 +1747,8 @@ e32_tx:
   %q32_half = lshr i32 %q32_ac, 2
   %q32_hf2 = add i32 %q32_ac, %q32_half
   %ac32_r2 = lshr i32 %q32_hf2, 1
-  %q32_hf3 = shl i32 %q32_ac, 1
+  %q32_h2 = lshr i32 %q32_ac, 1
+  %q32_hf3 = add i32 %q32_ac, %q32_h2
   %ac32_r3 = lshr i32 %q32_hf3, 1
   call void @av2_fdct32x32_24(ptr %r32, ptr %c32)
   call void @llvm.memset.p0.i64(ptr align 16 %dq32, i8 0, i64 4096, i1 false)
@@ -2985,7 +2986,8 @@ dec32_body:
   %ddc32 = select i1 %ddc32_lt, i32 4, i32 %qstep
   %dq32_half = lshr i32 %dq32_ac, 2
   %dq32_hf2 = add i32 %dq32_ac, %dq32_half
-  %dq32_hf3 = shl i32 %dq32_ac, 1
+  %dq32_h2 = lshr i32 %dq32_ac, 1
+  %dq32_hf3 = add i32 %dq32_ac, %dq32_h2
   br label %du32y
 du32y:
   %du32j = phi i32 [ 0, %dec32_body ], [ %du32jn, %du32ye ]

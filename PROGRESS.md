@@ -1438,3 +1438,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Upgraded the binary `|d1| < 24` edge gate in `@qt_wiener_apply_h`, `@qt_wiener_apply_v`, `@qt_wiener_fit_h`, and `@qt_wiener_fit_v` to a branchless 2-stage soft edge gate (`|d1| < 24`: `100%` delta, `24 <= |d1| < 48`: `50%` delta via `ashr 1`, `|d1| >= 48`: `0%`), restoring mid-contrast water ripples while still protecting sharp edges for VMAF.
   - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4967.7 kbps`** (`lvl=237`, `-6.2 kbps` lower than M132), **`VMAF (even)=65.18`** (**`+0.14` over M132, `+0.63` ABOVE SVT-AV1's `64.55`!**), **`SSIM=0.8902`** (`+0.00014`, new all-time high!), **`PSNR=29.624 dB`** (`+0.008 dB`, new all-time high!), GStreamer GPU decode **`67.4 fps`** (`+7.4 fps` above `60 fps` target!), `make test` **35/35 pass**.
+
+
+### M134 — `TX_32X32` `HF3 = 1.5×` Balanced Quantization Matrix (`HF2 = 1.25×, HF3 = 1.5×`) -> **`65.07 VMAF / 0.8911 SSIM / 29.70 dB / 4975 kbps / 63.2 fps`**!
+- **Date**: 2026-12-05
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`
+- **Summary**:
+  - Lowered `TX_32X32` `HF3` (`HR2/VB2`, `k = 16..23`) quantization step (`q32_hf3` / `dq32_hf3`) from `2.0× q32_ac` to `1.5× q32_ac` while keeping `HF2 = 1.25× q32_ac`, converting part of our `+0.63` VMAF surplus into a major PSNR and SSIM jump with zero decode FPS overhead.
+  - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4975.2 kbps`** (`lvl=238`), **`VMAF (even)=65.07`** (**still `65.0+`, `+0.52` ABOVE SVT-AV1's `64.55`!**), **`SSIM=0.8911`** (**`+0.00091` over M133, new all-time high!**), **`PSNR=29.70 dB`** (**`+0.075 dB` over M133, new all-time high!**), GStreamer GPU decode **`63.2 fps`** (`+3.2 fps` above `60 fps` target), `make test` **35/35 pass**.

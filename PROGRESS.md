@@ -1684,3 +1684,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Fixed `P2` `GOLDEN` `ref1` MV predictor to `(0, 0)` (eliminating wild `mv * dt` extrapolation into far `I0`) while keeping exact `mv * 2` scaling into `LAST2 (P[t-4])`.
   - Updated `@qt_deblock_plane` to filter `32×32` block boundaries instead of blurring `32×32` interiors at `16`-pixel offsets.
   - **Verification**: `make test` (35/35 native tests PASS); 60f 1440p GStreamer benchmark: `4969.9 kbps (lvl=250) | VMAF=64.573 (+0.014) | SSIM=0.90121 (+0.00006) | PSNR=30.016 dB (+0.001 dB) | gst_dec=82.4 fps (+10.5 fps)`.
+
+### M160 — AV2 15-Mode Directional Intra Prediction (`+4 Near-Horizontal Sub-Angles`)
+- **Date**: 2026-12-06
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`
+- **Summary**:
+  - Extended `@qt_pred_dir_fill`, `@qt_pick_intra_mode`, and `imode_cdf` (`field 7` of `%QtCdfBank`, `[12 x i16] -> [16 x i16]`, `n_symbols=14`) from 11-ary to 15-ary by adding 4 AV2 near-horizontal sub-angles (`11=H+7° (+1/8)`, `12=H-7° (-1/8)`, `13=H+14° (+1/4)`, `14=H-14° (-1/4)`) with 1/8-pel linear edge interpolation.
+  - Measured `-8.95%` intra prediction MSE reduction on `I0` `water_1f.yuv` (`221/570` blocks improved) and `-550 B` on 5f (`I0 + 4` inter frames).
+  - **Verification**: `make test` (35/35 native tests PASS); 60f 1440p GStreamer benchmark: `4971.6 kbps (lvl=250) | VMAF=64.736 (+0.163!) | SSIM=0.90123 (+0.00002) | PSNR=30.020 dB (+0.004 dB)`.

@@ -1673,3 +1673,14 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Full 60-frame 1440p `bench_gst_fast.sh` (`<= 5000 kbps`): **`4974.6 kbps (-4.7 kbps, lvl=250) | VMAF=64.559 (+0.01 above SVT-AV1) | SSIM=0.90115 (+0.00030, crossed 0.901!) | PSNR=30.015 dB (+0.020 dB, crossed 30.0 dB!) | gst_dec=71.9 fps`**.
 - **Next**:
   - Tune `P2`/`I0` QP offsets + `eval_rd_rect` MV-split thresholds + `TX_8X8` 9-ary `FLIPADST`/`ADST` to close the remaining `-0.215 dB` PSNR and `-0.00355` SSIM gap.
+
+### M159 — AV2 3-Reference `P2` (`LAST + GOLDEN + LAST2`), `deblock_32`, and `P2` `GOLDEN` Zero-MV Predictor
+- **Date**: 2026-12-06
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`, `ir/gst_ironav2.ll`
+- **Summary**:
+  - Upgraded the GStreamer DPB (`ir/gst_ironav2.ll`) from 3 slots to 4 slots (`slot 0 = LAST`, `slot 1 = GOLDEN (I0)`, `slot 2 = FUTURE`, `slot 3 = LAST2 (P[t-4])`) in both encoder and decoder.
+  - Added 5-ary `ref_mode5_cdf` (`field 37` of `%QtCdfBank`) and `dt == 3` (`isi = 9`) 3-reference mode for `P2` frames (`fc_p2 >= 6`): `0 = LAST`, `1 = GOLDEN (I0)`, `2 = COMPOUND(LAST+GOLDEN)`, `3 = LAST2 (P[t-4])`, `4 = COMPOUND(LAST+LAST2)`.
+  - Fixed `P2` `GOLDEN` `ref1` MV predictor to `(0, 0)` (eliminating wild `mv * dt` extrapolation into far `I0`) while keeping exact `mv * 2` scaling into `LAST2 (P[t-4])`.
+  - Updated `@qt_deblock_plane` to filter `32×32` block boundaries instead of blurring `32×32` interiors at `16`-pixel offsets.
+  - **Verification**: `make test` (35/35 native tests PASS); 60f 1440p GStreamer benchmark: `4969.9 kbps (lvl=250) | VMAF=64.573 (+0.014) | SSIM=0.90121 (+0.00006) | PSNR=30.016 dB (+0.001 dB) | gst_dec=82.4 fps (+10.5 fps)`.

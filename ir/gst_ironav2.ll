@@ -227,6 +227,8 @@ declare i64 @av2_qt_encode_yuv420_frame_mt(ptr, ptr, ptr, ptr, ptr, ptr, i32, i3
 declare i32 @av2_qt_decode_yuv420_frame_mt(ptr, i64, ptr, ptr, ptr, i32, i32, i32)
 declare i64 @av2_qt_encode_yuv420_frame_mt_ref(ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, i32, i32, i32, i32, ptr, i64, i32)
 declare i32 @av2_qt_decode_yuv420_frame_mt_ref(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, i32)
+declare void @av2_qt_set_enc_last2(ptr, ptr, ptr)
+declare void @av2_qt_set_dec_last2(ptr, ptr, ptr)
 declare void @av2_inloop_cdef_lr_frame(ptr, i32, i32, i32)
 declare void @avm_v15_dec_init(ptr, ptr, ptr, ptr, i64, i64)
 declare void @avm_v15_dec_set_mt_pool(ptr, ptr)
@@ -628,8 +630,8 @@ realloc:
   %by_c = zext i32 %np_c to i64
   %by_y2 = shl i64 %by_y, 1
   %by_c2 = shl i64 %by_c, 1
-  %by_y3 = add i64 %by_y2, %by_y
-  %by_c3 = add i64 %by_c2, %by_c
+  %by_y3 = shl i64 %by_y, 2
+  %by_c3 = shl i64 %by_c, 2
   %sy = call ptr @calloc(i64 1, i64 %by_y2)
   %su = call ptr @calloc(i64 1, i64 %by_c2)
   %sv = call ptr @calloc(i64 1, i64 %by_c2)
@@ -812,6 +814,14 @@ enc_upd_gold:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gold_y_p, ptr align 1 %ref_y, i64 %ny_enc64, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gold_u_p, ptr align 1 %ref_u, i64 %nc_enc64, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gold_v_p, ptr align 1 %ref_v, i64 %nc_enc64, i1 false)
+  %l2_off_y = mul i64 %ny_enc64, 3
+  %l2_off_c = mul i64 %nc_enc64, 3
+  %l2_y_i0 = getelementptr inbounds i8, ptr %ref_y, i64 %l2_off_y
+  %l2_u_i0 = getelementptr inbounds i8, ptr %ref_u, i64 %l2_off_c
+  %l2_v_i0 = getelementptr inbounds i8, ptr %ref_v, i64 %l2_off_c
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %l2_y_i0, ptr align 1 %ref_y, i64 %ny_enc64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %l2_u_i0, ptr align 1 %ref_u, i64 %nc_enc64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %l2_v_i0, ptr align 1 %ref_v, i64 %nc_enc64, i1 false)
   br label %enc_done_gold
 enc_done_gold:
   %fc_n = add i64 %fc, 1
@@ -862,6 +872,9 @@ entry:
   %fut_y  = getelementptr inbounds i8, ptr %gold_y, i64 %ny64
   %fut_u  = getelementptr inbounds i8, ptr %gold_u, i64 %nc64
   %fut_v  = getelementptr inbounds i8, ptr %gold_v, i64 %nc64
+  %last2_y = getelementptr inbounds i8, ptr %fut_y, i64 %ny64
+  %last2_u = getelementptr inbounds i8, ptr %fut_u, i64 %nc64
+  %last2_v = getelementptr inbounds i8, ptr %fut_v, i64 %nc64
 
   %p_qp   = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 0, i32 0, i64 2
   %p_skp  = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 0, i32 0, i64 25
@@ -910,12 +923,18 @@ entry:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %fut_y, ptr align 1 %ref_y, i64 %ny64, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %fut_u, ptr align 1 %ref_u, i64 %nc64, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %fut_v, ptr align 1 %ref_v, i64 %nc64, i1 false)
-  ; Always use LAST2 (t-4) as second ref on P2 (except fc_p2==2 where LAST==LAST2==I0); dt_ratio=4/2=2 -> isi=5
+  ; 3-reference P2: fc_p2==2 -> single LAST (isi=1); fc_p2==4 -> LAST+GOLDEN (isi=5); fc_p2>=6 -> LAST+GOLDEN+LAST2 (isi=9, dt=3)
   %p2_no_g = icmp eq i64 %fc_p2, 2
+  %p2_has_l2 = icmp uge i64 %fc_p2, 6
   %p2_gy = select i1 %p2_no_g, ptr null, ptr %gold_y
   %p2_gu = select i1 %p2_no_g, ptr null, ptr %gold_u
   %p2_gv = select i1 %p2_no_g, ptr null, ptr %gold_v
-  %isi_p2 = select i1 %p2_no_g, i32 1, i32 5
+  %p2_l2y = select i1 %p2_has_l2, ptr %last2_y, ptr null
+  %p2_l2u = select i1 %p2_has_l2, ptr %last2_u, ptr null
+  %p2_l2v = select i1 %p2_has_l2, ptr %last2_v, ptr null
+  %isi_p2_0 = select i1 %p2_has_l2, i32 9, i32 5
+  %isi_p2 = select i1 %p2_no_g, i32 1, i32 %isi_p2_0
+  call void @av2_qt_set_enc_last2(ptr %p2_l2y, ptr %p2_l2u, ptr %p2_l2v)
   %p2_pay = getelementptr inbounds i8, ptr %sf_buf, i64 16
   %p2_cap = sub i64 %sf_cap, 16
   %p2_len = call i64 @av2_qt_encode_yuv420_frame_mt_ref(
@@ -924,8 +943,12 @@ entry:
     ptr %p2_gy, ptr %p2_gu, ptr %p2_gv,
     i32 %w, i32 %h, i32 %isi_p2, i32 %qp_p2, i32 %sp_p2, i32 %skp_th,
     ptr %p2_pay, i64 %p2_cap, i32 %e_thr)
+  call void @av2_qt_set_enc_last2(ptr null, ptr null, ptr null)
 
-  ; Keep GOLDEN = I0 (slot 1) across the GOP for zero-drift static background!
+  ; Save LAST (slot 0 = P[t-2]) -> LAST2 (slot 3) BEFORE B1 overwrites slot 0!
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %last2_y, ptr align 1 %ref_y, i64 %ny64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %last2_u, ptr align 1 %ref_u, i64 %nc64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %last2_v, ptr align 1 %ref_v, i64 %nc64, i1 false)
 
   ; 2. Encode B1 in-place into LAST (slot 0) using prev=LAST (slot 0 = t-1) and gold=FUTURE (slot 2 = t+1), dt=-1 (isi=29)
   %b1_off = add i64 16, %p2_len
@@ -1110,8 +1133,8 @@ alloc_qt:
   %nc64 = zext i32 %nc to i64
   %ny64_2 = shl i64 %ny64, 1
   %nc64_2 = shl i64 %nc64, 1
-  %ny64_3 = add i64 %ny64_2, %ny64
-  %nc64_3 = add i64 %nc64_2, %nc64
+  %ny64_3 = shl i64 %ny64, 2
+  %nc64_3 = shl i64 %nc64, 2
   %ry_n = call ptr @calloc(i64 1, i64 %ny64_3)
   %ru_n = call ptr @calloc(i64 1, i64 %nc64_3)
   %rv_n = call ptr @calloc(i64 1, i64 %nc64_3)
@@ -1143,6 +1166,9 @@ run_qt_dec:
   %fy_d = getelementptr inbounds i8, ptr %gy_d, i64 %ny_d64
   %fu_d = getelementptr inbounds i8, ptr %gu_d, i64 %nc_d64
   %fv_d = getelementptr inbounds i8, ptr %gv_d, i64 %nc_d64
+  %l2y_d = getelementptr inbounds i8, ptr %fy_d, i64 %ny_d64
+  %l2u_d = getelementptr inbounds i8, ptr %fu_d, i64 %nc_d64
+  %l2v_d = getelementptr inbounds i8, ptr %fv_d, i64 %nc_d64
   %p_fl8_0 = getelementptr inbounds i8, ptr %tu, i64 8
   %dfl8_0 = load i8, ptr %p_fl8_0, align 1
   %dfl_0 = zext i8 %dfl8_0 to i32
@@ -1183,11 +1209,16 @@ dec_sf_run:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %fy_d, ptr align 1 %ry, i64 %ny_d64, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %fu_d, ptr align 1 %ru, i64 %nc_d64, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %fv_d, ptr align 1 %rv, i64 %nc_d64, i1 false)
+  call void @av2_qt_set_dec_last2(ptr %l2y_d, ptr %l2u_d, ptr %l2v_d)
   %rc_p2 = call i32 @av2_qt_decode_yuv420_frame_mt_ref(ptr %p2_pay, i64 %p2_len, ptr %fy_d, ptr %fu_d, ptr %fv_d, ptr %gy_d, ptr %gu_d, ptr %gv_d, i32 %w, i32 %h, i32 %d_thr0)
+  call void @av2_qt_set_dec_last2(ptr null, ptr null, ptr null)
   %ok_p2 = icmp eq i32 %rc_p2, 0
   br i1 %ok_p2, label %dec_sf_b1, label %fail
 dec_sf_b1:
-  ; Keep GOLDEN = I0 (slot 1) across the GOP for zero-drift static background!
+  ; Save LAST (slot 0 = P[t-2]) -> LAST2 (slot 3) BEFORE B1 overwrites slot 0!
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %l2y_d, ptr align 1 %ry, i64 %ny_d64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %l2u_d, ptr align 1 %ru, i64 %nc_d64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %l2v_d, ptr align 1 %rv, i64 %nc_d64, i1 false)
   ; 2. Decode B1 in-place into LAST (slot 0) using prev=LAST (slot 0) and gold=FUTURE (slot 2), dt=-1
   %rc_b1 = call i32 @av2_qt_decode_yuv420_frame_mt_ref(ptr %b1_pay, i64 %b1_len, ptr %ry, ptr %ru, ptr %rv, ptr %fy_d, ptr %fu_d, ptr %fv_d, i32 %w, i32 %h, i32 %d_thr0)
   %ok_b1 = icmp eq i32 %rc_b1, 0
@@ -1213,6 +1244,9 @@ dec_upd_gold:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gy_d, ptr align 1 %ry, i64 %ny_d64, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gu_d, ptr align 1 %ru, i64 %nc_d64, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gv_d, ptr align 1 %rv, i64 %nc_d64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %l2y_d, ptr align 1 %ry, i64 %ny_d64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %l2u_d, ptr align 1 %ru, i64 %nc_d64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %l2v_d, ptr align 1 %rv, i64 %nc_d64, i1 false)
   br label %post_qt
 
 post_qt:
@@ -1551,8 +1585,8 @@ hb_alloc:
   %nc64_ba = zext i32 %nc_ba to i64
   %by_y2_a = shl i64 %ysz64, 1
   %by_c2_a = shl i64 %nc64_ba, 1
-  %by_y3_a = add i64 %by_y2_a, %ysz64
-  %by_c3_a = add i64 %by_c2_a, %nc64_ba
+  %by_y3_a = shl i64 %ysz64, 2
+  %by_c3_a = shl i64 %nc64_ba, 2
   %sy_a = call ptr @calloc(i64 1, i64 %by_y2_a)
   %su_a = call ptr @calloc(i64 1, i64 %by_c2_a)
   %sv_a = call ptr @calloc(i64 1, i64 %by_c2_a)

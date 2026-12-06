@@ -1735,3 +1735,19 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
     - **SSIM**: `0.901428`
     - **GStreamer GPU Decode**: `73.0 fps` (`+13.0 fps` above 60 fps target)
   - Verified `make test`: 35/35 native tests PASS.
+
+### M166 — AV2 HF Trellis RDOQ (`|q|==1->0`, `|q|>=2->|q|-1`), 1.1875x `TX_32X32` HF QM & `I0` `TX_32X32` Compaction
+- **Date**: 2026-12-06
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`
+- **Summary**:
+  - Upgraded `@qt_rdoq_opt_eob_8x8` HF trellis RDOQ to match actual MSAC coefficient rate costs: raised `|q|==1 -> 0` pruning threshold from `16*lam16` (1.0 bit) to `48*lam16` (3.0 bits) and added exact `|q|>=2 -> |q|-1` step-down pruning (`dd_step < 24*lam16` for `|q|==2`, `< 32*lam16` for `|q|>=3`).
+  - Reinvested the HF trellis BD-rate savings into tightening `TX_32X32` HF quantization (`q32_hf2` / `dq32_hf2`: `1.25x -> 1.1875x` = `19/16`) to recover vertical ripple energy (`VB`/`VB2`).
+  - Raised `I0` keyframe intra split thresholds (`i_th32: 1.5x -> 2.5x`, `i_th16: 2.5x -> 3.0x`) in `@qt_enc_i_node` to preserve `TX_32X32` compaction on horizontal waves.
+  - Verified 60f 1440p GStreamer GPU benchmark (`bench_gst_fast.sh m166_hf_trellis 5000`):
+    - **Bitrate**: `4981.6 kbps` (`lvl=251`, `18.4 kbps` headroom under 5000 kbps)
+    - **VMAF (even)**: `64.632` (`+0.082` above SVT-AV1 `64.55`)
+    - **SSIM**: `0.902055` (`+0.000627` vs M165, new all-time high)
+    - **PSNR**: `30.0533 dB` (`+0.0178 dB` vs M165, new all-time high)
+    - **GStreamer GPU Decode**: `71.1 fps` (`+11.1 fps` above 60 fps target)
+  - Verified `make test`: 35/35 native tests PASS.

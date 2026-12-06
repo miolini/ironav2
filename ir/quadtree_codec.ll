@@ -1827,13 +1827,45 @@ bk_nz:
   %is1 = icmp eq i32 %aq, 1
   %is_hf = icmp eq i32 %dc_q, %ac_q
   %try_z1 = and i1 %is1, %is_hf
-  %thr1 = shl i64 %lam16, 4
+  %thr1 = mul i64 %lam16, 48
   %prune1 = icmp slt i64 %dd_nz, %thr1
   %do_z1 = and i1 %try_z1, %prune1
-  br i1 %do_z1, label %bk_z1, label %bk_keep
+  br i1 %do_z1, label %bk_z1, label %bk_chk_step
 
 bk_z1:
   store i32 0, ptr %pbq, align 4
+  br label %bk_next
+
+bk_chk_step:
+  %ge2 = icmp sge i32 %aq, 2
+  %try_st = and i1 %ge2, %is_hf
+  br i1 %try_st, label %bk_eval_step, label %bk_keep
+
+bk_eval_step:
+  %acv0 = call i32 @qt_abs(i32 %cv)
+  %acv64 = zext i32 %acv0 to i64
+  %aq64 = zext i32 %aq to i64
+  %aq2m1 = sub i64 %aq64, 0
+  %aq2 = shl i64 %aq2m1, 1
+  %aq2_1 = sub i64 %aq2, 1
+  %mid_s = mul i64 %aq2_1, %stp64
+  %acv2 = shl i64 %acv64, 1
+  %st_diff = sub i64 %acv2, %mid_s
+  %dd_step = mul i64 %stp64, %st_diff
+  %is2_s = icmp eq i32 %aq, 2
+  %st_w = select i1 %is2_s, i64 24, i64 32
+  %thr_st = mul i64 %lam16, %st_w
+  %do_st = icmp slt i64 %dd_step, %thr_st
+  br i1 %do_st, label %bk_do_step, label %bk_keep
+
+bk_do_step:
+  %qv_pos = icmp sgt i32 %qv, 0
+  %qv_dec = sub i32 %qv, 1
+  %qv_inc = add i32 %qv, 1
+  %qv_sh = select i1 %qv_pos, i32 %qv_dec, i32 %qv_inc
+  store i32 %qv_sh, ptr %pbq, align 4
+  %dd_sh = sub i64 %dd_nz, %dd_step
+  %dr_sh = select i1 %is2_s, i64 48, i64 72
   br label %bk_next
 
 bk_keep:
@@ -1846,8 +1878,8 @@ bk_z:
   br label %bk_next
 
 bk_next:
-  %dd = phi i64 [ %dd_nz, %bk_keep ], [ 0, %bk_z ], [ 0, %bk_z1 ]
-  %dr0 = phi i64 [ %dr_nz, %bk_keep ], [ 6, %bk_z ], [ 6, %bk_z1 ]
+  %dd = phi i64 [ %dd_nz, %bk_keep ], [ %dd_sh, %bk_do_step ], [ 0, %bk_z ], [ 0, %bk_z1 ]
+  %dr0 = phi i64 [ %dr_nz, %bk_keep ], [ %dr_sh, %bk_do_step ], [ 6, %bk_z ], [ 6, %bk_z1 ]
   %sim1 = sub i32 %si, 1
   %p2_and = and i32 %si, %sim1
   %is_p2 = icmp eq i32 %p2_and, 0
@@ -2316,7 +2348,9 @@ e32_tx:
   %dc32 = select i1 %dc32_lt, i32 4, i32 %qstep
   %dc32_r = lshr i32 %dc32, 1
   %ac32_r = lshr i32 %q32_ac, 1
-  %q32_half = lshr i32 %q32_ac, 2
+  %q32_h8 = lshr i32 %q32_ac, 3
+  %q32_h16 = lshr i32 %q32_ac, 4
+  %q32_half = add i32 %q32_h8, %q32_h16
   %q32_hf2 = add i32 %q32_ac, %q32_half
   %ac32_r2 = lshr i32 %q32_hf2, 1
   %q32_hf3 = add i32 %q32_hf2, 0
@@ -3784,7 +3818,9 @@ dec32_body:
   %dq32_ac = select i1 %dq32_ac_lt, i32 4, i32 %dq32_ac0
   %ddc32_lt = icmp slt i32 %qstep, 4
   %ddc32 = select i1 %ddc32_lt, i32 4, i32 %qstep
-  %dq32_half = lshr i32 %dq32_ac, 2
+  %dq32_h8 = lshr i32 %dq32_ac, 3
+  %dq32_h16 = lshr i32 %dq32_ac, 4
+  %dq32_half = add i32 %dq32_h8, %dq32_h16
   %dq32_hf2 = add i32 %dq32_ac, %dq32_half
   %dq32_hf3 = add i32 %dq32_hf2, 0
   br label %du32y
@@ -6834,8 +6870,8 @@ decide_split:
   %i_is8  = icmp eq i32 %sz, 8
   %i_sph  = lshr i32 %split_th, 1
   %i_sp2  = shl i32 %split_th, 1
-  %i_th32 = add i32 %split_th, %i_sph
-  %i_th16 = add i32 %i_sp2, %i_sph
+  %i_th32 = add i32 %i_sp2, %i_sph
+  %i_th16 = add i32 %i_sp2, %split_th
   %i_th8  = add i32 %i_sp2, 20
   %i_th_0 = select i1 %i_is32, i32 %i_th32, i32 %split_th
   %i_th_a = select i1 %i_is16, i32 %i_th16, i32 %i_th_0

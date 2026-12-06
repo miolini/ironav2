@@ -557,6 +557,8 @@ done:
   ret void
 }
 
+@g_i0_has_la = internal global i32 0, align 4
+
 define void @ironav2_gst_enc_state_init(ptr %st) {
 entry:
   call void @llvm.memset.p0.i64(ptr align 8 %st, i8 0, i64 208, i1 false)
@@ -784,7 +786,11 @@ run_qt:
   ; Skip redundant dual-ref on (fc & 7)==1 where LAST == GOLDEN; encode dt = min(((fc-1)&7)+1, 7) in bits 2..4
   %is_dt1 = icmp eq i64 %fc_m8, 1
   %no_gold = or i1 %is_key_q, %is_dt1
-  %gy_arg = select i1 %no_gold, ptr null, ptr %gold_y_p
+  %i0_la_v = load i32, ptr @g_i0_has_la, align 4
+  %i0_la_on = icmp ne i32 %i0_la_v, 0
+  %use_i0_la = and i1 %is_key_q, %i0_la_on
+  %gy_arg0 = select i1 %no_gold, ptr null, ptr %gold_y_p
+  %gy_arg  = select i1 %use_i0_la, ptr %gold_y_p, ptr %gy_arg0
   %gu_arg = select i1 %no_gold, ptr null, ptr %gold_u_p
   %gv_arg = select i1 %no_gold, ptr null, ptr %gold_v_p
   %fc_m1 = sub i64 %fc, 1
@@ -1507,11 +1513,20 @@ alloc_out:
   %kfm_h   = load i32, ptr %p_kfm_h, align 4
   %pf_h    = load ptr, ptr %p_pf_h, align 8
   %has_pf  = icmp ne ptr %pf_h, null
-  br i1 %has_pf, label %do_superframe, label %chk_key_h
+  br i1 %has_pf, label %chk_pf_k, label %chk_key_h
+
+chk_pf_k:
+  %pf_is_f0 = icmp eq i64 %fc_h, 0
+  br i1 %pf_is_f0, label %do_i0_with_la, label %do_superframe
 
 chk_key_h:
   %is_f0_h = icmp eq i64 %fc_h, 0
   %kfm_z_h = icmp sle i32 %kfm_h, 0
+  %kfm_gt0 = icmp sgt i32 %kfm_h, 0
+  %hold_f0 = and i1 %is_f0_h, %kfm_gt0
+  br i1 %hold_f0, label %hold_b_frame, label %chk_key_h2
+
+chk_key_h2:
   %force_k_h = or i1 %is_f0_h, %kfm_z_h
   br i1 %force_k_h, label %single_enc, label %chk_kfm_h
 
@@ -1522,10 +1537,44 @@ chk_kfm_h:
   br i1 %is_k_h, label %single_enc, label %hold_b_frame
 
 hold_b_frame:
-  ; Copy odd frame raw YUV into b_src (slot 1 of src_y/u/v) and defer finish_frame until P2 arrives
+  ; Ensure enc src/ref buffers exist (needed when holding f0 for I0 lookahead)
   %q6_b = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 6
   %q7_b = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 7
   %q8_b = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 8
+  %sy_b0 = load ptr, ptr %q6_b, align 8
+  %need_ab = icmp eq ptr %sy_b0, null
+  br i1 %need_ab, label %hb_alloc, label %hb_copy
+hb_alloc:
+  %cw_ba = lshr i32 %w, 1
+  %ch_ba = lshr i32 %h, 1
+  %nc_ba = mul i32 %cw_ba, %ch_ba
+  %nc64_ba = zext i32 %nc_ba to i64
+  %by_y2_a = shl i64 %ysz64, 1
+  %by_c2_a = shl i64 %nc64_ba, 1
+  %by_y3_a = add i64 %by_y2_a, %ysz64
+  %by_c3_a = add i64 %by_c2_a, %nc64_ba
+  %sy_a = call ptr @calloc(i64 1, i64 %by_y2_a)
+  %su_a = call ptr @calloc(i64 1, i64 %by_c2_a)
+  %sv_a = call ptr @calloc(i64 1, i64 %by_c2_a)
+  %ry_a = call ptr @calloc(i64 1, i64 %by_y3_a)
+  %ru_a = call ptr @calloc(i64 1, i64 %by_c3_a)
+  %rv_a = call ptr @calloc(i64 1, i64 %by_c3_a)
+  %q9_a  = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 9
+  %q10_a = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 10
+  %q11_a = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 11
+  %paw_a = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 12
+  %pah_a = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 13
+  store ptr %sy_a, ptr %q6_b, align 8
+  store ptr %su_a, ptr %q7_b, align 8
+  store ptr %sv_a, ptr %q8_b, align 8
+  store ptr %ry_a, ptr %q9_a, align 8
+  store ptr %ru_a, ptr %q10_a, align 8
+  store ptr %rv_a, ptr %q11_a, align 8
+  store i32 %w, ptr %paw_a, align 4
+  store i32 %h, ptr %pah_a, align 4
+  br label %hb_copy
+hb_copy:
+  ; Copy frame raw YUV into b_src (slot 1 of src_y/u/v) and defer finish_frame
   %sy_b = load ptr, ptr %q6_b, align 8
   %su_b = load ptr, ptr %q7_b, align 8
   %sv_b = load ptr, ptr %q8_b, align 8
@@ -1539,6 +1588,54 @@ hold_b_frame:
   call void @gst_copy_u8_plane(ptr %y_in, i32 %y_str, ptr %bsy, i32 %w, i32 %w, i32 %h)
   call void @gst_copy_u8_plane(ptr %u_in, i32 %uv_str, ptr %bsu, i32 %cw_b, i32 %cw_b, i32 %ch_b)
   call void @gst_copy_u8_plane(ptr %v_in, i32 %uv_str, ptr %bsv, i32 %cw_b, i32 %cw_b, i32 %ch_b)
+  store ptr %frame, ptr %p_pf_h, align 8
+  call void @gst_video_frame_unmap(ptr %vframe)
+  ret i32 0
+
+do_i0_with_la:
+  ; f0 is in b_src (pf_h) and f1 is in (y_in, u_in, v_in). Copy f1 Y into gold_y as lookahead, encode I0, then hold f1 in b_src!
+  %q6_la = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 6
+  %q7_la = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 7
+  %q8_la = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 8
+  %q9_la = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 9
+  %sy_la = load ptr, ptr %q6_la, align 8
+  %su_la = load ptr, ptr %q7_la, align 8
+  %sv_la = load ptr, ptr %q8_la, align 8
+  %ry_la = load ptr, ptr %q9_la, align 8
+  %cw_la = lshr i32 %w, 1
+  %ch_la = lshr i32 %h, 1
+  %nc_la = mul i32 %cw_la, %ch_la
+  %nc64_la = zext i32 %nc_la to i64
+  %bsy_la = getelementptr inbounds i8, ptr %sy_la, i64 %ysz64
+  %bsu_la = getelementptr inbounds i8, ptr %su_la, i64 %nc64_la
+  %bsv_la = getelementptr inbounds i8, ptr %sv_la, i64 %nc64_la
+  %gy_la  = getelementptr inbounds i8, ptr %ry_la, i64 %ysz64
+  call void @gst_copy_u8_plane(ptr %y_in, i32 %y_str, ptr %gy_la, i32 %w, i32 %w, i32 %h)
+  %cap_la = add i64 %ysz64, 65536
+  %obuf_la = call ptr @gst_video_encoder_allocate_output_buffer(ptr %enc, i64 %cap_la)
+  %has_ola = icmp ne ptr %obuf_la, null
+  br i1 %has_ola, label %map_la, label %unmap_in
+map_la:
+  %mok_la = call i32 @gst_buffer_map(ptr %obuf_la, ptr %omap, i32 2)
+  %mok_lab = icmp ne i32 %mok_la, 0
+  br i1 %mok_lab, label %run_la, label %unmap_in
+run_la:
+  %pod_la = getelementptr inbounds %GstMapInfo, ptr %omap, i32 0, i32 3
+  %od_la = load ptr, ptr %pod_la, align 8
+  store i32 1, ptr @g_i0_has_la, align 4
+  %nb_la = call i64 @ironav2_gst_enc_encode_frame(ptr %st, ptr %bsy_la, ptr %bsu_la, ptr %bsv_la, i32 %w, i32 %cw_la, i32 %w, i32 %h, ptr %od_la, i64 %cap_la)
+  store i32 0, ptr @g_i0_has_la, align 4
+  call void @gst_buffer_unmap(ptr %obuf_la, ptr %omap)
+  %vnb_la = icmp sgt i64 %nb_la, 0
+  %sz_la = select i1 %vnb_la, i64 %nb_la, i64 0
+  call void @gst_buffer_set_size(ptr %obuf_la, i64 %sz_la)
+  %pob_f0 = getelementptr inbounds i8, ptr %pf_h, i64 64
+  store ptr %obuf_la, ptr %pob_f0, align 8
+  %_rf0 = call i32 @gst_video_encoder_finish_frame(ptr %enc, ptr %pf_h)
+  ; Now copy f1 into b_src and hold f1 in p_pf_h for P2+B1!
+  call void @gst_copy_u8_plane(ptr %y_in, i32 %y_str, ptr %bsy_la, i32 %w, i32 %w, i32 %h)
+  call void @gst_copy_u8_plane(ptr %u_in, i32 %uv_str, ptr %bsu_la, i32 %cw_la, i32 %cw_la, i32 %ch_la)
+  call void @gst_copy_u8_plane(ptr %v_in, i32 %uv_str, ptr %bsv_la, i32 %cw_la, i32 %cw_la, i32 %ch_la)
   store ptr %frame, ptr %p_pf_h, align 8
   call void @gst_video_frame_unmap(ptr %vframe)
   ret i32 0

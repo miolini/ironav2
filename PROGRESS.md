@@ -1585,3 +1585,14 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Full 60-frame 1440p `bench_gst_fast.sh` (`<= 5000 kbps`): **`4982.6 kbps (lvl=242, enc=109s, gst_dec=80.6 fps) | VMAF=64.751 (+0.20 above SVT-AV1) | SSIM=0.89544 (+0.0019) | PSNR=29.901 dB (+0.063 dB)`** — new all-time PSNR & SSIM record!
 - **Next**:
   - Implement M149: True 1-frame lookahead TPL on `I0` (`f0` vs `f1`) so 100% of static shoreline receives `0.4375×` qstep and moving water on `I0` receives `1.125×` qstep, then stack AV2 `VAR_TX` (`1× TX_32X32` vs `4× TX_16X16`).
+
+### Milestone 149 — True 1-Frame Lookahead TPL on `I0` (`f0` vs `f1`, `0.25×` Static Textured Anchor) (`29.907 dB / 0.89605 SSIM / 65.09 VMAF / 85.0 fps`) (PASS)
+- **Files modified**: `ir/gst_ironav2.ll`, `ir/quadtree_codec.ll`, `PROGRESS.md`.
+- **Implementation**:
+  - Added 1-frame lookahead buffering for keyframe `I0` (`f0` held until `f1` arrives, passing `f1` Y plane as read-only lookahead `gy_in` to `@av2_qt_encode_yuv420_frame_mt_ref` with zero bitstream/decoder changes and automatic EOS fallback for 1-frame clips).
+  - Updated `@qt_sb_tpl_dq_idx` and `@qt_dq_scale_qstep` in `ir/quadtree_codec.ll`: on `I0` with lookahead, computes exact `tsad(f0, f1)` per `64×64` superblock, assigning `dq_idx=0` (`0.25×` qstep = `4/16`) to static textured superblocks (`tsad <= 5 && var >= 32`), `dq_idx=1` (`0.625×` = `10/16`) to static smooth superblocks and `P2` static textured superblocks, and `dq_idx=3` (`1.125×` = `18/16`) to moving `I0` superblocks.
+- **Verification**:
+  - Full 60-frame 1440p `bench_gst_fast.sh` (`<= 5000 kbps`): **`4964.0 kbps (-18.6 kbps) | VMAF=65.089 (+0.34, +0.54 above SVT-AV1!) | SSIM=0.89605 (+0.00061) | PSNR=29.907 dB | gst_dec=85.0 fps`**.
+  - `make test`: **35/35 native ARM64 tests passing**.
+- **Next**:
+  - Implement M150: AV2 Distance-Weighted `INTERINTRA` Smooth Mask + AV2 `VAR_TX` (`1× TX_32X32` vs `4× TX_16X16` inside `32×32` Inter/Intra blocks) and `ADST`/`FlipADST` to push `MidW`/`BotW` water past `30.23 dB` PSNR and `0.9047` SSIM.

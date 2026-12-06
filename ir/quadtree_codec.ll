@@ -8659,7 +8659,7 @@ ru_done:
 ; AV2 TPL Temporal-Persistence Per-Superblock Delta-Q (Section 5.9.17 / 6.8.15)
 ; Computes 2x2 subsampled spatial variance and (for inter) co-located temporal SAD
 define internal i32 @qt_sb_tpl_dq_idx(
-    ptr %src, ptr %prev, i32 %w, i32 %h, i32 %y0_off,
+    ptr %src, ptr %prev, ptr %gold, i32 %w, i32 %h, i32 %y0_off,
     i32 %x, i32 %y, i32 %sz, i32 %is_p) {
 entry:
   %rw0 = sub i32 %w, %x
@@ -8669,23 +8669,26 @@ entry:
   %ok_w = icmp sgt i32 %bw, 0
   %ok_h = icmp sgt i32 %bh, 0
   %ok = and i1 %ok_w, %ok_h
-  br i1 %ok, label %yl, label %ret2
+  br i1 %ok, label %yl_p, label %ret2
 ret2:
   ret i32 2
+yl_p:
+  %is_inter0 = icmp ne i32 %is_p, 0
+  %ref_tpl = select i1 %is_inter0, ptr %prev, ptr %gold
+  %do_sad = icmp ne ptr %ref_tpl, null
+  br label %yl
 yl:
-  %j = phi i32 [ 0, %entry ], [ %jn, %ye ]
-  %sum_y = phi i64 [ 0, %entry ], [ %sum_x, %ye ]
-  %sq_y  = phi i64 [ 0, %entry ], [ %sq_x, %ye ]
-  %sad_y = phi i64 [ 0, %entry ], [ %sad_x, %ye ]
-  %cnt_y = phi i64 [ 0, %entry ], [ %cnt_x, %ye ]
+  %j = phi i32 [ 0, %yl_p ], [ %jn, %ye ]
+  %sum_y = phi i64 [ 0, %yl_p ], [ %sum_x, %ye ]
+  %sq_y  = phi i64 [ 0, %yl_p ], [ %sq_x, %ye ]
+  %sad_y = phi i64 [ 0, %yl_p ], [ %sad_x, %ye ]
+  %cnt_y = phi i64 [ 0, %yl_p ], [ %cnt_x, %ye ]
   %yy = add i32 %y, %j
   %pyy = add i32 %yy, %y0_off
   %row = mul i32 %yy, %w
   %prow = mul i32 %pyy, %w
   %base = add i32 %row, %x
   %pbase = add i32 %prow, %x
-  %has_prev = icmp ne ptr %prev, null
-  %do_sad = and i1 %has_prev, true
   br label %xl
 xl:
   %i = phi i32 [ 0, %yl ], [ %in, %xl_e ]
@@ -8705,7 +8708,7 @@ xl:
   br i1 %do_sad, label %xl_sad, label %xl_nosad
 xl_sad:
   %pidx = add i32 %pbase, %i
-  %pp = getelementptr inbounds i8, ptr %prev, i32 %pidx
+  %pp = getelementptr inbounds i8, ptr %ref_tpl, i32 %pidx
   %bp = load i8, ptr %pp, align 1
   %vp32 = zext i8 %bp to i32
   %df = sub i32 %vs32, %vp32
@@ -8732,34 +8735,42 @@ decide:
   %var = trunc i64 %v64 to i32
   %tsad64 = sdiv i64 %sad_x, %cnt_x
   %tsad = trunc i64 %tsad64 to i32
-  %is_inter = icmp ne i32 %is_p, 0
-  br i1 %is_inter, label %dec_p, label %dec_i
+  br i1 %is_inter0, label %dec_p, label %dec_i
 dec_i:
-  ; On I0 keyframe: boost extreme high-contrast edges (var >= 2000 -> idx 0) & smooth sky (var < 48 -> idx 1)
+  ; On I0 keyframe with 1-frame lookahead (do_sad=true): boost ALL static textured SBs (tsad<=5 & var>=32 -> idx 0),
+  ; static smooth SBs (tsad<=5 -> idx 1), and mildly coarsen moving SBs (tsad>5 -> idx 3) to fund 37 dB static anchors!
+  br i1 %do_sad, label %dec_i_la, label %dec_i_nola
+dec_i_la:
+  %il_stat = icmp sle i32 %tsad, 5
+  %il_tex  = icmp sge i32 %var, 32
+  %il_stex = and i1 %il_stat, %il_tex
+  %il_r1   = select i1 %il_stat, i32 1, i32 3
+  %il_r0   = select i1 %il_stex, i32 0, i32 %il_r1
+  ret i32 %il_r0
+dec_i_nola:
   %i_edge = icmp sge i32 %var, 2000
   %i_sky  = icmp slt i32 %var, 48
   %i_r1   = select i1 %i_sky, i32 1, i32 2
   %i_r0   = select i1 %i_edge, i32 0, i32 %i_r1
   ret i32 %i_r0
 dec_p:
-  ; On P inter frames: boost temporally persistent textured SBs (tsad <= 6 & var >= 48 -> idx 0 = 0.4375x),
-  ; boost persistent smooth SBs (tsad <= 6 -> idx 1 = 0.75x), keep moving SBs at base (idx 2 = 1.0x)
+  ; On P inter frames: boost temporally persistent textured SBs (tsad <= 6 & var >= 48 -> idx 1 = 0.625x),
+  ; keep static sky (already clean in I0) and moving SBs at base (idx 2 = 1.0x)
   %p_stat = icmp sle i32 %tsad, 6
   %p_tex  = icmp sge i32 %var, 48
   %p_stex = and i1 %p_stat, %p_tex
-  %p_r1   = select i1 %p_stat, i32 1, i32 2
-  %p_r0   = select i1 %p_stex, i32 0, i32 %p_r1
+  %p_r0   = select i1 %p_stex, i32 1, i32 2
   ret i32 %p_r0
 }
 
 define internal i32 @qt_dq_scale_qstep(i32 %qstep, i32 %dq_idx) alwaysinline {
 entry:
-  ; dq_idx: 0 -> 0.4375x (7/16), 1 -> 0.75x (12/16), 2 -> 1.00x (16/16), 3 -> 1.125x (18/16)
+  ; dq_idx: 0 -> 0.25x (4/16, I0 static textured), 1 -> 0.625x (10/16, I0 sky / P2 static tex), 2 -> 1.00x (16/16), 3 -> 1.125x (18/16)
   %is0 = icmp eq i32 %dq_idx, 0
   %is1 = icmp eq i32 %dq_idx, 1
   %is3 = icmp eq i32 %dq_idx, 3
-  %m0 = select i1 %is0, i32 7, i32 16
-  %m1 = select i1 %is1, i32 12, i32 %m0
+  %m0 = select i1 %is0, i32 4, i32 16
+  %m1 = select i1 %is1, i32 10, i32 %m0
   %m  = select i1 %is3, i32 18, i32 %m1
   %p  = mul i32 %qstep, %m
   %q0 = lshr i32 %p, 4
@@ -8821,7 +8832,7 @@ xl:
   %dq_en   = and i1 %dq_e1, %dq_notb
   br i1 %dq_en, label %do_dq, label %got_q
 do_dq:
-  %di = call i32 @qt_sb_tpl_dq_idx(ptr %src, ptr %prev, i32 %w, i32 %h, i32 %y0_off, i32 %x, i32 %y, i32 %root_sz, i32 %is_inter)
+  %di = call i32 @qt_sb_tpl_dq_idx(ptr %src, ptr %prev, ptr %gold, i32 %w, i32 %h, i32 %y0_off, i32 %x, i32 %y, i32 %root_sz, i32 %is_inter)
   %p_dqc = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 33, i32 0
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %di, ptr %p_dqc, i32 3)
   %sb_qs0 = call i32 @qt_dq_scale_qstep(i32 %qstep, i32 %di)
@@ -9079,7 +9090,8 @@ e_alloc_mg:
   br label %e_run_planes
 e_run_planes:
   %emg = phi ptr [ null, %entry ], [ %emg_buf, %e_alloc_mg ]
-  call void @qt_enc_plane(ptr %enc, ptr %bank, ptr %p_txb, ptr %y_src, ptr %ry_io, ptr %py_full, ptr %gy, i32 %w,  i32 %h,  i32 %full_h, i32 %y0,  i32 64, i32 %b0, i32 %qstep,   i32 %split_th, i32 %skip_th, i32 %dt, ptr %emg, i32 %egw, i32 %egh, i32 0)
+  %gy_tpl = select i1 %is_p, ptr %gy, ptr %gy_in
+  call void @qt_enc_plane(ptr %enc, ptr %bank, ptr %p_txb, ptr %y_src, ptr %ry_io, ptr %py_full, ptr %gy_tpl, i32 %w,  i32 %h,  i32 %full_h, i32 %y0,  i32 64, i32 %b0, i32 %qstep,   i32 %split_th, i32 %skip_th, i32 %dt, ptr %emg, i32 %egw, i32 %egh, i32 0)
   call void @qt_cdf_save_persist(ptr @qt_enc_y_cdf_cache, ptr @qt_enc_y_cdf_valid, ptr %bank, i32 %b0, i32 %dt, i32 %y0)
   call void @qt_cdf_load_persist(ptr @qt_enc_c_cdf_cache, ptr @qt_enc_c_cdf_valid, ptr %bank, i32 %b0, i32 %dt, i32 %y0)
   call void @qt_enc_plane(ptr %enc, ptr %bank, ptr %p_txb, ptr %u_src, ptr %ru_io, ptr %pu_full, ptr %gu, i32 %cw, i32 %ch, i32 %cfh,    i32 %cy0, i32 32, i32 %b0, i32 %c_qstep, i32 %c_split,  i32 %c_skip, i32 %dt, ptr %emg, i32 %egw, i32 %egh, i32 %b0)

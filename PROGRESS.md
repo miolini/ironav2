@@ -1259,3 +1259,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Replaced the `O(N²)` inner-loop `@dct32_coeff` calls (`24,576` calls/block) in `@av2_fdct32x32`, `@av2_idct32x32`, and `@av2_idct32x32_8x8` with a one-time precomputed contiguous `[n][j]` cosine matrix plus exact even/odd butterfly symmetry (`out[n] = even + odd`, `out[31-n] = even - odd`), cutting MACs in half and enabling LLVM NEON vectorization.
   - Verified **100% bit-exact** on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4990.4 kbps`**, **`VMAF=60.72`**, **`SSIM=0.8704`**, **`PSNR=28.76 dB`**, while jumping GStreamer GPU decode from `70.6 fps` to **`88.9 fps`** (`+18.3 fps`, **`+28.9 fps` headroom above `60 fps`!**) and cutting encode time by `14%` (`95s -> 82s`).
   - `make test`: **35/35 pass**.
+
+### M115 — `dct32` Diagonal `BR 8×8` Sub-Band & AV2 6-Tap Causal Local Affine `WARPED_MOTION` -> **`60.83 VMAF / 0.8706 SSIM / 77.2 fps`**!
+- **Date**: 2026-12-05
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`
+- **Summary**:
+  - Added gated diagonal `BR 8×8` (`8..15, 8..15`) high-frequency coding to `dct32`/`dec32` via adaptive `has_br32` CDF (`field 6`) inside `has_hf2 == 1` with `@qt_rdoq_opt_eob_8x8` optimization, recovering all `256` low-frequency `16×16` coefficients already computed by `@av2_fdct32x32` / `@av2_idct32x32`.
+  - Implemented AV2 Causal Local Affine `WARPED_MOTION` (`@qt_can_warp`, `@qt_mc_warp_copy`, `@qt_enc_try_warp`, `@qt_dec_maybe_warp`) using 6-tap AV2 subpel interpolation (`@qt_sample_hp`) driven by causal left/top neighbor MV gradients (`0` extra MV bits, `1` adaptive MSAC bit persisted via `primary_ref_frame`, field 25).
+  - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4988.9 kbps`**, **`VMAF=60.83`** (`+0.11` over M113), **`SSIM=0.8706`**, **`PSNR=28.77 dB`**, GStreamer GPU decode **`77.2 fps`** (`+17.2 fps` above `60 fps` target), `make test` **35/35 pass**.

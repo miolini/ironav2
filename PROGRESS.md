@@ -1380,3 +1380,13 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Added AV2-style switchable Smooth-MC interpolation (`@qt_mc_smooth_3x3`, `@qt_enc_try_smooth_mc`, `@qt_dec_maybe_smooth_mc`) in 100% pure LLVM 23 IR with adaptive 2-symbol MSAC CDF `smooth_mc_cdf` (field 28 of `%QtCdfBank`, initialized in `@qt_cdf_init`).
   - On single-reference inter luma blocks with `bw >= 32, bh >= 32` (`st_r0_only`, `enc_ref1_mv`, `res_single_ref`, plus `pure_mc` signaling `0`), the encoder evaluates a separable `[1, 2, 1]/4` 2D smoothing filter on the MC prediction buffer and selects it only when SSE improves by at least `4.0` MSE/pixel (`area << 2`), preserving crisp edges while eliminating high-frequency temporal noise on turbulent water blocks.
   - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4933.5 kbps`** (`lvl=238`, `-2 QP` across all 59 inter frames!), **`VMAF (even)=64.69`** (**`+0.43` over M126, `+0.14` ABOVE SVT-AV1's `64.55`!**), **`SSIM=0.8883`** (`+0.0019`, new all-time high!), **`PSNR=29.52 dB`** (`+0.13 dB`, new all-time high!), GStreamer GPU decode **`62.0 fps`** (`+2.0 fps` above `60 fps` target), `make test` **35/35 pass**.
+
+
+### M128 — 16-Wide SIMD 4-Mode Switchable Smooth-MC Filter (`[1,6,1]/8`, `[1,2,1]/4`, `[1,4,6,4,1]/16`) -> **`64.89 VMAF / 0.8892 SSIM / 29.57 dB / 4962 kbps / 70.1 fps`**!
+- **Date**: 2026-12-05
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`
+- **Summary**:
+  - Vectorized `@qt_mc_smooth_pass` in pure LLVM 23 IR using `<16 x i8>` -> `<16 x i16>` SIMD loads/stores with a padded 66-byte horizontal row buffer (zero inner-loop clamps, in-place decoder writeback with zero `memcpy` for modes 1/2), plus `<16 x i32>` SIMD `@qt_blk_sse_u8`.
+  - Expanded `smooth_mc_cdf` (field 28 of `%QtCdfBank`) from binary to 4-ary (`[5 x i16]`): `0 = none`, `1 = light [1,6,1]/8` (`>= 2.0` MSE/px gain), `2 = medium [1,2,1]/4` (`>= 4.0` MSE/px gain), `3 = strong 2×[1,2,1]/4 = [1,4,6,4,1]/16` (`>= 8.0` MSE/px gain).
+  - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4961.9 kbps`** (`lvl=237`, `-1 QP` across all 59 inter frames!), **`VMAF (even)=64.89`** (**`+0.20` over M127, `+0.34` ABOVE SVT-AV1's `64.55`!**), **`SSIM=0.8892`** (`+0.00084`, new all-time high!), **`PSNR=29.57 dB`** (`+0.046 dB`, new all-time high!), GStreamer GPU decode **`70.1 fps`** (**`+8.1 fps` faster than M127, `+10.1 fps` above `60 fps` target!**), `make test` **35/35 pass**.

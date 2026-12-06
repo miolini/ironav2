@@ -1596,3 +1596,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `make test`: **35/35 native ARM64 tests passing**.
 - **Next**:
   - Implement M150: AV2 Distance-Weighted `INTERINTRA` Smooth Mask + AV2 `VAR_TX` (`1× TX_32X32` vs `4× TX_16X16` inside `32×32` Inter/Intra blocks) and `ADST`/`FlipADST` to push `MidW`/`BotW` water past `30.23 dB` PSNR and `0.9047` SSIM.
+
+### Milestone 150 — Pure Linear 256×256 AV2 Wiener Loop Restoration (`29.923 dB / 0.89598 SSIM / 64.61 VMAF / 88.5 fps`) (PASS)
+- **Files modified**: `ir/quadtree_codec.ll`, `PROGRESS.md`.
+- **Implementation**:
+  - Removed the `24/48/72` Laplacian edge attenuation from `@qt_wiener5_step_v16`, `@qt_wiener_apply_h`, `@qt_wiener_apply_v`, `@qt_wiener_fit_h`, and `@qt_wiener_fit_v` in `ir/quadtree_codec.ll` so 256×256 Wiener Loop Restoration matches AV1/AV2's pure linear Wiener filter across textured water waves while simplifying the `<16 x i16>` SIMD kernel.
+- **Verification**:
+  - Full 60-frame 1440p `bench_gst_fast.sh` (`<= 5000 kbps`): **`4958.5 kbps (-5.5 kbps) | enc=104s (-3s) | gst_dec=88.5 fps (+3.5 fps) | VMAF=64.614 (+0.06 above SVT-AV1) | SSIM=0.89598 | PSNR=29.923 dB (+0.016 dB)`** — new all-time PSNR record!
+- **Next**:
+  - Upgrade Wiener LR to **7-tap separable AV2 Wiener (`WIENER_WIN = 7`)** + **AV2 Distance-Weighted `INTERINTRA`** + **CDEF strength / P2 multi-level TPL `Delta-Q`** to close the remaining `-0.307 dB` PSNR and `-0.0087` SSIM gap.

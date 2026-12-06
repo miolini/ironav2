@@ -1447,3 +1447,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Lowered `TX_32X32` `HF3` (`HR2/VB2`, `k = 16..23`) quantization step (`q32_hf3` / `dq32_hf3`) from `2.0× q32_ac` to `1.5× q32_ac` while keeping `HF2 = 1.25× q32_ac`, converting part of our `+0.63` VMAF surplus into a major PSNR and SSIM jump with zero decode FPS overhead.
   - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4975.2 kbps`** (`lvl=238`), **`VMAF (even)=65.07`** (**still `65.0+`, `+0.52` ABOVE SVT-AV1's `64.55`!**), **`SSIM=0.8911`** (**`+0.00091` over M133, new all-time high!**), **`PSNR=29.70 dB`** (**`+0.075 dB` over M133, new all-time high!**), GStreamer GPU decode **`63.2 fps`** (`+3.2 fps` above `60 fps` target), `make test` **35/35 pass**.
+
+
+### M135 — `TX_32X32` `HF3 = 1.25×` (Matching `HF2 = 1.25×`) Quantization Matrix -> **`29.74 dB PSNR / 0.8915 SSIM / 64.71 VMAF / 4972 kbps / 64.6 fps`**!
+- **Date**: 2026-12-05
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`
+- **Summary**:
+  - Lowered `TX_32X32` `HF3` (`HR2/VB2`, `k = 16..23`) quantization step from `1.5×` to `1.25× q32_ac` (matching `HF2 = 1.25× q32_ac`) in both encoder and decoder (`ir/quadtree_codec.ll`).
+  - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4972.4 kbps`** (`lvl=239`), **`PSNR=29.744 dB`** (**`+0.045 dB` over M134, only `0.486 dB` remaining to SVT-AV1's `30.23 dB`!**), **`SSIM=0.8915`** (`+0.0004` over M134, new all-time high!), **`VMAF (even)=64.71`** (**`+0.16` ABOVE SVT-AV1's `64.55`!**), GStreamer GPU decode **`64.6 fps`** (`+4.6 fps` above `60 fps` target), `make test` **35/35 pass**.

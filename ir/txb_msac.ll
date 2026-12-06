@@ -450,10 +450,11 @@ ret_ok:
 %Av2Txb8Cdfs = type {
   [3 x i16],       ; 0: txb_skip (n=1, 2 syms)
   [8 x i16],       ; 1: eob_pt   (n=6 for 8x8 / n=4 for 4x4)
-  [4 x i16],       ; 2: base_eob (n=2, 3 syms: 0->1, 1->2, 2->=3)
-  [6 x [5 x i16]], ; 3: base_ctx[6] (n=3, 4 syms: 0..3)
-  [3 x [5 x i16]], ; 4: br_ctx[3]   (n=3, 4 syms: 0..3)
-  [3 x i16]        ; 5: dc_sign  (n=1, 2 syms)
+  [4 x [4 x i16]], ; 2: base_eob[4] (em1=0, 1..3, 4..15, 16+)
+  [16 x [5 x i16]], ; 3: base_ctx[16] (DC=0 + 3 freq bands x 5 nbr levels)
+  [6 x [5 x i16]], ; 4: br_ctx[6]   (DC=0 + 5 nbr-sum levels, n=3, 4 syms: 0..3)
+  [3 x i16],       ; 5: dc_sign  (n=1, 2 syms)
+  [6 x [3 x i16]]  ; 6: eob_extra_cdf[6] (AV2 MSB eob_extra adaptive CDF)
 }
 
 @av2_txb_scan_8x8 = private unnamed_addr constant [64 x i32] [
@@ -488,13 +489,23 @@ init_eob4:
   store [8 x i16] [i16 26214, i16 19660, i16 13107, i16 6553, i16 18688, i16 0, i16 0, i16 0], ptr %p1, align 2
   br label %init_rest
 init_rest:
-  %p2 = getelementptr inbounds %Av2Txb8Cdfs, ptr %c, i32 0, i32 2
-  store [4 x i16] [i16 4096, i16 1024, i16 18688, i16 0], ptr %p2, align 2
+  %p2_0 = getelementptr inbounds %Av2Txb8Cdfs, ptr %c, i32 0, i32 2, i32 0
+  %p2_1 = getelementptr inbounds %Av2Txb8Cdfs, ptr %c, i32 0, i32 2, i32 1
+  %p2_2 = getelementptr inbounds %Av2Txb8Cdfs, ptr %c, i32 0, i32 2, i32 2
+  %p2_3 = getelementptr inbounds %Av2Txb8Cdfs, ptr %c, i32 0, i32 2, i32 3
+  store [4 x i16] [i16 12288, i16 4096, i16 18688, i16 0], ptr %p2_0, align 2
+  store [4 x i16] [i16 6144,  i16 1536, i16 18688, i16 0], ptr %p2_1, align 2
+  store [4 x i16] [i16 3072,  i16 768,  i16 18688, i16 0], ptr %p2_2, align 2
+  store [4 x i16] [i16 1536,  i16 384,  i16 18688, i16 0], ptr %p2_3, align 2
   br label %bl
 bl:
   %bi = phi i32 [ 0, %init_rest ], [ %bin, %b_next ]
   %pb = getelementptr inbounds %Av2Txb8Cdfs, ptr %c, i32 0, i32 3, i32 %bi
-  %is_zctx = icmp eq i32 %bi, 1
+  %is_z1 = icmp eq i32 %bi, 1
+  %is_z6 = icmp eq i32 %bi, 6
+  %is_z11 = icmp eq i32 %bi, 11
+  %is_z01 = or i1 %is_z1, %is_z6
+  %is_zctx = or i1 %is_z01, %is_z11
   br i1 %is_zctx, label %b_sparse, label %b_norm
 b_sparse:
   store [5 x i16] [i16 4096, i16 1024, i16 256, i16 18688, i16 0], ptr %pb, align 2
@@ -504,18 +515,27 @@ b_norm:
   br label %b_next
 b_next:
   %bin = add i32 %bi, 1
-  %bc = icmp slt i32 %bin, 6
+  %bc = icmp slt i32 %bin, 16
   br i1 %bc, label %bl, label %brl
 brl:
   %ri = phi i32 [ 0, %b_next ], [ %rin, %brl ]
   %pr = getelementptr inbounds %Av2Txb8Cdfs, ptr %c, i32 0, i32 4, i32 %ri
   store [5 x i16] [i16 10240, i16 4096, i16 1536, i16 18688, i16 0], ptr %pr, align 2
   %rin = add i32 %ri, 1
-  %rc = icmp slt i32 %rin, 3
+  %rc = icmp slt i32 %rin, 6
   br i1 %rc, label %brl, label %init_dc
 init_dc:
   %p5 = getelementptr inbounds %Av2Txb8Cdfs, ptr %c, i32 0, i32 5
   store [3 x i16] [i16 16384, i16 18688, i16 0], ptr %p5, align 2
+  br label %exl
+exl:
+  %exk = phi i32 [ 0, %init_dc ], [ %exkn, %exl ]
+  %pex = getelementptr inbounds %Av2Txb8Cdfs, ptr %c, i32 0, i32 6, i32 %exk
+  store [3 x i16] [i16 20480, i16 18688, i16 0], ptr %pex, align 2
+  %exkn = add i32 %exk, 1
+  %exkc = icmp slt i32 %exkn, 6
+  br i1 %exkc, label %exl, label %init_done
+init_done:
   ret void
 }
 
@@ -526,9 +546,13 @@ entry:
   %c = and i32 %pos, %nm1
   %c1 = add i32 %c, 1
   %r1 = add i32 %r, 1
+  %c2 = add i32 %c, 2
+  %r2 = add i32 %r, 2
   %hr = icmp slt i32 %c1, %n
   %hd = icmp slt i32 %r1, %n
   %hdr = and i1 %hr, %hd
+  %hr2 = icmp slt i32 %c2, %n
+  %hd2 = icmp slt i32 %r2, %n
   br i1 %hr, label %ld_r, label %no_r
 ld_r:
   %ir = add i32 %pos, 1
@@ -555,14 +579,37 @@ ld_dr:
   %idr = add i32 %idr0, 1
   %pdr = getelementptr inbounds i32, ptr %grid, i32 %idr
   %vdr = load i32, ptr %pdr, align 4
-  br label %sum_up
+  br label %chk_r2
 no_dr:
+  br label %chk_r2
+chk_r2:
+  %mdr = phi i32 [ %vdr, %ld_dr ], [ 0, %no_dr ]
+  br i1 %hr2, label %ld_r2, label %no_r2
+ld_r2:
+  %ir2 = add i32 %pos, 2
+  %pr2 = getelementptr inbounds i32, ptr %grid, i32 %ir2
+  %vr2 = load i32, ptr %pr2, align 4
+  br label %chk_d2
+no_r2:
+  br label %chk_d2
+chk_d2:
+  %mr2 = phi i32 [ %vr2, %ld_r2 ], [ 0, %no_r2 ]
+  br i1 %hd2, label %ld_d2, label %no_d2
+ld_d2:
+  %n2 = shl i32 %n, 1
+  %id2 = add i32 %pos, %n2
+  %pd2 = getelementptr inbounds i32, ptr %grid, i32 %id2
+  %vd2 = load i32, ptr %pd2, align 4
+  br label %sum_up
+no_d2:
   br label %sum_up
 sum_up:
-  %mdr = phi i32 [ %vdr, %ld_dr ], [ 0, %no_dr ]
+  %md2 = phi i32 [ %vd2, %ld_d2 ], [ 0, %no_d2 ]
   %s0 = add i32 %mr, %md
   %s1 = add i32 %s0, %mdr
-  ret i32 %s1
+  %s2 = add i32 %s1, %mr2
+  %s3 = add i32 %s2, %md2
+  ret i32 %s3
 }
 
 define internal void @txb_enc_ctx_core(
@@ -573,7 +620,6 @@ entry:
   %grid   = alloca [64 x i32], align 16
   %p_skip = getelementptr inbounds %Av2Txb8Cdfs, ptr %cdfs, i32 0, i32 0, i32 0
   %p_eob  = getelementptr inbounds %Av2Txb8Cdfs, ptr %cdfs, i32 0, i32 1, i32 0
-  %p_beob = getelementptr inbounds %Av2Txb8Cdfs, ptr %cdfs, i32 0, i32 2, i32 0
   %p_dcs  = getelementptr inbounds %Av2Txb8Cdfs, ptr %cdfs, i32 0, i32 5, i32 0
   br label %scan_l
 
@@ -624,10 +670,19 @@ eob_pt_gt0:
   %ept = add i32 %ebits, 1
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %ept, ptr %p_eob, i32 %eob_nsyms)
   %has_ex = icmp sgt i32 %ebits, 0
-  br i1 %has_ex, label %eob_ex_l, label %enc_base_eob
+  br i1 %has_ex, label %eob_ex_msb, label %enc_base_eob
+
+eob_ex_msb:
+  %ex_msb_sh = sub i32 %ebits, 1
+  %ex_msb_v = lshr i32 %em1, %ex_msb_sh
+  %ex_msb_b = and i32 %ex_msb_v, 1
+  %p_ex_cdf = getelementptr inbounds %Av2Txb8Cdfs, ptr %cdfs, i32 0, i32 6, i32 %ex_msb_sh, i32 0
+  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %ex_msb_b, ptr %p_ex_cdf, i32 1)
+  %has_ex_rem = icmp sgt i32 %ex_msb_sh, 0
+  br i1 %has_ex_rem, label %eob_ex_l, label %enc_base_eob
 
 eob_ex_l:
-  %exi = phi i32 [ %ebits, %eob_pt_gt0 ], [ %exi_m1, %eob_ex_l ]
+  %exi = phi i32 [ %ex_msb_sh, %eob_ex_msb ], [ %exi_m1, %eob_ex_l ]
   %exi_m1 = sub i32 %exi, 1
   %esh = lshr i32 %em1, %exi_m1
   %eb = and i32 %esh, 1
@@ -642,7 +697,14 @@ enc_base_eob:
   %be_m1 = sub i32 %lv_eob, 1
   %be_gt2 = icmp sgt i32 %be_m1, 2
   %be_sym = select i1 %be_gt2, i32 2, i32 %be_m1
-  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %be_sym, ptr %p_beob, i32 2)
+  %be_c_0 = icmp eq i32 %em1, 0
+  %be_c_1 = icmp sle i32 %em1, 3
+  %be_c_2 = icmp sle i32 %em1, 15
+  %be_ctx_a = select i1 %be_c_2, i32 2, i32 3
+  %be_ctx_b = select i1 %be_c_1, i32 1, i32 %be_ctx_a
+  %be_ctx = select i1 %be_c_0, i32 0, i32 %be_ctx_b
+  %p_beob_c = getelementptr inbounds %Av2Txb8Cdfs, ptr %cdfs, i32 0, i32 2, i32 %be_ctx, i32 0
+  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %be_sym, ptr %p_beob_c, i32 2)
   %be_base = add i32 %be_sym, 1
   %pz_eob = getelementptr inbounds i32, ptr %scan, i32 %em1
   %pos_eob = load i32, ptr %pz_eob, align 4
@@ -662,7 +724,15 @@ base_l:
   %ns_h = lshr i32 %ns_p1, 1
   %ns_gt4 = icmp sgt i32 %ns_h, 4
   %ac_ctx = select i1 %ns_gt4, i32 4, i32 %ns_h
-  %ac_c1 = add i32 %ac_ctx, 1
+  %nm1_b = sub i32 %n, 1
+  %r_b = lshr i32 %pos_b, %sh
+  %c_b = and i32 %pos_b, %nm1_b
+  %diag_b = add i32 %r_b, %c_b
+  %d_ge3 = icmp sge i32 %diag_b, 3
+  %d_ge6 = icmp sge i32 %diag_b, 6
+  %band_0 = select i1 %d_ge3, i32 6, i32 1
+  %band_off = select i1 %d_ge6, i32 11, i32 %band_0
+  %ac_c1 = add i32 %ac_ctx, %band_off
   %b_ctx = select i1 %is_dc_b, i32 0, i32 %ac_c1
   %p_bctx = getelementptr inbounds %Av2Txb8Cdfs, ptr %cdfs, i32 0, i32 3, i32 %b_ctx, i32 0
   %pl_b = getelementptr inbounds [64 x i32], ptr %levels, i32 0, i32 %bi_m1
@@ -690,8 +760,11 @@ br_rounds:
   %pos_r = load i32, ptr %pz_r, align 4
   %is_dc_r = icmp eq i32 %pos_r, 0
   %ns_r = call i32 @txb_nbr_sum(ptr %grid, i32 %pos_r, i32 %n, i32 %sh)
-  %ns_r_nz = icmp ne i32 %ns_r, 0
-  %ac_rctx = select i1 %ns_r_nz, i32 2, i32 1
+  %ns_r_p1 = add i32 %ns_r, 1
+  %ns_r_h = lshr i32 %ns_r_p1, 1
+  %ns_r_gt4 = icmp sgt i32 %ns_r_h, 4
+  %ac_r0 = select i1 %ns_r_gt4, i32 4, i32 %ns_r_h
+  %ac_rctx = add i32 %ac_r0, 1
   %br_ctx = select i1 %is_dc_r, i32 0, i32 %ac_rctx
   %p_brctx = getelementptr inbounds %Av2Txb8Cdfs, ptr %cdfs, i32 0, i32 4, i32 %br_ctx, i32 0
   %rem0 = sub i32 %lv_r, 3
@@ -766,7 +839,6 @@ entry:
   %grid   = alloca [64 x i32], align 16
   %p_skip = getelementptr inbounds %Av2Txb8Cdfs, ptr %cdfs, i32 0, i32 0, i32 0
   %p_eob  = getelementptr inbounds %Av2Txb8Cdfs, ptr %cdfs, i32 0, i32 1, i32 0
-  %p_beob = getelementptr inbounds %Av2Txb8Cdfs, ptr %cdfs, i32 0, i32 2, i32 0
   %p_dcs  = getelementptr inbounds %Av2Txb8Cdfs, ptr %cdfs, i32 0, i32 5, i32 0
   %bytes64 = zext i32 %cnt to i64
   %qbytes = shl i64 %bytes64, 2
@@ -787,23 +859,38 @@ dec_eob:
 eob_gt0:
   %ebits = sub i32 %ept, 1
   %has_ex = icmp sgt i32 %ebits, 0
-  br i1 %has_ex, label %eob_ex_l, label %eob_ready
+  br i1 %has_ex, label %eob_ex_msb_d, label %eob_ready
+
+eob_ex_msb_d:
+  %dex_sh = sub i32 %ebits, 1
+  %p_dex_cdf = getelementptr inbounds %Av2Txb8Cdfs, ptr %cdfs, i32 0, i32 6, i32 %dex_sh, i32 0
+  %dex_b = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_dex_cdf, i32 1)
+  %acc_msb = or i32 2, %dex_b
+  %d_has_rem = icmp sgt i32 %dex_sh, 0
+  br i1 %d_has_rem, label %eob_ex_l, label %eob_ready
 
 eob_ex_l:
-  %exi = phi i32 [ 0, %eob_gt0 ], [ %exi_n, %eob_ex_l ]
-  %acc = phi i32 [ 1, %eob_gt0 ], [ %acc_n, %eob_ex_l ]
+  %exi = phi i32 [ 0, %eob_ex_msb_d ], [ %exi_n, %eob_ex_l ]
+  %acc = phi i32 [ %acc_msb, %eob_ex_msb_d ], [ %acc_n, %eob_ex_l ]
   %eb = call i32 @av2_msac_decode_bool_equi(ptr %dec)
   %acc_sh = shl i32 %acc, 1
   %acc_n = or i32 %acc_sh, %eb
   %exi_n = add i32 %exi, 1
-  %exc = icmp slt i32 %exi_n, %ebits
+  %exc = icmp slt i32 %exi_n, %dex_sh
   br i1 %exc, label %eob_ex_l, label %eob_ready
 
 eob_ready:
-  %em1 = phi i32 [ 0, %dec_eob ], [ 1, %eob_gt0 ], [ %acc_n, %eob_ex_l ]
+  %em1 = phi i32 [ 0, %dec_eob ], [ 1, %eob_gt0 ], [ %acc_msb, %eob_ex_msb_d ], [ %acc_n, %eob_ex_l ]
   %eob = add i32 %em1, 1
   call void @llvm.memset.p0.i64(ptr align 16 %grid, i8 0, i64 256, i1 false)
-  %be_sym = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_beob, i32 2)
+  %dbe_c_0 = icmp eq i32 %em1, 0
+  %dbe_c_1 = icmp sle i32 %em1, 3
+  %dbe_c_2 = icmp sle i32 %em1, 15
+  %dbe_ctx_a = select i1 %dbe_c_2, i32 2, i32 3
+  %dbe_ctx_b = select i1 %dbe_c_1, i32 1, i32 %dbe_ctx_a
+  %dbe_ctx = select i1 %dbe_c_0, i32 0, i32 %dbe_ctx_b
+  %p_dbeob_c = getelementptr inbounds %Av2Txb8Cdfs, ptr %cdfs, i32 0, i32 2, i32 %dbe_ctx, i32 0
+  %be_sym = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_dbeob_c, i32 2)
   %be_lv = add i32 %be_sym, 1
   %pl_eob = getelementptr inbounds [64 x i32], ptr %levels, i32 0, i32 %em1
   store i32 %be_lv, ptr %pl_eob, align 4
@@ -825,7 +912,15 @@ base_l:
   %ns_h = lshr i32 %ns_p1, 1
   %ns_gt4 = icmp sgt i32 %ns_h, 4
   %ac_ctx = select i1 %ns_gt4, i32 4, i32 %ns_h
-  %ac_c1 = add i32 %ac_ctx, 1
+  %nm1_b = sub i32 %n, 1
+  %r_b = lshr i32 %pos_b, %sh
+  %c_b = and i32 %pos_b, %nm1_b
+  %diag_b = add i32 %r_b, %c_b
+  %d_ge3 = icmp sge i32 %diag_b, 3
+  %d_ge6 = icmp sge i32 %diag_b, 6
+  %band_0 = select i1 %d_ge3, i32 6, i32 1
+  %band_off = select i1 %d_ge6, i32 11, i32 %band_0
+  %ac_c1 = add i32 %ac_ctx, %band_off
   %b_ctx = select i1 %is_dc_b, i32 0, i32 %ac_c1
   %p_bctx = getelementptr inbounds %Av2Txb8Cdfs, ptr %cdfs, i32 0, i32 3, i32 %b_ctx, i32 0
   %b_sym = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_bctx, i32 3)
@@ -851,8 +946,11 @@ br_rounds:
   %pos_r = load i32, ptr %pz_r, align 4
   %is_dc_r = icmp eq i32 %pos_r, 0
   %ns_r = call i32 @txb_nbr_sum(ptr %grid, i32 %pos_r, i32 %n, i32 %sh)
-  %ns_r_nz = icmp ne i32 %ns_r, 0
-  %ac_rctx = select i1 %ns_r_nz, i32 2, i32 1
+  %ns_r_p1 = add i32 %ns_r, 1
+  %ns_r_h = lshr i32 %ns_r_p1, 1
+  %ns_r_gt4 = icmp sgt i32 %ns_r_h, 4
+  %ac_r0 = select i1 %ns_r_gt4, i32 4, i32 %ns_r_h
+  %ac_rctx = add i32 %ac_r0, 1
   %br_ctx = select i1 %is_dc_r, i32 0, i32 %ac_rctx
   %p_brctx = getelementptr inbounds %Av2Txb8Cdfs, ptr %cdfs, i32 0, i32 4, i32 %br_ctx, i32 0
   br label %br_rd

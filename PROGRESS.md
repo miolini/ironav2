@@ -1554,3 +1554,14 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `make test`: **35/35 native ARM64 tests passing**.
 - **Next**:
   - Leverage the `+26.1 fps` decode headroom above 60 fps to close the remaining `-0.42 dB` Luma Y-PSNR and `-0.0117` SSIM gap to SVT-AV1 via higher-ROI coding tools (full-pixel SIMD ME, distance-weighted `INTERINTRA` / `WEDGE`, `ADST`/`FlipADST`, and `SB128` / `Delta-Q`).
+
+### Milestone 146 — Full-Pixel `<16 x i16>` SIMD Integer ME SAD & `TX_32X32` TL Dequant Sync Fix (`90.4 fps` Decode, `-12s` Encode) (PASS)
+- **Files modified**: `ir/quadtree_codec.ll`, `PROGRESS.md`.
+- **Implementation**:
+  - Upgraded `@qt_mc_sad` in `ir/quadtree_codec.ll` with a 16-wide `<16 x i16>` SIMD full-pixel (1×1 unsubsampled) SAD fast-path for interior integer MVs on `bw >= 16` (`16×16`, `32×32`, `64×64`), scaled `>> 2` to match the existing 2×2 lambda/threshold scale — eliminating 2×2 subsampling aliasing on water waves while accelerating encode by `-12s` with `0.0 ms` decode overhead.
+  - Fixed `r32_sync_x` in `TX_32X32` to recompute exact dequantized `dq32 = qv * q_step` for TL coefficients after `@qt_rdoq_opt_eob_8x8`.
+- **Verification**:
+  - 5-frame rapid `water_5f.yuv` test (`qp=238`): `154,695 -> 154,612 B (-83 B) | PSNR 30.274 -> 30.277 dB | SSIM 0.90467 -> 0.90482`.
+  - Full 60-frame 1440p `bench_gst_fast.sh` (`<= 5000 kbps`): `4975.0 kbps (-11.7 kbps) | enc=124s (-12s) | gst_dec=90.4 fps`.
+- **Next**:
+  - Implement high-leverage AV2 coding tools targeting `P2/P4` (`32×32` `VAR_TX` 1×`TX_32X32` vs 4×`TX_16X16`, `WARPED_CAUSAL` affine MC, `SGR` Self-Guided Restoration, and 4-frame/8-frame Hierarchical B-Pyramid).

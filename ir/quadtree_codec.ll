@@ -2098,10 +2098,14 @@ r32_sync_x:
   %r32i32 = add i32 %r32s32, %r32i
   %pr32q = getelementptr inbounds [64 x i32], ptr %q32_8, i32 0, i32 %r32i8
   %rv32q = load i32, ptr %pr32q, align 4
-  %r32_is0 = icmp eq i32 %rv32q, 0
+  %r32_isdc = icmp eq i32 %r32i32, 0
+  %r32_ge4j = icmp sge i32 %r32j, 4
+  %r32_ge4i = icmp sge i32 %r32i, 4
+  %r32_isbr = and i1 %r32_ge4j, %r32_ge4i
+  %r32_q0 = select i1 %r32_isbr, i32 %q32_hf2, i32 %q32_ac
+  %r32_qf = select i1 %r32_isdc, i32 %dc32, i32 %r32_q0
+  %rv32dq_f = mul i32 %rv32q, %r32_qf
   %pr32dq = getelementptr inbounds [1024 x i32], ptr %dq32, i32 0, i32 %r32i32
-  %rv32dq = load i32, ptr %pr32dq, align 4
-  %rv32dq_f = select i1 %r32_is0, i32 0, i32 %rv32dq
   store i32 %rv32dq_f, ptr %pr32dq, align 4
   %r32_nz_x = or i32 %r32_nz_c, %rv32q
   %r32in = add i32 %r32i, 1
@@ -3658,11 +3662,66 @@ entry:
   %is_hy = icmp ne i32 %fy, 0
   %any_h = or i1 %is_hx, %is_hy
   %big = icmp sge i32 %bw, 16
+  ; Full-pixel <16 x i16> SIMD fast-path for interior integer MVs on bw >= 16 (returned >> 2 to match 2x2 scale)
+  %bw_a16 = and i32 %bw, 15
+  %is_m16 = icmp eq i32 %bw_a16, 0
+  %no_h = xor i1 %any_h, true
+  %rx_min = add i32 %x, %ix
+  %rx_end = add i32 %rx_min, %bw
+  %x_ge0 = icmp sge i32 %rx_min, 0
+  %x_lew = icmp sle i32 %rx_end, %w
+  %ok_s0 = and i1 %big, %is_m16
+  %ok_s1 = and i1 %ok_s0, %no_h
+  %ok_s2 = and i1 %x_ge0, %x_lew
+  %use_simd = and i1 %ok_s1, %ok_s2
+  br i1 %use_simd, label %syl, label %sc_init
+
+syl:
+  %sj = phi i32 [ 0, %entry ], [ %sjn, %sye ]
+  %sv_acc_y = phi <16 x i32> [ zeroinitializer, %entry ], [ %sv_acc_x, %sye ]
+  %ssy = add i32 %y, %sj
+  %sry_g = add i32 %ssy, %y0
+  %sry0 = add i32 %sry_g, %iy
+  %sry = call i32 @qt_clamp(i32 %sry0, i32 0, i32 %hm1)
+  %ssrow = mul i32 %ssy, %w
+  %srrow = mul i32 %sry, %w
+  %ssb = add i32 %ssrow, %x
+  %srb = add i32 %srrow, %rx_min
+  br label %sxl
+sxl:
+  %si_x = phi i32 [ 0, %syl ], [ %si_xn, %sxl ]
+  %sv_acc = phi <16 x i32> [ %sv_acc_y, %syl ], [ %sv_acc_x, %sxl ]
+  %ssi = add i32 %ssb, %si_x
+  %sri = add i32 %srb, %si_x
+  %sps = getelementptr inbounds i8, ptr %src, i32 %ssi
+  %spr = getelementptr inbounds i8, ptr %prev, i32 %sri
+  %vs8 = load <16 x i8>, ptr %sps, align 1
+  %vr8 = load <16 x i8>, ptr %spr, align 1
+  %vs16 = zext <16 x i8> %vs8 to <16 x i16>
+  %vr16 = zext <16 x i8> %vr8 to <16 x i16>
+  %vd16 = sub <16 x i16> %vs16, %vr16
+  %va16 = call <16 x i16> @llvm.abs.v16i16(<16 x i16> %vd16, i1 false)
+  %va32 = zext <16 x i16> %va16 to <16 x i32>
+  %sv_acc_x = add <16 x i32> %sv_acc, %va32
+  %si_xn = add i32 %si_x, 16
+  %sxc = icmp slt i32 %si_xn, %bw
+  br i1 %sxc, label %sxl, label %sye
+sye:
+  %sjn = add i32 %sj, 1
+  %syc = icmp slt i32 %sjn, %bh
+  br i1 %syc, label %syl, label %sdone
+sdone:
+  %ssum = call i32 @llvm.vector.reduce.add.v16i32(<16 x i32> %sv_acc_x)
+  %ssum_r = add i32 %ssum, 2
+  %ssum_q = lshr i32 %ssum_r, 2
+  ret i32 %ssum_q
+
+sc_init:
   %st = select i1 %big, i32 2, i32 1
   br label %yl
 yl:
-  %j = phi i32 [ 0, %entry ], [ %jn, %ye ]
-  %sad_y = phi i32 [ 0, %entry ], [ %sad_x, %ye ]
+  %j = phi i32 [ 0, %sc_init ], [ %jn, %ye ]
+  %sad_y = phi i32 [ 0, %sc_init ], [ %sad_x, %ye ]
   %sy = add i32 %y, %j
   %ry_g = add i32 %sy, %y0
   %ry0 = add i32 %ry_g, %iy

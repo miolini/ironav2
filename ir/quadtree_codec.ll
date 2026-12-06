@@ -39,7 +39,7 @@
 ;  17: %Av2Txb8Cdfs txb_hf_cdf (dedicated 8x8 context-adaptive Level-Map TXB for sparse HR band)
 ;  18: [9 x i16] mv_class_r1_cdf (dedicated 8-ary AV2 MV_CLASS for ref1 delta MVs)
 ;  19: %Av2Txb8Cdfs txb_vb_cdf (dedicated 8x8 context-adaptive Level-Map TXB for VB band)
-%QtCdfBank = type { [7 x [3 x i16]], [7 x [7 x i16]], [3 x i16], [3 x i16], [3 x i16], [5 x [3 x i16]], [3 x i16], [6 x i16], [2 x [3 x i16]], %Av2TxbCdfs, [3 x [4 x i16]], [5 x i16], [5 x i16], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [9 x i16], %Av2Txb8Cdfs, [9 x i16], %Av2Txb8Cdfs, [2 x [9 x i16]], [4 x [3 x i16]], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [3 x i16], [3 x i16], [3 x i16], [9 x i16], [3 x i16], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [5 x i16], [9 x i16], [9 x i16], [3 x i16] }
+%QtCdfBank = type { [7 x [3 x i16]], [7 x [7 x i16]], [3 x i16], [3 x i16], [3 x i16], [5 x [3 x i16]], [3 x i16], [12 x i16], [2 x [3 x i16]], %Av2TxbCdfs, [3 x [4 x i16]], [5 x i16], [5 x i16], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [9 x i16], %Av2Txb8Cdfs, [9 x i16], %Av2Txb8Cdfs, [2 x [9 x i16]], [4 x [3 x i16]], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [3 x i16], [3 x i16], [3 x i16], [9 x i16], [3 x i16], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [5 x i16], [10 x i16], [10 x i16], [3 x i16] }
 
 ; AV2 Section 7.21 primary_ref_frame per-tile temporal CDF persistence caches
 ; Separate encoder/decoder & Luma/Chroma banks: [2 (P2=0, B1=1) x 32 (tile_idx=(y0>>6)&31)]
@@ -245,18 +245,8 @@ hri_done:
   store i16 0, ptr %hf1, align 2
   store i16 0, ptr %hf2, align 2
 
-  %im0 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 7, i32 0
-  %im1 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 7, i32 1
-  %im2 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 7, i32 2
-  %im3 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 7, i32 3
-  %im4 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 7, i32 4
-  %im5 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 7, i32 5
-  store i16 26214, ptr %im0, align 2
-  store i16 19660, ptr %im1, align 2
-  store i16 13107, ptr %im2, align 2
-  store i16 6553,  ptr %im3, align 2
-  store i16 0,     ptr %im4, align 2
-  store i16 0,     ptr %im5, align 2
+  %p_im_init = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 7
+  store [12 x i16] [i16 26214, i16 22528, i16 18432, i16 14336, i16 11264, i16 8192, i16 6144, i16 4608, i16 3072, i16 1536, i16 0, i16 0], ptr %p_im_init, align 2
 
   %hf2_a = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 8, i32 0
   %hf2_b = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 8, i32 1
@@ -341,9 +331,9 @@ hri_done:
   %p_dq = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 33
   store [5 x i16] [i16 24576, i16 16384, i16 8192, i16 0, i16 0], ptr %p_dq, align 2
   %p_tx32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 34
-  store [9 x i16] [i16 20480, i16 17408, i16 14336, i16 11264, i16 8192, i16 5120, i16 2560, i16 0, i16 0], ptr %p_tx32, align 2
+  store [10 x i16] [i16 20480, i16 17920, i16 15360, i16 12800, i16 10240, i16 7680, i16 5120, i16 2560, i16 0, i16 0], ptr %p_tx32, align 2
   %p_tx16 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 35
-  store [9 x i16] [i16 20480, i16 17408, i16 14336, i16 11264, i16 8192, i16 5120, i16 2560, i16 0, i16 0], ptr %p_tx16, align 2
+  store [10 x i16] [i16 20480, i16 17920, i16 15360, i16 12800, i16 10240, i16 7680, i16 5120, i16 2560, i16 0, i16 0], ptr %p_tx16, align 2
   %p_tx32sp = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 36
   store [3 x i16] [i16 24576, i16 0, i16 0], ptr %p_tx32sp, align 2
   ret void
@@ -614,11 +604,11 @@ rx:
   %nzi = zext i1 %is_nz to i32
   %nz_x = add i32 %nz_c, %nzi
   %cn = add i32 %c, 1
-  %xc = icmp slt i32 %cn, 16
+  %xc = icmp slt i32 %cn, 24
   br i1 %xc, label %rx, label %rye
 rye:
   %rn = add i32 %r, 1
-  %yc = icmp slt i32 %rn, 16
+  %yc = icmp slt i32 %rn, 24
   br i1 %yc, label %ry, label %done
 done:
   store i32 %nz_x, ptr %out_nz, align 4
@@ -1120,6 +1110,145 @@ done:
   ret void
 }
 
+; M157: AV2 DC + Directional Intra Predictors (5=DC, 6=D45, 7=D157, 8=D203, 9=D67, 10=D113)
+define internal void @qt_pred_dc_fill(ptr %rec, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh) {
+entry:
+  %ym1 = sub i32 %y, 1
+  %xm1 = sub i32 %x, 1
+  %trow = mul i32 %ym1, %w
+  br label %tl
+tl:
+  %ti = phi i32 [ 0, %entry ], [ %tin, %tl ]
+  %ts = phi i32 [ 0, %entry ], [ %tsn, %tl ]
+  %tx = add i32 %x, %ti
+  %tid = add i32 %trow, %tx
+  %pt = getelementptr inbounds i8, ptr %rec, i32 %tid
+  %vb = load i8, ptr %pt, align 1
+  %vv = zext i8 %vb to i32
+  %tsn = add i32 %ts, %vv
+  %tin = add i32 %ti, 1
+  %tc = icmp slt i32 %tin, %bw
+  br i1 %tc, label %tl, label %ll
+ll:
+  %li = phi i32 [ 0, %tl ], [ %lin, %ll ]
+  %ls = phi i32 [ %tsn, %tl ], [ %lsn, %ll ]
+  %ly = add i32 %y, %li
+  %lrow = mul i32 %ly, %w
+  %lid = add i32 %lrow, %xm1
+  %pl = getelementptr inbounds i8, ptr %rec, i32 %lid
+  %lb = load i8, ptr %pl, align 1
+  %lv = zext i8 %lb to i32
+  %lsn = add i32 %ls, %lv
+  %lin = add i32 %li, 1
+  %lc = icmp slt i32 %lin, %bh
+  br i1 %lc, label %ll, label %fill
+fill:
+  %cnt = add i32 %bw, %bh
+  %half = lshr i32 %cnt, 1
+  %num = add i32 %lsn, %half
+  %dc = sdiv i32 %num, %cnt
+  call void @qt_fill_rect(ptr %rec, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %dc)
+  ret void
+}
+
+define internal void @qt_pred_dir_fill(ptr %rec, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mode) {
+entry:
+  %ym1 = sub i32 %y, 1
+  %xm1 = sub i32 %x, 1
+  %trow = mul i32 %ym1, %w
+  %bwm1 = sub i32 %bw, 1
+  %bhm1 = sub i32 %bh, 1
+  %is6 = icmp eq i32 %mode, 6
+  %is7 = icmp eq i32 %mode, 7
+  %is8 = icmp eq i32 %mode, 8
+  %is9 = icmp eq i32 %mode, 9
+  br label %yl
+yl:
+  %j = phi i32 [ 0, %entry ], [ %jn, %ye ]
+  %yy = add i32 %y, %j
+  %row = mul i32 %yy, %w
+  %base = add i32 %row, %x
+  %j2 = shl i32 %j, 1
+  br label %xl
+xl:
+  %i = phi i32 [ 0, %yl ], [ %in, %xl_st ]
+  %i2 = shl i32 %i, 1
+  br i1 %is6, label %m6, label %chk7
+m6: ; D45 (BL-TR): top[min(bw-1, i+j)]
+  %ij = add i32 %i, %j
+  %t6 = call i32 @qt_min(i32 %ij, i32 %bwm1)
+  br label %load_top
+chk7:
+  br i1 %is7, label %m7, label %chk8
+m7: ; D157 (H-22.5): y2 = 2*j - i
+  %y2_7 = sub i32 %j2, %i
+  %ge7 = icmp sge i32 %y2_7, 0
+  br i1 %ge7, label %m7_l, label %m7_t
+m7_l:
+  %l7_0 = ashr i32 %y2_7, 1
+  %l7 = call i32 @qt_min(i32 %l7_0, i32 %bhm1)
+  br label %load_left
+m7_t:
+  %t7_0 = sub i32 0, %y2_7
+  %t7 = call i32 @qt_min(i32 %t7_0, i32 %bwm1)
+  br label %load_top
+chk8:
+  br i1 %is8, label %m8, label %chk9
+m8: ; D203 (H+22.5): left[min(bh-1, (2*j+i)>>1)]
+  %y2_8 = add i32 %j2, %i
+  %l8_0 = ashr i32 %y2_8, 1
+  %l8 = call i32 @qt_min(i32 %l8_0, i32 %bhm1)
+  br label %load_left
+chk9:
+  br i1 %is9, label %m9, label %m10
+m9: ; D67 (V+22.5): top[min(bw-1, (2*i+j)>>1)]
+  %x2_9 = add i32 %i2, %j
+  %t9_0 = ashr i32 %x2_9, 1
+  %t9 = call i32 @qt_min(i32 %t9_0, i32 %bwm1)
+  br label %load_top
+m10: ; D113 (V-22.5): x2 = 2*i - j
+  %x2_10 = sub i32 %i2, %j
+  %ge10 = icmp sge i32 %x2_10, 0
+  br i1 %ge10, label %m10_t, label %m10_l
+m10_t:
+  %t10_0 = ashr i32 %x2_10, 1
+  %t10 = call i32 @qt_min(i32 %t10_0, i32 %bwm1)
+  br label %load_top
+m10_l:
+  %l10_0 = sub i32 0, %x2_10
+  %l10 = call i32 @qt_min(i32 %l10_0, i32 %bhm1)
+  br label %load_left
+load_top:
+  %t_off = phi i32 [ %t6, %m6 ], [ %t7, %m7_t ], [ %t9, %m9 ], [ %t10, %m10_t ]
+  %tx = add i32 %x, %t_off
+  %tid = add i32 %trow, %tx
+  %pt = getelementptr inbounds i8, ptr %rec, i32 %tid
+  %vt = load i8, ptr %pt, align 1
+  br label %xl_st
+load_left:
+  %l_off = phi i32 [ %l7, %m7_l ], [ %l8, %m8 ], [ %l10, %m10_l ]
+  %ly = add i32 %y, %l_off
+  %lrow = mul i32 %ly, %w
+  %lid = add i32 %lrow, %xm1
+  %pl = getelementptr inbounds i8, ptr %rec, i32 %lid
+  %vl = load i8, ptr %pl, align 1
+  br label %xl_st
+xl_st:
+  %vo = phi i8 [ %vt, %load_top ], [ %vl, %load_left ]
+  %di = add i32 %base, %i
+  %pd = getelementptr inbounds i8, ptr %rec, i32 %di
+  store i8 %vo, ptr %pd, align 1
+  %in = add i32 %i, 1
+  %xc = icmp slt i32 %in, %bw
+  br i1 %xc, label %xl, label %ye
+ye:
+  %jn = add i32 %j, 1
+  %yc = icmp slt i32 %jn, %bh
+  br i1 %yc, label %yl, label %done
+done:
+  ret void
+}
+
 define internal void @qt_pred_intra_apply(ptr %rec, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mode) {
 entry:
   %is_v = icmp eq i32 %mode, 1
@@ -1141,9 +1270,21 @@ do_p:
   ret void
 chk_diag:
   %is_d = icmp eq i32 %mode, 4
-  br i1 %is_d, label %do_d, label %do_dc
+  br i1 %is_d, label %do_d, label %chk_dc5
 do_d:
   call void @qt_pred_diag_fill(ptr %rec, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh)
+  ret void
+chk_dc5:
+  %is_dc5 = icmp eq i32 %mode, 5
+  br i1 %is_dc5, label %do_dc5, label %chk_dir
+do_dc5:
+  call void @qt_pred_dc_fill(ptr %rec, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh)
+  ret void
+chk_dir:
+  %is_dir = icmp sge i32 %mode, 6
+  br i1 %is_dir, label %do_dir, label %do_dc
+do_dir:
+  call void @qt_pred_dir_fill(ptr %rec, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mode)
   ret void
 do_dc:
   call void @qt_pred_planar_fill(ptr %rec, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh)
@@ -1226,9 +1367,27 @@ try_pd:
   %s_d = call i32 @qt_rect_sad(ptr %src, ptr %rec, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh)
   %d_win = icmp slt i32 %s_d, %b3
   %m4 = select i1 %d_win, i32 4, i32 %m3
-  br label %apply
+  %b4 = select i1 %d_win, i32 %s_d, i32 %b3
+  call void @qt_pred_dc_fill(ptr %rec, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh)
+  %s_5 = call i32 @qt_rect_sad(ptr %src, ptr %rec, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh)
+  %w5 = icmp slt i32 %s_5, %b4
+  %m5 = select i1 %w5, i32 5, i32 %m4
+  %b5 = select i1 %w5, i32 %s_5, i32 %b4
+  br label %dir_l
+dir_l:
+  %dm = phi i32 [ 6, %try_pd ], [ %dmn, %dir_l ]
+  %bm = phi i32 [ %m5, %try_pd ], [ %bmn, %dir_l ]
+  %bs = phi i32 [ %b5, %try_pd ], [ %bsn, %dir_l ]
+  call void @qt_pred_dir_fill(ptr %rec, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %dm)
+  %sd = call i32 @qt_rect_sad(ptr %src, ptr %rec, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh)
+  %dw = icmp slt i32 %sd, %bs
+  %bmn = select i1 %dw, i32 %dm, i32 %bm
+  %bsn = select i1 %dw, i32 %sd, i32 %bs
+  %dmn = add i32 %dm, 1
+  %dc_l = icmp sle i32 %dmn, 10
+  br i1 %dc_l, label %dir_l, label %apply
 apply:
-  %best_m = phi i32 [ %best_m2, %chk_pd ], [ %m4, %try_pd ]
+  %best_m = phi i32 [ %best_m2, %chk_pd ], [ %bmn, %dir_l ]
   call void @qt_pred_intra_apply(ptr %rec, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %best_m)
   ret i32 %best_m
 }
@@ -2055,7 +2214,7 @@ e32_tx:
   %tx32_nz_p = alloca i32, align 4
   %rd32_0 = call i64 @qt_tx32_rd_score(ptr %c32, i32 %dc32, i32 %q32_ac, i32 %q32_hf2, ptr %tx32_nz_p)
   %tx32_nz0 = load i32, ptr %tx32_nz_p, align 4
-  %try_adst32 = icmp sge i32 %tx32_nz0, 3
+  %try_adst32 = icmp sge i32 %tx32_nz0, 2
   br i1 %try_adst32, label %tx32_rdo_init, label %tx32_rdo_done
 tx32_rdo_init:
   %c32_try = alloca [1024 x i32], align 16
@@ -2080,7 +2239,7 @@ tx32_rdo_next:
   %t32_bn   = phi i32 [ %t32_i, %tx32_rdo_copy ], [ %t32_best, %tx32_rdo_l ]
   %t32_brdn = phi i64 [ %rd_t,  %tx32_rdo_copy ], [ %t32_brd,  %tx32_rdo_l ]
   %t32_in = add i32 %t32_i, 1
-  %t32_c = icmp sle i32 %t32_in, 7
+  %t32_c = icmp sle i32 %t32_in, 8
   br i1 %t32_c, label %tx32_rdo_l, label %tx32_rdo_done
 tx32_rdo_done:
   %best_tx32 = phi i32 [ 0, %e32_tx ], [ %t32_bn, %tx32_rdo_next ]
@@ -2468,7 +2627,7 @@ e32_split16:
 e32_keep32:
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 0, ptr %p_tx32sp_e, i32 1)
   %p_txt32_e = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 34, i32 0
-  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %best_tx32, ptr %p_txt32_e, i32 7)
+  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %best_tx32, ptr %p_txt32_e, i32 8)
   %p_txb8_e32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 13
   %p_hf2_32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 8, i32 0, i32 0
   %has_hf2_32 = icmp ne i32 %hf8_sx, 0
@@ -2642,7 +2801,7 @@ tx16_rdo_next:
   %t16_bn   = phi i32 [ %t16_i, %tx16_rdo_copy ], [ %t16_best, %tx16_rdo_l ]
   %t16_brdn = phi i64 [ %rd16_t, %tx16_rdo_copy ], [ %t16_brd,  %tx16_rdo_l ]
   %t16_in = add i32 %t16_i, 1
-  %t16_c = icmp sle i32 %t16_in, 7
+  %t16_c = icmp sle i32 %t16_in, 8
   br i1 %t16_c, label %tx16_rdo_l, label %tx16_rdo_done
 tx16_rdo_done:
   %best_tx16 = phi i32 [ 0, %e16_tx ], [ %t16_bn, %tx16_rdo_next ]
@@ -2800,7 +2959,7 @@ p16_hs_ye:
   br i1 %hs16yc, label %p16_hs_y, label %e16_inv
 e16_inv:
   %p_tx16_e = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 35, i32 0
-  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %best_tx16, ptr %p_tx16_e, i32 7)
+  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %best_tx16, ptr %p_tx16_e, i32 8)
   %p_txb8_e16 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 22
   call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q16_8, ptr %p_txb8_e16, i32 0)
   %p_hf2_16 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 8, i32 1, i32 0
@@ -3398,7 +3557,7 @@ d32_sp_done:
 d32_keep32:
   %p_txb8_d32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 13
   %p_dtxt32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 34, i32 0
-  %dtx32 = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_dtxt32, i32 7)
+  %dtx32 = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_dtxt32, i32 8)
   %p_dhf2_32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 8, i32 0, i32 0
   %dhf2_32 = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_dhf2_32, i32 1)
   %dhas_hf2_32 = icmp ne i32 %dhf2_32, 0
@@ -3673,7 +3832,7 @@ dec16:
   %dq16     = alloca [256 x i32], align 16
   %ir16     = alloca [256 x i32], align 16
   %p_tx16_d = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 35, i32 0
-  %dtx16 = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_tx16_d, i32 7)
+  %dtx16 = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_tx16_d, i32 8)
   %p_txb8_d16 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 22
   call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q16_8_d, ptr %p_txb8_d16, i32 0)
   %p_dhf2_16 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 8, i32 1, i32 0
@@ -6612,7 +6771,7 @@ leaf_dc:
 leaf_dct:
   %imode = call i32 @qt_pick_intra_mode(ptr %src, ptr %rec, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh)
   %p_im = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 7
-  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %imode, ptr %p_im, i32 4)
+  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %imode, ptr %p_im, i32 10)
   call void @qt_enc_leaf_dct(ptr %enc, ptr %bank, ptr %txb_cdf, ptr null, ptr %src, ptr %rec, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %qstep)
   ret void
 }
@@ -6672,7 +6831,7 @@ leaf_dc:
 
 leaf_dct:
   %p_imd = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 7
-  %imode_d = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_imd, i32 4)
+  %imode_d = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_imd, i32 10)
   call void @qt_pred_intra_apply(ptr %rec, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %imode_d)
   call void @qt_dec_leaf_dct(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %rec, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %qstep, i32 0)
   ret void
@@ -7796,7 +7955,7 @@ chk_intra_p:
 emit_intra_p:
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 3, ptr %p_pm, i32 %nsyms)
   %p_ipm = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 7
-  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %ip_mode, ptr %p_ipm, i32 4)
+  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %ip_mode, ptr %p_ipm, i32 10)
   call void @qt_set_mv(ptr %last_mv, ptr %top_mv, i32 %w, i32 %x, i32 %bw, i32 0, i32 0)
   br i1 %is_ch_me, label %ip_dct, label %ip_st
 ip_st:
@@ -8041,7 +8200,7 @@ dec_horz:
 
 dec_intra_p:
   %p_ipmd = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 7
-  %ipmd = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_ipmd, i32 4)
+  %ipmd = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_ipmd, i32 10)
   call void @qt_set_mv(ptr %last_mv, ptr %top_mv, i32 %w, i32 %x, i32 %bw, i32 0, i32 0)
   %dst_ip = icmp eq i32 %is_chroma, 0
   br i1 %dst_ip, label %dst_ip_go, label %dip_apply
@@ -9222,7 +9381,7 @@ dec_p:
   ;   moving low-var (tsad>10 & var<750)   -> idx 1 (0.875x = 14/16, boosts BotW SSIM)
   ;   moving high-var (tsad>10 & var>=1250)-> idx 3 (1.125x = 18/16, saves bits on chaotic sparkle)
   ;   moving mid-var                       -> idx 2 (1.00x = 16/16)
-  %p_stat = icmp sle i32 %tsad, 10
+  %p_stat = icmp sle i32 %tsad, 11
   %p_tex  = icmp sge i32 %var, 48
   %p_stex = and i1 %p_stat, %p_tex
   %p_lowv = icmp slt i32 %var, 750

@@ -1651,3 +1651,15 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `make test`: **35/35 native ARM64 tests passing** (`test_gst_ironav2` keyframe dropped `387 B -> 263 B` at `MSE=0.00`).
 - **Next**:
   - Investigate and close the remaining `-0.245 dB` PSNR and `-0.0043` SSIM gap on `I0` (`-1.66 dB`) and `P2 MidW` (`182 vs 159 MSE`) via directional intra prediction, rectangular transforms, and `P2` inter prediction / entropy coding improvements.
+
+### Milestone 156 & 157 — 16-Ary AV2 MSAC + Complete 9-Ary `FLIPADST_FLIPADST` `TX_TYPE` (`24×24` RDO) + 11-Mode Directional Intra (`29.995 dB / 0.90085 SSIM / 64.57 VMAF / 75.1 fps`) (PASS)
+- **Files modified**: `ir/msac.ll`, `mlir/transforms.mlir`, `ir/quadtree_codec.ll`, `PROGRESS.md`.
+- **Implementation**:
+  - **16-Ary Adaptive MSAC (`ir/msac.ll`)**: Extended `@av2_msac_min_prob` from `[7 x [8 x i16]]` to `[15 x [16 x i16]]` (keeping rows `0..6` bit-exact with AVM v15.0.0 / `dav2d` while unlocking up to 16-ary adaptive symbols).
+  - **M156 Complete 9-Ary `TX_TYPE` & `24×24` Parseval RDO (`mlir/transforms.mlir`, `ir/quadtree_codec.ll`)**: Added mode `8 = FLIPADST_FLIPADST` to `@av2_ftx32x32_24`, `@av2_itx32x32_24`, `@av2_ftx16x16`, and `@av2_itx16x16`; expanded `tx_type32_cdf` and `tx_type16_cdf` to `[10 x i16]` (`n_symbols=8`); widened `@qt_tx32_rd_score` to the full `24×24` coded region (`nz0 >= 2`); widened horizon static TPL protection to `tsad <= 11`.
+  - **M157 11-Mode Directional Intra Prediction (`ir/quadtree_codec.ll`)**: Added `@qt_pred_dc_fill` (`DC`) and `@qt_pred_dir_fill` (`D45`, `D157`, `D203`, `D67`, `D113`) alongside existing `Planar`, `V`, `H`, `Paeth`, `D135` (`+8.53%` prediction MSE reduction on `I0`), expanding `imode_cdf` to `[12 x i16]` (`n_symbols=10`).
+- **Verification**:
+  - Full 60-frame 1440p `bench_gst_fast.sh` (`<= 5000 kbps`): **`4979.3 kbps (-9.0 kbps, lvl=249) | VMAF=64.570 (+0.02 above SVT-AV1) | SSIM=0.90085 (+0.00051, new all-time record!) | PSNR=29.995 dB (+0.010 dB, new all-time record!) | gst_dec=75.1 fps`**.
+  - `make test`: **35/35 native ARM64 tests passing** (including 8/8 official AVM v15.0.0 conformance vectors == `dav2d`).
+- **Next**:
+  - Close the remaining `-0.235 dB` PSNR and `-0.00385` SSIM gap to cross `30.23 dB` and `0.9047` simultaneously.

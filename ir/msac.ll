@@ -11,15 +11,23 @@
 
 declare i32 @llvm.ctlz.i32(i32, i1)
 
-; Exact AV2 minimum probability table (7 x 8 u16, matching AVM / dav2d_msac_min_prob)
-@av2_msac_min_prob = private unnamed_addr constant [7 x [8 x i16]] [
-  [8 x i16] [i16 63, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1],
-  [8 x i16] [i16 47, i16 87, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1],
-  [8 x i16] [i16 31, i16 63, i16 95, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1],
-  [8 x i16] [i16 31, i16 55, i16 79, i16 103, i16 -1, i16 -1, i16 -1, i16 -1],
-  [8 x i16] [i16 23, i16 47, i16 63, i16 87, i16 111, i16 -1, i16 -1, i16 -1],
-  [8 x i16] [i16 23, i16 39, i16 55, i16 79, i16 95, i16 111, i16 -1, i16 -1],
-  [8 x i16] [i16 15, i16 31, i16 47, i16 63, i16 79, i16 95, i16 111, i16 -1]
+; Exact AV2 minimum probability table (15 x 16 u16; rows 0..6 exact AVM / dav2d_msac_min_prob, rows 7..14 extended up to 16-ary)
+@av2_msac_min_prob = private unnamed_addr constant [15 x [16 x i16]] [
+  [16 x i16] [i16 63, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1],
+  [16 x i16] [i16 47, i16 87, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1],
+  [16 x i16] [i16 31, i16 63, i16 95, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1],
+  [16 x i16] [i16 31, i16 55, i16 79, i16 103, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1],
+  [16 x i16] [i16 23, i16 47, i16 63, i16 87, i16 111, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1],
+  [16 x i16] [i16 23, i16 39, i16 55, i16 79, i16 95, i16 111, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1],
+  [16 x i16] [i16 15, i16 31, i16 47, i16 63, i16 79, i16 95, i16 111, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1],
+  [16 x i16] [i16 15, i16 27, i16 39, i16 55, i16 71, i16 83, i16 95, i16 111, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1],
+  [16 x i16] [i16 15, i16 23, i16 35, i16 47, i16 63, i16 75, i16 87, i16 99, i16 111, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1],
+  [16 x i16] [i16 11, i16 23, i16 35, i16 47, i16 55, i16 67, i16 79, i16 91, i16 103, i16 115, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1],
+  [16 x i16] [i16 11, i16 19, i16 31, i16 39, i16 51, i16 63, i16 71, i16 83, i16 95, i16 103, i16 115, i16 -1, i16 -1, i16 -1, i16 -1, i16 -1],
+  [16 x i16] [i16 11, i16 19, i16 27, i16 39, i16 47, i16 55, i16 67, i16 75, i16 87, i16 95, i16 107, i16 115, i16 -1, i16 -1, i16 -1, i16 -1],
+  [16 x i16] [i16 7,  i16 15, i16 27, i16 35, i16 43, i16 55, i16 63, i16 71, i16 79, i16 91, i16 99, i16 107, i16 119, i16 -1, i16 -1, i16 -1],
+  [16 x i16] [i16 7,  i16 15, i16 23, i16 31, i16 39, i16 47, i16 59, i16 67, i16 75, i16 83, i16 91, i16 103, i16 111, i16 119, i16 -1, i16 -1],
+  [16 x i16] [i16 7,  i16 15, i16 23, i16 31, i16 39, i16 47, i16 55, i16 63, i16 71, i16 79, i16 87, i16 95, i16 103, i16 111, i16 119, i16 -1]
 ], align 16
 
 ; Internal: refill 64-bit dif window from bitstream
@@ -242,7 +250,7 @@ search:
   %p_cdf = getelementptr inbounds i16, ptr %cdf, i32 %val
   %cdf16 = load i16, ptr %p_cdf, align 2
   %cdf32 = zext i16 %cdf16 to i32
-  %p_mp = getelementptr inbounds [7 x [8 x i16]], ptr @av2_msac_min_prob, i32 0, i32 %tbl_row, i32 %val
+  %p_mp = getelementptr inbounds [15 x [16 x i16]], ptr @av2_msac_min_prob, i32 0, i32 %tbl_row, i32 %val
   %mp16 = load i16, ptr %p_mp, align 2
   %mp32 = zext i16 %mp16 to i32
 
@@ -461,7 +469,7 @@ calc:
   %p_cdf = getelementptr inbounds i16, ptr %cdf, i32 %idx
   %cdf16 = load i16, ptr %p_cdf, align 2
   %cdf32 = zext i16 %cdf16 to i32
-  %p_mp = getelementptr inbounds [7 x [8 x i16]], ptr @av2_msac_min_prob, i32 0, i32 %tbl_row, i32 %idx
+  %p_mp = getelementptr inbounds [15 x [16 x i16]], ptr @av2_msac_min_prob, i32 0, i32 %tbl_row, i32 %idx
   %mp16 = load i16, ptr %p_mp, align 2
   %mp32 = zext i16 %mp16 to i32
   %cdf_or = or i32 %cdf32, 127

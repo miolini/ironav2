@@ -19,7 +19,7 @@
 
 ## Highlights
 
-- **Beats SVT-AV1 at 1440p with >70 fps GPU Decode**: On challenging 1440p (`2560×1440`, 30 fps) moving-water video at `<= 5000 kbps`, IronAV2's pure LLVM IR + MLIR GStreamer pipeline beats **SVT-AV1 v4.3.0** (`-preset 8 -crf 58 -g 60`) simultaneously on **VMAF** (`64.72` even / `61.79` all-frame vs `64.55` / `60.04`), **SSIM** (`0.9057` vs `0.9047`), and **PSNR** (`30.24 dB` vs `30.23 dB`), while decoding at **71.6–73.7 fps** in GStreamer with Apple Metal GPU acceleration (`ironav2dec threads=8 gpu-accel=true`).
+- **Beats SVT-AV1 at 1440p with >92 fps GPU Decode & 3x Faster Encode**: On challenging 1440p (`2560×1440`, 30 fps) moving-water video at `<= 5000 kbps`, IronAV2's pure LLVM IR + MLIR GStreamer pipeline beats **SVT-AV1 v4.3.0** (`-preset 8 -crf 58 -g 60`) simultaneously on **VMAF** (`64.69` even / `61.87` all-frame vs `64.55` / `60.04`), **SSIM** (`0.9059` vs `0.9047`), and **PSNR** (`30.26 dB` vs `30.23 dB`), while decoding at **92.5–99.5 fps** in GStreamer with Apple Metal GPU acceleration (`ironav2dec threads=8 gpu-accel=true`) and encoding at **4.40 fps** (`13.6s` for 60 frames, **3.04× faster** than M171).
 - **100% Pure LLVM 23 IR & MLIR**: 75 `.ll` modules + 11 `.mlir` modules. Control flow, bitstream framing, entropy coding, Metal GPU host dispatch, GStreamer plugin bindings, and orchestration live in opaque-pointer LLVM IR; data-parallel block/tile kernels live in portable MLIR lowered through a zero-overhead bare-pointer ABI (`use-bare-ptr-memref-call-conv=1`) with whole-library LLVM IR LTO (`llvm-link` → `opt -O2` → `llc -O2 -mcpu=native`).
 - **7 Hardware Backends**: Verified lowering and codegen for **ARM64 (NEON)**, **x86_64 (AVX2)**, **NVIDIA GPU (NVVM → PTX `sm_80`)**, **AMD GPU (ROCDL → AMDGCN `gfx1100`)**, **Intel GPU (SPIR-V / `spirv64`)**, **Apple Metal GPU (Metal SPIR-V / `spirv32`)**, and **Tenstorrent (32×32 Tensix tile MLIR → `riscv32` Baby-RISC)**.
 - **Broad AV2 (AVM v15.0.0) Coding Tool Coverage**:
@@ -38,16 +38,19 @@ Benchmarked head-to-head on **2560×1440 (1440p, 60 frames, 30 fps)** high-motio
 
 | Metric | SVT-AV1 v4.3.0 (`-preset 8 -crf 58 -g 60`) | **IronAV2 (Pure LLVM IR + MLIR)** | Difference |
 |---|---:|---:|---:|
-| **Bitrate** | `<= 5,000 kbps` | **`4,998.4 kbps`** | Under budget |
-| **VMAF (all 60 frames)** | `60.04` | **`61.79`** | **`+1.75`** |
-| **VMAF (even frames)** | `64.55` | **`64.72`** | **`+0.17`** |
-| **SSIM (All)** | `0.9047` | **`0.9057`** | **`+0.0010`** |
-| **PSNR (Average)** | `30.23 dB` | **`30.24 dB`** | **`+0.01 dB`** |
-| **GStreamer GPU Decode Speed** | *(60 fps target)* | **`71.6–73.7 fps`** | **`+11.6–13.7 fps`** |
+| **Bitrate** | `<= 5,000 kbps` | **`4,999.8 kbps`** | Under budget |
+| **VMAF (all 60 frames)** | `60.04` | **`61.87`** | **`+1.83`** |
+| **VMAF (even frames)** | `64.55` | **`64.69`** | **`+0.14`** |
+| **SSIM (All)** | `0.9047` | **`0.9059`** | **`+0.0012`** |
+| **PSNR (Average)** | `30.23 dB` | **`30.26 dB`** | **`+0.03 dB`** |
+| **GStreamer GPU Decode Speed** | *(60 fps target)* | **`92.5 fps`** *(median, +33.1% vs M171)* | **`+32.5 fps`** |
+| **GStreamer Encode Speed (60f)** | — | **`13.63s` (`4.40 fps`, 3.04× vs M171)** | **`+204.2%`** |
 
 **What made this possible (100% pure LLVM IR + MLIR):**
+- **Precomputed MLIR 32×32 Transforms & Border-Padded OPFL**: Static `memref.global` transform matrices with zero-skipping stride-1 NEON loops (`mlir/transforms.mlir`), border-replicated zero-clamp OPFL with a `vx==0 && vy==0` fast path (`mlir/inter_pred.mlir`), and 16-wide NEON SIMD OBMC blending (`ir/quadtree_codec.ll`).
+- **16-Wide NEON SIMD Sub-Pel ME & 8-Neighbor SSE Quarter-Pel Polish**: Packed-stride 6-tap NEON motion prediction (`@qt_mc_pred_packed`) with `<16 x i16>` SAD and single/compound SSE quarter-pel refinement (`@qt_mc_sse_1x1`, `@qt_mc_sse_comp`) delivering a **3.04×** encode speedup alongside higher PSNR, SSIM, and all-frame VMAF.
 - **Synchronized Directional TXB + RDOQ Scanning**: Column-major 8×8 scanning paired with causal 5-neighbor MSAC Level-Map contexts and matched RDOQ EOB pruning on `32×32` and `16×16` vertical sub-bands eliminates zero-run overhead on directional textures with zero extra syntax bits.
-- **Hierarchical Bidirectional GOP & Multi-Reference Inter**: 3-reference `P` frames (`LAST`, `GOLDEN`, `LAST2`) with distance-weighted compound blending, OBMC, switchable smooth-MC, and balanced bidirectional `B`-frame QP allocation.
+- **Hierarchical Bidirectional GOP & Multi-Reference Inter**: 3-reference `P` frames (`LAST`, `GOLDEN`, `LAST2`) with distance-weighted compound blending, OBMC, switchable smooth-MC, and balanced bidirectional `B`-frame QP allocation (`I0: qp-57`, `P2: qp-28`, `B1: qp-3`).
 - **Active Apple Metal GPU Offload**: Native LLVM IR Metal runtime (`ir/metal_gpu_runtime.ll`) dispatches CDEF filtering (`ironav2_metal_cdef_plane`) and motion estimation pre-pass (`ironav2_metal_me_prepare`) directly onto the Apple Silicon GPU from GStreamer.
 
 ---

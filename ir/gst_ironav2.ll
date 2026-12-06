@@ -911,8 +911,8 @@ entry:
   %sp_p2_d = lshr i32 %sp_p2_q2, 11
   %sp_p2 = add i32 %sp_p2_d, 4
 
-  ; B1 non-reference bidirectional QP: qp + 7 (paired with strong Key -56 / P2 -18 anchors)
-  %qp_b1_0 = sub i32 %qp, 2
+  ; B1 non-reference bidirectional QP: qp - 3 (paired with SSE quarter-pel ME polish)
+  %qp_b1_0 = sub i32 %qp, 3
   %qp_b1_gt = icmp sgt i32 %qp_b1_0, 255
   %qp_b1 = select i1 %qp_b1_gt, i32 255, i32 %qp_b1_0
   %sp_b1_q2 = mul i32 %qp_b1, %qp_b1

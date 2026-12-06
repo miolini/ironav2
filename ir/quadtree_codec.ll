@@ -4978,6 +4978,104 @@ done:
   ret i32 %sad_x
 }
 
+; Exact 1x1 NEON SIMD SSE for final quarter-pel ME polish (aligns sub-pel MV choice with L2/PSNR/SSIM/VMAF)
+define internal i32 @qt_mc_sse_1x1(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy) {
+entry:
+  %pbuf = alloca [4096 x i8], align 16
+  %fast_ok = call i1 @qt_mc_pred_packed(ptr %prev, ptr %pbuf, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy)
+  br i1 %fast_ok, label %f_yl, label %sc_entry
+
+f_yl:
+  %fj = phi i32 [ 0, %entry ], [ %fjn, %f_ye ]
+  %f_acc_y = phi <16 x i32> [ zeroinitializer, %entry ], [ %f_acc_x, %f_ye ]
+  %fsy = add i32 %y, %fj
+  %fsrow = mul i32 %fsy, %w
+  %fsb = add i32 %fsrow, %x
+  %fpb = mul i32 %fj, %bw
+  br label %f_xl
+f_xl:
+  %fi = phi i32 [ 0, %f_yl ], [ %fin, %f_xl ]
+  %f_acc = phi <16 x i32> [ %f_acc_y, %f_yl ], [ %f_acc_x, %f_xl ]
+  %fsi = add i32 %fsb, %fi
+  %fpi = add i32 %fpb, %fi
+  %fps = getelementptr inbounds i8, ptr %src, i32 %fsi
+  %fpp = getelementptr inbounds i8, ptr %pbuf, i32 %fpi
+  %fs8 = load <16 x i8>, ptr %fps, align 1
+  %fp8 = load <16 x i8>, ptr %fpp, align 1
+  %fs16 = zext <16 x i8> %fs8 to <16 x i16>
+  %fp16 = zext <16 x i8> %fp8 to <16 x i16>
+  %fd16 = sub <16 x i16> %fs16, %fp16
+  %fd32 = sext <16 x i16> %fd16 to <16 x i32>
+  %fsq32 = mul <16 x i32> %fd32, %fd32
+  %f_acc_x = add <16 x i32> %f_acc, %fsq32
+  %fin = add i32 %fi, 16
+  %fxc = icmp slt i32 %fin, %bw
+  br i1 %fxc, label %f_xl, label %f_ye
+f_ye:
+  %fjn = add i32 %fj, 1
+  %fyc = icmp slt i32 %fjn, %bh
+  br i1 %fyc, label %f_yl, label %f_done
+f_done:
+  %fsum = call i32 @llvm.vector.reduce.add.v16i32(<16 x i32> %f_acc_x)
+  ret i32 %fsum
+
+sc_entry:
+  %wm1 = sub i32 %w, 1
+  %hm1 = sub i32 %rh, 1
+  %ix = ashr i32 %mvx, 2
+  %iy = ashr i32 %mvy, 2
+  %fx = and i32 %mvx, 3
+  %fy = and i32 %mvy, 3
+  %is_hx = icmp ne i32 %fx, 0
+  %is_hy = icmp ne i32 %fy, 0
+  %any_h = or i1 %is_hx, %is_hy
+  br label %yl
+yl:
+  %j = phi i32 [ 0, %sc_entry ], [ %jn, %ye ]
+  %sse_y = phi i32 [ 0, %sc_entry ], [ %sse_x, %ye ]
+  %sy = add i32 %y, %j
+  %ry_g = add i32 %sy, %y0
+  %ry0 = add i32 %ry_g, %iy
+  %ry = call i32 @qt_clamp(i32 %ry0, i32 0, i32 %hm1)
+  %srow = mul i32 %sy, %w
+  %rrow = mul i32 %ry, %w
+  br label %xl
+xl:
+  %i = phi i32 [ 0, %yl ], [ %in, %xl_e ]
+  %sse_c = phi i32 [ %sse_y, %yl ], [ %sse_x, %xl_e ]
+  %sx = add i32 %x, %i
+  %rx0 = add i32 %sx, %ix
+  %si = add i32 %srow, %sx
+  %ps = getelementptr inbounds i8, ptr %src, i32 %si
+  %sb = load i8, ptr %ps, align 1
+  %sv = zext i8 %sb to i32
+  br i1 %any_h, label %half_p, label %int_p
+int_p:
+  %rx = call i32 @qt_clamp(i32 %rx0, i32 0, i32 %wm1)
+  %ri = add i32 %rrow, %rx
+  %pr = getelementptr inbounds i8, ptr %prev, i32 %ri
+  %rb = load i8, ptr %pr, align 1
+  %rv0 = zext i8 %rb to i32
+  br label %xl_e
+half_p:
+  %rv_h = call i32 @qt_sample_hp(ptr %prev, i32 %w, i32 %wm1, i32 %hm1, i32 %rx0, i32 %ry0, i32 %fx, i32 %fy)
+  br label %xl_e
+xl_e:
+  %rv = phi i32 [ %rv0, %int_p ], [ %rv_h, %half_p ]
+  %df = sub i32 %sv, %rv
+  %sq = mul i32 %df, %df
+  %sse_x = add i32 %sse_c, %sq
+  %in = add i32 %i, 1
+  %xc = icmp slt i32 %in, %bw
+  br i1 %xc, label %xl, label %ye
+ye:
+  %jn = add i32 %j, 1
+  %yc = icmp slt i32 %jn, %bh
+  br i1 %yc, label %yl, label %done
+done:
+  ret i32 %sse_x
+}
+
 define internal i32 @qt_mv_cost(i32 %mx, i32 %my, i32 %sx, i32 %sy, i32 %lam) alwaysinline {
 entry:
   %dx = sub i32 %mx, %sx
@@ -5181,13 +5279,13 @@ done:
   %do_p1x1 = icmp sge i32 %bw, 16
   br i1 %do_p1x1, label %p1x1_go, label %ret_me
 p1x1_go:
-  %lam_f = shl i32 %lam, 2
-  %pf_0r = call i32 @qt_mc_sad_1x1(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %bx_e, i32 %by_e)
+  %lam_f = shl i32 %lam, 6
+  %pf_0r = call i32 @qt_mc_sse_1x1(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %bx_e, i32 %by_e)
   %pf_0c = call i32 @qt_mv_cost(i32 %bx_e, i32 %by_e, i32 %seed_x, i32 %seed_y, i32 %lam_f)
   %pf_0  = add i32 %pf_0r, %pf_0c
   %px_l0 = sub i32 %bx_e, 1
   %px_l  = call i32 @qt_clamp(i32 %px_l0, i32 -512, i32 512)
-  %pf_lr = call i32 @qt_mc_sad_1x1(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %px_l, i32 %by_e)
+  %pf_lr = call i32 @qt_mc_sse_1x1(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %px_l, i32 %by_e)
   %pf_lc = call i32 @qt_mv_cost(i32 %px_l, i32 %by_e, i32 %seed_x, i32 %seed_y, i32 %lam_f)
   %pf_l  = add i32 %pf_lr, %pf_lc
   %pb_l  = icmp slt i32 %pf_l, %pf_0
@@ -5196,7 +5294,7 @@ p1x1_go:
   %ps1 = select i1 %pb_l, i32 %pf_l, i32 %pf_0
   %px_r0 = add i32 %bx_e, 1
   %px_r  = call i32 @qt_clamp(i32 %px_r0, i32 -512, i32 512)
-  %pf_rr = call i32 @qt_mc_sad_1x1(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %px_r, i32 %by_e)
+  %pf_rr = call i32 @qt_mc_sse_1x1(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %px_r, i32 %by_e)
   %pf_rc = call i32 @qt_mv_cost(i32 %px_r, i32 %by_e, i32 %seed_x, i32 %seed_y, i32 %lam_f)
   %pf_r  = add i32 %pf_rr, %pf_rc
   %pb_r  = icmp slt i32 %pf_r, %ps1
@@ -5205,7 +5303,7 @@ p1x1_go:
   %ps2 = select i1 %pb_r, i32 %pf_r, i32 %ps1
   %py_u0 = sub i32 %by_e, 1
   %py_u  = call i32 @qt_clamp(i32 %py_u0, i32 -512, i32 512)
-  %pf_ur = call i32 @qt_mc_sad_1x1(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %px2, i32 %py_u)
+  %pf_ur = call i32 @qt_mc_sse_1x1(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %px2, i32 %py_u)
   %pf_uc = call i32 @qt_mv_cost(i32 %px2, i32 %py_u, i32 %seed_x, i32 %seed_y, i32 %lam_f)
   %pf_u  = add i32 %pf_ur, %pf_uc
   %pb_u  = icmp slt i32 %pf_u, %ps2
@@ -5214,16 +5312,45 @@ p1x1_go:
   %ps3 = select i1 %pb_u, i32 %pf_u, i32 %ps2
   %py_d0 = add i32 %by_e, 1
   %py_d  = call i32 @qt_clamp(i32 %py_d0, i32 -512, i32 512)
-  %pf_dr = call i32 @qt_mc_sad_1x1(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %px2, i32 %py_d)
+  %pf_dr = call i32 @qt_mc_sse_1x1(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %px2, i32 %py_d)
   %pf_dc = call i32 @qt_mv_cost(i32 %px2, i32 %py_d, i32 %seed_x, i32 %seed_y, i32 %lam_f)
   %pf_d  = add i32 %pf_dr, %pf_dc
   %pb_d  = icmp slt i32 %pf_d, %ps3
   %px4 = select i1 %pb_d, i32 %px2, i32 %px3
   %py4 = select i1 %pb_d, i32 %py_d, i32 %py3
+  %ps4 = select i1 %pb_d, i32 %pf_d, i32 %ps3
+  ; Diagonal quarter-pel SSE polish (UL, UR, DL, DR)
+  %pf_ulr = call i32 @qt_mc_sse_1x1(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %px_l, i32 %py_u)
+  %pf_ulc = call i32 @qt_mv_cost(i32 %px_l, i32 %py_u, i32 %seed_x, i32 %seed_y, i32 %lam_f)
+  %pf_ul  = add i32 %pf_ulr, %pf_ulc
+  %pb_ul  = icmp slt i32 %pf_ul, %ps4
+  %px5 = select i1 %pb_ul, i32 %px_l, i32 %px4
+  %py5 = select i1 %pb_ul, i32 %py_u, i32 %py4
+  %ps5 = select i1 %pb_ul, i32 %pf_ul, i32 %ps4
+  %pf_urr = call i32 @qt_mc_sse_1x1(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %px_r, i32 %py_u)
+  %pf_urc = call i32 @qt_mv_cost(i32 %px_r, i32 %py_u, i32 %seed_x, i32 %seed_y, i32 %lam_f)
+  %pf_ur2  = add i32 %pf_urr, %pf_urc
+  %pb_ur  = icmp slt i32 %pf_ur2, %ps5
+  %px6 = select i1 %pb_ur, i32 %px_r, i32 %px5
+  %py6 = select i1 %pb_ur, i32 %py_u, i32 %py5
+  %ps6 = select i1 %pb_ur, i32 %pf_ur2, i32 %ps5
+  %pf_dlr = call i32 @qt_mc_sse_1x1(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %px_l, i32 %py_d)
+  %pf_dlc = call i32 @qt_mv_cost(i32 %px_l, i32 %py_d, i32 %seed_x, i32 %seed_y, i32 %lam_f)
+  %pf_dl  = add i32 %pf_dlr, %pf_dlc
+  %pb_dl  = icmp slt i32 %pf_dl, %ps6
+  %px7 = select i1 %pb_dl, i32 %px_l, i32 %px6
+  %py7 = select i1 %pb_dl, i32 %py_d, i32 %py6
+  %ps7 = select i1 %pb_dl, i32 %pf_dl, i32 %ps6
+  %pf_drr = call i32 @qt_mc_sse_1x1(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %px_r, i32 %py_d)
+  %pf_drc = call i32 @qt_mv_cost(i32 %px_r, i32 %py_d, i32 %seed_x, i32 %seed_y, i32 %lam_f)
+  %pf_dr2 = add i32 %pf_drr, %pf_drc
+  %pb_dr  = icmp slt i32 %pf_dr2, %ps7
+  %px8 = select i1 %pb_dr, i32 %px_r, i32 %px7
+  %py8 = select i1 %pb_dr, i32 %py_d, i32 %py7
   br label %ret_me
 ret_me:
-  %fx_out = phi i32 [ %bx_e, %done ], [ %px4, %p1x1_go ]
-  %fy_out = phi i32 [ %by_e, %done ], [ %py4, %p1x1_go ]
+  %fx_out = phi i32 [ %bx_e, %done ], [ %px8, %p1x1_go ]
+  %fy_out = phi i32 [ %by_e, %done ], [ %py8, %p1x1_go ]
   store i32 %fx_out, ptr %out_mvx, align 4
   store i32 %fy_out, ptr %out_mvy, align 4
   %cf = call i32 @qt_mv_cost(i32 %bx_e, i32 %by_e, i32 %seed_x, i32 %seed_y, i32 %lam)
@@ -5420,6 +5547,120 @@ done:
   ret i32 %sad_out
 }
 
+; Exact 1x1 NEON SIMD Joint Compound SSE: sum (src - ((lbuf + gold(mv1) + 1) >> 1))^2
+define internal i32 @qt_mc_sse_comp(
+    ptr %src, ptr %lbuf, ptr %gold, i32 %w, i32 %rh, i32 %y0,
+    i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy) {
+entry:
+  %gbuf = alloca [4096 x i8], align 16
+  %fast_ok = call i1 @qt_mc_pred_packed(ptr %gold, ptr %gbuf, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy)
+  br i1 %fast_ok, label %f_yl, label %sc_entry
+
+f_yl:
+  %fj = phi i32 [ 0, %entry ], [ %fjn, %f_ye ]
+  %f_acc_y = phi <16 x i32> [ zeroinitializer, %entry ], [ %f_acc_x, %f_ye ]
+  %fsy = add i32 %y, %fj
+  %fsrow = mul i32 %fsy, %w
+  %fsb = add i32 %fsrow, %x
+  %flb = mul i32 %fj, %bw
+  br label %f_xl
+f_xl:
+  %fi = phi i32 [ 0, %f_yl ], [ %fin, %f_xl ]
+  %f_acc = phi <16 x i32> [ %f_acc_y, %f_yl ], [ %f_acc_x, %f_xl ]
+  %fsi = add i32 %fsb, %fi
+  %fli = add i32 %flb, %fi
+  %fps = getelementptr inbounds i8, ptr %src, i32 %fsi
+  %fpl = getelementptr inbounds i8, ptr %lbuf, i32 %fli
+  %fpg = getelementptr inbounds i8, ptr %gbuf, i32 %fli
+  %fs8 = load <16 x i8>, ptr %fps, align 1
+  %fl8 = load <16 x i8>, ptr %fpl, align 1
+  %fg8 = load <16 x i8>, ptr %fpg, align 1
+  %fs16 = zext <16 x i8> %fs8 to <16 x i16>
+  %fl16 = zext <16 x i8> %fl8 to <16 x i16>
+  %fg16 = zext <16 x i8> %fg8 to <16 x i16>
+  %flg = add <16 x i16> %fl16, %fg16
+  %flgr = add <16 x i16> %flg, splat (i16 1)
+  %fc16 = lshr <16 x i16> %flgr, splat (i16 1)
+  %fd16 = sub <16 x i16> %fs16, %fc16
+  %fd32 = sext <16 x i16> %fd16 to <16 x i32>
+  %fsq32 = mul <16 x i32> %fd32, %fd32
+  %f_acc_x = add <16 x i32> %f_acc, %fsq32
+  %fin = add i32 %fi, 16
+  %fxc = icmp slt i32 %fin, %bw
+  br i1 %fxc, label %f_xl, label %f_ye
+f_ye:
+  %fjn = add i32 %fj, 1
+  %fyc = icmp slt i32 %fjn, %bh
+  br i1 %fyc, label %f_yl, label %f_done
+f_done:
+  %fsum = call i32 @llvm.vector.reduce.add.v16i32(<16 x i32> %f_acc_x)
+  ret i32 %fsum
+
+sc_entry:
+  %wm1 = sub i32 %w, 1
+  %hm1 = sub i32 %rh, 1
+  %ix = ashr i32 %mvx, 2
+  %iy = ashr i32 %mvy, 2
+  %fx = and i32 %mvx, 3
+  %fy = and i32 %mvy, 3
+  %is_hx = icmp ne i32 %fx, 0
+  %is_hy = icmp ne i32 %fy, 0
+  %any_h = or i1 %is_hx, %is_hy
+  br label %yl
+yl:
+  %j = phi i32 [ 0, %sc_entry ], [ %jn, %ye ]
+  %sse_y = phi i32 [ 0, %sc_entry ], [ %sse_x, %ye ]
+  %sy = add i32 %y, %j
+  %ry_g = add i32 %sy, %y0
+  %ry0 = add i32 %ry_g, %iy
+  %ry = call i32 @qt_clamp(i32 %ry0, i32 0, i32 %hm1)
+  %srow = mul i32 %sy, %w
+  %rrow = mul i32 %ry, %w
+  %lrow = mul i32 %j, %bw
+  br label %xl
+xl:
+  %i = phi i32 [ 0, %yl ], [ %in, %xl_e ]
+  %sse_c = phi i32 [ %sse_y, %yl ], [ %sse_x, %xl_e ]
+  %sx = add i32 %x, %i
+  %rx0 = add i32 %sx, %ix
+  %si = add i32 %srow, %sx
+  %li = add i32 %lrow, %i
+  %ps = getelementptr inbounds i8, ptr %src, i32 %si
+  %pl = getelementptr inbounds i8, ptr %lbuf, i32 %li
+  %sb = load i8, ptr %ps, align 1
+  %lb = load i8, ptr %pl, align 1
+  %sv = zext i8 %sb to i32
+  %lv = zext i8 %lb to i32
+  br i1 %any_h, label %half_p, label %int_p
+int_p:
+  %rx = call i32 @qt_clamp(i32 %rx0, i32 0, i32 %wm1)
+  %ri = add i32 %rrow, %rx
+  %pr = getelementptr inbounds i8, ptr %gold, i32 %ri
+  %rb = load i8, ptr %pr, align 1
+  %rv0 = zext i8 %rb to i32
+  br label %xl_e
+half_p:
+  %rv_h = call i32 @qt_sample_hp(ptr %gold, i32 %w, i32 %wm1, i32 %hm1, i32 %rx0, i32 %ry0, i32 %fx, i32 %fy)
+  br label %xl_e
+xl_e:
+  %gv = phi i32 [ %rv0, %int_p ], [ %rv_h, %half_p ]
+  %sum_lg = add i32 %lv, %gv
+  %sum_r = add i32 %sum_lg, 1
+  %comp = lshr i32 %sum_r, 1
+  %df = sub i32 %sv, %comp
+  %sq = mul i32 %df, %df
+  %sse_x = add i32 %sse_c, %sq
+  %in = add i32 %i, 1
+  %xc = icmp slt i32 %in, %bw
+  br i1 %xc, label %xl, label %ye
+ye:
+  %jn = add i32 %j, 1
+  %yc = icmp slt i32 %jn, %bh
+  br i1 %yc, label %yl, label %done
+done:
+  ret i32 %sse_x
+}
+
 ; Joint Compound MV Refinement (step = 8, 4, 2, 1 qpel) minimizing |src - (lbuf + gold(mv1))/2| + mv_cost
 define internal void @qt_me_refine_comp(
     ptr %src, ptr %lbuf, ptr %gold, i32 %w, i32 %rh, i32 %y0,
@@ -5480,8 +5721,83 @@ step_l:
   %cont = icmp sgt i32 %step_n, 0
   br i1 %cont, label %step_l, label %done
 done:
-  store i32 %bx4, ptr %out_mvx, align 4
-  store i32 %by4, ptr %out_mvy, align 4
+  %do_csse = icmp sge i32 %bw, 16
+  br i1 %do_csse, label %csse_go, label %csse_ret
+csse_go:
+  %clam = shl i32 %lam, 6
+  %c0_r = call i32 @qt_mc_sse_comp(ptr %src, ptr %lbuf, ptr %gold, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %bx4, i32 %by4)
+  %c0_c = call i32 @qt_mv_cost(i32 %bx4, i32 %by4, i32 %seed_x, i32 %seed_y, i32 %clam)
+  %c0 = add i32 %c0_r, %c0_c
+  %cxl0 = sub i32 %bx4, 1
+  %cxl = call i32 @qt_clamp(i32 %cxl0, i32 -512, i32 512)
+  %cl_r = call i32 @qt_mc_sse_comp(ptr %src, ptr %lbuf, ptr %gold, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %cxl, i32 %by4)
+  %cl_c = call i32 @qt_mv_cost(i32 %cxl, i32 %by4, i32 %seed_x, i32 %seed_y, i32 %clam)
+  %cl_v = add i32 %cl_r, %cl_c
+  %cbl = icmp slt i32 %cl_v, %c0
+  %cx1 = select i1 %cbl, i32 %cxl, i32 %bx4
+  %cy1 = select i1 %cbl, i32 %by4, i32 %by4
+  %cs1 = select i1 %cbl, i32 %cl_v, i32 %c0
+  %cxr0 = add i32 %bx4, 1
+  %cxr = call i32 @qt_clamp(i32 %cxr0, i32 -512, i32 512)
+  %cr_r = call i32 @qt_mc_sse_comp(ptr %src, ptr %lbuf, ptr %gold, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %cxr, i32 %by4)
+  %cr_c = call i32 @qt_mv_cost(i32 %cxr, i32 %by4, i32 %seed_x, i32 %seed_y, i32 %clam)
+  %cr_v = add i32 %cr_r, %cr_c
+  %cbr = icmp slt i32 %cr_v, %cs1
+  %cx2 = select i1 %cbr, i32 %cxr, i32 %cx1
+  %cy2 = select i1 %cbr, i32 %by4, i32 %cy1
+  %cs2 = select i1 %cbr, i32 %cr_v, i32 %cs1
+  %cyu0 = sub i32 %by4, 1
+  %cyu = call i32 @qt_clamp(i32 %cyu0, i32 -512, i32 512)
+  %cu_r = call i32 @qt_mc_sse_comp(ptr %src, ptr %lbuf, ptr %gold, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %cx2, i32 %cyu)
+  %cu_c = call i32 @qt_mv_cost(i32 %cx2, i32 %cyu, i32 %seed_x, i32 %seed_y, i32 %clam)
+  %cu_v = add i32 %cu_r, %cu_c
+  %cbu = icmp slt i32 %cu_v, %cs2
+  %cx3 = select i1 %cbu, i32 %cx2, i32 %cx2
+  %cy3 = select i1 %cbu, i32 %cyu, i32 %cy2
+  %cs3 = select i1 %cbu, i32 %cu_v, i32 %cs2
+  %cyd0 = add i32 %by4, 1
+  %cyd = call i32 @qt_clamp(i32 %cyd0, i32 -512, i32 512)
+  %cd_r = call i32 @qt_mc_sse_comp(ptr %src, ptr %lbuf, ptr %gold, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %cx2, i32 %cyd)
+  %cd_c = call i32 @qt_mv_cost(i32 %cx2, i32 %cyd, i32 %seed_x, i32 %seed_y, i32 %clam)
+  %cd_v = add i32 %cd_r, %cd_c
+  %cbd = icmp slt i32 %cd_v, %cs3
+  %cx4 = select i1 %cbd, i32 %cx2, i32 %cx3
+  %cy4 = select i1 %cbd, i32 %cyd, i32 %cy3
+  %cs4 = select i1 %cbd, i32 %cd_v, i32 %cs3
+  ; Diagonal compound SSE polish
+  %cul_r = call i32 @qt_mc_sse_comp(ptr %src, ptr %lbuf, ptr %gold, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %cxl, i32 %cyu)
+  %cul_c = call i32 @qt_mv_cost(i32 %cxl, i32 %cyu, i32 %seed_x, i32 %seed_y, i32 %clam)
+  %cul_v = add i32 %cul_r, %cul_c
+  %cbul = icmp slt i32 %cul_v, %cs4
+  %cx5 = select i1 %cbul, i32 %cxl, i32 %cx4
+  %cy5 = select i1 %cbul, i32 %cyu, i32 %cy4
+  %cs5 = select i1 %cbul, i32 %cul_v, i32 %cs4
+  %cur_r = call i32 @qt_mc_sse_comp(ptr %src, ptr %lbuf, ptr %gold, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %cxr, i32 %cyu)
+  %cur_c = call i32 @qt_mv_cost(i32 %cxr, i32 %cyu, i32 %seed_x, i32 %seed_y, i32 %clam)
+  %cur_v = add i32 %cur_r, %cur_c
+  %cbur = icmp slt i32 %cur_v, %cs5
+  %cx6 = select i1 %cbur, i32 %cxr, i32 %cx5
+  %cy6 = select i1 %cbur, i32 %cyu, i32 %cy5
+  %cs6 = select i1 %cbur, i32 %cur_v, i32 %cs5
+  %cdl_r = call i32 @qt_mc_sse_comp(ptr %src, ptr %lbuf, ptr %gold, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %cxl, i32 %cyd)
+  %cdl_c = call i32 @qt_mv_cost(i32 %cxl, i32 %cyd, i32 %seed_x, i32 %seed_y, i32 %clam)
+  %cdl_v = add i32 %cdl_r, %cdl_c
+  %cbdl = icmp slt i32 %cdl_v, %cs6
+  %cx7 = select i1 %cbdl, i32 %cxl, i32 %cx6
+  %cy7 = select i1 %cbdl, i32 %cyd, i32 %cy6
+  %cs7 = select i1 %cbdl, i32 %cdl_v, i32 %cs6
+  %cdr_r = call i32 @qt_mc_sse_comp(ptr %src, ptr %lbuf, ptr %gold, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %cxr, i32 %cyd)
+  %cdr_c = call i32 @qt_mv_cost(i32 %cxr, i32 %cyd, i32 %seed_x, i32 %seed_y, i32 %clam)
+  %cdr_v = add i32 %cdr_r, %cdr_c
+  %cbdr = icmp slt i32 %cdr_v, %cs7
+  %cx8 = select i1 %cbdr, i32 %cxr, i32 %cx7
+  %cy8 = select i1 %cbdr, i32 %cyd, i32 %cy7
+  br label %csse_ret
+csse_ret:
+  %fx_c = phi i32 [ %bx4, %done ], [ %cx8, %csse_go ]
+  %fy_c = phi i32 [ %by4, %done ], [ %cy8, %csse_go ]
+  store i32 %fx_c, ptr %out_mvx, align 4
+  store i32 %fy_c, ptr %out_mvy, align 4
   ret void
 }
 

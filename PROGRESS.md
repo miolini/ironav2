@@ -1862,3 +1862,20 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Verified 100% bit-exactness on 5f 1440p (`171,485 B`, `VMAF=65.142342`, `SSIM=0.917717`, `PSNR=30.776316`), 35/35 native tests (`make verify && make test`), and 5-run median GStreamer Apple Metal GPU decode (`ironav2dec threads=8 gpu-accel=true ! fakesink sync=false`, 2560x1440 60f):
     - On M173 MP4: **`99.5 fps`** (`[95.7, 97.3, 99.5, 100.7, 101.9] fps`, **`+43.2%`** vs `69.5 fps` M171 baseline!)
     - On M171 MP4: **`94.8 fps`** (peak `97.4 fps`, **`+36.5%`** vs `69.5 fps` M171 baseline!)
+
+### M175 — 8-Neighbor NEON SIMD Single & Compound SSE Quarter-Pel ME Polish + `B1` (`qp-3`) Reinvestment — 3.04x (`+204.2%`) Faster Encode, `92.5 fps` (`+33.1%`) GPU Decode & New All-Time High Quality!
+- **Date**: 2026-12-06
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`, `ir/gst_ironav2.ll`, `README.md`
+- **Summary**:
+  - Added `@qt_mc_sse_1x1` and `@qt_mc_sse_comp` in `ir/quadtree_codec.ll` (16-wide `<16 x i16> -> <16 x i32>` NEON SIMD sum-of-squared-errors over packed `@qt_mc_pred_packed` predictions) and upgraded both `@qt_me_search` (`p1x1_go`) and `@qt_me_refine_comp` (`csse_go`) to perform 8-neighbor (cardinal + diagonal) quarter-pel SSE polish aligned with L2/PSNR/SSIM/VMAF distortion.
+  - Reinvested the resulting BD-rate savings into `B1` bidirectional frames in `ir/gst_ironav2.ll` (`qp_b1 = qp - 3`, paired with `I0 = qp - 57` and `P2 = qp - 28`).
+  - Final verified 60f 2560x1440 (`<= 5000 kbps`) GStreamer Apple Metal GPU benchmark (`ironav2enc` + `ironav2dec threads=8 gpu-accel=true`, active `_ironav2_metal_cdef_plane` + `_ironav2_metal_me_prepare`):
+    - **Encoder Speed (single-pass 60f, `qp=250`, `threads=8`)**: **`13.630s` (`4.40 fps`)** vs `41.462s` (`1.45 fps`) M171 baseline -> **`3.04x` (`+204.2%`) faster!**
+    - **Decoder Speed (5-run median, `ironav2dec threads=8 gpu-accel=true ! fakesink sync=false`)**: **`92.5 fps`** (`[90.1, 90.4, 92.5, 94.3, 94.6] fps`) vs `69.5 fps` M171 baseline -> **`+33.1%` faster!**
+    - **Bitrate**: **`4999.8 kbps`** (`1,249,959 B <= 1,250,000 B`)
+    - **VMAF (all 60f, `n_subsample=1`)**: **`61.869`** (`+1.829` above SVT-AV1 `60.04`, `+0.080` above M171 `61.789`)
+    - **VMAF (even 30f, `n_subsample=2`)**: **`64.695`** (`+0.145` above SVT-AV1 `64.55`)
+    - **SSIM (`All`)**: **`0.905875`** (`+0.001175` above SVT-AV1 `0.9047`, `+0.000193` above M171 `0.905682`)
+    - **PSNR (`Average`)**: **`30.2568 dB`** (`+0.0268 dB` above SVT-AV1 `30.23 dB`, `+0.0172 dB` above M171 `30.2396 dB`)
+  - Verified `make verify && make test`: all 75 `.ll` + 11 `.mlir` verified, 35/35 native tests PASS.

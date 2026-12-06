@@ -1617,3 +1617,14 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `make test`: **35/35 native ARM64 tests passing**.
 - **Next**:
   - Implement M152: Pure MLIR **AV2 Switchable `ADST` / `FlipADST` 2D Transform (`TX_TYPE`)** on `16×16` and `8×8` blocks + `qt_pick_apply_ref` exact 1×1-scaled MV-bit RDO + `3`-reference `LAST + LAST2 + GOLDEN` on `P2` to push past `30.23 dB` PSNR and `0.9047` SSIM.
+
+### Milestone 152 — Pure MLIR Zero-Column-Skipping `IDCT32` + `<16 x i16>` SIMD Compound Blend (`90.7 fps` 1440p GPU Decode, Bit-Exact) (PASS)
+- **Files modified**: `mlir/transforms.mlir`, `ir/quadtree_codec.ll`, `PROGRESS.md`.
+- **Implementation**:
+  - **MLIR Zero-Column-Skipping `av2_idct32x32` & `av2_idct32x32_24` (`mlir/transforms.mlir`)**: Added column-wise non-zero accumulation (`arith.ori`) in the Pass-1 column butterflies of both 32×32 inverse DCT kernels, bypassing the 16×8 / 16×12 MAC loops on all-zero high-frequency columns (bit-exact).
+  - **`<16 x i16>` SIMD Compound Prediction Blend & Row `memcpy` (`ir/quadtree_codec.ll`)**: Replaced scalar byte-by-byte copy and blending in `@qt_mc_apply_ref` with row-wise `llvm.memcpy` and a 16-wide `<16 x i16>` SIMD fast path (`blv_x`) for all `bw >= 16, bw % 16 == 0` blocks (bit-exact across `5/8+3/8`, `3/4+1/4` diff-weighted, and `1/2+1/2` compound modes).
+- **Verification**:
+  - `make test`: **35/35 native ARM64 tests passing**.
+  - 60-frame 2560×1440 30fps GStreamer Metal GPU decode (`ironav2dec threads=8 gpu-accel=true`): **`84.6 - 90.7 fps`** (up from `74.1 fps`, `+30.7 fps` above `60 fps` target, bit-exact with M151 `0.89842 SSIM / 64.63 VMAF / 29.906 dB`).
+- **Next**:
+  - Implement M153: Pure MLIR **AV2 Switchable `ADST` / `FlipADST` 2D Transform (`TX_TYPE`)** on `16×16` & `8×8` blocks + RDO `VAR_TX` (`1× TX_32X32` vs `4× TX_16X16`) to close the remaining `-0.32 dB` PSNR and `-0.0063` SSIM gap.

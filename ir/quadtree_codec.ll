@@ -2348,7 +2348,7 @@ p16ye:
   %p16yc = icmp slt i32 %p16jn, 8
   br i1 %p16yc, label %p16y, label %p16_hf2_init
 p16_hf2_init:
-  ; Quantize HR(0..3,8..11) and VB(8..11,0..3) at 1.5x perceptual QM step
+  ; Quantize HR(0..3,8..11) and VB(8..11,0..3) at 1.25x perceptual QM step
   %q16_half = lshr i32 %q16_ac, 2
   %q16_hf2 = add i32 %q16_ac, %q16_half
   %ac16_m7 = mul i32 %q16_hf2, 7
@@ -6381,26 +6381,17 @@ do_gold:
 do_comp:
   %lbuf = alloca [4096 x i8], align 16
   call void @qt_mc_copy(ptr %prev, ptr %ref_io, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy)
+  %bw64_s = zext i32 %bw to i64
   br label %sv_y
 sv_y:
-  %sy = phi i32 [ 0, %do_comp ], [ %syn, %sv_ye ]
+  %sy = phi i32 [ 0, %do_comp ], [ %syn, %sv_y ]
   %syy = add i32 %y, %sy
   %srow = mul i32 %syy, %w
   %sbase = add i32 %srow, %x
   %lrow = mul i32 %sy, %bw
-  br label %sv_x
-sv_x:
-  %sx = phi i32 [ 0, %sv_y ], [ %sxn, %sv_x ]
-  %si = add i32 %sbase, %sx
-  %li = add i32 %lrow, %sx
-  %sp = getelementptr inbounds i8, ptr %ref_io, i32 %si
-  %lp = getelementptr inbounds [4096 x i8], ptr %lbuf, i32 0, i32 %li
-  %sv = load i8, ptr %sp, align 1
-  store i8 %sv, ptr %lp, align 1
-  %sxn = add i32 %sx, 1
-  %sxc = icmp slt i32 %sxn, %bw
-  br i1 %sxc, label %sv_x, label %sv_ye
-sv_ye:
+  %sp = getelementptr inbounds i8, ptr %ref_io, i32 %sbase
+  %lp = getelementptr inbounds [4096 x i8], ptr %lbuf, i32 0, i32 %lrow
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %lp, ptr align 1 %sp, i64 %bw64_s, i1 false)
   %syn = add i32 %sy, 1
   %syc = icmp slt i32 %syn, %bh
   br i1 %syc, label %sv_y, label %do_g2
@@ -6411,12 +6402,62 @@ do_g2:
   %opfl_bh = icmp sge i32 %bh, 8
   %opfl_sz = and i1 %opfl_bw, %opfl_bh
   %do_opfl = and i1 %opfl_dt, %opfl_sz
-  br i1 %do_opfl, label %run_opfl_d, label %bl_y
+  br i1 %do_opfl, label %run_opfl_d, label %bl_chk_v
 run_opfl_d:
   call void @av2_inter_opfl_block_u8(ptr %lbuf, ptr %ref_io, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh)
   ret void
+bl_chk_v:
+  %dw_ge2 = icmp sge i32 %dt, 2
+  %bw_ge16_b = icmp sge i32 %bw, 16
+  %bw_m16_b  = and i32 %bw, 15
+  %bw_a16_b  = icmp eq i32 %bw_m16_b, 0
+  %use_bl_v  = and i1 %bw_ge16_b, %bw_a16_b
+  br i1 %use_bl_v, label %blv_y, label %bl_y
+blv_y:
+  %vy = phi i32 [ 0, %bl_chk_v ], [ %vyn, %blv_ye ]
+  %vyy = add i32 %y, %vy
+  %vrow = mul i32 %vyy, %w
+  %vbase = add i32 %vrow, %x
+  %vlrow = mul i32 %vy, %bw
+  br label %blv_x
+blv_x:
+  %vx = phi i32 [ 0, %blv_y ], [ %vxn, %blv_x ]
+  %vi = add i32 %vbase, %vx
+  %vli = add i32 %vlrow, %vx
+  %vp = getelementptr inbounds i8, ptr %ref_io, i32 %vi
+  %vlp = getelementptr inbounds [4096 x i8], ptr %lbuf, i32 0, i32 %vli
+  %vg8 = load <16 x i8>, ptr %vp, align 1
+  %vl8 = load <16 x i8>, ptr %vlp, align 1
+  %vg = zext <16 x i8> %vg8 to <16 x i16>
+  %vl = zext <16 x i8> %vl8 to <16 x i16>
+  %vd = sub <16 x i16> %vl, %vg
+  %vad = call <16 x i16> @llvm.abs.v16i16(<16 x i16> %vd, i1 false)
+  %vgt12 = icmp sgt <16 x i16> %vad, splat (i16 12)
+  %vl3 = mul <16 x i16> %vl, splat (i16 3)
+  %vs_dw0 = add <16 x i16> %vl3, %vg
+  %vs_dw1 = add <16 x i16> %vs_dw0, splat (i16 2)
+  %vavg_dw = lshr <16 x i16> %vs_dw1, splat (i16 2)
+  %vl5 = mul <16 x i16> %vl, splat (i16 5)
+  %vg3 = mul <16 x i16> %vg, splat (i16 3)
+  %vs_53 = add <16 x i16> %vl5, %vg3
+  %vs_53r = add <16 x i16> %vs_53, splat (i16 4)
+  %vavg_53 = lshr <16 x i16> %vs_53r, splat (i16 3)
+  %vsm = add <16 x i16> %vl, %vg
+  %vsm1 = add <16 x i16> %vsm, splat (i16 1)
+  %vavg_eq = lshr <16 x i16> %vsm1, splat (i16 1)
+  %vavg_p2 = select <16 x i1> %vgt12, <16 x i16> %vavg_dw, <16 x i16> %vavg_53
+  %vavg = select i1 %dw_ge2, <16 x i16> %vavg_p2, <16 x i16> %vavg_eq
+  %vavg8 = trunc <16 x i16> %vavg to <16 x i8>
+  store <16 x i8> %vavg8, ptr %vp, align 1
+  %vxn = add i32 %vx, 16
+  %vxc = icmp slt i32 %vxn, %bw
+  br i1 %vxc, label %blv_x, label %blv_ye
+blv_ye:
+  %vyn = add i32 %vy, 1
+  %vyc = icmp slt i32 %vyn, %bh
+  br i1 %vyc, label %blv_y, label %done
 bl_y:
-  %by = phi i32 [ 0, %do_g2 ], [ %byn, %bl_ye ]
+  %by = phi i32 [ 0, %bl_chk_v ], [ %byn, %bl_ye ]
   %byy = add i32 %y, %by
   %brow = mul i32 %byy, %w
   %bbase = add i32 %brow, %x
@@ -6432,7 +6473,6 @@ bl_x:
   %lv8 = load i8, ptr %blp, align 1
   %gv = zext i8 %gv8 to i32
   %lv = zext i8 %lv8 to i32
-  %dw_ge2 = icmp sge i32 %dt, 2
   %d_lg = sub i32 %lv, %gv
   %ad_lg = call i32 @qt_abs(i32 %d_lg)
   %use_75 = icmp sgt i32 %ad_lg, 12

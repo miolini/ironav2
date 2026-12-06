@@ -1571,9 +1571,9 @@ module {
       }
     }
 
-    // Column pass (16 non-zero cols -> 32 spatial rows via even/odd butterfly)
+    // Column pass (16 non-zero cols -> 32 spatial rows via even/odd butterfly, zero-column skipping)
     scf.for %c = %c0 to %c16 step %c1 {
-      scf.for %j = %c0 to %c8 step %c1 {
+      %col_nz = scf.for %j = %c0 to %c8 step %c1 iter_args(%nz = %c0_i32) -> (i32) {
         %ke = arith.muli %j, %c2 : index
         %ko = arith.addi %ke, %c1 : index
         %keb = arith.muli %ke, %c32 : index
@@ -1584,32 +1584,44 @@ module {
         %v_o = memref.load %in[%io] : memref<1024xi32>
         memref.store %v_e, %ve[%j] : memref<8xi32>
         memref.store %v_o, %vo[%j] : memref<8xi32>
+        %eo = arith.ori %v_e, %v_o : i32
+        %nzn = arith.ori %nz, %eo : i32
+        scf.yield %nzn : i32
       }
-      scf.for %n = %c0 to %c16 step %c1 {
-        %nb8 = arith.muli %n, %c8 : index
-        %se, %so = scf.for %j = %c0 to %c8 step %c1 iter_args(%ae = %c0_i32, %ao = %c0_i32) -> (i32, i32) {
-          %v_e = memref.load %ve[%j] : memref<8xi32>
-          %v_o = memref.load %vo[%j] : memref<8xi32>
-          %cidx = arith.addi %nb8, %j : index
-          %we = memref.load %ce[%cidx] : memref<128xi32>
-          %wo = memref.load %co[%cidx] : memref<128xi32>
-          %pe = arith.muli %v_e, %we : i32
-          %po = arith.muli %v_o, %wo : i32
-          %nae = arith.addi %ae, %pe : i32
-          %nao = arith.addi %ao, %po : i32
-          scf.yield %nae, %nao : i32, i32
+      %is_z = arith.cmpi eq, %col_nz, %c0_i32 : i32
+      scf.if %is_z {
+        scf.for %n = %c0 to %c32 step %c1 {
+          %nb16 = arith.muli %n, %c16 : index
+          %tz = arith.addi %nb16, %c : index
+          memref.store %c0_i32, %tmp[%tz] : memref<512xi32>
         }
-        %sp = arith.addi %se, %so : i32
-        %sm = arith.subi %se, %so : i32
-        %xp = func.call @round_shift12(%sp) : (i32) -> i32
-        %xm = func.call @round_shift12(%sm) : (i32) -> i32
-        %nb16 = arith.muli %n, %c16 : index
-        %t0 = arith.addi %nb16, %c : index
-        %nr = arith.subi %c31, %n : index
-        %nrb16 = arith.muli %nr, %c16 : index
-        %t1 = arith.addi %nrb16, %c : index
-        memref.store %xp, %tmp[%t0] : memref<512xi32>
-        memref.store %xm, %tmp[%t1] : memref<512xi32>
+      } else {
+        scf.for %n = %c0 to %c16 step %c1 {
+          %nb8 = arith.muli %n, %c8 : index
+          %se, %so = scf.for %j = %c0 to %c8 step %c1 iter_args(%ae = %c0_i32, %ao = %c0_i32) -> (i32, i32) {
+            %v_e = memref.load %ve[%j] : memref<8xi32>
+            %v_o = memref.load %vo[%j] : memref<8xi32>
+            %cidx = arith.addi %nb8, %j : index
+            %we = memref.load %ce[%cidx] : memref<128xi32>
+            %wo = memref.load %co[%cidx] : memref<128xi32>
+            %pe = arith.muli %v_e, %we : i32
+            %po = arith.muli %v_o, %wo : i32
+            %nae = arith.addi %ae, %pe : i32
+            %nao = arith.addi %ao, %po : i32
+            scf.yield %nae, %nao : i32, i32
+          }
+          %sp = arith.addi %se, %so : i32
+          %sm = arith.subi %se, %so : i32
+          %xp = func.call @round_shift12(%sp) : (i32) -> i32
+          %xm = func.call @round_shift12(%sm) : (i32) -> i32
+          %nb16 = arith.muli %n, %c16 : index
+          %t0 = arith.addi %nb16, %c : index
+          %nr = arith.subi %c31, %n : index
+          %nrb16 = arith.muli %nr, %c16 : index
+          %t1 = arith.addi %nrb16, %c : index
+          memref.store %xp, %tmp[%t0] : memref<512xi32>
+          memref.store %xm, %tmp[%t1] : memref<512xi32>
+        }
       }
     }
 
@@ -1950,9 +1962,9 @@ module {
       }
     }
 
-    // Column pass (24 non-zero cols -> 32 spatial rows via even/odd butterfly)
+    // Column pass (24 non-zero cols -> 32 spatial rows via even/odd butterfly, zero-column skipping)
     scf.for %c = %c0 to %c24 step %c1 {
-      scf.for %j = %c0 to %c12 step %c1 {
+      %col_nz = scf.for %j = %c0 to %c12 step %c1 iter_args(%nz = %c0_i32) -> (i32) {
         %ke = arith.muli %j, %c2 : index
         %ko = arith.addi %ke, %c1 : index
         %keb = arith.muli %ke, %c32 : index
@@ -1963,32 +1975,44 @@ module {
         %v_o = memref.load %in[%io] : memref<1024xi32>
         memref.store %v_e, %ve[%j] : memref<12xi32>
         memref.store %v_o, %vo[%j] : memref<12xi32>
+        %eo = arith.ori %v_e, %v_o : i32
+        %nzn = arith.ori %nz, %eo : i32
+        scf.yield %nzn : i32
       }
-      scf.for %n = %c0 to %c16 step %c1 {
-        %nb12 = arith.muli %n, %c12 : index
-        %se, %so = scf.for %j = %c0 to %c12 step %c1 iter_args(%ae = %c0_i32, %ao = %c0_i32) -> (i32, i32) {
-          %v_e = memref.load %ve[%j] : memref<12xi32>
-          %v_o = memref.load %vo[%j] : memref<12xi32>
-          %cidx = arith.addi %nb12, %j : index
-          %we = memref.load %ce[%cidx] : memref<192xi32>
-          %wo = memref.load %co[%cidx] : memref<192xi32>
-          %pe = arith.muli %v_e, %we : i32
-          %po = arith.muli %v_o, %wo : i32
-          %nae = arith.addi %ae, %pe : i32
-          %nao = arith.addi %ao, %po : i32
-          scf.yield %nae, %nao : i32, i32
+      %is_z = arith.cmpi eq, %col_nz, %c0_i32 : i32
+      scf.if %is_z {
+        scf.for %n = %c0 to %c32 step %c1 {
+          %nb24 = arith.muli %n, %c24 : index
+          %tz = arith.addi %nb24, %c : index
+          memref.store %c0_i32, %tmp[%tz] : memref<768xi32>
         }
-        %sp = arith.addi %se, %so : i32
-        %sm = arith.subi %se, %so : i32
-        %xp = func.call @round_shift12(%sp) : (i32) -> i32
-        %xm = func.call @round_shift12(%sm) : (i32) -> i32
-        %nb24 = arith.muli %n, %c24 : index
-        %t0 = arith.addi %nb24, %c : index
-        %nr = arith.subi %c31, %n : index
-        %nrb24 = arith.muli %nr, %c24 : index
-        %t1 = arith.addi %nrb24, %c : index
-        memref.store %xp, %tmp[%t0] : memref<768xi32>
-        memref.store %xm, %tmp[%t1] : memref<768xi32>
+      } else {
+        scf.for %n = %c0 to %c16 step %c1 {
+          %nb12 = arith.muli %n, %c12 : index
+          %se, %so = scf.for %j = %c0 to %c12 step %c1 iter_args(%ae = %c0_i32, %ao = %c0_i32) -> (i32, i32) {
+            %v_e = memref.load %ve[%j] : memref<12xi32>
+            %v_o = memref.load %vo[%j] : memref<12xi32>
+            %cidx = arith.addi %nb12, %j : index
+            %we = memref.load %ce[%cidx] : memref<192xi32>
+            %wo = memref.load %co[%cidx] : memref<192xi32>
+            %pe = arith.muli %v_e, %we : i32
+            %po = arith.muli %v_o, %wo : i32
+            %nae = arith.addi %ae, %pe : i32
+            %nao = arith.addi %ao, %po : i32
+            scf.yield %nae, %nao : i32, i32
+          }
+          %sp = arith.addi %se, %so : i32
+          %sm = arith.subi %se, %so : i32
+          %xp = func.call @round_shift12(%sp) : (i32) -> i32
+          %xm = func.call @round_shift12(%sm) : (i32) -> i32
+          %nb24 = arith.muli %n, %c24 : index
+          %t0 = arith.addi %nb24, %c : index
+          %nr = arith.subi %c31, %n : index
+          %nrb24 = arith.muli %nr, %c24 : index
+          %t1 = arith.addi %nrb24, %c : index
+          memref.store %xp, %tmp[%t0] : memref<768xi32>
+          memref.store %xm, %tmp[%t1] : memref<768xi32>
+        }
       }
     }
 

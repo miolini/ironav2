@@ -539,76 +539,38 @@ init_done:
   ret void
 }
 
-define internal i32 @txb_nbr_sum(ptr %grid, i32 %pos, i32 %n, i32 %sh) alwaysinline {
+define internal i32 @txb_grid_idx(i32 %pos, i32 %n, i32 %sh) alwaysinline {
 entry:
   %nm1 = sub i32 %n, 1
   %r = lshr i32 %pos, %sh
   %c = and i32 %pos, %nm1
-  %c1 = add i32 %c, 1
-  %r1 = add i32 %r, 1
-  %c2 = add i32 %c, 2
-  %r2 = add i32 %r, 2
-  %hr = icmp slt i32 %c1, %n
-  %hd = icmp slt i32 %r1, %n
-  %hdr = and i1 %hr, %hd
-  %hr2 = icmp slt i32 %c2, %n
-  %hd2 = icmp slt i32 %r2, %n
-  br i1 %hr, label %ld_r, label %no_r
-ld_r:
-  %ir = add i32 %pos, 1
-  %pr = getelementptr inbounds i32, ptr %grid, i32 %ir
-  %vr = load i32, ptr %pr, align 4
-  br label %chk_d
-no_r:
-  br label %chk_d
-chk_d:
-  %mr = phi i32 [ %vr, %ld_r ], [ 0, %no_r ]
-  br i1 %hd, label %ld_d, label %no_d
-ld_d:
-  %id = add i32 %pos, %n
-  %pd = getelementptr inbounds i32, ptr %grid, i32 %id
-  %vd = load i32, ptr %pd, align 4
-  br label %chk_dr
-no_d:
-  br label %chk_dr
-chk_dr:
-  %md = phi i32 [ %vd, %ld_d ], [ 0, %no_d ]
-  br i1 %hdr, label %ld_dr, label %no_dr
-ld_dr:
-  %idr0 = add i32 %pos, %n
-  %idr = add i32 %idr0, 1
-  %pdr = getelementptr inbounds i32, ptr %grid, i32 %idr
-  %vdr = load i32, ptr %pdr, align 4
-  br label %chk_r2
-no_dr:
-  br label %chk_r2
-chk_r2:
-  %mdr = phi i32 [ %vdr, %ld_dr ], [ 0, %no_dr ]
-  br i1 %hr2, label %ld_r2, label %no_r2
-ld_r2:
-  %ir2 = add i32 %pos, 2
-  %pr2 = getelementptr inbounds i32, ptr %grid, i32 %ir2
-  %vr2 = load i32, ptr %pr2, align 4
-  br label %chk_d2
-no_r2:
-  br label %chk_d2
-chk_d2:
-  %mr2 = phi i32 [ %vr2, %ld_r2 ], [ 0, %no_r2 ]
-  br i1 %hd2, label %ld_d2, label %no_d2
-ld_d2:
-  %n2 = shl i32 %n, 1
-  %id2 = add i32 %pos, %n2
-  %pd2 = getelementptr inbounds i32, ptr %grid, i32 %id2
-  %vd2 = load i32, ptr %pd2, align 4
-  br label %sum_up
-no_d2:
-  br label %sum_up
-sum_up:
-  %md2 = phi i32 [ %vd2, %ld_d2 ], [ 0, %no_d2 ]
-  %s0 = add i32 %mr, %md
-  %s1 = add i32 %s0, %mdr
-  %s2 = add i32 %s1, %mr2
-  %s3 = add i32 %s2, %md2
+  %r10 = mul i32 %r, 10
+  %gi = add i32 %r10, %c
+  ret i32 %gi
+}
+
+define internal i32 @txb_nbr_sum(ptr %grid, i32 %pos, i32 %n, i32 %sh) alwaysinline {
+entry:
+  %gi = call i32 @txb_grid_idx(i32 %pos, i32 %n, i32 %sh)
+  %i_r  = add i32 %gi, 1
+  %i_r2 = add i32 %gi, 2
+  %i_d  = add i32 %gi, 10
+  %i_dr = add i32 %gi, 11
+  %i_d2 = add i32 %gi, 20
+  %p_r  = getelementptr inbounds i32, ptr %grid, i32 %i_r
+  %p_r2 = getelementptr inbounds i32, ptr %grid, i32 %i_r2
+  %p_d  = getelementptr inbounds i32, ptr %grid, i32 %i_d
+  %p_dr = getelementptr inbounds i32, ptr %grid, i32 %i_dr
+  %p_d2 = getelementptr inbounds i32, ptr %grid, i32 %i_d2
+  %v_r  = load i32, ptr %p_r, align 4
+  %v_r2 = load i32, ptr %p_r2, align 4
+  %v_d  = load i32, ptr %p_d, align 4
+  %v_dr = load i32, ptr %p_dr, align 4
+  %v_d2 = load i32, ptr %p_d2, align 4
+  %s0 = add i32 %v_r, %v_d
+  %s1 = add i32 %s0, %v_dr
+  %s2 = add i32 %s1, %v_r2
+  %s3 = add i32 %s2, %v_d2
   ret i32 %s3
 }
 
@@ -617,7 +579,7 @@ define internal void @txb_enc_ctx_core(
 entry:
   %levels = alloca [64 x i32], align 16
   %signs  = alloca [64 x i32], align 16
-  %grid   = alloca [64 x i32], align 16
+  %grid   = alloca [100 x i32], align 16
   %p_skip = getelementptr inbounds %Av2Txb8Cdfs, ptr %cdfs, i32 0, i32 0, i32 0
   %p_eob  = getelementptr inbounds %Av2Txb8Cdfs, ptr %cdfs, i32 0, i32 1, i32 0
   %p_dcs  = getelementptr inbounds %Av2Txb8Cdfs, ptr %cdfs, i32 0, i32 5, i32 0
@@ -691,7 +653,7 @@ eob_ex_l:
   br i1 %exc, label %eob_ex_l, label %enc_base_eob
 
 enc_base_eob:
-  call void @llvm.memset.p0.i64(ptr align 16 %grid, i8 0, i64 256, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 16 %grid, i8 0, i64 400, i1 false)
   %pl_eob = getelementptr inbounds [64 x i32], ptr %levels, i32 0, i32 %em1
   %lv_eob = load i32, ptr %pl_eob, align 4
   %be_m1 = sub i32 %lv_eob, 1
@@ -708,7 +670,8 @@ enc_base_eob:
   %be_base = add i32 %be_sym, 1
   %pz_eob = getelementptr inbounds i32, ptr %scan, i32 %em1
   %pos_eob = load i32, ptr %pz_eob, align 4
-  %pg_eob = getelementptr inbounds [64 x i32], ptr %grid, i32 0, i32 %pos_eob
+  %gi_eob = call i32 @txb_grid_idx(i32 %pos_eob, i32 %n, i32 %sh)
+  %pg_eob = getelementptr inbounds [100 x i32], ptr %grid, i32 0, i32 %gi_eob
   store i32 %be_base, ptr %pg_eob, align 4
   %has_prev = icmp sgt i32 %em1, 0
   br i1 %has_prev, label %base_l, label %br_start
@@ -740,7 +703,8 @@ base_l:
   %b_gt3 = icmp sgt i32 %lv_b, 3
   %b_sym = select i1 %b_gt3, i32 3, i32 %lv_b
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %b_sym, ptr %p_bctx, i32 3)
-  %pg_b = getelementptr inbounds [64 x i32], ptr %grid, i32 0, i32 %pos_b
+  %gi_b = call i32 @txb_grid_idx(i32 %pos_b, i32 %n, i32 %sh)
+  %pg_b = getelementptr inbounds [100 x i32], ptr %grid, i32 0, i32 %gi_b
   store i32 %b_sym, ptr %pg_b, align 4
   %bc = icmp sgt i32 %bi_m1, 0
   br i1 %bc, label %base_l, label %br_start
@@ -836,7 +800,7 @@ define internal void @txb_dec_ctx_core(
     ptr %dec, ptr %qcoeff, ptr %cdfs, ptr %scan, i32 %n, i32 %sh, i32 %cnt, i32 %eob_nsyms, i32 %skip_known_nz) {
 entry:
   %levels = alloca [64 x i32], align 16
-  %grid   = alloca [64 x i32], align 16
+  %grid   = alloca [100 x i32], align 16
   %p_skip = getelementptr inbounds %Av2Txb8Cdfs, ptr %cdfs, i32 0, i32 0, i32 0
   %p_eob  = getelementptr inbounds %Av2Txb8Cdfs, ptr %cdfs, i32 0, i32 1, i32 0
   %p_dcs  = getelementptr inbounds %Av2Txb8Cdfs, ptr %cdfs, i32 0, i32 5, i32 0
@@ -882,7 +846,7 @@ eob_ex_l:
 eob_ready:
   %em1 = phi i32 [ 0, %dec_eob ], [ 1, %eob_gt0 ], [ %acc_msb, %eob_ex_msb_d ], [ %acc_n, %eob_ex_l ]
   %eob = add i32 %em1, 1
-  call void @llvm.memset.p0.i64(ptr align 16 %grid, i8 0, i64 256, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 16 %grid, i8 0, i64 400, i1 false)
   %dbe_c_0 = icmp eq i32 %em1, 0
   %dbe_c_1 = icmp sle i32 %em1, 3
   %dbe_c_2 = icmp sle i32 %em1, 15
@@ -896,7 +860,8 @@ eob_ready:
   store i32 %be_lv, ptr %pl_eob, align 4
   %pz_eob = getelementptr inbounds i32, ptr %scan, i32 %em1
   %pos_eob = load i32, ptr %pz_eob, align 4
-  %pg_eob = getelementptr inbounds [64 x i32], ptr %grid, i32 0, i32 %pos_eob
+  %gi_eob = call i32 @txb_grid_idx(i32 %pos_eob, i32 %n, i32 %sh)
+  %pg_eob = getelementptr inbounds [100 x i32], ptr %grid, i32 0, i32 %gi_eob
   store i32 %be_lv, ptr %pg_eob, align 4
   %has_prev = icmp sgt i32 %em1, 0
   br i1 %has_prev, label %base_l, label %br_start
@@ -926,7 +891,8 @@ base_l:
   %b_sym = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_bctx, i32 3)
   %pl_b = getelementptr inbounds [64 x i32], ptr %levels, i32 0, i32 %bi_m1
   store i32 %b_sym, ptr %pl_b, align 4
-  %pg_b = getelementptr inbounds [64 x i32], ptr %grid, i32 0, i32 %pos_b
+  %gi_b = call i32 @txb_grid_idx(i32 %pos_b, i32 %n, i32 %sh)
+  %pg_b = getelementptr inbounds [100 x i32], ptr %grid, i32 0, i32 %gi_b
   store i32 %b_sym, ptr %pg_b, align 4
   %bc = icmp sgt i32 %bi_m1, 0
   br i1 %bc, label %base_l, label %br_start

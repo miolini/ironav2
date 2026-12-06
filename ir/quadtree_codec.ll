@@ -39,7 +39,7 @@
 ;  17: %Av2Txb8Cdfs txb_hf_cdf (dedicated 8x8 context-adaptive Level-Map TXB for sparse HR band)
 ;  18: [9 x i16] mv_class_r1_cdf (dedicated 8-ary AV2 MV_CLASS for ref1 delta MVs)
 ;  19: %Av2Txb8Cdfs txb_vb_cdf (dedicated 8x8 context-adaptive Level-Map TXB for VB band)
-%QtCdfBank = type { [7 x [3 x i16]], [7 x [7 x i16]], [3 x i16], [3 x i16], [3 x i16], [5 x [3 x i16]], [3 x i16], [6 x i16], [2 x [3 x i16]], %Av2TxbCdfs, [3 x [4 x i16]], [5 x i16], [5 x i16], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [9 x i16], %Av2Txb8Cdfs, [9 x i16], %Av2Txb8Cdfs, [2 x [9 x i16]], [4 x [3 x i16]], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [3 x i16], [3 x i16], [3 x i16], [7 x i16], [3 x i16], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs }
+%QtCdfBank = type { [7 x [3 x i16]], [7 x [7 x i16]], [3 x i16], [3 x i16], [3 x i16], [5 x [3 x i16]], [3 x i16], [6 x i16], [2 x [3 x i16]], %Av2TxbCdfs, [3 x [4 x i16]], [5 x i16], [5 x i16], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [9 x i16], %Av2Txb8Cdfs, [9 x i16], %Av2Txb8Cdfs, [2 x [9 x i16]], [4 x [3 x i16]], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [3 x i16], [3 x i16], [3 x i16], [9 x i16], [3 x i16], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs }
 
 ; AV2 Section 7.21 primary_ref_frame per-tile temporal CDF persistence caches
 ; Separate encoder/decoder & Luma/Chroma banks: [2 (P2=0, B1=1) x 32 (tile_idx=(y0>>6)&31)]
@@ -325,7 +325,7 @@ hri_done:
   %p_hf3 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 27
   store [3 x i16] [i16 8192, i16 0, i16 0], ptr %p_hf3, align 2
   %p_smc = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 28
-  store [7 x i16] [i16 14336, i16 11264, i16 8192, i16 5120, i16 2560, i16 0, i16 0], ptr %p_smc, align 2
+  store [9 x i16] [i16 14336, i16 11264, i16 8192, i16 6144, i16 4096, i16 2560, i16 1280, i16 0, i16 0], ptr %p_smc, align 2
   %p_hf3d = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 29
   store [3 x i16] [i16 8192, i16 0, i16 0], ptr %p_hf3d, align 2
   %p_t32_br  = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 30
@@ -5395,6 +5395,87 @@ done:
   ret void
 }
 
+; AV2 InterIntra <16 x i16> SIMD Blend: mode=0 -> (3*MC + Planar + 2)>>2, mode=1 -> (MC + Planar + 1)>>1
+define internal void @qt_interintra_blend(
+    ptr %ref_io, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh,
+    ptr %dst, i32 %dst_str, i32 %is_50) {
+entry:
+  %has_t = icmp sgt i32 %y, 0
+  %has_l = icmp sgt i32 %x, 0
+  %both  = and i1 %has_t, %has_l
+  %ym1 = sub i32 %y, 1
+  %trow = mul i32 %ym1, %w
+  %tbase = add i32 %trow, %x
+  %xm1 = sub i32 %x, 1
+  %mode50 = icmp ne i32 %is_50, 0
+  br label %yl
+yl:
+  %j = phi i32 [ 0, %entry ], [ %jn, %ye ]
+  %yy = add i32 %y, %j
+  %row = mul i32 %yy, %w
+  %rbase = add i32 %row, %x
+  %dbase = mul i32 %j, %dst_str
+  br i1 %has_l, label %ld_l, label %no_l
+ld_l:
+  %li = add i32 %row, %xm1
+  %pl = getelementptr inbounds i8, ptr %ref_io, i32 %li
+  %bl = load i8, ptr %pl, align 1
+  %vl16 = zext i8 %bl to i16
+  br label %got_l
+no_l:
+  br label %got_l
+got_l:
+  %lv = phi i16 [ %vl16, %ld_l ], [ 128, %no_l ]
+  %v_l0 = insertelement <16 x i16> poison, i16 %lv, i32 0
+  %v_left = shufflevector <16 x i16> %v_l0, <16 x i16> poison, <16 x i32> zeroinitializer
+  br label %xl
+xl:
+  %i = phi i32 [ 0, %got_l ], [ %in, %xl_e ]
+  br i1 %has_t, label %ld_t, label %no_t
+ld_t:
+  %ti = add i32 %tbase, %i
+  %pt = getelementptr inbounds i8, ptr %ref_io, i32 %ti
+  %vt8 = load <16 x i8>, ptr %pt, align 1
+  %vt16 = zext <16 x i8> %vt8 to <16 x i16>
+  br label %got_t
+no_t:
+  br label %got_t
+got_t:
+  %v_top = phi <16 x i16> [ %vt16, %ld_t ], [ <i16 128, i16 128, i16 128, i16 128, i16 128, i16 128, i16 128, i16 128, i16 128, i16 128, i16 128, i16 128, i16 128, i16 128, i16 128, i16 128>, %no_t ]
+  %v_tl = add <16 x i16> %v_top, %v_left
+  %v_tl1 = add <16 x i16> %v_tl, <i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1>
+  %v_avg = lshr <16 x i16> %v_tl1, <i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1>
+  %v_in0 = select i1 %has_t, <16 x i16> %v_top, <16 x i16> %v_left
+  %v_in = select i1 %both, <16 x i16> %v_avg, <16 x i16> %v_in0
+  %ri = add i32 %rbase, %i
+  %pr = getelementptr inbounds i8, ptr %ref_io, i32 %ri
+  %vmc8 = load <16 x i8>, ptr %pr, align 1
+  %vmc = zext <16 x i8> %vmc8 to <16 x i16>
+  %v50_s = add <16 x i16> %vmc, %v_in
+  %v50_1 = add <16 x i16> %v50_s, <i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1>
+  %v50 = lshr <16 x i16> %v50_1, <i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1, i16 1>
+  %vmc3 = mul <16 x i16> %vmc, <i16 3, i16 3, i16 3, i16 3, i16 3, i16 3, i16 3, i16 3, i16 3, i16 3, i16 3, i16 3, i16 3, i16 3, i16 3, i16 3>
+  %v75_s = add <16 x i16> %vmc3, %v_in
+  %v75_2 = add <16 x i16> %v75_s, <i16 2, i16 2, i16 2, i16 2, i16 2, i16 2, i16 2, i16 2, i16 2, i16 2, i16 2, i16 2, i16 2, i16 2, i16 2, i16 2>
+  %v75 = lshr <16 x i16> %v75_2, <i16 2, i16 2, i16 2, i16 2, i16 2, i16 2, i16 2, i16 2, i16 2, i16 2, i16 2, i16 2, i16 2, i16 2, i16 2, i16 2>
+  %vout16 = select i1 %mode50, <16 x i16> %v50, <16 x i16> %v75
+  %vout8 = trunc <16 x i16> %vout16 to <16 x i8>
+  %di = add i32 %dbase, %i
+  %pd = getelementptr inbounds i8, ptr %dst, i32 %di
+  store <16 x i8> %vout8, ptr %pd, align 1
+  br label %xl_e
+xl_e:
+  %in = add i32 %i, 16
+  %xc = icmp slt i32 %in, %bw
+  br i1 %xc, label %xl, label %ye
+ye:
+  %jn = add i32 %j, 1
+  %yc = icmp slt i32 %jn, %bh
+  br i1 %yc, label %yl, label %done
+done:
+  ret void
+}
+
 define internal void @qt_enc_try_smooth_mc(
     ptr %enc, ptr %bank, ptr %src, ptr %ref_io,
     i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %force_zero) {
@@ -5415,6 +5496,8 @@ eval_s:
   %sbuf3 = alloca [4096 x i8], align 16
   %sbuf4 = alloca [4096 x i8], align 16
   %sbuf5 = alloca [4096 x i8], align 16
+  %sbuf6 = alloca [4096 x i8], align 16
+  %sbuf7 = alloca [4096 x i8], align 16
   %yrow = mul i32 %y, %w
   %off0 = add i32 %yrow, %x
   %p_src0 = getelementptr inbounds i8, ptr %src, i32 %off0
@@ -5424,12 +5507,16 @@ eval_s:
   call void @qt_mc_smooth_pass(ptr %sbuf2, i32 %bw, ptr %sbuf3, i32 %bw, i32 %bw, i32 %bh, i32 0)
   call void @qt_mc_smooth_h(ptr %p_ref0, i32 %w, ptr %sbuf4, i32 %bw, i32 %bw, i32 %bh)
   call void @qt_mc_smooth_v(ptr %p_ref0, i32 %w, ptr %sbuf5, i32 %bw, i32 %bw, i32 %bh)
+  call void @qt_interintra_blend(ptr %ref_io, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, ptr %sbuf6, i32 %bw, i32 0)
+  call void @qt_interintra_blend(ptr %ref_io, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, ptr %sbuf7, i32 %bw, i32 1)
   %e0 = call i64 @qt_blk_sse_u8(ptr %p_src0, i32 %w, ptr %p_ref0, i32 %w, i32 %bw, i32 %bh)
   %e1 = call i64 @qt_blk_sse_u8(ptr %p_src0, i32 %w, ptr %sbuf1, i32 %bw, i32 %bw, i32 %bh)
   %e2 = call i64 @qt_blk_sse_u8(ptr %p_src0, i32 %w, ptr %sbuf2, i32 %bw, i32 %bw, i32 %bh)
   %e3 = call i64 @qt_blk_sse_u8(ptr %p_src0, i32 %w, ptr %sbuf3, i32 %bw, i32 %bw, i32 %bh)
   %e4 = call i64 @qt_blk_sse_u8(ptr %p_src0, i32 %w, ptr %sbuf4, i32 %bw, i32 %bw, i32 %bh)
   %e5 = call i64 @qt_blk_sse_u8(ptr %p_src0, i32 %w, ptr %sbuf5, i32 %bw, i32 %bw, i32 %bh)
+  %e6 = call i64 @qt_blk_sse_u8(ptr %p_src0, i32 %w, ptr %sbuf6, i32 %bw, i32 %bw, i32 %bh)
+  %e7 = call i64 @qt_blk_sse_u8(ptr %p_src0, i32 %w, ptr %sbuf7, i32 %bw, i32 %bw, i32 %bh)
   %area32 = mul i32 %bw, %bh
   %area64 = zext i32 %area32 to i64
   %pen1 = shl i64 %area64, 1
@@ -5440,6 +5527,8 @@ eval_s:
   %c3 = add i64 %e3, %pen3
   %c4 = add i64 %e4, %pen1
   %c5 = add i64 %e5, %pen1
+  %c6 = add i64 %e6, %pen1
+  %c7 = add i64 %e7, %pen2
   %b1 = icmp slt i64 %c1, %e0
   %bc1 = select i1 %b1, i64 %c1, i64 %e0
   %bm1 = select i1 %b1, i32 1, i32 0
@@ -5453,22 +5542,32 @@ eval_s:
   %bc4 = select i1 %b4, i64 %c4, i64 %bc3
   %bm4 = select i1 %b4, i32 4, i32 %bm3
   %b5 = icmp slt i64 %c5, %bc4
+  %bc5 = select i1 %b5, i64 %c5, i64 %bc4
   %bm5 = select i1 %b5, i32 5, i32 %bm4
-  %is0 = icmp eq i32 %bm5, 0
+  %b6 = icmp slt i64 %c6, %bc5
+  %bc6 = select i1 %b6, i64 %c6, i64 %bc5
+  %bm6 = select i1 %b6, i32 6, i32 %bm5
+  %b7 = icmp slt i64 %c7, %bc6
+  %bm7 = select i1 %b7, i32 7, i32 %bm6
+  %is0 = icmp eq i32 %bm7, 0
   br i1 %is0, label %emit0, label %emit_nz
 emit0:
-  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 0, ptr %p_cdf, i32 5)
+  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 0, ptr %p_cdf, i32 7)
   ret void
 emit_nz:
-  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %bm5, ptr %p_cdf, i32 5)
-  %is1 = icmp eq i32 %bm5, 1
-  %is2 = icmp eq i32 %bm5, 2
-  %is3 = icmp eq i32 %bm5, 3
-  %is4 = icmp eq i32 %bm5, 4
-  %p45 = select i1 %is4, ptr %sbuf4, ptr %sbuf5
-  %p345 = select i1 %is3, ptr %sbuf3, ptr %p45
-  %p2345 = select i1 %is2, ptr %sbuf2, ptr %p345
-  %psel = select i1 %is1, ptr %sbuf1, ptr %p2345
+  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %bm7, ptr %p_cdf, i32 7)
+  %is1 = icmp eq i32 %bm7, 1
+  %is2 = icmp eq i32 %bm7, 2
+  %is3 = icmp eq i32 %bm7, 3
+  %is4 = icmp eq i32 %bm7, 4
+  %is5 = icmp eq i32 %bm7, 5
+  %is6 = icmp eq i32 %bm7, 6
+  %p67 = select i1 %is6, ptr %sbuf6, ptr %sbuf7
+  %p567 = select i1 %is5, ptr %sbuf5, ptr %p67
+  %p4567 = select i1 %is4, ptr %sbuf4, ptr %p567
+  %p34567 = select i1 %is3, ptr %sbuf3, ptr %p4567
+  %p234567 = select i1 %is2, ptr %sbuf2, ptr %p34567
+  %psel = select i1 %is1, ptr %sbuf1, ptr %p234567
   %bw64 = zext i32 %bw to i64
   br label %cy
 cy:
@@ -5495,7 +5594,7 @@ ret_now:
   ret void
 dec_f:
   %p_cdf = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 28, i32 0
-  %us = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_cdf, i32 5)
+  %us = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_cdf, i32 7)
   %do_s = icmp ne i32 %us, 0
   br i1 %do_s, label %apply_s, label %ret_now
 apply_s:
@@ -5523,12 +5622,20 @@ do_3:
   ret void
 chk_4:
   %is4 = icmp eq i32 %us, 4
-  br i1 %is4, label %do_4, label %do_5
+  br i1 %is4, label %do_4, label %chk_5
 do_4:
   call void @qt_mc_smooth_h(ptr %p_ref0, i32 %w, ptr %p_ref0, i32 %w, i32 %bw, i32 %bh)
   ret void
+chk_5:
+  %is5 = icmp eq i32 %us, 5
+  br i1 %is5, label %do_5, label %chk_6
 do_5:
   call void @qt_mc_smooth_v(ptr %p_ref0, i32 %w, ptr %p_ref0, i32 %w, i32 %bw, i32 %bh)
+  ret void
+chk_6:
+  %is6 = icmp eq i32 %us, 6
+  %m50 = select i1 %is6, i32 0, i32 1
+  call void @qt_interintra_blend(ptr %ref_io, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, ptr %p_ref0, i32 %w, i32 %m50)
   ret void
 }
 

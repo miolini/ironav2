@@ -1532,3 +1532,14 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `make test`: **35/35 native ARM64 tests passing**.
 - **Next**:
   - Recalibrate `I0` keyframe QP (`qp-64` to restore full `~92 KB` `31.50 dB` `GOLDEN=I0` anchor) and re-evaluate `32×16 / 16×32 / 4×16×16` P-frame partitioning & `TX_32X32` vs `4× TX_16X16` adaptive transform splitting now that `TX_16X16` and `TX_8X8` are exact orthonormal.
+
+### Milestone 144 — `<16 x i16>` SIMD AV2 `INTERINTRA` (75/25 & 50/50 MC + Planar Intra Blend) (`29.810 dB / 0.89302 SSIM / 64.75 VMAF / 64.2 fps`) (PASS)
+- **Files modified**: `ir/quadtree_codec.ll`, `PROGRESS.md`.
+- **Implementation**:
+  - Added `@qt_interintra_blend` in `ir/quadtree_codec.ll` using 16-wide `<16 x i16>` SIMD to blend causal Planar intra prediction (from reconstructed top/left borders) with motion-compensated prediction at two weights: `mode 6 = (3*MC + Planar + 2) >> 2` (75/25) and `mode 7 = (MC + Planar + 1) >> 1` (50/50).
+  - Expanded `%QtCdfBank` field 28 (`smooth_mc` CDF) from 6-ary (`[7 x i16]`) to 8-ary (`[9 x i16]`) so `INTERINTRA` modes are evaluated by exact `@qt_blk_sse_u8` SSE in `@qt_enc_try_smooth_mc` and decoded in `@qt_dec_maybe_smooth_mc` with zero extra bitstream symbols.
+- **Verification**:
+  - Full 60-frame 1440p `bench_gst_fast.sh` (`<= 5000 kbps`): **`4986.0 kbps (-10.0 kbps) | VMAF=64.75 (+0.14) | SSIM=0.89302 | PSNR=29.810 dB (+0.005 dB) | gst_dec=64.2 fps`** — simultaneous win across bitrate, VMAF, SSIM, and PSNR while staying above 60 fps.
+  - `make test`: **35/35 native ARM64 tests passing**.
+- **Next**:
+  - Continue stacking high-ROI AV2 coding tools (e.g., `TX_64X64` orthonormal scaling, `INTERINTRA` directional V/H/DC modes, `ADST`/`FlipADST` transform types, and `SB128` superblock) to close the remaining `-0.420 dB` PSNR and `-0.0117` SSIM gap to SVT-AV1 parity.

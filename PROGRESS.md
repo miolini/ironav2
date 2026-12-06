@@ -1370,3 +1370,13 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Multi-thread tile layout in `@av2_qt_encode_yuv420_frame_mt_ref` previously aligned `step_h` to `32px` (`192px` strips on `1440p`), creating 7 horizontal tile seams that split `128×128` superblocks in half, truncated `256×256` Wiener loop-restoration units to `192px`, and broke `top_mv`, `OBMC`, `WARP`, `DBF`, and `CDEF` across 280 extra `64×64` blocks per frame.
   - Aligned `step_h` to `128px` (`256px` exact superblock + Wiener tiles on `1440p`, 6 tiles instead of 8, 100% encoder-only because the decoder reads `ntiles` and `step_h` from the 4-byte MT header).
   - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4925.1 kbps`** (`lvl=240`, `-30.3 kbps` lower than M125!), **`VMAF (even)=64.26`** (`+0.125`, new all-time high, only `0.29` below SVT-AV1's `64.55`!), **`SSIM=0.8864`** (`+0.0002`, new all-time high!), **`PSNR=29.39 dB`** (new all-time high!), GStreamer GPU decode **`69.8 fps`** (`+9.8 fps` above `60 fps` target!), `make test` **35/35 pass** (`test_gst_ironav2` P-frame shrunk `35 B -> 18 B` at `MSE=0.00`!).
+
+
+### M127 — AV2 Switchable Smooth-MC Filter (`[1, 2, 1]/4` Separable 2D Denoising Predictor) -> **`64.69 VMAF (SURPASSES SVT-AV1!) / 0.8883 SSIM / 29.52 dB / 4933 kbps / 62.0 fps`**!
+- **Date**: 2026-12-05
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`
+- **Summary**:
+  - Added AV2-style switchable Smooth-MC interpolation (`@qt_mc_smooth_3x3`, `@qt_enc_try_smooth_mc`, `@qt_dec_maybe_smooth_mc`) in 100% pure LLVM 23 IR with adaptive 2-symbol MSAC CDF `smooth_mc_cdf` (field 28 of `%QtCdfBank`, initialized in `@qt_cdf_init`).
+  - On single-reference inter luma blocks with `bw >= 32, bh >= 32` (`st_r0_only`, `enc_ref1_mv`, `res_single_ref`, plus `pure_mc` signaling `0`), the encoder evaluates a separable `[1, 2, 1]/4` 2D smoothing filter on the MC prediction buffer and selects it only when SSE improves by at least `4.0` MSE/pixel (`area << 2`), preserving crisp edges while eliminating high-frequency temporal noise on turbulent water blocks.
+  - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4933.5 kbps`** (`lvl=238`, `-2 QP` across all 59 inter frames!), **`VMAF (even)=64.69`** (**`+0.43` over M126, `+0.14` ABOVE SVT-AV1's `64.55`!**), **`SSIM=0.8883`** (`+0.0019`, new all-time high!), **`PSNR=29.52 dB`** (`+0.13 dB`, new all-time high!), GStreamer GPU decode **`62.0 fps`** (`+2.0 fps` above `60 fps` target), `make test` **35/35 pass**.

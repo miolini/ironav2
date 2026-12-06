@@ -763,9 +763,9 @@ run_qt:
   %qp_l1_0 = sub i32 %qp, 18
   %qp_l1_lt = icmp slt i32 %qp_l1_0, 16
   %qp_l1 = select i1 %qp_l1_lt, i32 16, i32 %qp_l1_0
-  %qp_l2_0 = add i32 %qp, 10
-  %qp_l2_gt = icmp sgt i32 %qp_l2_0, 255
-  %qp_l2 = select i1 %qp_l2_gt, i32 255, i32 %qp_l2_0
+  %qp_l2_0 = sub i32 %qp, 8
+  %qp_l2_lt = icmp slt i32 %qp_l2_0, 16
+  %qp_l2 = select i1 %qp_l2_lt, i32 16, i32 %qp_l2_0
   %qp_p1 = select i1 %is_l1, i32 %qp_l1, i32 %qp_l2
   %qp_p2 = select i1 %is_l0, i32 %qp_l0, i32 %qp_p1
   %qp_p = select i1 %is_l00, i32 %qp_l00, i32 %qp_p2

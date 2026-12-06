@@ -1484,3 +1484,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Added `@qt_w6_v16` and `@qt_clamp255_v16` (`<16 x i16>` SIMD with mathematically bit-exact `/2` filter taps `>> 6`, guaranteed zero `i16` overflow even in the 2D vertical pass, lowering to ARM64 NEON `sqxtun` saturating narrow).
   - Vectorized `s1h_xv` (1D horizontal), `s1v_xv` (1D vertical), and `s2dv_hx`/`s2dv_vx` (2D separable with half-size `[4416 x i16]` L1-friendly intermediate buffer) in `@qt_mc_copy` for all `(bw & 15) == 0` blocks (`16..64` wide), retaining scalar fallback for `< 16` chroma blocks.
   - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **100% bit-exact** to M137 (`4972.2 kbps | VMAF=64.76 | SSIM=0.8917 | PSNR=29.752 dB`) with GStreamer GPU decode jumping from `61.4 fps` -> **`67.8 fps`** (`+6.4 fps` / `+10.4%`), `make test` **35/35 pass**.
+
+
+### M139 — Flushed Tail P-Frame (`B59`) QP Calibration (`qp - 8` vs `qp + 10`) -> **`29.77 dB PSNR / 0.8920 SSIM / 64.76 VMAF / 4994 kbps / 71.0 fps`**!
+- **Date**: 2026-12-05
+- **Status**: Complete
+- **Files**: `ir/gst_ironav2.ll`
+- **Summary**:
+  - Calibrated the unidirectional L3/tail P-frame QP offset in `@ironav2_gst_enc_encode_frame` from `qp + 10` (`249`, causing the EOS-flushed last frame `B59` with no future reference to drop `-1.8 dB` to `26.23 dB`) to `qp - 8` (`231`), staying under `5000 kbps` at `lvl=239`.
+  - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4993.6 kbps`** (`lvl=239`), **`PSNR=29.770 dB`** (**`+0.018 dB` over M138, new all-time high!**), **`SSIM=0.8920`** (**`+0.00031`, new all-time high!**), **`VMAF (even)=64.76`** (`+0.21` above SVT-AV1), GStreamer GPU decode **`71.0 fps`** (`+11.0 fps` above `60 fps` target!), `make test` **35/35 pass**.

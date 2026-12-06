@@ -1837,3 +1837,17 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Rewrote `@av2_itx32x32_24` (`tx_type = 1..8`) in `mlir/transforms.mlir` with transposed loop order (`%k` outer with zero-skipping `scf.if %vnz`, `%n = 0..32` inner stride-1) so LLVM auto-vectorizes the inner accumulate to ARM64 NEON `mla.4s`; rewrote `@av2_ftx32x32_24` to use static matrices and transposed `%tmp[k*32 + r]` so both row and column passes are stride-1 over 32 elements.
   - Vectorized `@qt_obmc_blend` in `ir/quadtree_codec.ll` with `<16 x i8> -> <16 x i16>` NEON SIMD for `top_x` (`bw >= 16`) and `<8 x i8> -> <8 x i16>` NEON SIMD for `left_x` (`ge32w`).
   - Verified 100% bit-exactness on 5f 1440p (`171,631 B`, `VMAF=65.120`, `SSIM=0.917787`, `PSNR=30.7774 dB`), 35/35 native tests (`make verify && make test`), and 5-run median GStreamer Apple Metal GPU decode on `/tmp/base_m171_60f.mp4` (`2560x1440`, 60f): **`90.7 fps` (`0.6613s`, peak `92.1 fps`, `+30.5%` vs `69.5 fps` M171 baseline!)**.
+
+### M173 — Packed-Stride 16-Wide NEON SIMD Sub-Pel ME (`qt_mc_pred_packed` in `qt_mc_sad`, `qt_mc_sad_1x1`, `qt_mc_sad_comp`) — 3.15x (`+215.4%`) Encoder Speedup!
+- **Date**: 2026-12-06
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`
+- **Summary**:
+  - Added `@qt_mc_pred_packed` in `ir/quadtree_codec.ll`: a unified 16-wide `<16 x i8>` / `<16 x i16>` NEON SIMD interior motion-compensation predictor (integer row memcpy, 1D-H, 1D-V, and 2D separable 6-tap via `@qt_w6_v16` + `@qt_clamp255_v16`) writing packed stride-`bw` blocks (`bw in {16, 32, 64}`, `bh <= 64`) directly into L1-resident stack buffers.
+  - Wired `@qt_mc_pred_packed` + `<16 x i16>` `@llvm.abs.v16i16` NEON SAD accumulation into `@qt_mc_sad`, `@qt_mc_sad_1x1`, and `@qt_mc_sad_comp` (previously `80.8%` of total encoder CPU samples).
+  - Verified on 60f 2560x1440 (`qp=250`, `threads=8`, Apple M2 Pro):
+    - **Single-pass 60f encode time**: **`13.145s` (`4.56 fps`)** vs **`41.462s` (`1.45 fps`)** M171 baseline — **3.15x (`+215.4%`) faster!**
+    - **Bitrate**: `4992.9 kbps` (`1,248,216 B`, `-5.5 kbps` lower than M171)
+    - **Quality**: `SSIM=0.905689`, `PSNR=30.2367 dB`, `VMAF_all60=61.644`, `VMAF_even=64.569`
+    - **GStreamer GPU decode (5-run median)**: `90.2 fps` (peak `95.0 fps`)
+  - Verified `make verify && make test`: all 75 `.ll` + 11 `.mlir` verified, 35/35 native tests PASS.

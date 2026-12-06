@@ -39,7 +39,7 @@
 ;  17: %Av2Txb8Cdfs txb_hf_cdf (dedicated 8x8 context-adaptive Level-Map TXB for sparse HR band)
 ;  18: [9 x i16] mv_class_r1_cdf (dedicated 8-ary AV2 MV_CLASS for ref1 delta MVs)
 ;  19: %Av2Txb8Cdfs txb_vb_cdf (dedicated 8x8 context-adaptive Level-Map TXB for VB band)
-%QtCdfBank = type { [7 x [3 x i16]], [7 x [7 x i16]], [3 x i16], [3 x i16], [3 x i16], [5 x [3 x i16]], [3 x i16], [6 x i16], [2 x [3 x i16]], %Av2TxbCdfs, [3 x [4 x i16]], [5 x i16], [5 x i16], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [9 x i16], %Av2Txb8Cdfs, [9 x i16], %Av2Txb8Cdfs, [2 x [9 x i16]], [4 x [3 x i16]], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [3 x i16], [3 x i16], [3 x i16], [9 x i16], [3 x i16], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs }
+%QtCdfBank = type { [7 x [3 x i16]], [7 x [7 x i16]], [3 x i16], [3 x i16], [3 x i16], [5 x [3 x i16]], [3 x i16], [6 x i16], [2 x [3 x i16]], %Av2TxbCdfs, [3 x [4 x i16]], [5 x i16], [5 x i16], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [9 x i16], %Av2Txb8Cdfs, [9 x i16], %Av2Txb8Cdfs, [2 x [9 x i16]], [4 x [3 x i16]], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [3 x i16], [3 x i16], [3 x i16], [9 x i16], [3 x i16], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [5 x i16] }
 
 ; AV2 Section 7.21 primary_ref_frame per-tile temporal CDF persistence caches
 ; Separate encoder/decoder & Luma/Chroma banks: [2 (P2=0, B1=1) x 32 (tile_idx=(y0>>6)&31)]
@@ -334,6 +334,8 @@ hri_done:
   call void @av2_txb8_cdfs_init(ptr %p_t32_h3h, i32 1)
   %p_t32_h3v = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 32
   call void @av2_txb8_cdfs_init(ptr %p_t32_h3v, i32 1)
+  %p_dq = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 33
+  store [5 x i16] [i16 24576, i16 16384, i16 8192, i16 0, i16 0], ptr %p_dq, align 2
   ret void
 }
 
@@ -1479,11 +1481,12 @@ e64ye:
   %e64yc = icmp slt i32 %e64jn, 64
   br i1 %e64yc, label %e64y, label %e64_tx
 e64_tx:
-  %q64_ac0 = shl i32 %qstep, 1
-  %q64_ac_lt = icmp slt i32 %q64_ac0, 4
-  %q64_ac = select i1 %q64_ac_lt, i32 4, i32 %q64_ac0
-  %dc64_lt = icmp slt i32 %qstep, 4
-  %dc64 = select i1 %dc64_lt, i32 4, i32 %qstep
+  %q64_ac0 = shl i32 %qstep, 2
+  %q64_ac_lt = icmp slt i32 %q64_ac0, 8
+  %q64_ac = select i1 %q64_ac_lt, i32 8, i32 %q64_ac0
+  %dc64_0 = shl i32 %qstep, 1
+  %dc64_lt = icmp slt i32 %dc64_0, 8
+  %dc64 = select i1 %dc64_lt, i32 8, i32 %dc64_0
   %dc64_r = lshr i32 %dc64, 1
   %ac64_r = lshr i32 %q64_ac, 1
   %q64_half = lshr i32 %q64_ac, 2
@@ -2875,11 +2878,12 @@ dec64_single:
   %p_txb8_d64 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 13
   call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q64_8_d, ptr %p_txb8_d64, i32 1)
   call void @llvm.memset.p0.i64(ptr align 16 %dq64_d, i8 0, i64 1024, i1 false)
-  %dq64_ac0 = shl i32 %qstep, 1
-  %dq64_ac_lt = icmp slt i32 %dq64_ac0, 4
-  %dq64_ac = select i1 %dq64_ac_lt, i32 4, i32 %dq64_ac0
-  %ddc64_lt = icmp slt i32 %qstep, 4
-  %ddc64 = select i1 %ddc64_lt, i32 4, i32 %qstep
+  %dq64_ac0 = shl i32 %qstep, 2
+  %dq64_ac_lt = icmp slt i32 %dq64_ac0, 8
+  %dq64_ac = select i1 %dq64_ac_lt, i32 8, i32 %dq64_ac0
+  %ddc64_0 = shl i32 %qstep, 1
+  %ddc64_lt = icmp slt i32 %ddc64_0, 8
+  %ddc64 = select i1 %ddc64_lt, i32 8, i32 %ddc64_0
   %dq64_half = lshr i32 %dq64_ac, 2
   %dq64_hf2 = add i32 %dq64_ac, %dq64_half
   br label %du64y
@@ -8652,6 +8656,118 @@ ru_done:
   call void @free(ptr %t_ru)
   ret void
 }
+; AV2 TPL Temporal-Persistence Per-Superblock Delta-Q (Section 5.9.17 / 6.8.15)
+; Computes 2x2 subsampled spatial variance and (for inter) co-located temporal SAD
+define internal i32 @qt_sb_tpl_dq_idx(
+    ptr %src, ptr %prev, i32 %w, i32 %h, i32 %y0_off,
+    i32 %x, i32 %y, i32 %sz, i32 %is_p) {
+entry:
+  %rw0 = sub i32 %w, %x
+  %rh0 = sub i32 %h, %y
+  %bw = call i32 @qt_min(i32 %sz, i32 %rw0)
+  %bh = call i32 @qt_min(i32 %sz, i32 %rh0)
+  %ok_w = icmp sgt i32 %bw, 0
+  %ok_h = icmp sgt i32 %bh, 0
+  %ok = and i1 %ok_w, %ok_h
+  br i1 %ok, label %yl, label %ret2
+ret2:
+  ret i32 2
+yl:
+  %j = phi i32 [ 0, %entry ], [ %jn, %ye ]
+  %sum_y = phi i64 [ 0, %entry ], [ %sum_x, %ye ]
+  %sq_y  = phi i64 [ 0, %entry ], [ %sq_x, %ye ]
+  %sad_y = phi i64 [ 0, %entry ], [ %sad_x, %ye ]
+  %cnt_y = phi i64 [ 0, %entry ], [ %cnt_x, %ye ]
+  %yy = add i32 %y, %j
+  %pyy = add i32 %yy, %y0_off
+  %row = mul i32 %yy, %w
+  %prow = mul i32 %pyy, %w
+  %base = add i32 %row, %x
+  %pbase = add i32 %prow, %x
+  %has_prev = icmp ne ptr %prev, null
+  %do_sad = and i1 %has_prev, true
+  br label %xl
+xl:
+  %i = phi i32 [ 0, %yl ], [ %in, %xl_e ]
+  %sum_c = phi i64 [ %sum_y, %yl ], [ %sum_x, %xl_e ]
+  %sq_c  = phi i64 [ %sq_y, %yl ], [ %sq_x, %xl_e ]
+  %sad_c = phi i64 [ %sad_y, %yl ], [ %sad_x, %xl_e ]
+  %cnt_c = phi i64 [ %cnt_y, %yl ], [ %cnt_x, %xl_e ]
+  %idx = add i32 %base, %i
+  %ps = getelementptr inbounds i8, ptr %src, i32 %idx
+  %bs = load i8, ptr %ps, align 1
+  %vs32 = zext i8 %bs to i32
+  %vs = zext i32 %vs32 to i64
+  %v2 = mul i64 %vs, %vs
+  %sum_x = add i64 %sum_c, %vs
+  %sq_x  = add i64 %sq_c, %v2
+  %cnt_x = add i64 %cnt_c, 1
+  br i1 %do_sad, label %xl_sad, label %xl_nosad
+xl_sad:
+  %pidx = add i32 %pbase, %i
+  %pp = getelementptr inbounds i8, ptr %prev, i32 %pidx
+  %bp = load i8, ptr %pp, align 1
+  %vp32 = zext i8 %bp to i32
+  %df = sub i32 %vs32, %vp32
+  %adf = call i32 @qt_abs(i32 %df)
+  %adf64 = zext i32 %adf to i64
+  %sad_1 = add i64 %sad_c, %adf64
+  br label %xl_e
+xl_nosad:
+  br label %xl_e
+xl_e:
+  %sad_x = phi i64 [ %sad_1, %xl_sad ], [ %sad_c, %xl_nosad ]
+  %in = add i32 %i, 2
+  %xc = icmp slt i32 %in, %bw
+  br i1 %xc, label %xl, label %ye
+ye:
+  %jn = add i32 %j, 2
+  %yc = icmp slt i32 %jn, %bh
+  br i1 %yc, label %yl, label %decide
+decide:
+  %s2 = mul i64 %sum_x, %sum_x
+  %ms = sdiv i64 %s2, %cnt_x
+  %num = sub i64 %sq_x, %ms
+  %v64 = sdiv i64 %num, %cnt_x
+  %var = trunc i64 %v64 to i32
+  %tsad64 = sdiv i64 %sad_x, %cnt_x
+  %tsad = trunc i64 %tsad64 to i32
+  %is_inter = icmp ne i32 %is_p, 0
+  br i1 %is_inter, label %dec_p, label %dec_i
+dec_i:
+  ; On I0 keyframe: boost extreme high-contrast edges (var >= 2000 -> idx 0) & smooth sky (var < 48 -> idx 1)
+  %i_edge = icmp sge i32 %var, 2000
+  %i_sky  = icmp slt i32 %var, 48
+  %i_r1   = select i1 %i_sky, i32 1, i32 2
+  %i_r0   = select i1 %i_edge, i32 0, i32 %i_r1
+  ret i32 %i_r0
+dec_p:
+  ; On P inter frames: boost temporally persistent textured SBs (tsad <= 6 & var >= 48 -> idx 0 = 0.4375x),
+  ; boost persistent smooth SBs (tsad <= 6 -> idx 1 = 0.75x), keep moving SBs at base (idx 2 = 1.0x)
+  %p_stat = icmp sle i32 %tsad, 6
+  %p_tex  = icmp sge i32 %var, 48
+  %p_stex = and i1 %p_stat, %p_tex
+  %p_r1   = select i1 %p_stat, i32 1, i32 2
+  %p_r0   = select i1 %p_stex, i32 0, i32 %p_r1
+  ret i32 %p_r0
+}
+
+define internal i32 @qt_dq_scale_qstep(i32 %qstep, i32 %dq_idx) alwaysinline {
+entry:
+  ; dq_idx: 0 -> 0.4375x (7/16), 1 -> 0.75x (12/16), 2 -> 1.00x (16/16), 3 -> 1.125x (18/16)
+  %is0 = icmp eq i32 %dq_idx, 0
+  %is1 = icmp eq i32 %dq_idx, 1
+  %is3 = icmp eq i32 %dq_idx, 3
+  %m0 = select i1 %is0, i32 7, i32 16
+  %m1 = select i1 %is1, i32 12, i32 %m0
+  %m  = select i1 %is3, i32 18, i32 %m1
+  %p  = mul i32 %qstep, %m
+  %q0 = lshr i32 %p, 4
+  %lt4 = icmp slt i32 %q0, 4
+  %qf = select i1 %lt4, i32 4, i32 %q0
+  ret i32 %qf
+}
+
 define internal void @qt_enc_plane(
     ptr %enc, ptr %bank, ptr %txb_cdf,
     ptr %src, ptr %ref_io, ptr %prev_ext, ptr %gold, i32 %w, i32 %h, i32 %rh, i32 %y0_off, i32 %root_sz,
@@ -8696,12 +8812,28 @@ yl:
   br label %xl
 xl:
   %x = phi i32 [ 0, %yl ], [ %xn, %xe ]
+  %dq_is_l = icmp eq i32 %is_chroma, 0
+  %dq_is64 = icmp eq i32 %root_sz, 64
+  %dq_qok  = icmp sge i32 %qstep, 32
+  %dq_notb = icmp sge i32 %dt, 0
+  %dq_e0   = and i1 %dq_is_l, %dq_is64
+  %dq_e1   = and i1 %dq_e0, %dq_qok
+  %dq_en   = and i1 %dq_e1, %dq_notb
+  br i1 %dq_en, label %do_dq, label %got_q
+do_dq:
+  %di = call i32 @qt_sb_tpl_dq_idx(ptr %src, ptr %prev, i32 %w, i32 %h, i32 %y0_off, i32 %x, i32 %y, i32 %root_sz, i32 %is_inter)
+  %p_dqc = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 33, i32 0
+  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %di, ptr %p_dqc, i32 3)
+  %sb_qs0 = call i32 @qt_dq_scale_qstep(i32 %qstep, i32 %di)
+  br label %got_q
+got_q:
+  %sb_qstep = phi i32 [ %qstep, %xl ], [ %sb_qs0, %do_dq ]
   br i1 %is_p, label %do_p, label %do_i
 do_i:
-  call void @qt_enc_i_node(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %src, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %root_sz, i32 %d0, i32 %qstep, i32 %split_th)
+  call void @qt_enc_i_node(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %src, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %root_sz, i32 %d0, i32 %sb_qstep, i32 %split_th)
   br label %xe
 do_p:
-  call void @qt_enc_p_node(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %src, ptr %prev, ptr %gold, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %root_sz, i32 %d0, i32 %qstep, i32 %split_th, i32 %skip_th, i32 %dt, ptr %mv_grid, i32 %gw, i32 %gh, i32 %is_chroma)
+  call void @qt_enc_p_node(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %src, ptr %prev, ptr %gold, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %root_sz, i32 %d0, i32 %sb_qstep, i32 %split_th, i32 %skip_th, i32 %dt, ptr %mv_grid, i32 %gw, i32 %gh, i32 %is_chroma)
   br label %xe
 xe:
   %xn = add i32 %x, %root_sz
@@ -8776,12 +8908,27 @@ yl:
   br label %xl
 xl:
   %x = phi i32 [ 0, %yl ], [ %xn, %xe ]
+  %ddq_is_l = icmp eq i32 %is_chroma, 0
+  %ddq_is64 = icmp eq i32 %root_sz, 64
+  %ddq_qok  = icmp sge i32 %qstep, 32
+  %ddq_notb = icmp sge i32 %dt, 0
+  %ddq_e0   = and i1 %ddq_is_l, %ddq_is64
+  %ddq_e1   = and i1 %ddq_e0, %ddq_qok
+  %ddq_en   = and i1 %ddq_e1, %ddq_notb
+  br i1 %ddq_en, label %dec_dq, label %dgot_q
+dec_dq:
+  %dp_dqc = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 33, i32 0
+  %ddi = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %dp_dqc, i32 3)
+  %dsb_qs0 = call i32 @qt_dq_scale_qstep(i32 %qstep, i32 %ddi)
+  br label %dgot_q
+dgot_q:
+  %dsb_qstep = phi i32 [ %qstep, %xl ], [ %dsb_qs0, %dec_dq ]
   br i1 %is_p, label %do_p, label %do_i
 do_i:
-  call void @qt_dec_i_node(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %root_sz, i32 %d0, i32 %qstep)
+  call void @qt_dec_i_node(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %ref_io, i32 %w, i32 %h, i32 %x, i32 %y, i32 %root_sz, i32 %d0, i32 %dsb_qstep)
   br label %xe
 do_p:
-  call void @qt_dec_p_node(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %prev, ptr %gold, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %root_sz, i32 %d0, i32 %qstep, i32 %dt, ptr %mv_grid, i32 %gw, i32 %gh, i32 %is_chroma)
+  call void @qt_dec_p_node(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %prev, ptr %gold, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %h, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %root_sz, i32 %d0, i32 %dsb_qstep, i32 %dt, ptr %mv_grid, i32 %gw, i32 %gh, i32 %is_chroma)
   br label %xe
 xe:
   %xn = add i32 %x, %root_sz

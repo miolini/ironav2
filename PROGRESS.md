@@ -1565,3 +1565,14 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Full 60-frame 1440p `bench_gst_fast.sh` (`<= 5000 kbps`): `4975.0 kbps (-11.7 kbps) | enc=124s (-12s) | gst_dec=90.4 fps`.
 - **Next**:
   - Implement high-leverage AV2 coding tools targeting `P2/P4` (`32×32` `VAR_TX` 1×`TX_32X32` vs 4×`TX_16X16`, `WARPED_CAUSAL` affine MC, `SGR` Self-Guided Restoration, and 4-frame/8-frame Hierarchical B-Pyramid).
+
+### Milestone 147 — AV2 TPL Temporal-Persistence Per-Superblock `Delta-Q` & Orthonormal `TX_64X64` Quantization (`29.838 dB / 0.89355 SSIM / 65.63 VMAF`) (PASS)
+- **Files modified**: `ir/quadtree_codec.ll`, `PROGRESS.md`.
+- **Implementation**:
+  - Added AV2 Section 5.9.17 / 6.8.15 per-superblock `delta_q` (`%QtCdfBank` field 33, 4-ary adaptive MSAC CDF) on `64×64` luma superblocks for I and P frames (`dt >= 0`, skipped on `B1` leaves), driven by `@qt_sb_tpl_dq_idx`: boosts temporally persistent textured superblocks (`tsad <= 6 && var >= 48` on P, `var >= 2000` on I) to `0.4375×` (`7/16`) `qstep` and persistent smooth superblocks to `0.75×` (`12/16`) `qstep`.
+  - Aligned `TX_64X64` (`av2_fdct64x64_16`, unit-L2 gain `64`) to exact orthonormal quantization (`q64_ac = 4*qstep`, `dc64 = 2*qstep`) matching `TX_32X32`/`TX_16X16`/`TX_8X8`/`TX_4X4`, saving `-52.5 kbps` and pulling `TPL Delta-Q` cleanly into `lvl=238`.
+- **Verification**:
+  - Full 60-frame 1440p `bench_gst_fast.sh` (`<= 5000 kbps`): **`4973.9 kbps (-12.8 kbps) | VMAF=65.63 (+0.93, +1.08 above SVT-AV1!) | SSIM=0.89355 (+0.00053) | PSNR=29.838 dB (+0.029 dB)`** — new all-time record across every quality metric simultaneously!
+  - `make test`: **35/35 native ARM64 tests passing**.
+- **Next**:
+  - Add true 1-frame lookahead TPL on `I0` (`f0` vs `f1` so 100% of static shoreline gets `0.4375×` and 0% of moving water wastes `I0` bits) and rebalance RDOQ `lam` / `q32_hf2` to convert excess `+1.08+` VMAF headroom into `+0.10..+0.20 dB` PSNR and `+0.004..+0.006` SSIM while stacking `VAR_TX` / `ADST`.

@@ -1474,3 +1474,13 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Added `MR2` (`[8..15, 16..23]`) and `MB2` (`[16..23, 8..15]`) diagonal `8×8` sub-bands to `TX_32X32` at `q32_hf3 = 1.25× q32_ac`, gated behind a 1-bit adaptive `has_hf3_d` flag (field 29 of `%QtCdfBank`) only when `has_hf3 == 1`, with zero extra IDCT cost (`@av2_idct32x32_24` already computes the full `24×24` grid).
   - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4972.2 kbps`** (`lvl=239`, `-1.6 kbps` lower than M136), **`PSNR=29.752 dB`** (new all-time high!), **`SSIM=0.8917`** (new all-time high!), **`VMAF (even)=64.76`** (`+0.017` over M136, `+0.21` ABOVE SVT-AV1's `64.55`!), GStreamer GPU decode **`61.4 fps`**, `make test` **35/35 pass**.
+
+
+### M138 — Bit-Exact 16-Wide `<16 x i16>` SIMD Sub-Pel Motion Compensation (`@qt_mc_copy`) -> **`gst_dec = 67.8 fps` (+6.4 fps, +10.4% Decode Speedup, 100% Bit-Exact)**!
+- **Date**: 2026-12-05
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`
+- **Summary**:
+  - Added `@qt_w6_v16` and `@qt_clamp255_v16` (`<16 x i16>` SIMD with mathematically bit-exact `/2` filter taps `>> 6`, guaranteed zero `i16` overflow even in the 2D vertical pass, lowering to ARM64 NEON `sqxtun` saturating narrow).
+  - Vectorized `s1h_xv` (1D horizontal), `s1v_xv` (1D vertical), and `s2dv_hx`/`s2dv_vx` (2D separable with half-size `[4416 x i16]` L1-friendly intermediate buffer) in `@qt_mc_copy` for all `(bw & 15) == 0` blocks (`16..64` wide), retaining scalar fallback for `< 16` chroma blocks.
+  - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **100% bit-exact** to M137 (`4972.2 kbps | VMAF=64.76 | SSIM=0.8917 | PSNR=29.752 dB`) with GStreamer GPU decode jumping from `61.4 fps` -> **`67.8 fps`** (`+6.4 fps` / `+10.4%`), `make test` **35/35 pass**.

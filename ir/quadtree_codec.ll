@@ -3499,6 +3499,66 @@ p3:
   ret i32 %s3
 }
 
+declare <16 x i16> @llvm.smax.v16i16(<16 x i16>, <16 x i16>)
+declare <16 x i16> @llvm.smin.v16i16(<16 x i16>, <16 x i16>)
+
+; Bit-exact 16-wide SIMD version of @qt_w6_p using /2 taps (>>6) — zero i16 overflow even in 2D vertical pass!
+define internal <16 x i16> @qt_w6_v16(<16 x i16> %a, <16 x i16> %b, <16 x i16> %c, <16 x i16> %d, <16 x i16> %e, <16 x i16> %f, i32 %ph) alwaysinline {
+entry:
+  %is2 = icmp eq i32 %ph, 2
+  br i1 %is2, label %p2, label %chk1
+p2:
+  ; (2a - 11b + 41c + 41d - 11e + 2f + 32) >> 6 == (4a - 22b + 82c + 82d - 22e + 4f + 64) >> 7
+  %cd = add <16 x i16> %c, %d
+  %cd41 = mul <16 x i16> %cd, splat (i16 41)
+  %be = add <16 x i16> %b, %e
+  %be11 = mul <16 x i16> %be, splat (i16 11)
+  %af = add <16 x i16> %a, %f
+  %af2 = shl <16 x i16> %af, splat (i16 1)
+  %t1 = sub <16 x i16> %cd41, %be11
+  %t2 = add <16 x i16> %t1, %af2
+  %num = add <16 x i16> %t2, splat (i16 32)
+  %s = ashr <16 x i16> %num, splat (i16 6)
+  ret <16 x i16> %s
+chk1:
+  %is1 = icmp eq i32 %ph, 1
+  br i1 %is1, label %p1, label %p3
+p1:
+  ; (a - 7b + 54c + 22d - 7e + f + 32) >> 6 == (2a - 14b + 108c + 44d - 14e + 2f + 64) >> 7
+  %af1 = add <16 x i16> %a, %f
+  %be1 = add <16 x i16> %b, %e
+  %be1_7 = mul <16 x i16> %be1, splat (i16 7)
+  %c54 = mul <16 x i16> %c, splat (i16 54)
+  %d22 = mul <16 x i16> %d, splat (i16 22)
+  %u1 = sub <16 x i16> %af1, %be1_7
+  %u2 = add <16 x i16> %u1, %c54
+  %u3 = add <16 x i16> %u2, %d22
+  %u4 = add <16 x i16> %u3, splat (i16 32)
+  %s1 = ashr <16 x i16> %u4, splat (i16 6)
+  ret <16 x i16> %s1
+p3:
+  ; (a - 7b + 22c + 54d - 7e + f + 32) >> 6 == (2a - 14b + 44c + 108d - 14e + 2f + 64) >> 7
+  %af3 = add <16 x i16> %a, %f
+  %be3 = add <16 x i16> %b, %e
+  %be3_7 = mul <16 x i16> %be3, splat (i16 7)
+  %c22 = mul <16 x i16> %c, splat (i16 22)
+  %d54 = mul <16 x i16> %d, splat (i16 54)
+  %v1 = sub <16 x i16> %af3, %be3_7
+  %v2 = add <16 x i16> %v1, %c22
+  %v3 = add <16 x i16> %v2, %d54
+  %v4 = add <16 x i16> %v3, splat (i16 32)
+  %s3 = ashr <16 x i16> %v4, splat (i16 6)
+  ret <16 x i16> %s3
+}
+
+define internal <16 x i8> @qt_clamp255_v16(<16 x i16> %v) alwaysinline {
+entry:
+  %v0 = call <16 x i16> @llvm.smax.v16i16(<16 x i16> %v, <16 x i16> zeroinitializer)
+  %v1 = call <16 x i16> @llvm.smin.v16i16(<16 x i16> %v0, <16 x i16> splat (i16 255))
+  %v8 = trunc <16 x i16> %v1 to <16 x i8>
+  ret <16 x i8> %v8
+}
+
 define internal i32 @qt_ld_px(ptr %buf, i32 %w, i32 %wm1, i32 %hm1, i32 %x, i32 %y) alwaysinline {
 entry:
   %cx = call i32 @qt_clamp(i32 %x, i32 0, i32 %wm1)
@@ -4232,7 +4292,43 @@ s1h_y:
   %sh_drow = mul i32 %sh_dy, %w
   %sh_sbase = add i32 %sh_rrow, %x_s0
   %sh_dbase = add i32 %sh_drow, %x
-  br label %s1h_x
+  %sh_rem = and i32 %bw, 15
+  %sh_v16 = icmp eq i32 %sh_rem, 0
+  br i1 %sh_v16, label %s1h_xv, label %s1h_x
+s1h_xv:
+  %shvi = phi i32 [ 0, %s1h_y ], [ %shvin, %s1h_xv ]
+  %shv_si = add i32 %sh_sbase, %shvi
+  %shv_m2 = sub i32 %shv_si, 2
+  %shv_m1 = sub i32 %shv_si, 1
+  %shv_p1 = add i32 %shv_si, 1
+  %shv_p2 = add i32 %shv_si, 2
+  %shv_p3 = add i32 %shv_si, 3
+  %shvp0 = getelementptr inbounds i8, ptr %prev, i32 %shv_m2
+  %shvp1 = getelementptr inbounds i8, ptr %prev, i32 %shv_m1
+  %shvp2 = getelementptr inbounds i8, ptr %prev, i32 %shv_si
+  %shvp3 = getelementptr inbounds i8, ptr %prev, i32 %shv_p1
+  %shvp4 = getelementptr inbounds i8, ptr %prev, i32 %shv_p2
+  %shvp5 = getelementptr inbounds i8, ptr %prev, i32 %shv_p3
+  %shvb0 = load <16 x i8>, ptr %shvp0, align 1
+  %shvb1 = load <16 x i8>, ptr %shvp1, align 1
+  %shvb2 = load <16 x i8>, ptr %shvp2, align 1
+  %shvb3 = load <16 x i8>, ptr %shvp3, align 1
+  %shvb4 = load <16 x i8>, ptr %shvp4, align 1
+  %shvb5 = load <16 x i8>, ptr %shvp5, align 1
+  %shvv0 = zext <16 x i8> %shvb0 to <16 x i16>
+  %shvv1 = zext <16 x i8> %shvb1 to <16 x i16>
+  %shvv2 = zext <16 x i8> %shvb2 to <16 x i16>
+  %shvv3 = zext <16 x i8> %shvb3 to <16 x i16>
+  %shvv4 = zext <16 x i8> %shvb4 to <16 x i16>
+  %shvv5 = zext <16 x i8> %shvb5 to <16 x i16>
+  %shv_o16 = call <16 x i16> @qt_w6_v16(<16 x i16> %shvv0, <16 x i16> %shvv1, <16 x i16> %shvv2, <16 x i16> %shvv3, <16 x i16> %shvv4, <16 x i16> %shvv5, i32 %fx)
+  %shv_o8 = call <16 x i8> @qt_clamp255_v16(<16 x i16> %shv_o16)
+  %shv_di = add i32 %sh_dbase, %shvi
+  %shv_dp = getelementptr inbounds i8, ptr %dst, i32 %shv_di
+  store <16 x i8> %shv_o8, ptr %shv_dp, align 1
+  %shvin = add i32 %shvi, 16
+  %shvxc = icmp slt i32 %shvin, %bw
+  br i1 %shvxc, label %s1h_xv, label %s1h_ye
 s1h_x:
   %shi = phi i32 [ 0, %s1h_y ], [ %shin, %s1h_x ]
   %sh_si = add i32 %sh_sbase, %shi
@@ -4288,7 +4384,43 @@ s1v_y:
   %sv_dbase = add i32 %sv_drow, %x
   %w2 = shl i32 %w, 1
   %w3 = add i32 %w2, %w
-  br label %s1v_x
+  %sv_rem = and i32 %bw, 15
+  %sv_v16 = icmp eq i32 %sv_rem, 0
+  br i1 %sv_v16, label %s1v_xv, label %s1v_x
+s1v_xv:
+  %svvi = phi i32 [ 0, %s1v_y ], [ %svvin, %s1v_xv ]
+  %svv_si = add i32 %sv_sbase, %svvi
+  %svv_m2 = sub i32 %svv_si, %w2
+  %svv_m1 = sub i32 %svv_si, %w
+  %svv_p1 = add i32 %svv_si, %w
+  %svv_p2 = add i32 %svv_si, %w2
+  %svv_p3 = add i32 %svv_si, %w3
+  %svvp0 = getelementptr inbounds i8, ptr %prev, i32 %svv_m2
+  %svvp1 = getelementptr inbounds i8, ptr %prev, i32 %svv_m1
+  %svvp2 = getelementptr inbounds i8, ptr %prev, i32 %svv_si
+  %svvp3 = getelementptr inbounds i8, ptr %prev, i32 %svv_p1
+  %svvp4 = getelementptr inbounds i8, ptr %prev, i32 %svv_p2
+  %svvp5 = getelementptr inbounds i8, ptr %prev, i32 %svv_p3
+  %svvb0 = load <16 x i8>, ptr %svvp0, align 1
+  %svvb1 = load <16 x i8>, ptr %svvp1, align 1
+  %svvb2 = load <16 x i8>, ptr %svvp2, align 1
+  %svvb3 = load <16 x i8>, ptr %svvp3, align 1
+  %svvb4 = load <16 x i8>, ptr %svvp4, align 1
+  %svvb5 = load <16 x i8>, ptr %svvp5, align 1
+  %svvv0 = zext <16 x i8> %svvb0 to <16 x i16>
+  %svvv1 = zext <16 x i8> %svvb1 to <16 x i16>
+  %svvv2 = zext <16 x i8> %svvb2 to <16 x i16>
+  %svvv3 = zext <16 x i8> %svvb3 to <16 x i16>
+  %svvv4 = zext <16 x i8> %svvb4 to <16 x i16>
+  %svvv5 = zext <16 x i8> %svvb5 to <16 x i16>
+  %svv_o16 = call <16 x i16> @qt_w6_v16(<16 x i16> %svvv0, <16 x i16> %svvv1, <16 x i16> %svvv2, <16 x i16> %svvv3, <16 x i16> %svvv4, <16 x i16> %svvv5, i32 %fy)
+  %svv_o8 = call <16 x i8> @qt_clamp255_v16(<16 x i16> %svv_o16)
+  %svv_di = add i32 %sv_dbase, %svvi
+  %svv_dp = getelementptr inbounds i8, ptr %dst, i32 %svv_di
+  store <16 x i8> %svv_o8, ptr %svv_dp, align 1
+  %svvin = add i32 %svvi, 16
+  %svvxc = icmp slt i32 %svvin, %bw
+  br i1 %svvxc, label %s1v_xv, label %s1v_ye
 s1v_x:
   %svi = phi i32 [ 0, %s1v_y ], [ %svin, %s1v_x ]
   %sv_si = add i32 %sv_sbase, %svi
@@ -4330,9 +4462,95 @@ s1v_ye:
   br i1 %svyc, label %s1v_y, label %done
 sep2d_init:
   %htmp = alloca [4416 x i32], align 16
+  %htmp16 = alloca [4416 x i16], align 16
   %bh_p5 = add i32 %bh, 5
   %ry_top = sub i32 %y_s1, 2
-  br label %s2d_hy
+  %s2d_rem = and i32 %bw, 15
+  %s2d_v16 = icmp eq i32 %s2d_rem, 0
+  br i1 %s2d_v16, label %s2dv_hy, label %s2d_hy
+s2dv_hy:
+  %hvj = phi i32 [ 0, %sep2d_init ], [ %hvjn, %s2dv_hye ]
+  %hvry = add i32 %ry_top, %hvj
+  %hvrow_s = mul i32 %hvry, %w
+  %hvrow_t = mul i32 %hvj, %bw
+  br label %s2dv_hx
+s2dv_hx:
+  %hvi = phi i32 [ 0, %s2dv_hy ], [ %hvin, %s2dv_hx ]
+  %hvrx = add i32 %x_s0, %hvi
+  %hvidx = add i32 %hvrow_s, %hvrx
+  %hvp2 = getelementptr inbounds i8, ptr %prev, i32 %hvidx
+  %hvp0 = getelementptr inbounds i8, ptr %hvp2, i32 -2
+  %hvp1 = getelementptr inbounds i8, ptr %hvp2, i32 -1
+  %hvp3 = getelementptr inbounds i8, ptr %hvp2, i32 1
+  %hvp4 = getelementptr inbounds i8, ptr %hvp2, i32 2
+  %hvp5 = getelementptr inbounds i8, ptr %hvp2, i32 3
+  %hvb0 = load <16 x i8>, ptr %hvp0, align 1
+  %hvb1 = load <16 x i8>, ptr %hvp1, align 1
+  %hvb2 = load <16 x i8>, ptr %hvp2, align 1
+  %hvb3 = load <16 x i8>, ptr %hvp3, align 1
+  %hvb4 = load <16 x i8>, ptr %hvp4, align 1
+  %hvb5 = load <16 x i8>, ptr %hvp5, align 1
+  %hva0 = zext <16 x i8> %hvb0 to <16 x i16>
+  %hva1 = zext <16 x i8> %hvb1 to <16 x i16>
+  %hva2 = zext <16 x i8> %hvb2 to <16 x i16>
+  %hva3 = zext <16 x i8> %hvb3 to <16 x i16>
+  %hva4 = zext <16 x i8> %hvb4 to <16 x i16>
+  %hva5 = zext <16 x i8> %hvb5 to <16 x i16>
+  %hvv = call <16 x i16> @qt_w6_v16(<16 x i16> %hva0, <16 x i16> %hva1, <16 x i16> %hva2, <16 x i16> %hva3, <16 x i16> %hva4, <16 x i16> %hva5, i32 %fx)
+  %hvt_i = add i32 %hvrow_t, %hvi
+  %hvt_p = getelementptr inbounds [4416 x i16], ptr %htmp16, i32 0, i32 %hvt_i
+  store <16 x i16> %hvv, ptr %hvt_p, align 2
+  %hvin = add i32 %hvi, 16
+  %hvxc = icmp slt i32 %hvin, %bw
+  br i1 %hvxc, label %s2dv_hx, label %s2dv_hye
+s2dv_hye:
+  %hvjn = add i32 %hvj, 1
+  %hvyc = icmp slt i32 %hvjn, %bh_p5
+  br i1 %hvyc, label %s2dv_hy, label %s2dv_vy
+s2dv_vy:
+  %vvj = phi i32 [ 0, %s2dv_hye ], [ %vvjn, %s2dv_vye ]
+  %vvdy = add i32 %y, %vvj
+  %vvdrow = mul i32 %vvdy, %w
+  %vvd_base = add i32 %vvdrow, %x
+  %vvt0 = mul i32 %vvj, %bw
+  %vvt1 = add i32 %vvt0, %bw
+  %vvt2 = add i32 %vvt1, %bw
+  %vvt3 = add i32 %vvt2, %bw
+  %vvt4 = add i32 %vvt3, %bw
+  %vvt5 = add i32 %vvt4, %bw
+  br label %s2dv_vx
+s2dv_vx:
+  %vvi = phi i32 [ 0, %s2dv_vy ], [ %vvin, %s2dv_vx ]
+  %vvi0 = add i32 %vvt0, %vvi
+  %vvi1 = add i32 %vvt1, %vvi
+  %vvi2 = add i32 %vvt2, %vvi
+  %vvi3 = add i32 %vvt3, %vvi
+  %vvi4 = add i32 %vvt4, %vvi
+  %vvi5 = add i32 %vvt5, %vvi
+  %vvp0 = getelementptr inbounds [4416 x i16], ptr %htmp16, i32 0, i32 %vvi0
+  %vvp1 = getelementptr inbounds [4416 x i16], ptr %htmp16, i32 0, i32 %vvi1
+  %vvp2 = getelementptr inbounds [4416 x i16], ptr %htmp16, i32 0, i32 %vvi2
+  %vvp3 = getelementptr inbounds [4416 x i16], ptr %htmp16, i32 0, i32 %vvi3
+  %vvp4 = getelementptr inbounds [4416 x i16], ptr %htmp16, i32 0, i32 %vvi4
+  %vvp5 = getelementptr inbounds [4416 x i16], ptr %htmp16, i32 0, i32 %vvi5
+  %vva0 = load <16 x i16>, ptr %vvp0, align 2
+  %vva1 = load <16 x i16>, ptr %vvp1, align 2
+  %vva2 = load <16 x i16>, ptr %vvp2, align 2
+  %vva3 = load <16 x i16>, ptr %vvp3, align 2
+  %vva4 = load <16 x i16>, ptr %vvp4, align 2
+  %vva5 = load <16 x i16>, ptr %vvp5, align 2
+  %vvout16 = call <16 x i16> @qt_w6_v16(<16 x i16> %vva0, <16 x i16> %vva1, <16 x i16> %vva2, <16 x i16> %vva3, <16 x i16> %vva4, <16 x i16> %vva5, i32 %fy)
+  %vvout8 = call <16 x i8> @qt_clamp255_v16(<16 x i16> %vvout16)
+  %vvdi = add i32 %vvd_base, %vvi
+  %vvdp = getelementptr inbounds i8, ptr %dst, i32 %vvdi
+  store <16 x i8> %vvout8, ptr %vvdp, align 1
+  %vvin = add i32 %vvi, 16
+  %vvxc = icmp slt i32 %vvin, %bw
+  br i1 %vvxc, label %s2dv_vx, label %s2dv_vye
+s2dv_vye:
+  %vvjn = add i32 %vvj, 1
+  %vvyc = icmp slt i32 %vvjn, %bh
+  br i1 %vvyc, label %s2dv_vy, label %done
 s2d_hy:
   %hj = phi i32 [ 0, %sep2d_init ], [ %hjn, %s2d_hye ]
   %hry = add i32 %ry_top, %hj

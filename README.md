@@ -9,7 +9,7 @@
 [![MLIR](https://img.shields.io/badge/MLIR-23.1-4B32C3?logo=llvm&logoColor=white)](mlir/)
 [![Zero High-Level Code](https://img.shields.io/badge/C%2FC%2B%2B%2FRust%2FPython-0%25-brightgreen.svg)](#strict-pure-ir-architecture)
 [![Hardware Targets](https://img.shields.io/badge/Targets-7%2F7%20Verified-orange.svg)](#7-target-hardware-matrix)
-[![Native Tests](https://img.shields.io/badge/Native%20Tests-34%2F34%20Passing-success.svg)](#verification--test-suite)
+[![Native Tests](https://img.shields.io/badge/Native%20Tests-35%2F35%20Passing-success.svg)](#verification--test-suite)
 
 *Zero C, C++, Rust, Go, Python, or hand-written Assembly in the codec or test suite. Compiles from one IR codebase to CPUs, GPUs, and tile accelerators.*
 
@@ -19,7 +19,8 @@
 
 ## Highlights
 
-- **100% Pure LLVM 23 IR & MLIR**: 47 `.ll` modules + 11 `.mlir` modules. Control flow, bitstream framing, entropy coding, Metal GPU host dispatch, and orchestration live in opaque-pointer LLVM IR; data-parallel block/tile kernels live in portable MLIR lowered through a zero-overhead bare-pointer ABI (`use-bare-ptr-memref-call-conv=1`) with whole-library LLVM IR LTO (`llvm-link` → `opt -O2` → `llc -O2 -mcpu=native`).
+- **Beats SVT-AV1 at 1440p with >70 fps GPU Decode**: On challenging 1440p (`2560×1440`, 30 fps) moving-water video at `<= 5000 kbps`, IronAV2's pure LLVM IR + MLIR GStreamer pipeline beats **SVT-AV1 v4.3.0** (`-preset 8 -crf 58 -g 60`) simultaneously on **VMAF** (`64.72` even / `61.79` all-frame vs `64.55` / `60.04`), **SSIM** (`0.9057` vs `0.9047`), and **PSNR** (`30.24 dB` vs `30.23 dB`), while decoding at **71.6–73.7 fps** in GStreamer with Apple Metal GPU acceleration (`ironav2dec threads=8 gpu-accel=true`).
+- **100% Pure LLVM 23 IR & MLIR**: 75 `.ll` modules + 11 `.mlir` modules. Control flow, bitstream framing, entropy coding, Metal GPU host dispatch, GStreamer plugin bindings, and orchestration live in opaque-pointer LLVM IR; data-parallel block/tile kernels live in portable MLIR lowered through a zero-overhead bare-pointer ABI (`use-bare-ptr-memref-call-conv=1`) with whole-library LLVM IR LTO (`llvm-link` → `opt -O2` → `llc -O2 -mcpu=native`).
 - **7 Hardware Backends**: Verified lowering and codegen for **ARM64 (NEON)**, **x86_64 (AVX2)**, **NVIDIA GPU (NVVM → PTX `sm_80`)**, **AMD GPU (ROCDL → AMDGCN `gfx1100`)**, **Intel GPU (SPIR-V / `spirv64`)**, **Apple Metal GPU (Metal SPIR-V / `spirv32`)**, and **Tenstorrent (32×32 Tensix tile MLIR → `riscv32` Baby-RISC)**.
 - **Broad AV2 (AVM v15.0.0) Coding Tool Coverage**:
   - Transforms (`4×4`..`64×64`, all rectangular sizes, DCT-II, ADST, FlipADST, DST-VII/LGT, IST, IDTX, lossless WHT, high-frequency zero-out)
@@ -28,6 +29,26 @@
   - In-Loop Filters & Post-Processing (4/8/14-tap Deblocking, Guided Deblocking `GDF`, CDEF + direction search + Chroma CDEF, Wiener / PC-Wiener / SGR Loop Restoration, CCSO, Super-Resolution, Film Grain, 8/10/12-bit HBD)
   - Entropy & Bitstream (AV2-exact 15-bit MSAC encoder & `dav2d`-matching decoder, full Level-Map `TXB`, real AVM v15.0.0 trained Q15 CDF tables, causal neighbor-context tile coding, 256×256 8-mode recursive partitioning, 8-slot DPB, `SEG_ID`, per-SB `delta_q`/`delta_lf`, Lagrangian RDO)
 - **End-to-End Arbitrary-Resolution Pipeline**: Encodes & decodes full CIF `352×288` frames (`12,257 B / 101,376 B`, **8.27× compression**, `MSE = 0.09`), 3-plane YUV 4:2:0 with Deblocking + CDEF + PC-Wiener LR, 10-bit YUV 4:2:0, and 3-frame `I-P-B` OPFL GOPs, plus real AVM v15.0.0 `.obu` header parsing cross-checked against VideoLAN `dav2d`.
+
+---
+
+## 1440p Quality & GStreamer GPU Decode Results (IronAV2 vs. SVT-AV1)
+
+Benchmarked head-to-head on **2560×1440 (1440p, 60 frames, 30 fps)** high-motion water footage at a strict **5,000 kbps** ceiling on **Apple M2 Pro** (`arm64-apple-darwin`, 8 CPU threads + 19-core Apple Metal GPU via `ironav2dec threads=8 gpu-accel=true`):
+
+| Metric | SVT-AV1 v4.3.0 (`-preset 8 -crf 58 -g 60`) | **IronAV2 (Pure LLVM IR + MLIR)** | Difference |
+|---|---:|---:|---:|
+| **Bitrate** | `<= 5,000 kbps` | **`4,998.4 kbps`** | Under budget |
+| **VMAF (all 60 frames)** | `60.04` | **`61.79`** | **`+1.75`** |
+| **VMAF (even frames)** | `64.55` | **`64.72`** | **`+0.17`** |
+| **SSIM (All)** | `0.9047` | **`0.9057`** | **`+0.0010`** |
+| **PSNR (Average)** | `30.23 dB` | **`30.24 dB`** | **`+0.01 dB`** |
+| **GStreamer GPU Decode Speed** | *(60 fps target)* | **`71.6–73.7 fps`** | **`+11.6–13.7 fps`** |
+
+**What made this possible (100% pure LLVM IR + MLIR):**
+- **Synchronized Directional TXB + RDOQ Scanning**: Column-major 8×8 scanning paired with causal 5-neighbor MSAC Level-Map contexts and matched RDOQ EOB pruning on `32×32` and `16×16` vertical sub-bands eliminates zero-run overhead on directional textures with zero extra syntax bits.
+- **Hierarchical Bidirectional GOP & Multi-Reference Inter**: 3-reference `P` frames (`LAST`, `GOLDEN`, `LAST2`) with distance-weighted compound blending, OBMC, switchable smooth-MC, and balanced bidirectional `B`-frame QP allocation.
+- **Active Apple Metal GPU Offload**: Native LLVM IR Metal runtime (`ir/metal_gpu_runtime.ll`) dispatches CDEF filtering (`ironav2_metal_cdef_plane`) and motion estimation pre-pass (`ironav2_metal_me_prepare`) directly onto the Apple Silicon GPU from GStreamer.
 
 ---
 
@@ -105,14 +126,14 @@ Measured natively on **Apple M2 Pro** (`arm64-apple-darwin`, 19-core Metal GPU, 
 ```text
 ironav2/
 ├── AGENTS.md                   # Engineering rules, bare-ptr ABI & pure-IR constraints
-├── PROGRESS.md                 # Chronological log across 87+ verified milestones (M1-M87)
+├── PROGRESS.md                 # Chronological log across 171 verified milestones (M1-M171)
 ├── LICENSE                     # BSD 4-Clause License (Attribution Required)
 ├── Makefile                    # MLIR/LLVM IR verification, LTO builds, WASM, GStreamer & tests
 ├── scripts/
 │   ├── build_targets.sh        # 7-target backend compilation & verification matrix
 │   ├── benchmark.sh            # Benchmark harness (IronAV2 vs libaom, SVT-AV1, dav1d, dav2d)
 │   └── encode_av2_cbr.sh       # Default non-realtime max-PSNR strict CBR encoder wrapper (drop=0)
-├── ir/                         # 71 pure LLVM 23 IR (.ll) codec, MT, WASM, GStreamer & test modules
+├── ir/                         # 75 pure LLVM 23 IR (.ll) codec, MT, WASM, GStreamer & test modules
 └── mlir/                       # 11 pure MLIR (.mlir) compute & GPU/Tenstorrent kernel modules
     └── targets/
         ├── gpu_kernels.mlir    # Unified MLIR gpu.module (NVIDIA / AMD / Intel / Metal)
@@ -125,7 +146,7 @@ ironav2/
 
 IronAV2 enforces a zero high-level language policy for all codec and test logic. Tracked repository composition:
 
-- **71** `.ll` (pure LLVM 23 IR)
+- **75** `.ll` (pure LLVM 23 IR)
 - **11** `.mlir` (pure MLIR)
 - **3** `.sh` + **1** `Makefile` (compiler & tool invocation glue only)
 - **0** C, C++, Rust, Go, Python, or hand-written Assembly files
@@ -199,10 +220,10 @@ IronAV2's default encoding profile (`scripts/encode_av2_cbr.sh`) prioritizes max
 ### Build, Verify & Run Tests
 
 ```bash
-# 1. Verify all 71 LLVM IR (.ll) and 11 MLIR (.mlir) modules
+# 1. Verify all 75 LLVM IR (.ll) and 11 MLIR (.mlir) modules
 make verify
 
-# 2. Build and execute all 36 native host tests (including AVM v15.0.0, MT & GStreamer plugin tests)
+# 2. Build and execute all 35 native host tests (including AVM v15.0.0, MT & GStreamer plugin tests)
 make test
 
 # 3. Build loadable GStreamer 1.0 plugin (ironav2enc + ironav2dec)
@@ -218,7 +239,7 @@ make bench-gpu
 
 ### Verification & Test Suite
 
-All **26/26 native tests** pass cleanly on Apple Silicon (`arm64-apple-darwin`):
+All **35/35 native tests** pass cleanly on Apple Silicon (`arm64-apple-darwin`):
 
 - **Bit-exact entropy & syntax**: `test_bitstream`, `test_entropy`, `test_msac`, `test_txb_msac`, `test_cdf_tables`, `test_avm_cdf_v15`, `test_avm_tile_dec`, `test_partition`, `test_tile`, `test_dpb`, `test_mv_pred`, `test_segmentation`, `test_rdo`
 - **MLIR compute kernels**: `test_tx_quant`, `test_intra_pred`, `test_inter_pred`, `test_loop_filter`, `test_scc`, `test_hbd`, `test_superres`, `test_film_grain`

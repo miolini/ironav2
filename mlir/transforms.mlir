@@ -1783,6 +1783,261 @@ module {
     return
   }
 
+  // Fast even-odd butterfly 32x32 DCT-II keeping 24x24 frequencies (k=0..23, eliminates 91% of k>=16 truncation!)
+  func.func @av2_fdct32x32_24(%in: memref<1024xi32>, %out: memref<1024xi32>) {
+    %tab = memref.alloca() : memref<33xi32>
+    %cmat = memref.alloca() : memref<384xi32> // [k=0..23][n=0..15]
+    %tmp = memref.alloca() : memref<768xi32>  // 32 rows x 24 kept cols
+    %ev = memref.alloca() : memref<16xi32>
+    %od = memref.alloca() : memref<16xi32>
+    func.call @fill_cos64_tab(%tab) : (memref<33xi32>) -> ()
+
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c2 = arith.constant 2 : index
+    %c16 = arith.constant 16 : index
+    %c24 = arith.constant 24 : index
+    %c31 = arith.constant 31 : index
+    %c32 = arith.constant 32 : index
+    %c1024 = arith.constant 1024 : index
+    %c0_i32 = arith.constant 0 : i32
+    %c1_i32 = arith.constant 1 : i32
+
+    scf.for %z = %c0 to %c1024 step %c1 {
+      memref.store %c0_i32, %out[%z] : memref<1024xi32>
+    }
+
+    scf.for %k = %c0 to %c24 step %c1 {
+      %k_i32 = arith.index_cast %k : index to i32
+      %kb16 = arith.muli %k, %c16 : index
+      scf.for %n = %c0 to %c16 step %c1 {
+        %n_i32 = arith.index_cast %n : index to i32
+        %w = func.call @dct32_coeff(%tab, %k_i32, %n_i32) : (memref<33xi32>, i32, i32) -> i32
+        %cidx = arith.addi %kb16, %n : index
+        memref.store %w, %cmat[%cidx] : memref<384xi32>
+      }
+    }
+
+    // Row pass (32 rows -> 24 cols via even/odd butterfly)
+    scf.for %r = %c0 to %c32 step %c1 {
+      %rb32 = arith.muli %r, %c32 : index
+      %rb24 = arith.muli %r, %c24 : index
+      scf.for %n = %c0 to %c16 step %c1 {
+        %i0 = arith.addi %rb32, %n : index
+        %nr = arith.subi %c31, %n : index
+        %i1 = arith.addi %rb32, %nr : index
+        %v0 = memref.load %in[%i0] : memref<1024xi32>
+        %v1 = memref.load %in[%i1] : memref<1024xi32>
+        %s0 = arith.shli %v0, %c1_i32 : i32
+        %s1 = arith.shli %v1, %c1_i32 : i32
+        %sum_eo = arith.addi %s0, %s1 : i32
+        %dif_eo = arith.subi %s0, %s1 : i32
+        memref.store %sum_eo, %ev[%n] : memref<16xi32>
+        memref.store %dif_eo, %od[%n] : memref<16xi32>
+      }
+      scf.for %k = %c0 to %c24 step %c2 {
+        %kb16 = arith.muli %k, %c16 : index
+        %s_e = scf.for %n = %c0 to %c16 step %c1 iter_args(%acc = %c0_i32) -> (i32) {
+          %v = memref.load %ev[%n] : memref<16xi32>
+          %cidx = arith.addi %kb16, %n : index
+          %w = memref.load %cmat[%cidx] : memref<384xi32>
+          %p = arith.muli %v, %w : i32
+          %na = arith.addi %acc, %p : i32
+          scf.yield %na : i32
+        }
+        %ye = func.call @round_shift12(%s_e) : (i32) -> i32
+        %te = arith.addi %rb24, %k : index
+        memref.store %ye, %tmp[%te] : memref<768xi32>
+        %kp1 = arith.addi %k, %c1 : index
+        %kb16_o = arith.muli %kp1, %c16 : index
+        %s_o = scf.for %n = %c0 to %c16 step %c1 iter_args(%acc = %c0_i32) -> (i32) {
+          %v = memref.load %od[%n] : memref<16xi32>
+          %cidx = arith.addi %kb16_o, %n : index
+          %w = memref.load %cmat[%cidx] : memref<384xi32>
+          %p = arith.muli %v, %w : i32
+          %na = arith.addi %acc, %p : i32
+          scf.yield %na : i32
+        }
+        %yo = func.call @round_shift12(%s_o) : (i32) -> i32
+        %to = arith.addi %rb24, %kp1 : index
+        memref.store %yo, %tmp[%to] : memref<768xi32>
+      }
+    }
+
+    // Column pass (24 cols x 24 rows via even/odd butterfly)
+    scf.for %c = %c0 to %c24 step %c1 {
+      scf.for %n = %c0 to %c16 step %c1 {
+        %nb0 = arith.muli %n, %c24 : index
+        %i0 = arith.addi %nb0, %c : index
+        %nr = arith.subi %c31, %n : index
+        %nb1 = arith.muli %nr, %c24 : index
+        %i1 = arith.addi %nb1, %c : index
+        %v0 = memref.load %tmp[%i0] : memref<768xi32>
+        %v1 = memref.load %tmp[%i1] : memref<768xi32>
+        %sum_eo = arith.addi %v0, %v1 : i32
+        %dif_eo = arith.subi %v0, %v1 : i32
+        memref.store %sum_eo, %ev[%n] : memref<16xi32>
+        memref.store %dif_eo, %od[%n] : memref<16xi32>
+      }
+      scf.for %k = %c0 to %c24 step %c2 {
+        %kb16 = arith.muli %k, %c16 : index
+        %s_e = scf.for %n = %c0 to %c16 step %c1 iter_args(%acc = %c0_i32) -> (i32) {
+          %v = memref.load %ev[%n] : memref<16xi32>
+          %cidx = arith.addi %kb16, %n : index
+          %w = memref.load %cmat[%cidx] : memref<384xi32>
+          %p = arith.muli %v, %w : i32
+          %na = arith.addi %acc, %p : i32
+          scf.yield %na : i32
+        }
+        %ye = func.call @round_shift12(%s_e) : (i32) -> i32
+        %kb32 = arith.muli %k, %c32 : index
+        %oe = arith.addi %kb32, %c : index
+        memref.store %ye, %out[%oe] : memref<1024xi32>
+        %kp1 = arith.addi %k, %c1 : index
+        %kb16_o = arith.muli %kp1, %c16 : index
+        %s_o = scf.for %n = %c0 to %c16 step %c1 iter_args(%acc = %c0_i32) -> (i32) {
+          %v = memref.load %od[%n] : memref<16xi32>
+          %cidx = arith.addi %kb16_o, %n : index
+          %w = memref.load %cmat[%cidx] : memref<384xi32>
+          %p = arith.muli %v, %w : i32
+          %na = arith.addi %acc, %p : i32
+          scf.yield %na : i32
+        }
+        %yo = func.call @round_shift12(%s_o) : (i32) -> i32
+        %kb32_o = arith.muli %kp1, %c32 : index
+        %oo = arith.addi %kb32_o, %c : index
+        memref.store %yo, %out[%oo] : memref<1024xi32>
+      }
+    }
+    return
+  }
+
+  // Fast even-odd butterfly 32x32 IDCT when top-left 24x24 frequencies are active
+  func.func @av2_idct32x32_24(%in: memref<1024xi32>, %out: memref<1024xi32>) {
+    %tab = memref.alloca() : memref<33xi32>
+    %ce = memref.alloca() : memref<192xi32> // [n=0..15][j=0..11] for even k=2j
+    %co = memref.alloca() : memref<192xi32> // [n=0..15][j=0..11] for odd k=2j+1
+    %tmp = memref.alloca() : memref<768xi32> // 32 rows x 24 non-zero cols
+    %ve = memref.alloca() : memref<12xi32>
+    %vo = memref.alloca() : memref<12xi32>
+    func.call @fill_cos64_tab(%tab) : (memref<33xi32>) -> ()
+
+    %c0 = arith.constant 0 : index
+    %c1 = arith.constant 1 : index
+    %c2 = arith.constant 2 : index
+    %c12 = arith.constant 12 : index
+    %c16 = arith.constant 16 : index
+    %c24 = arith.constant 24 : index
+    %c31 = arith.constant 31 : index
+    %c32 = arith.constant 32 : index
+    %c0_i32 = arith.constant 0 : i32
+    %c256_i32 = arith.constant 256 : i32
+    %c9_i32 = arith.constant 9 : i32
+
+    scf.for %n = %c0 to %c16 step %c1 {
+      %n_i32 = arith.index_cast %n : index to i32
+      %nb12 = arith.muli %n, %c12 : index
+      scf.for %j = %c0 to %c12 step %c1 {
+        %ke = arith.muli %j, %c2 : index
+        %ko = arith.addi %ke, %c1 : index
+        %ke_i32 = arith.index_cast %ke : index to i32
+        %ko_i32 = arith.index_cast %ko : index to i32
+        %we = func.call @dct32_coeff(%tab, %ke_i32, %n_i32) : (memref<33xi32>, i32, i32) -> i32
+        %wo = func.call @dct32_coeff(%tab, %ko_i32, %n_i32) : (memref<33xi32>, i32, i32) -> i32
+        %idx = arith.addi %nb12, %j : index
+        memref.store %we, %ce[%idx] : memref<192xi32>
+        memref.store %wo, %co[%idx] : memref<192xi32>
+      }
+    }
+
+    // Column pass (24 non-zero cols -> 32 spatial rows via even/odd butterfly)
+    scf.for %c = %c0 to %c24 step %c1 {
+      scf.for %j = %c0 to %c12 step %c1 {
+        %ke = arith.muli %j, %c2 : index
+        %ko = arith.addi %ke, %c1 : index
+        %keb = arith.muli %ke, %c32 : index
+        %kob = arith.muli %ko, %c32 : index
+        %ie = arith.addi %keb, %c : index
+        %io = arith.addi %kob, %c : index
+        %v_e = memref.load %in[%ie] : memref<1024xi32>
+        %v_o = memref.load %in[%io] : memref<1024xi32>
+        memref.store %v_e, %ve[%j] : memref<12xi32>
+        memref.store %v_o, %vo[%j] : memref<12xi32>
+      }
+      scf.for %n = %c0 to %c16 step %c1 {
+        %nb12 = arith.muli %n, %c12 : index
+        %se, %so = scf.for %j = %c0 to %c12 step %c1 iter_args(%ae = %c0_i32, %ao = %c0_i32) -> (i32, i32) {
+          %v_e = memref.load %ve[%j] : memref<12xi32>
+          %v_o = memref.load %vo[%j] : memref<12xi32>
+          %cidx = arith.addi %nb12, %j : index
+          %we = memref.load %ce[%cidx] : memref<192xi32>
+          %wo = memref.load %co[%cidx] : memref<192xi32>
+          %pe = arith.muli %v_e, %we : i32
+          %po = arith.muli %v_o, %wo : i32
+          %nae = arith.addi %ae, %pe : i32
+          %nao = arith.addi %ao, %po : i32
+          scf.yield %nae, %nao : i32, i32
+        }
+        %sp = arith.addi %se, %so : i32
+        %sm = arith.subi %se, %so : i32
+        %xp = func.call @round_shift12(%sp) : (i32) -> i32
+        %xm = func.call @round_shift12(%sm) : (i32) -> i32
+        %nb24 = arith.muli %n, %c24 : index
+        %t0 = arith.addi %nb24, %c : index
+        %nr = arith.subi %c31, %n : index
+        %nrb24 = arith.muli %nr, %c24 : index
+        %t1 = arith.addi %nrb24, %c : index
+        memref.store %xp, %tmp[%t0] : memref<768xi32>
+        memref.store %xm, %tmp[%t1] : memref<768xi32>
+      }
+    }
+
+    // Row pass (32 rows x 32 spatial cols via even/odd butterfly)
+    scf.for %r = %c0 to %c32 step %c1 {
+      %rb24 = arith.muli %r, %c24 : index
+      %rb32 = arith.muli %r, %c32 : index
+      scf.for %j = %c0 to %c12 step %c1 {
+        %ke = arith.muli %j, %c2 : index
+        %ko = arith.addi %ke, %c1 : index
+        %ie = arith.addi %rb24, %ke : index
+        %io = arith.addi %rb24, %ko : index
+        %v_e = memref.load %tmp[%ie] : memref<768xi32>
+        %v_o = memref.load %tmp[%io] : memref<768xi32>
+        memref.store %v_e, %ve[%j] : memref<12xi32>
+        memref.store %v_o, %vo[%j] : memref<12xi32>
+      }
+      scf.for %n = %c0 to %c16 step %c1 {
+        %nb12 = arith.muli %n, %c12 : index
+        %se, %so = scf.for %j = %c0 to %c12 step %c1 iter_args(%ae = %c0_i32, %ao = %c0_i32) -> (i32, i32) {
+          %v_e = memref.load %ve[%j] : memref<12xi32>
+          %v_o = memref.load %vo[%j] : memref<12xi32>
+          %cidx = arith.addi %nb12, %j : index
+          %we = memref.load %ce[%cidx] : memref<192xi32>
+          %wo = memref.load %co[%cidx] : memref<192xi32>
+          %pe = arith.muli %v_e, %we : i32
+          %po = arith.muli %v_o, %wo : i32
+          %nae = arith.addi %ae, %pe : i32
+          %nao = arith.addi %ao, %po : i32
+          scf.yield %nae, %nao : i32, i32
+        }
+        %sp = arith.addi %se, %so : i32
+        %sm = arith.subi %se, %so : i32
+        %xp = func.call @round_shift12(%sp) : (i32) -> i32
+        %xm = func.call @round_shift12(%sm) : (i32) -> i32
+        %xpr = arith.addi %xp, %c256_i32 : i32
+        %xmr = arith.addi %xm, %c256_i32 : i32
+        %vp = arith.shrsi %xpr, %c9_i32 : i32
+        %vm = arith.shrsi %xmr, %c9_i32 : i32
+        %o0 = arith.addi %rb32, %n : index
+        %nr = arith.subi %c31, %n : index
+        %o1 = arith.addi %rb32, %nr : index
+        memref.store %vp, %out[%o0] : memref<1024xi32>
+        memref.store %vm, %out[%o1] : memref<1024xi32>
+      }
+    }
+    return
+  }
+
   // =========================================================================
   // AV2 Exact Reversible 4x4 Walsh-Hadamard Transform (WHT4x4) for Lossless Mode
   // Exact AOM/AV2 reversible lifting butterfly (zero rounding error: iwht(fwht(x)) == x)

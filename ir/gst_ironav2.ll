@@ -919,10 +919,7 @@ entry:
     i32 %w, i32 %h, i32 %isi_p2, i32 %qp_p2, i32 %sp_p2, i32 %skp_th,
     ptr %p2_pay, i64 %p2_cap, i32 %e_thr)
 
-  ; Save LAST (t-2) -> LAST2 (slot 1) BEFORE B1 overwrites LAST (slot 0)!
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gold_y, ptr align 1 %ref_y, i64 %ny64, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gold_u, ptr align 1 %ref_u, i64 %nc64, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gold_v, ptr align 1 %ref_v, i64 %nc64, i1 false)
+  ; Keep GOLDEN = I0 (slot 1) across the GOP for zero-drift static background!
 
   ; 2. Encode B1 in-place into LAST (slot 0) using prev=LAST (slot 0 = t-1) and gold=FUTURE (slot 2 = t+1), dt=-1 (isi=29)
   %b1_off = add i64 16, %p2_len
@@ -1184,10 +1181,7 @@ dec_sf_run:
   %ok_p2 = icmp eq i32 %rc_p2, 0
   br i1 %ok_p2, label %dec_sf_b1, label %fail
 dec_sf_b1:
-  ; Save LAST (t-2) -> LAST2 (slot 1) BEFORE B1 overwrites LAST (slot 0)!
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gy_d, ptr align 1 %ry, i64 %ny_d64, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gu_d, ptr align 1 %ru, i64 %nc_d64, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gv_d, ptr align 1 %rv, i64 %nc_d64, i1 false)
+  ; Keep GOLDEN = I0 (slot 1) across the GOP for zero-drift static background!
   ; 2. Decode B1 in-place into LAST (slot 0) using prev=LAST (slot 0) and gold=FUTURE (slot 2), dt=-1
   %rc_b1 = call i32 @av2_qt_decode_yuv420_frame_mt_ref(ptr %b1_pay, i64 %b1_len, ptr %ry, ptr %ru, ptr %rv, ptr %fy_d, ptr %fu_d, ptr %fv_d, i32 %w, i32 %h, i32 %d_thr0)
   %ok_b1 = icmp eq i32 %rc_b1, 0

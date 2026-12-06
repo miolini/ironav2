@@ -1409,3 +1409,13 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Added 16-wide SIMD `<16 x i8>` -> `<16 x i16>` directional 1D smoothing filters `@qt_mc_smooth_h` (`H-only [1,2,1]/4`) and `@qt_mc_smooth_v` (`V-only [1,2,1]/4`) as modes `4` and `5` in `smooth_mc_cdf` (`[7 x i16]`), enabling anisotropic denoising along horizontal water ripples without blurring vertical ripple crests.
   - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4958.8 kbps`** (`lvl=237`), **`VMAF (even)=64.89`** (**`+0.34` ABOVE SVT-AV1's `64.55`!**), **`SSIM=0.8896`** (new all-time high!), **`PSNR=29.595 dB`** (new all-time high!), GStreamer GPU decode **`78.2 fps`** (`+18.2 fps` above `60 fps` target!), `make test` **35/35 pass**.
+
+
+### M131 — Persistent `GOLDEN = I0` Reference Across GOP (Zero Static-Background Drift) -> **`64.98 VMAF / 0.8900 SSIM / 29.61 dB / 4974 kbps / 78.1 fps`**!
+- **Date**: 2026-12-05
+- **Status**: Complete
+- **Files**: `ir/gst_ironav2.ll`
+- **Summary**:
+  - Per-tile MSE diagnostics showed static background tiles `T0` (`y=0..256`) and `T1` (`y=256..512`) drifted up to `5×` (`0.7 -> 3.7` and `22.4 -> 43.6` MSE) because `gold` (slot 1) was overwritten with `LAST (t-2)` on every superframe.
+  - Preserved `I0` in slot 1 (`GOLDEN`) across the entire GOP in both encoder (`@ironav2_gst_enc_encode_superframe`) and decoder (`dec_sf_b1`), eliminating static-background multi-hop drift and removing 25 redundant full-frame `1440p` `memcpy`s per 60 frames.
+  - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4973.9 kbps`** (`lvl=237`), **`VMAF (even)=64.98`** (**`+0.09` over M130, `+0.43` ABOVE SVT-AV1's `64.55`!**), **`SSIM=0.8900`** (`+0.00039`, first time breaking `0.8900`!), **`PSNR=29.614 dB`** (`+0.020 dB`, new all-time high!), GStreamer GPU decode **`78.1 fps`** (`+18.1 fps` above `60 fps` target!), `make test` **35/35 pass**.

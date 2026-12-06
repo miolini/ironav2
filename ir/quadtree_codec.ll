@@ -2860,56 +2860,55 @@ dec4:
 ; Matched 6-Tap Sharp AV2 Quarter-Pel Wiener Motion Estimation & Compensation
 ; Phases 0..3 (0, 1/4, 2/4, 3/4 px) with sum=32 taps preserve HF wave texture!
 ; ============================================================================
+; Exact 7-bit (>>7) AV2 REGULAR 6-tap subpel filter (unclamped for 2D intermediate pass!)
 define internal i32 @qt_w6_p(i32 %a, i32 %b, i32 %c, i32 %d, i32 %e, i32 %f, i32 %ph) alwaysinline {
 entry:
   %is2 = icmp eq i32 %ph, 2
   br i1 %is2, label %p2, label %chk1
 p2:
-  ; (a - 5b + 20c + 20d - 5e + f + 16) >> 5
+  ; Exact AV2 0.50-pel: (4a - 22b + 82c + 82d - 22e + 4f + 64) >> 7 (sum=128)
   %cd = add i32 %c, %d
-  %cd20 = mul i32 %cd, 20
+  %cd82 = mul i32 %cd, 82
   %be = add i32 %b, %e
-  %be5 = mul i32 %be, 5
+  %be22 = mul i32 %be, 22
   %af = add i32 %a, %f
-  %t1 = sub i32 %cd20, %be5
-  %t2 = add i32 %t1, %af
-  %num = add i32 %t2, 16
-  %s = ashr i32 %num, 5
-  %r = call i32 @qt_clamp255(i32 %s)
-  ret i32 %r
+  %af4 = shl i32 %af, 2
+  %t1 = sub i32 %cd82, %be22
+  %t2 = add i32 %t1, %af4
+  %num = add i32 %t2, 64
+  %s = ashr i32 %num, 7
+  ret i32 %s
 chk1:
   %is1 = icmp eq i32 %ph, 1
   br i1 %is1, label %p1, label %p3
 p1:
-  ; Exact 0.25-pel 6-tap Wiener: (a - 5b + 29c + 10d - 4e + f + 16) >> 5 (sum=32, moment=8/32=0.25)
-  %b5 = mul i32 %b, 5
-  %c29 = mul i32 %c, 29
-  %d10 = mul i32 %d, 10
-  %e4 = shl i32 %e, 2
-  %u1 = sub i32 %a, %b5
-  %u2 = add i32 %u1, %c29
-  %u3 = add i32 %u2, %d10
-  %u4 = sub i32 %u3, %e4
-  %u5 = add i32 %u4, %f
-  %u6 = add i32 %u5, 16
-  %s1 = ashr i32 %u6, 5
-  %r1 = call i32 @qt_clamp255(i32 %s1)
-  ret i32 %r1
+  ; Exact AV2 0.25-pel: (2a - 14b + 108c + 44d - 14e + 2f + 64) >> 7 (sum=128, moment=32=0.25*128)
+  %af1 = add i32 %a, %f
+  %af1_2 = shl i32 %af1, 1
+  %be1 = add i32 %b, %e
+  %be1_14 = mul i32 %be1, 14
+  %c108 = mul i32 %c, 108
+  %d44 = mul i32 %d, 44
+  %u1 = sub i32 %af1_2, %be1_14
+  %u2 = add i32 %u1, %c108
+  %u3 = add i32 %u2, %d44
+  %u4 = add i32 %u3, 64
+  %s1 = ashr i32 %u4, 7
+  ret i32 %s1
 p3:
-  ; Exact 0.75-pel 6-tap Wiener: (a - 4b + 10c + 29d - 5e + f + 16) >> 5 (sum=32, moment=24/32=0.75)
-  %b4 = shl i32 %b, 2
-  %c10 = mul i32 %c, 10
-  %d29 = mul i32 %d, 29
-  %e5 = mul i32 %e, 5
-  %v1 = sub i32 %a, %b4
-  %v2 = add i32 %v1, %c10
-  %v3 = add i32 %v2, %d29
-  %v4 = sub i32 %v3, %e5
-  %v5 = add i32 %v4, %f
-  %v6 = add i32 %v5, 16
-  %s3 = ashr i32 %v6, 5
-  %r3 = call i32 @qt_clamp255(i32 %s3)
-  ret i32 %r3
+  ; Exact AV2 0.75-pel: (2a - 14b + 44c + 108d - 14e + 2f + 64) >> 7 (sum=128, moment=96=0.75*128)
+  %af3 = add i32 %a, %f
+  %af3_2 = shl i32 %af3, 1
+  %be3 = add i32 %b, %e
+  %be3_14 = mul i32 %be3, 14
+  %c44 = mul i32 %c, 44
+  %d108 = mul i32 %d, 108
+  %v1 = sub i32 %af3_2, %be3_14
+  %v2 = add i32 %v1, %c44
+  %v3 = add i32 %v2, %d108
+  %v4 = add i32 %v3, 64
+  %s3 = ashr i32 %v4, 7
+  ret i32 %s3
 }
 
 define internal i32 @qt_ld_px(ptr %buf, i32 %w, i32 %wm1, i32 %hm1, i32 %x, i32 %y) alwaysinline {
@@ -2950,7 +2949,8 @@ entry:
 d1:
   br i1 %is_hx, label %hx, label %hy
 hx:
-  %vx = call i32 @qt_h6_row(ptr %prev, i32 %w, i32 %wm1, i32 %hm1, i32 %rx0, i32 %ry0, i32 %fx)
+  %vx0 = call i32 @qt_h6_row(ptr %prev, i32 %w, i32 %wm1, i32 %hm1, i32 %rx0, i32 %ry0, i32 %fx)
+  %vx = call i32 @qt_clamp255(i32 %vx0)
   ret i32 %vx
 hy:
   %ym2 = sub i32 %ry0, 2
@@ -2964,7 +2964,8 @@ hy:
   %yd = call i32 @qt_ld_px(ptr %prev, i32 %w, i32 %wm1, i32 %hm1, i32 %rx0, i32 %yp1)
   %ye = call i32 @qt_ld_px(ptr %prev, i32 %w, i32 %wm1, i32 %hm1, i32 %rx0, i32 %yp2)
   %yf = call i32 @qt_ld_px(ptr %prev, i32 %w, i32 %wm1, i32 %hm1, i32 %rx0, i32 %yp3)
-  %vy = call i32 @qt_w6_p(i32 %ya, i32 %yb, i32 %yc, i32 %yd, i32 %ye, i32 %yf, i32 %fy)
+  %vy0 = call i32 @qt_w6_p(i32 %ya, i32 %yb, i32 %yc, i32 %yd, i32 %ye, i32 %yf, i32 %fy)
+  %vy = call i32 @qt_clamp255(i32 %vy0)
   ret i32 %vy
 xy:
   %yym2 = sub i32 %ry0, 2
@@ -2978,7 +2979,8 @@ xy:
   %h3 = call i32 @qt_h6_row(ptr %prev, i32 %w, i32 %wm1, i32 %hm1, i32 %rx0, i32 %yyp1, i32 %fx)
   %h4 = call i32 @qt_h6_row(ptr %prev, i32 %w, i32 %wm1, i32 %hm1, i32 %rx0, i32 %yyp2, i32 %fx)
   %h5 = call i32 @qt_h6_row(ptr %prev, i32 %w, i32 %wm1, i32 %hm1, i32 %rx0, i32 %yyp3, i32 %fx)
-  %vxy = call i32 @qt_w6_p(i32 %h0, i32 %h1, i32 %h2, i32 %h3, i32 %h4, i32 %h5, i32 %fy)
+  %vxy0 = call i32 @qt_w6_p(i32 %h0, i32 %h1, i32 %h2, i32 %h3, i32 %h4, i32 %h5, i32 %fy)
+  %vxy = call i32 @qt_clamp255(i32 %vxy0)
   ret i32 %vxy
 }
 
@@ -3563,7 +3565,8 @@ s1h_x:
   %shv3 = zext i8 %shb3 to i32
   %shv4 = zext i8 %shb4 to i32
   %shv5 = zext i8 %shb5 to i32
-  %sh_o32 = call i32 @qt_w6_p(i32 %shv0, i32 %shv1, i32 %shv2, i32 %shv3, i32 %shv4, i32 %shv5, i32 %fx)
+  %sh_o32_0 = call i32 @qt_w6_p(i32 %shv0, i32 %shv1, i32 %shv2, i32 %shv3, i32 %shv4, i32 %shv5, i32 %fx)
+  %sh_o32 = call i32 @qt_clamp255(i32 %sh_o32_0)
   %sh_o8 = trunc i32 %sh_o32 to i8
   %sh_di = add i32 %sh_dbase, %shi
   %sh_dp = getelementptr inbounds i8, ptr %dst, i32 %sh_di
@@ -3618,7 +3621,8 @@ s1v_x:
   %svv3 = zext i8 %svb3 to i32
   %svv4 = zext i8 %svb4 to i32
   %svv5 = zext i8 %svb5 to i32
-  %sv_o32 = call i32 @qt_w6_p(i32 %svv0, i32 %svv1, i32 %svv2, i32 %svv3, i32 %svv4, i32 %svv5, i32 %fy)
+  %sv_o32_0 = call i32 @qt_w6_p(i32 %svv0, i32 %svv1, i32 %svv2, i32 %svv3, i32 %svv4, i32 %svv5, i32 %fy)
+  %sv_o32 = call i32 @qt_clamp255(i32 %sv_o32_0)
   %sv_o8 = trunc i32 %sv_o32 to i8
   %sv_di = add i32 %sv_dbase, %svi
   %sv_dp = getelementptr inbounds i8, ptr %dst, i32 %sv_di
@@ -3706,7 +3710,8 @@ s2d_vx:
   %vv3 = load i32, ptr %vp3, align 4
   %vv4 = load i32, ptr %vp4, align 4
   %vv5 = load i32, ptr %vp5, align 4
-  %vout32 = call i32 @qt_w6_p(i32 %vv0, i32 %vv1, i32 %vv2, i32 %vv3, i32 %vv4, i32 %vv5, i32 %fy)
+  %vout32_0 = call i32 @qt_w6_p(i32 %vv0, i32 %vv1, i32 %vv2, i32 %vv3, i32 %vv4, i32 %vv5, i32 %fy)
+  %vout32 = call i32 @qt_clamp255(i32 %vout32_0)
   %vout8 = trunc i32 %vout32 to i8
   %vdi = add i32 %vd_base, %vi
   %vdp = getelementptr inbounds i8, ptr %dst, i32 %vdi
@@ -4719,9 +4724,15 @@ bl_x:
   %s_dw0 = add i32 %lv3, %gv
   %s_dw1 = add i32 %s_dw0, 2
   %avg_dw = lshr i32 %s_dw1, 2
+  %lv5 = mul i32 %lv, 5
+  %gv3 = mul i32 %gv, 3
+  %s_53 = add i32 %lv5, %gv3
+  %s_53r = add i32 %s_53, 4
+  %avg_53 = lshr i32 %s_53r, 3
   %sm = add i32 %lv, %gv
   %sm1 = add i32 %sm, 1
-  %avg_eq = lshr i32 %sm1, 1
+  %avg_eq0 = lshr i32 %sm1, 1
+  %avg_eq = select i1 %dw_ge2, i32 %avg_53, i32 %avg_eq0
   %avg = select i1 %dw_75, i32 %avg_dw, i32 %avg_eq
   %avg8 = trunc i32 %avg to i8
   store i8 %avg8, ptr %bp, align 1

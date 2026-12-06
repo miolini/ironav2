@@ -1277,3 +1277,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Replaced stale 8-frame `GOLDEN` (`t-4..t-8`) on `P2` frames with sliding AV2 `LAST2` (`t-4`, updated every `P2` before `B1` overwrites `LAST`, `dt_ratio=2`), cutting `-64.2 kbps` bit-exact while increasing PSNR and boosting decode speed (`+12.7 fps`).
   - Enabled 2-pass alternating joint compound MV refinement (`mv1 -> mv0`) on `P2` (`dt == 2`) in addition to `B1` (`dt == -1`) at zero decode cost, and reinvested savings into `P2 -24 / L2 -25 / L1 -33 / L0 -41`.
   - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4990.2 kbps`**, **`VMAF=60.81`**, **`SSIM=0.8711`** (first `0.871+`!), **`PSNR=28.81 dB`** (first `28.80+ dB`!), GStreamer GPU decode **`94.4 fps`** (`+34.4 fps` above `60 fps` target!), `make test` **35/35 pass**.
+
+### M117 — Exact Unclamped 7-Bit AV2 6-Tap Subpel Filter & `P2` `5/8+3/8` `COMPOUND_DISTWTD` -> **`60.98 VMAF / 28.82 dB / 73.3 fps`**!
+- **Date**: 2026-12-05
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`
+- **Summary**:
+  - Upgraded `@qt_w6_p` / `@qt_sample_hp` / `@qt_mc_copy` from 5-bit clamped to exact 7-bit (`>> 7`) AV2 `REGULAR` 6-tap subpel filters (`0.50: {4,-22,82,82,-22,4}/128`, `0.25: {2,-14,108,44,-14,2}/128`, `0.75: {2,-14,44,108,-14,2}/128`) with unclamped 2D horizontal intermediate precision and clamping only at final output.
+  - Upgraded `P2` (`dt >= 2`) compound blending in `@qt_mc_apply_ref` from `50/50` to AV2 `COMPOUND_DISTWTD` `5/8 LAST + 3/8 LAST2` (`(5*lv + 3*gv + 4) >> 3`) when `|lv - gv| <= 12` (retaining `75/25` when `|lv - gv| > 12`).
+  - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4986.2 kbps`** (`-4.0 kbps`), **`VMAF=60.98`** (`+0.17` over M116, right at `61.0`!), **`SSIM=0.8712`**, **`PSNR=28.82 dB`**, GStreamer GPU decode **`73.3 fps`**, `make test` **35/35 pass**.

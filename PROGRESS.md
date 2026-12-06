@@ -1702,3 +1702,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Upgraded `@qt_wiener_enc_plane` and `@qt_wiener_dec_plane` to signal a 1-bit `lr_en` unit enable flag (`asum >= 1`, skipping zero-tap units cleanly) and DPCM-code `(w1, w2, v1, v2)` against the previous active restoration unit's taps, while skipping redundant Wiener restoration on chroma (`root_sz != 64`) where U/V SSIM is already `0.994+`.
   - Fixed a diagonal MV refinement bug in both `@qt_me_refine` and `@qt_me_refine_comp` where vertical steps (`y_u`, `y_d`) evaluated `(%bx, %y_u/d)` instead of `(%bx2, %y_u/d)`, previously discarding horizontal improvements within the same refinement scale.
   - **Verification**: `make test` (35/35 native tests PASS); 60f 1440p GStreamer benchmark: `4943.9 kbps (-27.7 kbps at lvl=250!) | VMAF=64.605 | SSIM=0.90114 | PSNR=30.016 dB | gst_dec=85.6 fps (+3.2 fps)`.
+
+### M162 — Keyframe Anchor QP Rebalance (`I0 = qp - 65`)
+- **Date**: 2026-12-06
+- **Status**: Complete
+- **Files**: `ir/gst_ironav2.ll`
+- **Summary**:
+  - Reinvested the `56.1 kbps` headroom freed by M161 into strengthening the `I0` keyframe (`qp - 57 -> qp - 65` in `ir/gst_ironav2.ll`), sharpening both `I0` and the `GOLDEN` reference across all 29 subsequent `P2` frames.
+  - **Verification**: `make test` (35/35 native tests PASS); 60f 1440p GStreamer benchmark: **`4992.2 kbps (lvl=250) | VMAF=64.718 (+0.168 above SVT-AV1) | SSIM=0.901474 (+0.000244 all-time high) | PSNR=30.032 dB (+0.012 dB all-time high) | gst_dec=87.0 fps (+27.0 fps above target)`**.

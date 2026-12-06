@@ -9657,12 +9657,12 @@ dec_p:
 
 define internal i32 @qt_dq_scale_qstep(i32 %qstep, i32 %dq_idx, i32 %is_inter) alwaysinline {
 entry:
-  ; I0 (is_inter==0):    [4, 10, 16, 18] / 16 = [0.25x, 0.625x, 1.00x, 1.125x]
+  ; I0 (is_inter==0):    [4, 10, 16, 16] / 16 = [0.25x, 0.625x, 1.00x, 1.00x]
   ; P2/B1 (is_inter!=0): [10, 14, 16, 17] / 16 = [0.625x, 0.875x, 1.00x, 1.0625x]
   %isp = icmp ne i32 %is_inter, 0
   %w0 = select i1 %isp, i32 10, i32 4
   %w1 = select i1 %isp, i32 14, i32 10
-  %w3 = select i1 %isp, i32 17, i32 18
+  %w3 = select i1 %isp, i32 17, i32 16
   %is0 = icmp eq i32 %dq_idx, 0
   %is1 = icmp eq i32 %dq_idx, 1
   %is3 = icmp eq i32 %dq_idx, 3

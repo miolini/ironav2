@@ -1767,3 +1767,18 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
     - **PSNR**: `30.0551 dB` (`+0.0018 dB` vs M166, new all-time high)
     - **GStreamer GPU Decode**: `71.1 fps` (`+11.1 fps` above 60 fps target)
   - Verified `make test`: 35/35 native tests PASS (`test_quadtree` `139 B -> 135 B`, `MSE=0.00`).
+
+### M168 — Keyframe (`I0`) Moving-Water Delta-Q Reinvestment (`w3: 18 -> 16`, Preserving `w0 = 4` Horizon Anchor)
+- **Date**: 2026-12-06
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`
+- **Summary**:
+  - Removed the `1.125x` (`18/16`) coarsening penalty on `I0` keyframe moving-water superblocks (`idx 3: 18 -> 16` = `1.00x`) in `@qt_dq_scale_qstep` while keeping the static textured horizon anchor razor-sharp (`w0 = 4` = `0.25x`).
+  - Reinvested M167's `33.7 kbps` spare bitrate budget cleanly at `lvl=251` (`99.92%` utilization of 5000 kbps).
+  - Verified 60f 1440p GStreamer GPU benchmark (`bench_gst_fast.sh m168_i0_w3 5000`):
+    - **Bitrate**: `4995.9 kbps` (`lvl=251`, `4.1 kbps` under 5000 kbps)
+    - **VMAF (even)**: `64.746` (`+0.120` vs M167, `+0.196` above SVT-AV1 `64.55`)
+    - **SSIM**: `0.902212` (`+0.000124` vs M167, new all-time high)
+    - **PSNR**: `30.0630 dB` (`+0.0079 dB` vs M167, new all-time high)
+    - **GStreamer GPU Decode**: `74.0 fps` (`+14.0 fps` above 60 fps target)
+  - Verified `make test`: 35/35 native tests PASS.

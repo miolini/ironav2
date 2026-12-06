@@ -1782,3 +1782,18 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
     - **PSNR**: `30.0630 dB` (`+0.0079 dB` vs M167, new all-time high)
     - **GStreamer GPU Decode**: `74.0 fps` (`+14.0 fps` above 60 fps target)
   - Verified `make test`: 35/35 native tests PASS.
+
+### M169 — Inter (`P2`/`B1`) High-Variance Delta-Q Alignment (`w3: 17 -> 16`) & Redundant `dq_idx` Collapse
+- **Date**: 2026-12-06
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`
+- **Summary**:
+  - Removed the `1.0625x` (`17/16`) coarsening penalty on high-variance moving-water superblocks in inter frames (`P2`/`B1`) in `@qt_dq_scale_qstep` (`w3: 17 -> 16`, keeping `w1 = 14` to protect lower-variance water SSIM).
+  - Collapsed redundant `dq_idx = 3` emissions into `dq_idx = 2` in both `dec_i_la` and `dec_p` of `@qt_sb_tpl_dq_idx` so the adaptive 4-ary `p_dqc` CDF concentrates probability mass on the 3 distinct scale levels `{0, 1, 2}` (zero decode overhead, bit-exact savings).
+  - Verified 60f 1440p GStreamer GPU benchmark (`bench_gst_fast.sh m169_pw3_16 5000`):
+    - **Bitrate**: `4998.0 kbps` (`lvl=252`, `2.0 kbps` under 5000 kbps)
+    - **VMAF (even)**: `64.883` (`+0.137` vs M168, `+0.333` above SVT-AV1 `64.55`)
+    - **SSIM**: `0.902115`
+    - **PSNR**: `30.0831 dB` (`+0.0201 dB` vs M168, new all-time high)
+    - **GStreamer GPU Decode**: `67.4 fps` (`+7.4 fps` above 60 fps target)
+  - Verified `make test`: 35/35 native tests PASS.

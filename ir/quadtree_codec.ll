@@ -9627,7 +9627,7 @@ dec_i_la:
   %il_stat = icmp sle i32 %tsad, 10
   %il_tex  = icmp sge i32 %var, 32
   %il_stex = and i1 %il_stat, %il_tex
-  %il_r1   = select i1 %il_stat, i32 1, i32 3
+  %il_r1   = select i1 %il_stat, i32 1, i32 2
   %il_r0   = select i1 %il_stex, i32 0, i32 %il_r1
   ret i32 %il_r0
 dec_i_nola:
@@ -9648,7 +9648,7 @@ dec_p:
   %p_stex = and i1 %p_stat, %p_tex
   %p_lowv = icmp slt i32 %var, 750
   %p_hiv  = icmp sge i32 %var, 1350
-  %p_mv1  = select i1 %p_hiv, i32 3, i32 2
+  %p_mv1  = select i1 %p_hiv, i32 2, i32 2
   %p_mv0  = select i1 %p_lowv, i32 1, i32 %p_mv1
   %p_st0  = select i1 %p_stex, i32 0, i32 2
   %p_r0   = select i1 %p_stat, i32 %p_st0, i32 %p_mv0
@@ -9662,7 +9662,7 @@ entry:
   %isp = icmp ne i32 %is_inter, 0
   %w0 = select i1 %isp, i32 10, i32 4
   %w1 = select i1 %isp, i32 14, i32 10
-  %w3 = select i1 %isp, i32 17, i32 16
+  %w3 = select i1 %isp, i32 16, i32 16
   %is0 = icmp eq i32 %dq_idx, 0
   %is1 = icmp eq i32 %dq_idx, 1
   %is3 = icmp eq i32 %dq_idx, 3

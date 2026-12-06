@@ -1340,3 +1340,13 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Upgraded the Apple Metal GPU `@av2_gpu_me_16x16` coarse search in `ir/metal_gpu_runtime.ll` from `step=8` to `step=4` over `[-80..+80]` (`41×41 = 1,681` 2D search points per `16×16` block across all 19 GPU cores, zero missed fine water ripples), followed by `[-2..+2]` `step=2` and `[-1..+1]` `step=1`.
   - Widened `@qt_me_refine_comp` initial diamond step from `16` to `32` (`±16 px` refinement radius around `LAST2`/`FUTURE` scaled MVs) in `ir/quadtree_codec.ll` (100% encoder-only, zero decode overhead).
   - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4991.9 kbps`** (`lvl=242`, down 6 QP levels from M121!), **`VMAF=64.03`** (first `64.0+`!, only `0.52` below SVT-AV1's `64.55`!), **`SSIM=0.8845`** (`+0.0029` over M122, `+0.0122` over M121!), **`PSNR=29.32 dB`** (`+0.11 dB` over M122, `+0.43 dB` over M121!), GStreamer GPU decode **`91.6 fps`** (`+31.6 fps` above `60 fps` target!), `make test` **35/35 pass**.
+
+
+### M124 — Fix `P2` Compound `5/8 + 3/8` Encoder-Decoder Drift in `@qt_pick_apply_ref` -> **`64.12 VMAF / 59.73 60f-VMAF / 0.8846 SSIM / 29.32 dB / 92.7 fps`**!
+- **Date**: 2026-12-05
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`
+- **Summary**:
+  - Fixed a real encoder-decoder prediction drift bug in `@qt_pick_apply_ref` (`w_x` output loop): the encoder was writing a `50/50` blend `(lv + gv + 1) >> 1` for `P2` (`dt >= 2`) compound blocks with `|lv - gv| <= 12`, while the decoder `@qt_mc_apply_ref` (and encoder scorer `l1_x`) used `(5*lv + 3*gv + 4) >> 3`.
+  - Aligning `w_x` to `(5*lv + 3*gv + 4) >> 3` eliminated encoder-decoder drift on every `P2` compound block and lifted quality with zero decode overhead.
+  - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4991.2 kbps`** (`lvl=242`), **`VMAF (even)=64.12`** (`+0.09` over M123, only `0.43` below SVT-AV1's `64.55`!), **`VMAF (all 60f)=59.73`** (only `0.31` below SVT-AV1's `60.04`!), **`SSIM=0.8846`**, **`PSNR=29.32 dB`**, GStreamer GPU decode **`92.7 fps`** (`+32.7 fps` above `60 fps` target!), `make test` **35/35 pass**.

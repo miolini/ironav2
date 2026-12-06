@@ -5515,9 +5515,15 @@ w_x:
   %sm_dw0 = add i32 %lv_w3, %gv_w
   %sm_dw1 = add i32 %sm_dw0, 2
   %av_dw = lshr i32 %sm_dw1, 2
+  %lv_w5 = mul i32 %lv_w, 5
+  %gv_w3 = mul i32 %gv_w, 3
+  %sm_53 = add i32 %lv_w5, %gv_w3
+  %sm_53r = add i32 %sm_53, 4
+  %av_53 = lshr i32 %sm_53r, 3
   %sm_w = add i32 %lv_w, %gv_w
   %sm_w1 = add i32 %sm_w, 1
-  %av_eq = lshr i32 %sm_w1, 1
+  %av_eq0 = lshr i32 %sm_w1, 1
+  %av_eq = select i1 %dw_ge2_w, i32 %av_53, i32 %av_eq0
   %av_w = select i1 %dw_75_w, i32 %av_dw, i32 %av_eq
   %av_w8 = trunc i32 %av_w to i8
   %out8 = select i1 %is_c, i8 %av_w8, i8 %lv_w8

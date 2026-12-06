@@ -1024,6 +1024,7 @@ module {
     %c8 = arith.constant 8 : index
     %c0_i32 = arith.constant 0 : i32
     %c1_i32 = arith.constant 1 : i32
+    %c2_i32 = arith.constant 2 : i32
     %c4_i32 = arith.constant 4 : i32
     %cm4_i32 = arith.constant -4 : i32
     %c8_i32 = arith.constant 8 : i32
@@ -1034,9 +1035,64 @@ module {
 
     %bw_idx = arith.index_cast %bw : i32 to index
     %bh_idx = arith.index_cast %bh : i32 to index
-    %bw_m1 = arith.subi %bw, %c1_i32 : i32
-    %bh_m1 = arith.subi %bh, %c1_i32 : i32
-    %out_tmp = memref.alloca() : memref<4096xi8>
+    %sp_i32 = arith.addi %bw, %c2_i32 : i32
+    %sp = arith.index_cast %sp_i32 : i32 to index
+    %bw_p1 = arith.addi %bw_idx, %c1 : index
+
+    // 1-pixel border-replicated L1 buffers (max 66x66 = 4356 bytes) -> zero per-pixel clamping
+    // and direct write-back to p1_io (eliminating out_tmp + copy-back loop).
+    %p0_pad = memref.alloca() : memref<4356xi8>
+    %p1_pad = memref.alloca() : memref<4356xi8>
+
+    // Copy interior rows + left/right border replication
+    scf.for %j = %c0 to %bh_idx step %c1 {
+      %ji = arith.index_cast %j : index to i32
+      %r0_i32 = arith.muli %ji, %bw : i32
+      %r0 = arith.index_cast %r0_i32 : i32 to index
+      %y_g = arith.addi %y0, %ji : i32
+      %r1_0 = arith.muli %y_g, %w : i32
+      %r1_i32 = arith.addi %r1_0, %x0 : i32
+      %r1 = arith.index_cast %r1_i32 : i32 to index
+      %jp1 = arith.addi %j, %c1 : index
+      %dp_row = arith.muli %jp1, %sp : index
+      %dp_in = arith.addi %dp_row, %c1 : index
+      scf.for %i = %c0 to %bw_idx step %c1 {
+        %s0 = arith.addi %r0, %i : index
+        %s1 = arith.addi %r1, %i : index
+        %d = arith.addi %dp_in, %i : index
+        %v0 = memref.load %p0[%s0] : memref<4096xi8>
+        %v1 = memref.load %p1_io[%s1] : memref<16777216xi8>
+        memref.store %v0, %p0_pad[%d] : memref<4356xi8>
+        memref.store %v1, %p1_pad[%d] : memref<4356xi8>
+      }
+      // Left border = col 1, right border = col bw
+      %p0_l0 = memref.load %p0_pad[%dp_in] : memref<4356xi8>
+      %p1_l0 = memref.load %p1_pad[%dp_in] : memref<4356xi8>
+      memref.store %p0_l0, %p0_pad[%dp_row] : memref<4356xi8>
+      memref.store %p1_l0, %p1_pad[%dp_row] : memref<4356xi8>
+      %dp_last = arith.addi %dp_row, %bw_idx : index
+      %dp_rb = arith.addi %dp_row, %bw_p1 : index
+      %p0_r0 = memref.load %p0_pad[%dp_last] : memref<4356xi8>
+      %p1_r0 = memref.load %p1_pad[%dp_last] : memref<4356xi8>
+      memref.store %p0_r0, %p0_pad[%dp_rb] : memref<4356xi8>
+      memref.store %p1_r0, %p1_pad[%dp_rb] : memref<4356xi8>
+    }
+    // Top border = row 1, bottom border = row bh
+    %bot_src = arith.muli %bh_idx, %sp : index
+    %bot_dst = arith.addi %bot_src, %sp : index
+    scf.for %i = %c0 to %sp step %c1 {
+      %t_src = arith.addi %sp, %i : index
+      %t0 = memref.load %p0_pad[%t_src] : memref<4356xi8>
+      %t1 = memref.load %p1_pad[%t_src] : memref<4356xi8>
+      memref.store %t0, %p0_pad[%i] : memref<4356xi8>
+      memref.store %t1, %p1_pad[%i] : memref<4356xi8>
+      %bs = arith.addi %bot_src, %i : index
+      %bd = arith.addi %bot_dst, %i : index
+      %b0 = memref.load %p0_pad[%bs] : memref<4356xi8>
+      %b1 = memref.load %p1_pad[%bs] : memref<4356xi8>
+      memref.store %b0, %p0_pad[%bd] : memref<4356xi8>
+      memref.store %b1, %p1_pad[%bd] : memref<4356xi8>
+    }
 
     // Process 8x8 sub-blocks
     scf.for %by = %c0 to %bh_idx step %c8 {
@@ -1052,81 +1108,41 @@ module {
         %ey_idx = arith.index_cast %ey : i32 to index
         %ex_idx = arith.index_cast %ex : i32 to index
 
-        // 1. Accumulate s_gx2, s_gy2, s_gxdt, s_gydt over 8x8 sub-block (2x2 subsampled for 4x speed)
+        // 1. Accumulate s_gx2, s_gy2, s_gxdt, s_gydt over 8x8 sub-block (2x2 subsampled, zero clamping!)
         %acc:4 = scf.for %j = %by to %ey_idx step %c2
             iter_args(%sgx2 = %c0_i32, %sgy2 = %c0_i32, %sgxdt = %c0_i32, %sgydt = %c0_i32)
             -> (i32, i32, i32, i32) {
-          %ji = arith.index_cast %j : index to i32
-          %jm1_0 = arith.subi %ji, %c1_i32 : i32
-          %jp1_0 = arith.addi %ji, %c1_i32 : i32
-          %jm1_c = arith.cmpi sgt, %jm1_0, %c0_i32 : i32
-          %jp1_c = arith.cmpi slt, %jp1_0, %bh_m1 : i32
-          %jm1 = arith.select %jm1_c, %jm1_0, %c0_i32 : i32
-          %jp1 = arith.select %jp1_c, %jp1_0, %bh_m1 : i32
-          %r0 = arith.muli %ji, %bw : i32
-          %r0_u = arith.muli %jm1, %bw : i32
-          %r0_d = arith.muli %jp1, %bw : i32
-          %y_g = arith.addi %y0, %ji : i32
-          %y_u = arith.addi %y0, %jm1 : i32
-          %y_d = arith.addi %y0, %jp1 : i32
-          %r1 = arith.muli %y_g, %w : i32
-          %r1_u = arith.muli %y_u, %w : i32
-          %r1_d = arith.muli %y_d, %w : i32
+          %jp1 = arith.addi %j, %c1 : index
+          %row_c = arith.muli %jp1, %sp : index
+          %row_u = arith.subi %row_c, %sp : index
+          %row_d = arith.addi %row_c, %sp : index
 
           %row_acc:4 = scf.for %i = %bx to %ex_idx step %c2
               iter_args(%agx2 = %sgx2, %agy2 = %sgy2, %agxdt = %sgxdt, %agydt = %sgydt)
               -> (i32, i32, i32, i32) {
-            %ii = arith.index_cast %i : index to i32
-            %im1_0 = arith.subi %ii, %c1_i32 : i32
-            %ip1_0 = arith.addi %ii, %c1_i32 : i32
-            %im1_c = arith.cmpi sgt, %im1_0, %c0_i32 : i32
-            %ip1_c = arith.cmpi slt, %ip1_0, %bw_m1 : i32
-            %im1 = arith.select %im1_c, %im1_0, %c0_i32 : i32
-            %ip1 = arith.select %ip1_c, %ip1_0, %bw_m1 : i32
+            %ip1 = arith.addi %i, %c1 : index
+            %ic = arith.addi %row_c, %ip1 : index
+            %il = arith.subi %ic, %c1 : index
+            %ir = arith.addi %ic, %c1 : index
+            %iu = arith.addi %row_u, %ip1 : index
+            %id = arith.addi %row_d, %ip1 : index
 
-            // Load p0 center + 4-neighbors
-            %i0_c = arith.index_cast %r0 : i32 to index
-            %i0_ci = arith.addi %i0_c, %i : index
-            %p0_cb = memref.load %p0[%i0_ci] : memref<4096xi8>
+            %p0_cb = memref.load %p0_pad[%ic] : memref<4356xi8>
+            %p0_lb = memref.load %p0_pad[%il] : memref<4356xi8>
+            %p0_rb = memref.load %p0_pad[%ir] : memref<4356xi8>
+            %p0_ub = memref.load %p0_pad[%iu] : memref<4356xi8>
+            %p0_db = memref.load %p0_pad[%id] : memref<4356xi8>
+            %p1_cb = memref.load %p1_pad[%ic] : memref<4356xi8>
+            %p1_lb = memref.load %p1_pad[%il] : memref<4356xi8>
+            %p1_rb = memref.load %p1_pad[%ir] : memref<4356xi8>
+            %p1_ub = memref.load %p1_pad[%iu] : memref<4356xi8>
+            %p1_db = memref.load %p1_pad[%id] : memref<4356xi8>
+
             %p0_c = arith.extui %p0_cb : i8 to i32
-
-            %im1_idx = arith.index_cast %im1 : i32 to index
-            %ip1_idx = arith.index_cast %ip1 : i32 to index
-            %i0_l = arith.addi %i0_c, %im1_idx : index
-            %i0_r = arith.addi %i0_c, %ip1_idx : index
-            %p0_lb = memref.load %p0[%i0_l] : memref<4096xi8>
-            %p0_rb = memref.load %p0[%i0_r] : memref<4096xi8>
             %p0_l = arith.extui %p0_lb : i8 to i32
             %p0_r = arith.extui %p0_rb : i8 to i32
-
-            %i0_u0 = arith.index_cast %r0_u : i32 to index
-            %i0_d0 = arith.index_cast %r0_d : i32 to index
-            %i0_u = arith.addi %i0_u0, %i : index
-            %i0_d = arith.addi %i0_d0, %i : index
-            %p0_ub = memref.load %p0[%i0_u] : memref<4096xi8>
-            %p0_db = memref.load %p0[%i0_d] : memref<4096xi8>
             %p0_u = arith.extui %p0_ub : i8 to i32
             %p0_d = arith.extui %p0_db : i8 to i32
-
-            // Load p1 center + 4-neighbors
-            %x_g = arith.addi %x0, %ii : i32
-            %x_l = arith.addi %x0, %im1 : i32
-            %x_r = arith.addi %x0, %ip1 : i32
-            %i1_c = arith.addi %r1, %x_g : i32
-            %i1_l = arith.addi %r1, %x_l : i32
-            %i1_r = arith.addi %r1, %x_r : i32
-            %i1_u = arith.addi %r1_u, %x_g : i32
-            %i1_d = arith.addi %r1_d, %x_g : i32
-            %i1_cx = arith.index_cast %i1_c : i32 to index
-            %i1_lx = arith.index_cast %i1_l : i32 to index
-            %i1_rx = arith.index_cast %i1_r : i32 to index
-            %i1_ux = arith.index_cast %i1_u : i32 to index
-            %i1_dx = arith.index_cast %i1_d : i32 to index
-            %p1_cb = memref.load %p1_io[%i1_cx] : memref<16777216xi8>
-            %p1_lb = memref.load %p1_io[%i1_lx] : memref<16777216xi8>
-            %p1_rb = memref.load %p1_io[%i1_rx] : memref<16777216xi8>
-            %p1_ub = memref.load %p1_io[%i1_ux] : memref<16777216xi8>
-            %p1_db = memref.load %p1_io[%i1_dx] : memref<16777216xi8>
             %p1_c = arith.extui %p1_cb : i8 to i32
             %p1_l = arith.extui %p1_lb : i8 to i32
             %p1_r = arith.extui %p1_rb : i8 to i32
@@ -1173,126 +1189,105 @@ module {
         %vy_hi = arith.cmpi sgt, %vy1, %c4_i32 : i32
         %vy = arith.select %vy_hi, %c4_i32, %vy1 : i32
 
-        // 3. Apply OPFL refinement: (p0 + p1 + 1)/2 + (vx*(gx1-gx0) + vy*(gy1-gy0) + 8)/16
-        scf.for %j = %by to %ey_idx step %c1 {
-          %ji = arith.index_cast %j : index to i32
-          %jm1_0 = arith.subi %ji, %c1_i32 : i32
-          %jp1_0 = arith.addi %ji, %c1_i32 : i32
-          %jm1_c = arith.cmpi sgt, %jm1_0, %c0_i32 : i32
-          %jp1_c = arith.cmpi slt, %jp1_0, %bh_m1 : i32
-          %jm1 = arith.select %jm1_c, %jm1_0, %c0_i32 : i32
-          %jp1 = arith.select %jp1_c, %jp1_0, %bh_m1 : i32
-          %r0 = arith.muli %ji, %bw : i32
-          %r0_u = arith.muli %jm1, %bw : i32
-          %r0_d = arith.muli %jp1, %bw : i32
-          %y_g = arith.addi %y0, %ji : i32
-          %y_u = arith.addi %y0, %jm1 : i32
-          %y_d = arith.addi %y0, %jp1 : i32
-          %r1 = arith.muli %y_g, %w : i32
-          %r1_u = arith.muli %y_u, %w : i32
-          %r1_d = arith.muli %y_d, %w : i32
+        // 3. Apply OPFL refinement directly to p1_io (fast path when vx==0 && vy==0!)
+        %vx_z = arith.cmpi eq, %vx, %c0_i32 : i32
+        %vy_z = arith.cmpi eq, %vy, %c0_i32 : i32
+        %both_z = arith.andi %vx_z, %vy_z : i1
+        scf.if %both_z {
+          scf.for %j = %by to %ey_idx step %c1 {
+            %ji = arith.index_cast %j : index to i32
+            %y_g = arith.addi %y0, %ji : i32
+            %r1_0 = arith.muli %y_g, %w : i32
+            %r1_i32 = arith.addi %r1_0, %x0 : i32
+            %r1 = arith.index_cast %r1_i32 : i32 to index
+            %jp1 = arith.addi %j, %c1 : index
+            %row_c = arith.muli %jp1, %sp : index
+            %row_in = arith.addi %row_c, %c1 : index
+            scf.for %i = %bx to %ex_idx step %c1 {
+              %ic = arith.addi %row_in, %i : index
+              %dst = arith.addi %r1, %i : index
+              %p0_cb = memref.load %p0_pad[%ic] : memref<4356xi8>
+              %p1_cb = memref.load %p1_pad[%ic] : memref<4356xi8>
+              %p0_c = arith.extui %p0_cb : i8 to i32
+              %p1_c = arith.extui %p1_cb : i8 to i32
+              %avg0 = arith.addi %p0_c, %p1_c : i32
+              %avg1 = arith.addi %avg0, %c1_i32 : i32
+              %avg = arith.shrsi %avg1, %c1_i32 : i32
+              %val8 = arith.trunci %avg : i32 to i8
+              memref.store %val8, %p1_io[%dst] : memref<16777216xi8>
+            }
+          }
+        } else {
+          scf.for %j = %by to %ey_idx step %c1 {
+            %ji = arith.index_cast %j : index to i32
+            %y_g = arith.addi %y0, %ji : i32
+            %r1_0 = arith.muli %y_g, %w : i32
+            %r1_i32 = arith.addi %r1_0, %x0 : i32
+            %r1 = arith.index_cast %r1_i32 : i32 to index
+            %jp1 = arith.addi %j, %c1 : index
+            %row_c = arith.muli %jp1, %sp : index
+            %row_in = arith.addi %row_c, %c1 : index
+            %row_u = arith.subi %row_in, %sp : index
+            %row_d = arith.addi %row_in, %sp : index
+            scf.for %i = %bx to %ex_idx step %c1 {
+              %ic = arith.addi %row_in, %i : index
+              %il = arith.subi %ic, %c1 : index
+              %ir = arith.addi %ic, %c1 : index
+              %iu = arith.addi %row_u, %i : index
+              %id = arith.addi %row_d, %i : index
+              %dst = arith.addi %r1, %i : index
 
-          scf.for %i = %bx to %ex_idx step %c1 {
-            %ii = arith.index_cast %i : index to i32
-            %im1_0 = arith.subi %ii, %c1_i32 : i32
-            %ip1_0 = arith.addi %ii, %c1_i32 : i32
-            %im1_c = arith.cmpi sgt, %im1_0, %c0_i32 : i32
-            %ip1_c = arith.cmpi slt, %ip1_0, %bw_m1 : i32
-            %im1 = arith.select %im1_c, %im1_0, %c0_i32 : i32
-            %ip1 = arith.select %ip1_c, %ip1_0, %bw_m1 : i32
+              %p0_cb = memref.load %p0_pad[%ic] : memref<4356xi8>
+              %p0_lb = memref.load %p0_pad[%il] : memref<4356xi8>
+              %p0_rb = memref.load %p0_pad[%ir] : memref<4356xi8>
+              %p0_ub = memref.load %p0_pad[%iu] : memref<4356xi8>
+              %p0_db = memref.load %p0_pad[%id] : memref<4356xi8>
+              %p1_cb = memref.load %p1_pad[%ic] : memref<4356xi8>
+              %p1_lb = memref.load %p1_pad[%il] : memref<4356xi8>
+              %p1_rb = memref.load %p1_pad[%ir] : memref<4356xi8>
+              %p1_ub = memref.load %p1_pad[%iu] : memref<4356xi8>
+              %p1_db = memref.load %p1_pad[%id] : memref<4356xi8>
 
-            %i0_c = arith.index_cast %r0 : i32 to index
-            %i0_ci = arith.addi %i0_c, %i : index
-            %p0_cb = memref.load %p0[%i0_ci] : memref<4096xi8>
-            %p0_c = arith.extui %p0_cb : i8 to i32
-            %im1_idx = arith.index_cast %im1 : i32 to index
-            %ip1_idx = arith.index_cast %ip1 : i32 to index
-            %p0_lb = memref.load %p0[%i0_c] : memref<4096xi8>
-            %i0_l = arith.addi %i0_c, %im1_idx : index
-            %i0_r = arith.addi %i0_c, %ip1_idx : index
-            %p0_l2 = memref.load %p0[%i0_l] : memref<4096xi8>
-            %p0_r2 = memref.load %p0[%i0_r] : memref<4096xi8>
-            %p0_l = arith.extui %p0_l2 : i8 to i32
-            %p0_r = arith.extui %p0_r2 : i8 to i32
-            %i0_u0 = arith.index_cast %r0_u : i32 to index
-            %i0_d0 = arith.index_cast %r0_d : i32 to index
-            %i0_u = arith.addi %i0_u0, %i : index
-            %i0_d = arith.addi %i0_d0, %i : index
-            %p0_ub = memref.load %p0[%i0_u] : memref<4096xi8>
-            %p0_db = memref.load %p0[%i0_d] : memref<4096xi8>
-            %p0_u = arith.extui %p0_ub : i8 to i32
-            %p0_d = arith.extui %p0_db : i8 to i32
+              %p0_c = arith.extui %p0_cb : i8 to i32
+              %p0_l = arith.extui %p0_lb : i8 to i32
+              %p0_r = arith.extui %p0_rb : i8 to i32
+              %p0_u = arith.extui %p0_ub : i8 to i32
+              %p0_d = arith.extui %p0_db : i8 to i32
+              %p1_c = arith.extui %p1_cb : i8 to i32
+              %p1_l = arith.extui %p1_lb : i8 to i32
+              %p1_r = arith.extui %p1_rb : i8 to i32
+              %p1_u = arith.extui %p1_ub : i8 to i32
+              %p1_d = arith.extui %p1_db : i8 to i32
 
-            %x_g = arith.addi %x0, %ii : i32
-            %x_l = arith.addi %x0, %im1 : i32
-            %x_r = arith.addi %x0, %ip1 : i32
-            %i1_c = arith.addi %r1, %x_g : i32
-            %i1_l = arith.addi %r1, %x_l : i32
-            %i1_r = arith.addi %r1, %x_r : i32
-            %i1_u = arith.addi %r1_u, %x_g : i32
-            %i1_d = arith.addi %r1_d, %x_g : i32
-            %i1_cx = arith.index_cast %i1_c : i32 to index
-            %i1_lx = arith.index_cast %i1_l : i32 to index
-            %i1_rx = arith.index_cast %i1_r : i32 to index
-            %i1_ux = arith.index_cast %i1_u : i32 to index
-            %i1_dx = arith.index_cast %i1_d : i32 to index
-            %p1_cb = memref.load %p1_io[%i1_cx] : memref<16777216xi8>
-            %p1_lb = memref.load %p1_io[%i1_lx] : memref<16777216xi8>
-            %p1_rb = memref.load %p1_io[%i1_rx] : memref<16777216xi8>
-            %p1_ub = memref.load %p1_io[%i1_ux] : memref<16777216xi8>
-            %p1_db = memref.load %p1_io[%i1_dx] : memref<16777216xi8>
-            %p1_c = arith.extui %p1_cb : i8 to i32
-            %p1_l = arith.extui %p1_lb : i8 to i32
-            %p1_r = arith.extui %p1_rb : i8 to i32
-            %p1_u = arith.extui %p1_ub : i8 to i32
-            %p1_d = arith.extui %p1_db : i8 to i32
+              %gx0 = arith.subi %p0_r, %p0_l : i32
+              %gx1 = arith.subi %p1_r, %p1_l : i32
+              %gy0 = arith.subi %p0_d, %p0_u : i32
+              %gy1 = arith.subi %p1_d, %p1_u : i32
+              %dgx = arith.subi %gx1, %gx0 : i32
+              %dgy = arith.subi %gy1, %gy0 : i32
+              %tx = arith.muli %vx, %dgx : i32
+              %ty = arith.muli %vy, %dgy : i32
+              %ts = arith.addi %tx, %ty : i32
+              %tr = arith.addi %ts, %c8_i32 : i32
+              %del0 = arith.shrsi %tr, %c4_i32 : i32
+              %dlo = arith.cmpi slt, %del0, %cm12_i32 : i32
+              %del1 = arith.select %dlo, %cm12_i32, %del0 : i32
+              %dhi = arith.cmpi sgt, %del1, %c12_i32 : i32
+              %del = arith.select %dhi, %c12_i32, %del1 : i32
 
-            %gx0 = arith.subi %p0_r, %p0_l : i32
-            %gx1 = arith.subi %p1_r, %p1_l : i32
-            %gy0 = arith.subi %p0_d, %p0_u : i32
-            %gy1 = arith.subi %p1_d, %p1_u : i32
-            %dgx = arith.subi %gx1, %gx0 : i32
-            %dgy = arith.subi %gy1, %gy0 : i32
-            %tx = arith.muli %vx, %dgx : i32
-            %ty = arith.muli %vy, %dgy : i32
-            %ts = arith.addi %tx, %ty : i32
-            %tr = arith.addi %ts, %c8_i32 : i32
-            %del0 = arith.shrsi %tr, %c4_i32 : i32
-            %dlo = arith.cmpi slt, %del0, %cm12_i32 : i32
-            %del1 = arith.select %dlo, %cm12_i32, %del0 : i32
-            %dhi = arith.cmpi sgt, %del1, %c12_i32 : i32
-            %del = arith.select %dhi, %c12_i32, %del1 : i32
-
-            %avg0 = arith.addi %p0_c, %p1_c : i32
-            %avg1 = arith.addi %avg0, %c1_i32 : i32
-            %avg = arith.shrsi %avg1, %c1_i32 : i32
-            %val0 = arith.addi %avg, %del : i32
-            %vlo = arith.cmpi slt, %val0, %c0_i32 : i32
-            %val1 = arith.select %vlo, %c0_i32, %val0 : i32
-            %vhi = arith.cmpi sgt, %val1, %c255_i32 : i32
-            %val = arith.select %vhi, %c255_i32, %val1 : i32
-            %val8 = arith.trunci %val : i32 to i8
-            memref.store %val8, %out_tmp[%i0_ci] : memref<4096xi8>
+              %avg0 = arith.addi %p0_c, %p1_c : i32
+              %avg1 = arith.addi %avg0, %c1_i32 : i32
+              %avg = arith.shrsi %avg1, %c1_i32 : i32
+              %val0 = arith.addi %avg, %del : i32
+              %vlo = arith.cmpi slt, %val0, %c0_i32 : i32
+              %val1 = arith.select %vlo, %c0_i32, %val0 : i32
+              %vhi = arith.cmpi sgt, %val1, %c255_i32 : i32
+              %val = arith.select %vhi, %c255_i32, %val1 : i32
+              %val8 = arith.trunci %val : i32 to i8
+              memref.store %val8, %p1_io[%dst] : memref<16777216xi8>
+            }
           }
         }
-      }
-    }
-
-    // Copy refined block back to p1_io
-    scf.for %j = %c0 to %bh_idx step %c1 {
-      %ji = arith.index_cast %j : index to i32
-      %r0 = arith.muli %ji, %bw : i32
-      %r0_idx = arith.index_cast %r0 : i32 to index
-      %y_g = arith.addi %y0, %ji : i32
-      %r1 = arith.muli %y_g, %w : i32
-      scf.for %i = %c0 to %bw_idx step %c1 {
-        %ii = arith.index_cast %i : index to i32
-        %src_i = arith.addi %r0_idx, %i : index
-        %v = memref.load %out_tmp[%src_i] : memref<4096xi8>
-        %x_g = arith.addi %x0, %ii : i32
-        %dst_i32 = arith.addi %r1, %x_g : i32
-        %dst_i = arith.index_cast %dst_i32 : i32 to index
-        memref.store %v, %p1_io[%dst_i] : memref<16777216xi8>
       }
     }
     return

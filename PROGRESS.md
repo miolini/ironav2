@@ -1851,3 +1851,14 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
     - **Quality**: `SSIM=0.905689`, `PSNR=30.2367 dB`, `VMAF_all60=61.644`, `VMAF_even=64.569`
     - **GStreamer GPU decode (5-run median)**: `90.2 fps` (peak `95.0 fps`)
   - Verified `make verify && make test`: all 75 `.ll` + 11 `.mlir` verified, 35/35 native tests PASS.
+
+### M174 — Border-Padded Zero-Clamp MLIR OPFL with `vx==0 && vy==0` Fast Path (`mlir/inter_pred.mlir`) — `99.5 fps` (`+43.2%`) GStreamer GPU Decode!
+- **Date**: 2026-12-06
+- **Status**: Complete
+- **Files**: `mlir/inter_pred.mlir`
+- **Summary**:
+  - Rewrote `@av2_inter_opfl_block_u8` in `mlir/inter_pred.mlir` using two 1-pixel border-replicated L1-resident buffers (`memref<4356xi8>` for `p0_pad` and `p1_pad`), eliminating all per-pixel `cmpi`/`select` boundary clamping, all strided `p1_io` neighbor address calculations, the intermediate `out_tmp` buffer, and the final copy-back loop.
+  - Added a bit-exact `vx == 0 && vy == 0` fast path that skips all 8 neighbor gradient loads and emits a direct stride-1 `(p0 + p1 + 1) >> 1` loop (auto-vectorized by LLVM to NEON).
+  - Verified 100% bit-exactness on 5f 1440p (`171,485 B`, `VMAF=65.142342`, `SSIM=0.917717`, `PSNR=30.776316`), 35/35 native tests (`make verify && make test`), and 5-run median GStreamer Apple Metal GPU decode (`ironav2dec threads=8 gpu-accel=true ! fakesink sync=false`, 2560x1440 60f):
+    - On M173 MP4: **`99.5 fps`** (`[95.7, 97.3, 99.5, 100.7, 101.9] fps`, **`+43.2%`** vs `69.5 fps` M171 baseline!)
+    - On M171 MP4: **`94.8 fps`** (peak `97.4 fps`, **`+36.5%`** vs `69.5 fps` M171 baseline!)

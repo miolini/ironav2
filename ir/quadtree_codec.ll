@@ -39,7 +39,7 @@
 ;  17: %Av2Txb8Cdfs txb_hf_cdf (dedicated 8x8 context-adaptive Level-Map TXB for sparse HR band)
 ;  18: [9 x i16] mv_class_r1_cdf (dedicated 8-ary AV2 MV_CLASS for ref1 delta MVs)
 ;  19: %Av2Txb8Cdfs txb_vb_cdf (dedicated 8x8 context-adaptive Level-Map TXB for VB band)
-%QtCdfBank = type { [7 x [3 x i16]], [7 x [7 x i16]], [3 x i16], [3 x i16], [3 x i16], [3 x i16], [3 x i16], [6 x i16], [3 x i16], %Av2TxbCdfs, [4 x i16], [5 x i16], [5 x i16], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [9 x i16], %Av2Txb8Cdfs, [9 x i16], %Av2Txb8Cdfs, [2 x [9 x i16]], [4 x [3 x i16]] }
+%QtCdfBank = type { [7 x [3 x i16]], [7 x [7 x i16]], [3 x i16], [3 x i16], [3 x i16], [5 x [3 x i16]], [3 x i16], [6 x i16], [2 x [3 x i16]], %Av2TxbCdfs, [3 x [4 x i16]], [5 x i16], [5 x i16], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [9 x i16], %Av2Txb8Cdfs, [9 x i16], %Av2Txb8Cdfs, [2 x [9 x i16]], [4 x [3 x i16]], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs }
 
 ; AV2 Section 7.21 primary_ref_frame per-tile temporal CDF persistence caches
 ; Separate encoder/decoder & Luma/Chroma banks: [2 (P2=0, B1=1) x 32 (tile_idx=(y0>>6)&31)]
@@ -134,6 +134,34 @@ entry:
   ret i32 %r
 }
 
+define internal ptr @qt_hr_cdf(ptr %bank, i32 %bw, i32 %bh) alwaysinline {
+entry:
+  %gt = icmp sgt i32 %bw, %bh
+  %mx = select i1 %gt, i32 %bw, i32 %bh
+  %is64 = icmp sge i32 %mx, 64
+  %is32 = icmp sge i32 %mx, 32
+  %is16 = icmp sge i32 %mx, 16
+  %is8  = icmp sge i32 %mx, 8
+  %c3 = select i1 %is8,  i32 3, i32 4
+  %c2 = select i1 %is16, i32 2, i32 %c3
+  %c1 = select i1 %is32, i32 1, i32 %c2
+  %c0 = select i1 %is64, i32 0, i32 %c1
+  %p = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 5, i32 %c0, i32 0
+  ret ptr %p
+}
+
+define internal ptr @qt_rm_cdf(ptr %bank, i32 %bw, i32 %bh) alwaysinline {
+entry:
+  %gt = icmp sgt i32 %bw, %bh
+  %mx = select i1 %gt, i32 %bw, i32 %bh
+  %is64 = icmp sge i32 %mx, 64
+  %is32 = icmp sge i32 %mx, 32
+  %c1 = select i1 %is32, i32 1, i32 2
+  %c0 = select i1 %is64, i32 0, i32 %c1
+  %p = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 10, i32 %c0, i32 0
+  ret ptr %p
+}
+
 define internal void @qt_cdf_init(ptr %bank) {
 entry:
   br label %dl
@@ -191,12 +219,15 @@ rest:
   store i16 0, ptr %mg1, align 2
   store i16 0, ptr %mg2, align 2
 
-  %hr0 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 5, i32 0
-  %hr1 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 5, i32 1
-  %hr2 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 5, i32 2
-  store i16 16384, ptr %hr0, align 2
-  store i16 0, ptr %hr1, align 2
-  store i16 0, ptr %hr2, align 2
+  br label %hri_l
+hri_l:
+  %hri = phi i32 [ 0, %rest ], [ %hrin, %hri_l ]
+  %phr_i = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 5, i32 %hri
+  store [3 x i16] [i16 16384, i16 0, i16 0], ptr %phr_i, align 2
+  %hrin = add i32 %hri, 1
+  %hric = icmp slt i32 %hrin, 5
+  br i1 %hric, label %hri_l, label %hri_done
+hri_done:
 
   %hf0 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 6, i32 0
   %hf1 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 6, i32 1
@@ -218,22 +249,18 @@ rest:
   store i16 0,     ptr %im4, align 2
   store i16 0,     ptr %im5, align 2
 
-  %hf2_0 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 8, i32 0
-  %hf2_1 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 8, i32 1
-  %hf2_2 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 8, i32 2
-  store i16 28672, ptr %hf2_0, align 2
-  store i16 0, ptr %hf2_1, align 2
-  store i16 0, ptr %hf2_2, align 2
+  %hf2_a = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 8, i32 0
+  %hf2_b = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 8, i32 1
+  store [3 x i16] [i16 28672, i16 0, i16 0], ptr %hf2_a, align 2
+  store [3 x i16] [i16 28672, i16 0, i16 0], ptr %hf2_b, align 2
   %p_hftxb_init = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 9
   call void @av2_txb_cdfs_init(ptr %p_hftxb_init)
-  %rm0 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 10, i32 0
-  %rm1 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 10, i32 1
-  %rm2 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 10, i32 2
-  %rm3 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 10, i32 3
-  store i16 20480, ptr %rm0, align 2
-  store i16 10240, ptr %rm1, align 2
-  store i16 0, ptr %rm2, align 2
-  store i16 0, ptr %rm3, align 2
+  %rm_a = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 10, i32 0
+  %rm_b = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 10, i32 1
+  %rm_c = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 10, i32 2
+  store [4 x i16] [i16 20480, i16 10240, i16 0, i16 0], ptr %rm_a, align 2
+  store [4 x i16] [i16 20480, i16 10240, i16 0, i16 0], ptr %rm_b, align 2
+  store [4 x i16] [i16 20480, i16 10240, i16 0, i16 0], ptr %rm_c, align 2
   %mj0 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 11, i32 0
   %mj1 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 11, i32 1
   %mj2 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 11, i32 2
@@ -280,6 +307,12 @@ rest:
   store [3 x i16] [i16 16384, i16 0, i16 0], ptr %p_ms1, align 2
   store [3 x i16] [i16 16384, i16 0, i16 0], ptr %p_ms2, align 2
   store [3 x i16] [i16 16384, i16 0, i16 0], ptr %p_ms3, align 2
+  %p_t16_tl = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 22
+  call void @av2_txb8_cdfs_init(ptr %p_t16_tl, i32 1)
+  %p_t16_hr = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 23
+  call void @av2_txb8_cdfs_init(ptr %p_t16_hr, i32 1)
+  %p_t16_vb = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 24
+  call void @av2_txb8_cdfs_init(ptr %p_t16_vb, i32 1)
   ret void
 }
 
@@ -1337,7 +1370,7 @@ dct32x64_emit:
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 1, ptr %p_hr_cdf, i32 1)
   br label %dct32x64_run
 dct32x64_run:
-  %p_hr32x64 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 5
+  %p_hr32x64 = call ptr @qt_hr_cdf(ptr %bank, i32 32, i32 32)
   %y32x64_b = add i32 %y, 32
   call void @qt_enc_leaf_dct(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %p_hr32x64, ptr %src, ptr %rec, i32 %w, i32 %x, i32 %y,        i32 32, i32 32, i32 %qstep)
   call void @qt_enc_leaf_dct(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %p_hr32x64, ptr %src, ptr %rec, i32 %w, i32 %x, i32 %y32x64_b, i32 32, i32 32, i32 %qstep)
@@ -1350,7 +1383,7 @@ dct16x32_emit:
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 1, ptr %p_hr_cdf, i32 1)
   br label %dct16x32_run
 dct16x32_run:
-  %p_hr16x32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 5
+  %p_hr16x32 = call ptr @qt_hr_cdf(ptr %bank, i32 16, i32 16)
   %y16x32_b = add i32 %y, 16
   call void @qt_enc_leaf_dct(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %p_hr16x32, ptr %src, ptr %rec, i32 %w, i32 %x, i32 %y,        i32 16, i32 16, i32 %qstep)
   call void @qt_enc_leaf_dct(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %p_hr16x32, ptr %src, ptr %rec, i32 %w, i32 %x, i32 %y16x32_b, i32 16, i32 16, i32 %qstep)
@@ -1363,7 +1396,7 @@ dct64x32_emit:
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 1, ptr %p_hr_cdf, i32 1)
   br label %dct64x32_run
 dct64x32_run:
-  %p_hr64x32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 5
+  %p_hr64x32 = call ptr @qt_hr_cdf(ptr %bank, i32 32, i32 32)
   %x64x32_r = add i32 %x, 32
   call void @qt_enc_leaf_dct(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %p_hr64x32, ptr %src, ptr %rec, i32 %w, i32 %x,        i32 %y, i32 32, i32 32, i32 %qstep)
   call void @qt_enc_leaf_dct(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %p_hr64x32, ptr %src, ptr %rec, i32 %w, i32 %x64x32_r, i32 %y, i32 32, i32 32, i32 %qstep)
@@ -1376,7 +1409,7 @@ dct32x16_emit:
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 1, ptr %p_hr_cdf, i32 1)
   br label %dct32x16_run
 dct32x16_run:
-  %p_hr32x16 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 5
+  %p_hr32x16 = call ptr @qt_hr_cdf(ptr %bank, i32 16, i32 16)
   %x32x16_r = add i32 %x, 16
   call void @qt_enc_leaf_dct(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %p_hr32x16, ptr %src, ptr %rec, i32 %w, i32 %x,        i32 %y, i32 16, i32 16, i32 %qstep)
   call void @qt_enc_leaf_dct(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %p_hr32x16, ptr %src, ptr %rec, i32 %w, i32 %x32x16_r, i32 %y, i32 16, i32 16, i32 %qstep)
@@ -1389,7 +1422,7 @@ dct64_emit_outer:
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 1, ptr %p_hr_cdf, i32 1)
   br label %dct64_run4
 dct64_run4:
-  %p_hr64q = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 5
+  %p_hr64q = call ptr @qt_hr_cdf(ptr %bank, i32 32, i32 32)
   %x64_32 = add i32 %x, 32
   %y64_32 = add i32 %y, 32
   call void @qt_enc_leaf_dct(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %p_hr64q, ptr %src, ptr %rec, i32 %w, i32 %x,      i32 %y,      i32 32, i32 32, i32 %qstep)
@@ -1674,7 +1707,7 @@ z32_emit1:
   br label %e32_ent
 e32_ent:
   %p_txb8_e32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 13
-  %p_hf2_32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 8
+  %p_hf2_32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 8, i32 0, i32 0
   %has_hf2_32 = icmp ne i32 %hf8_sx, 0
   %hf2_32_s = zext i1 %has_hf2_32 to i32
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %hf2_32_s, ptr %p_hf2_32, i32 1)
@@ -1933,16 +1966,16 @@ p16_hs_ye:
   %hs16yc = icmp slt i32 %hs16jn, 8
   br i1 %hs16yc, label %p16_hs_y, label %e16_inv
 e16_inv:
-  %p_txb8_e16 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 13
+  %p_txb8_e16 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 22
   call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q16_8, ptr %p_txb8_e16, i32 0)
-  %p_hf2_16 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 8
+  %p_hf2_16 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 8, i32 1, i32 0
   %has_hf2_16 = icmp ne i32 %hf16_sx, 0
   %hf2_16_s = zext i1 %has_hf2_16 to i32
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %hf2_16_s, ptr %p_hf2_16, i32 1)
   br i1 %has_hf2_16, label %e16_hf2, label %e16_dq
 e16_hf2:
-  %p_txbhf_e16 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 17
-  %p_txbvb_e16 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 19
+  %p_txbhf_e16 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 23
+  %p_txbvb_e16 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 24
   call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q16_hr, ptr %p_txbhf_e16, i32 0)
   call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q16_vb, ptr %p_txbvb_e16, i32 0)
   br label %e16_dq
@@ -2288,7 +2321,7 @@ dchk16x32:
   br i1 %is16x32_d, label %dec16x32_2x16, label %dec4
 
 dec32x64_2x32:
-  %p_dhr32x64 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 5
+  %p_dhr32x64 = call ptr @qt_hr_cdf(ptr %bank, i32 32, i32 32)
   %dy32x64_b = add i32 %y, 32
   %d32x64_hr0 = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_dhr32x64, i32 1)
   %d32x64_nz0 = icmp ne i32 %d32x64_hr0, 0
@@ -2307,7 +2340,7 @@ d32x64_done:
   ret void
 
 dec16x32_2x16:
-  %p_dhr16x32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 5
+  %p_dhr16x32 = call ptr @qt_hr_cdf(ptr %bank, i32 16, i32 16)
   %dy16x32_b = add i32 %y, 16
   %d16x32_hr0 = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_dhr16x32, i32 1)
   %d16x32_nz0 = icmp ne i32 %d16x32_hr0, 0
@@ -2326,7 +2359,7 @@ d16x32_done:
   ret void
 
 dec64x32_2x32:
-  %p_dhr64x32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 5
+  %p_dhr64x32 = call ptr @qt_hr_cdf(ptr %bank, i32 32, i32 32)
   %dx64x32_r = add i32 %x, 32
   %d64x32_hr0 = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_dhr64x32, i32 1)
   %d64x32_nz0 = icmp ne i32 %d64x32_hr0, 0
@@ -2345,7 +2378,7 @@ d64x32_done:
   ret void
 
 dec32x16_2x16:
-  %p_dhr32x16 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 5
+  %p_dhr32x16 = call ptr @qt_hr_cdf(ptr %bank, i32 16, i32 16)
   %dx32x16_r = add i32 %x, 16
   %d32x16_hr0 = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_dhr32x16, i32 1)
   %d32x16_nz0 = icmp ne i32 %d32x16_hr0, 0
@@ -2364,7 +2397,7 @@ d32x16_done:
   ret void
 
 dec64_4x32:
-  %p_dhr64q = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 5
+  %p_dhr64q = call ptr @qt_hr_cdf(ptr %bank, i32 32, i32 32)
   %dx64_32 = add i32 %x, 32
   %dy64_32 = add i32 %y, 32
   %d64_hr0 = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_dhr64q, i32 1)
@@ -2404,7 +2437,7 @@ dec32:
   %dq32_d   = alloca [1024 x i32], align 16
   %ir32_d   = alloca [1024 x i32], align 16
   %p_txb8_d32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 13
-  %p_dhf2_32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 8
+  %p_dhf2_32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 8, i32 0, i32 0
   %dhf2_32 = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_dhf2_32, i32 1)
   %dhas_hf2_32 = icmp ne i32 %dhf2_32, 0
   %dtl32_nhf = xor i1 %dhas_hf2_32, true
@@ -2573,15 +2606,15 @@ dec16:
   %q16      = alloca [256 x i32], align 16
   %dq16     = alloca [256 x i32], align 16
   %ir16     = alloca [256 x i32], align 16
-  %p_txb8_d16 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 13
+  %p_txb8_d16 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 22
   call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q16_8_d, ptr %p_txb8_d16, i32 0)
-  %p_dhf2_16 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 8
+  %p_dhf2_16 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 8, i32 1, i32 0
   %dhf2_16 = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_dhf2_16, i32 1)
   %dhas_hf2_16 = icmp ne i32 %dhf2_16, 0
   br i1 %dhas_hf2_16, label %dec16_hf2, label %dec16_z2
 dec16_hf2:
-  %p_txbhf_d16 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 17
-  %p_txbvb_d16 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 19
+  %p_txbhf_d16 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 23
+  %p_txbvb_d16 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 24
   call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q16_hr_d, ptr %p_txbhf_d16, i32 0)
   call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q16_vb_d, ptr %p_txbvb_d16, i32 0)
   br label %dec16_unpack
@@ -4774,7 +4807,7 @@ do_gold:
   %dmx1_p = alloca i32, align 4
   %dmy1_p = alloca i32, align 4
   %rm = call i32 @qt_pick_apply_ref(ptr %src, ptr %prev, ptr %gold, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy, i32 %dt, i32 %lam_mv, ptr %dmx1_p, ptr %dmy1_p)
-  %p_rm = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 10
+  %p_rm = call ptr @qt_rm_cdf(ptr %bank, i32 %bw, i32 %bh)
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %rm, ptr %p_rm, i32 2)
   %rm_nz = icmp ne i32 %rm, 0
   br i1 %rm_nz, label %enc_dm1, label %store_grid
@@ -4805,7 +4838,7 @@ store_grid:
   %yr_e = add i32 %y, %y2_e
   call void @qt_mvgrid_store(ptr %mv_grid, i32 %gw, i32 %gh, i32 %x,    i32 %y,    i32 %gsz_e, i32 %mvx, i32 %mvy, i32 %st_rm, i32 %st_gmx, i32 %st_gmy)
   call void @qt_mvgrid_store(ptr %mv_grid, i32 %gw, i32 %gh, i32 %xr_e, i32 %yr_e, i32 %gsz_e, i32 %mvx, i32 %mvy, i32 %st_rm, i32 %st_gmx, i32 %st_gmy)
-  %p_hr = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 5
+  %p_hr = call ptr @qt_hr_cdf(ptr %bank, i32 %bw, i32 %bh)
   call void @qt_enc_leaf_dct(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %p_hr, ptr %src, ptr %ref_io, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %qstep)
   ret void
 }
@@ -4833,7 +4866,7 @@ entry:
   %has_g = icmp ne ptr %gold, null
   br i1 %has_g, label %do_gold, label %do_single
 do_gold:
-  %p_rm = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 10
+  %p_rm = call ptr @qt_rm_cdf(ptr %bank, i32 %bw, i32 %bh)
   %rm = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_rm, i32 2)
   %rm_nz = icmp ne i32 %rm, 0
   br i1 %rm_nz, label %dec_dm1, label %apply_ref
@@ -4871,7 +4904,7 @@ store_grid:
   %yr_e = add i32 %y, %y2_e
   call void @qt_mvgrid_store(ptr %mv_grid, i32 %gw, i32 %gh, i32 %x,    i32 %y,    i32 %gsz_e, i32 %mvx, i32 %mvy, i32 %st_rm, i32 %st_gmx, i32 %st_gmy)
   call void @qt_mvgrid_store(ptr %mv_grid, i32 %gw, i32 %gh, i32 %xr_e, i32 %yr_e, i32 %gsz_e, i32 %mvx, i32 %mvy, i32 %st_rm, i32 %st_gmx, i32 %st_gmy)
-  %p_hr = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 5
+  %p_hr = call ptr @qt_hr_cdf(ptr %bank, i32 %bw, i32 %bh)
   %hr = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_hr, i32 1)
   %has_res = icmp ne i32 %hr, 0
   br i1 %has_res, label %dec_res, label %done
@@ -5146,7 +5179,7 @@ pure_chroma_mc:
   %has_g0c = icmp ne ptr %gold, null
   %crm0 = select i1 %has_g0c, i32 %crm0_r, i32 0
   call void @qt_mc_apply_ref(ptr %prev, ptr %gold, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx0, i32 %mvy0, i32 %cgx0_r, i32 %cgy0_r, i32 %crm0, i32 %dt)
-  %p_hr0c = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 5
+  %p_hr0c = call ptr @qt_hr_cdf(ptr %bank, i32 %bw, i32 %bh)
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 0, ptr %p_hr0c, i32 1)
   ret void
 pure_luma_mv:
@@ -5169,13 +5202,13 @@ pure_luma_mv:
   %has_g0 = icmp ne ptr %gold, null
   br i1 %has_g0, label %pure_rm, label %pure_mc
 pure_rm:
-  %p_rm0 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 10
+  %p_rm0 = call ptr @qt_rm_cdf(ptr %bank, i32 %bw, i32 %bh)
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 0, ptr %p_rm0, i32 2)
   br label %pure_mc
 pure_mc:
   call void @qt_mc_copy(ptr %prev, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx0, i32 %mvy0)
   call void @qt_obmc_blend(ptr %prev, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx0, i32 %mvy0, i32 %plm_x0, i32 %plm_y0, i32 %ptm_x0, i32 %ptm_y0)
-  %p_hr0 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 5
+  %p_hr0 = call ptr @qt_hr_cdf(ptr %bank, i32 %bw, i32 %bh)
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 0, ptr %p_hr0, i32 1)
   ret void
 
@@ -5297,7 +5330,7 @@ enc_dual_mvs:
   %p_mj1 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 11
   call void @qt_enc_mv_pair(ptr %enc, ptr %bank, ptr %p_mj1, i32 %dmx1, i32 %dmy1)
   call void @qt_set_mv(ptr %last_mv, ptr %top_mv, i32 %w, i32 %x, i32 %bw, i32 %fmvx1, i32 %fmvy1)
-  %p_rm1 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 10
+  %p_rm1 = call ptr @qt_rm_cdf(ptr %bank, i32 %bw, i32 %bh)
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %rm1, ptr %p_rm1, i32 2)
   %rm1_nz = icmp ne i32 %rm1, 0
   br i1 %rm1_nz, label %enc_ref1_mv, label %st_r0_only
@@ -5330,7 +5363,7 @@ res_single_ref:
   call void @qt_obmc_blend(ptr %prev, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx1, i32 %mvy1, i32 %rlm_x0, i32 %rlm_y0, i32 %rtm_x0, i32 %rtm_y0)
   br label %res_dct_go
 res_dct_go:
-  %p_hr1 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 5
+  %p_hr1 = call ptr @qt_hr_cdf(ptr %bank, i32 %bw, i32 %bh)
   call void @qt_enc_leaf_dct(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %p_hr1, ptr %src, ptr %ref_io, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %qstep)
   ret void
 
@@ -5578,7 +5611,7 @@ dec_luma_mc:
   %has_gd = icmp ne ptr %gold, null
   br i1 %has_gd, label %dec_dual_ref, label %dec_single_ref
 dec_dual_ref:
-  %p_rmd = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 10
+  %p_rmd = call ptr @qt_rm_cdf(ptr %bank, i32 %bw, i32 %bh)
   %rmd = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_rmd, i32 2)
   %rmd_nz = icmp ne i32 %rmd, 0
   br i1 %rmd_nz, label %dec_ref1_mv, label %dec_ref0_only
@@ -5610,7 +5643,7 @@ dec_single_ref:
   call void @qt_obmc_blend(ptr %prev, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy, i32 %dlm_x0, i32 %dlm_y0, i32 %dtm_x0, i32 %dtm_y0)
   br label %dec_hr_go
 dec_hr_go:
-  %p_hr = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 5
+  %p_hr = call ptr @qt_hr_cdf(ptr %bank, i32 %bw, i32 %bh)
   %hr = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_hr, i32 1)
   %has_r = icmp ne i32 %hr, 0
   br i1 %has_r, label %run_dct, label %ret_now

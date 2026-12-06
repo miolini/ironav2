@@ -1241,3 +1241,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Added separate X vs Y `MV_CLASS` and `MV_SIGN` CDFs for both `ref0` and `ref1` in `@qt_enc_mv_pair` / `@qt_dec_mv_pair`: **`-8.8 kbps` bit-exact**.
   - Reinvested `-28.9 kbps` bit-exact savings into `P2 -22` in `ir/gst_ironav2.ll`.
   - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4998.5 kbps`**, **`VMAF=60.51`** (`+0.20`), **`SSIM=0.8700`** (first `0.870+` SSIM!), **`PSNR=28.75 dB`**, GStreamer GPU decode **`67.2 fps`**, `make test` **35/35 pass**.
+
+### M113 — Size-Dependent `has_res[5]`, `has_hf2[2]`, `ref_mode[3]` & Separated `dct16` TXB Banks -> **`60.72 VMAF / 70.6 fps`**!
+- **Date**: 2026-12-05
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`, `ir/gst_ironav2.ll`
+- **Summary**:
+  - Separated `has_res` by block size (`64/32/16/8/4`), `has_hf2` by transform size (`dct32` vs `dct16`), `ref_mode` by block size (`64/32/<=16`), and gave `dct16` dedicated `TL/HR/VB` TXB8 CDF banks persisting via `primary_ref_frame`: **`-32.4 kbps` bit-exact**.
+  - Reinvested into `P2 -23` in `ir/gst_ironav2.ll`.
+  - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4990.4 kbps`**, **`VMAF=60.72`** (`+0.21`), **`SSIM=0.8704`**, **`PSNR=28.76 dB`**, GStreamer GPU decode **`70.6 fps`** (`+10.6 fps` above `60 fps` target).

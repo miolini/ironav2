@@ -4434,11 +4434,13 @@ xl_e:
   %xc = icmp slt i32 %in, %bw
   br i1 %xc, label %xl, label %ye
 ye:
-  %jn = add i32 %j, %st
+  %jn = add i32 %j, 1
   %yc = icmp slt i32 %jn, %bh
   br i1 %yc, label %yl, label %done
 done:
-  ret i32 %sad_x
+  %sad_h = lshr i32 %sad_x, 1
+  %sad_out = select i1 %big, i32 %sad_h, i32 %sad_x
+  ret i32 %sad_out
 }
 
 ; Exact 1x1 unsubsampled SAD for final quarter-pel ME polish (zero aliasing on fine water ripples)
@@ -4886,11 +4888,13 @@ xl_e:
   %xc = icmp slt i32 %in, %bw
   br i1 %xc, label %xl, label %ye
 ye:
-  %jn = add i32 %j, %st
+  %jn = add i32 %j, 1
   %yc = icmp slt i32 %jn, %bh
   br i1 %yc, label %yl, label %done
 done:
-  ret i32 %sad_x
+  %sad_h = lshr i32 %sad_x, 1
+  %sad_out = select i1 %big, i32 %sad_h, i32 %sad_x
+  ret i32 %sad_out
 }
 
 ; Joint Compound MV Refinement (step = 8, 4, 2, 1 qpel) minimizing |src - (lbuf + gold(mv1))/2| + mv_cost
@@ -7227,7 +7231,7 @@ l0_x:
   %vs0 = zext i8 %bs0 to i32
   %vr0 = zext i8 %br0 to i32
   %d0 = sub i32 %vs0, %vr0
-  %ad0 = call i32 @qt_abs(i32 %d0)
+  %ad0 = mul i32 %d0, %d0
   %s0_n = add i32 %s0, %ad0
   %x0n = add i32 %x0, 1
   %x0c = icmp slt i32 %x0n, %bw
@@ -7302,7 +7306,7 @@ l1_x:
   %vg1 = zext i8 %bg1 to i32
   %vl1 = zext i8 %bl1 to i32
   %dg = sub i32 %vs1, %vg1
-  %adg = call i32 @qt_abs(i32 %dg)
+  %adg = mul i32 %dg, %dg
   %s1_n = add i32 %s1, %adg
   %dw_ge2_p = icmp sge i32 %dt, 2
   %d_lg_p = sub i32 %vl1, %vg1
@@ -7324,7 +7328,7 @@ l1_x:
   %vc_eq = select i1 %dw_ge2_p, i32 %vc_53, i32 %vc_eq0
   %vc = select i1 %dw_75_p, i32 %vc_dw, i32 %vc_eq
   %dc = sub i32 %vs1, %vc
-  %adc = call i32 @qt_abs(i32 %dc)
+  %adc = mul i32 %dc, %dc
   %s2_n = add i32 %s2, %adc
   %x1n = add i32 %x1, 1
   %x1c = icmp slt i32 %x1n, %bw
@@ -7336,8 +7340,10 @@ l1_ye:
   %y1c = icmp slt i32 %y1n, %bh
   br i1 %y1c, label %l1_y, label %choose
 choose:
-  %mvc1 = call i32 @qt_mv_cost(i32 %gmvx, i32 %gmvy, i32 %pmvx1, i32 %pmvy1, i32 %lam_mv)
-  %bias0 = shl i32 %bw, 1
+  %mvc1_0 = call i32 @qt_mv_cost(i32 %gmvx, i32 %gmvy, i32 %pmvx1, i32 %pmvy1, i32 %lam_mv)
+  %mvc1 = shl i32 %mvc1_0, 4
+  %area_r = mul i32 %bw, %bh
+  %bias0 = shl i32 %area_r, 1
   %bias = add i32 %bias0, %mvc1
   %s1_b = add i32 %s1_e, %bias
   %s2_b = add i32 %s2_e, %bias
@@ -7389,7 +7395,7 @@ l2_x:
   %vg2 = zext i8 %bg2 to i32
   %vl2 = zext i8 %bl2 to i32
   %dg2 = sub i32 %vs2, %vg2
-  %adg2 = call i32 @qt_abs(i32 %dg2)
+  %adg2 = mul i32 %dg2, %dg2
   %s3_n = add i32 %s3, %adg2
   %d_ll2 = sub i32 %vl2, %vg2
   %ad_ll2 = call i32 @qt_abs(i32 %d_ll2)
@@ -7405,7 +7411,7 @@ l2_x:
   %vc2_53 = lshr i32 %ll2_53_1, 3
   %vc2 = select i1 %use_75_2, i32 %vc2_dw, i32 %vc2_53
   %dc2 = sub i32 %vs2, %vc2
-  %adc2 = call i32 @qt_abs(i32 %dc2)
+  %adc2 = mul i32 %dc2, %dc2
   %s4_n = add i32 %s4, %adc2
   %x2n = add i32 %x2, 1
   %x2c = icmp slt i32 %x2n, %bw
@@ -7417,7 +7423,8 @@ l2_ye:
   %y2c = icmp slt i32 %y2n, %bh
   br i1 %y2c, label %l2_y, label %choose_l2
 choose_l2:
-  %mvc2 = call i32 @qt_mv_cost(i32 %l2x, i32 %l2y, i32 %pmvx2, i32 %pmvy2, i32 %lam_mv)
+  %mvc2_0 = call i32 @qt_mv_cost(i32 %l2x, i32 %l2y, i32 %pmvx2, i32 %pmvy2, i32 %lam_mv)
+  %mvc2 = shl i32 %mvc2_0, 4
   %bias2 = add i32 %bias0, %mvc2
   %s3_b = add i32 %s3_e, %bias2
   %s4_b = add i32 %s4_e, %bias2
@@ -9058,8 +9065,8 @@ entry:
   %s11_0 = ashr i64 %a11, 8
   %sb0 = ashr i64 %b0, 8
   %sb1 = ashr i64 %b1, 8
-  %s00 = add i64 %s00_0, 64
-  %s11 = add i64 %s11_0, 64
+  %s00 = add i64 %s00_0, 4
+  %s11 = add i64 %s11_0, 4
   %p00 = mul i64 %s00, %s11
   %p01 = mul i64 %s01, %s01
   %det = sub i64 %p00, %p01
@@ -9076,14 +9083,14 @@ solve:
   %n1 = mul i64 %n1_0, 128
   %q1 = sdiv i64 %n1, %det
   %w1_0 = trunc i64 %q1 to i32
-  %w1 = call i32 @qt_clamp(i32 %w1_0, i32 -31, i32 31)
+  %w1 = call i32 @qt_clamp(i32 %w1_0, i32 -48, i32 48)
   %m2a = mul i64 %s00, %sb1
   %m2b = mul i64 %s01, %sb0
   %n2_0 = sub i64 %m2a, %m2b
   %n2 = mul i64 %n2_0, 128
   %q2 = sdiv i64 %n2, %det
   %w2_0 = trunc i64 %q2 to i32
-  %w2 = call i32 @qt_clamp(i32 %w2_0, i32 -31, i32 31)
+  %w2 = call i32 @qt_clamp(i32 %w2_0, i32 -48, i32 48)
   store i32 %w1, ptr %out1, align 4
   store i32 %w2, ptr %out2, align 4
   ret void

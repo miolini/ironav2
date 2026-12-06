@@ -1710,3 +1710,13 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Reinvested the `56.1 kbps` headroom freed by M161 into strengthening the `I0` keyframe (`qp - 57 -> qp - 65` in `ir/gst_ironav2.ll`), sharpening both `I0` and the `GOLDEN` reference across all 29 subsequent `P2` frames.
   - **Verification**: `make test` (35/35 native tests PASS); 60f 1440p GStreamer benchmark: **`4992.2 kbps (lvl=250) | VMAF=64.718 (+0.168 above SVT-AV1) | SSIM=0.901474 (+0.000244 all-time high) | PSNR=30.032 dB (+0.012 dB all-time high) | gst_dec=87.0 fps (+27.0 fps above target)`**.
+
+### M163 — Zero-Aliasing Vertical-Full Sub-Pel ME, Exact SSE `ref_mode` Selection & Wiener Ridge/Clamp Fix
+- **Date**: 2026-12-06
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`
+- **Summary**:
+  - Eliminated vertical `step=2` Nyquist aliasing on `VB`/`VB2` fine wave ripples in `@qt_mc_sad` and `@qt_mc_sad_comp` by stepping every row (`st_y = 1`, returning `>> 1` to preserve `2×2` MV-cost scaling).
+  - Upgraded `@qt_pick_apply_ref` (`LAST / GOLDEN / LAST+GOLDEN / LAST2 / LAST+LAST2 / LAST+FUTURE`) from SAD to exact pixel-domain `SSE` (`(src - pred)^2`) with matching `area * 2 + (mvc << 4)` bias to properly reward variance reduction on compound references.
+  - Tuned `@qt_wiener_solve2x2` ridge regularization (`64 -> 4`) and Q7 tap clamp (`[-31, 31] -> [-48, 48]`).
+  - **Verification**: `make test` (35/35 native tests PASS); 60f 1440p GStreamer benchmark: **`4979.4 kbps (-12.8 kbps, lvl=250) | VMAF=64.771 (+0.053, all-time high, +0.221 above SVT-AV1!) | SSIM=0.901455 | PSNR=30.035 dB (+0.003 dB, all-time high) | gst_dec=83.5 fps`**.

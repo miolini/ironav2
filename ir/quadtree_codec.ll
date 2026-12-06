@@ -7431,7 +7431,7 @@ entry:
   %gy = select i1 %use_g, ptr %gy_in, ptr null
   %gu = select i1 %use_g, ptr %gu_in, ptr null
   %gv = select i1 %use_g, ptr %gv_in, ptr null
-  %c_qstep = shl i32 %qstep, 1
+  %c_qstep = add i32 %qstep, 0
   %egw0 = add i32 %w, 15
   %egw = lshr i32 %egw0, 4
   %egh0 = add i32 %h, 15
@@ -7547,7 +7547,7 @@ run:
   %gy = select i1 %use_g, ptr %gy_in, ptr null
   %gu = select i1 %use_g, ptr %gu_in, ptr null
   %gv = select i1 %use_g, ptr %gv_in, ptr null
-  %c_qstep = shl i32 %qstep, 1
+  %c_qstep = add i32 %qstep, 0
   %dgw0 = add i32 %w, 15
   %dgw = lshr i32 %dgw0, 4
   %dgh0 = add i32 %h, 15

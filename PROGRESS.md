@@ -1303,3 +1303,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Added 100% encoder-only exact `1×1` unsubsampled SAD (`@qt_mc_sad_1x1`) for the final quarter-pel (`step=1`) diamond refinement pass in `@qt_me_search` (zero aliasing on fine high-frequency water ripples, zero decoder overhead).
   - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4976.1 kbps`** (`-10.5 kbps` vs M118), **`VMAF=61.14`** (`+0.07`), **`SSIM=0.8713`**, **`PSNR=28.81 dB`**, GStreamer GPU decode **`91.1 fps`** (`+5.9 fps`, `+31.1 fps` above `60 fps` target!), `make test` **35/35 pass**.
+
+### M120 — Matched `1×` Chroma `qstep` (`U/V` = Luma `qstep`) -> **`28.83 dB / 4965 kbps / 99.6 fps`**!
+- **Date**: 2026-12-05
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`
+- **Summary**:
+  - Removed the `2×` chroma quantization penalty (`%c_qstep = shl i32 %qstep, 1` -> `1× qstep`, matching AV2 default chroma QP = luma QP) in both `@av2_qt_encode_yuv420_tile_ref` and `@av2_qt_decode_yuv420_tile_ref`.
+  - Cleaner chroma references improved chroma inter-skip rate, simultaneously saving **`-10.9 kbps`**, raising PSNR **`+0.020 dB`** (`28.813 -> 28.833 dB`), and boosting GStreamer GPU decode to **`99.6 fps`** (`+39.6 fps` above `60 fps` target!).
+  - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4965.2 kbps`**, **`VMAF=61.14`**, **`SSIM=0.8713`**, **`PSNR=28.83 dB`**, GStreamer GPU decode **`99.6 fps`**, `make test` **35/35 pass**.

@@ -3617,8 +3617,8 @@ entry:
 gpu_cand:
   %gmx0 = load i32, ptr %gmx_p, align 4
   %gmy0 = load i32, ptr %gmy_p, align 4
-  %gmx = call i32 @qt_clamp(i32 %gmx0, i32 -124, i32 124)
-  %gmy = call i32 @qt_clamp(i32 %gmy0, i32 -124, i32 124)
+  %gmx = call i32 @qt_clamp(i32 %gmx0, i32 -512, i32 512)
+  %gmy = call i32 @qt_clamp(i32 %gmy0, i32 -512, i32 512)
   %sg_r = call i32 @qt_mc_sad(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %gmx, i32 %gmy)
   %cg = call i32 @qt_mv_cost(i32 %gmx, i32 %gmy, i32 %seed_x, i32 %seed_y, i32 %lam)
   %sg = add i32 %sg_r, %cg
@@ -3638,8 +3638,8 @@ gpu_cand2:
 gpu_c2_eval:
   %gmx2_0 = load i32, ptr %gmx_p, align 4
   %gmy2_0 = load i32, ptr %gmy_p, align 4
-  %gmx2 = call i32 @qt_clamp(i32 %gmx2_0, i32 -124, i32 124)
-  %gmy2 = call i32 @qt_clamp(i32 %gmy2_0, i32 -124, i32 124)
+  %gmx2 = call i32 @qt_clamp(i32 %gmx2_0, i32 -512, i32 512)
+  %gmy2 = call i32 @qt_clamp(i32 %gmy2_0, i32 -512, i32 512)
   %sg2_r = call i32 @qt_mc_sad(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %gmx2, i32 %gmy2)
   %cg2 = call i32 @qt_mv_cost(i32 %gmx2, i32 %gmy2, i32 %seed_x, i32 %seed_y, i32 %lam)
   %sg2 = add i32 %sg2_r, %cg2
@@ -3654,8 +3654,8 @@ gpu_c2_eval:
 gpu_c3_eval:
   %gmx3_0 = load i32, ptr %gmx_p, align 4
   %gmy3_0 = load i32, ptr %gmy_p, align 4
-  %gmx3 = call i32 @qt_clamp(i32 %gmx3_0, i32 -124, i32 124)
-  %gmy3 = call i32 @qt_clamp(i32 %gmy3_0, i32 -124, i32 124)
+  %gmx3 = call i32 @qt_clamp(i32 %gmx3_0, i32 -512, i32 512)
+  %gmy3 = call i32 @qt_clamp(i32 %gmy3_0, i32 -512, i32 512)
   %sg3_r = call i32 @qt_mc_sad(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %gmx3, i32 %gmy3)
   %cg3 = call i32 @qt_mv_cost(i32 %gmx3, i32 %gmy3, i32 %seed_x, i32 %seed_y, i32 %lam)
   %sg3 = add i32 %sg3_r, %cg3
@@ -3674,8 +3674,8 @@ gpu_c4_chk:
 gpu_c4_eval:
   %gmx4_0 = load i32, ptr %gmx_p, align 4
   %gmy4_0 = load i32, ptr %gmy_p, align 4
-  %gmx4 = call i32 @qt_clamp(i32 %gmx4_0, i32 -124, i32 124)
-  %gmy4 = call i32 @qt_clamp(i32 %gmy4_0, i32 -124, i32 124)
+  %gmx4 = call i32 @qt_clamp(i32 %gmx4_0, i32 -512, i32 512)
+  %gmy4 = call i32 @qt_clamp(i32 %gmy4_0, i32 -512, i32 512)
   %sg4_r = call i32 @qt_mc_sad(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %gmx4, i32 %gmy4)
   %cg4 = call i32 @qt_mv_cost(i32 %gmx4, i32 %gmy4, i32 %seed_x, i32 %seed_y, i32 %lam)
   %sg4 = add i32 %sg4_r, %cg4
@@ -3685,13 +3685,13 @@ gpu_c4_eval:
   %is_g4 = select i1 %use_g4, i32 %sg4, i32 %is_g3p
   br label %step_l
 step_l:
-  ; Steps in quarter-pel units: 64..1 on CPU-only, or 32..1 when seeded by Metal GPU 2D search!
-  %step = phi i32 [ 64, %entry ], [ 32, %gpu_cand ], [ 32, %gpu_cand2 ], [ 32, %gpu_c4_chk ], [ 32, %gpu_c4_eval ], [ %step_n, %step_e ]
+  ; Steps in quarter-pel units: 128..1 on CPU-only, or 64..1 when seeded by Metal GPU 2D search!
+  %step = phi i32 [ 128, %entry ], [ 64, %gpu_cand ], [ 64, %gpu_cand2 ], [ 64, %gpu_c4_chk ], [ 64, %gpu_c4_eval ], [ %step_n, %step_e ]
   %bx = phi i32 [ %ix0, %entry ], [ %ix_g0, %gpu_cand ], [ %ix_g0, %gpu_cand2 ], [ %ix_g3p, %gpu_c4_chk ], [ %ix_g4, %gpu_c4_eval ], [ %bx_e, %step_e ]
   %by = phi i32 [ %iy0, %entry ], [ %iy_g0, %gpu_cand ], [ %iy_g0, %gpu_cand2 ], [ %iy_g3p, %gpu_c4_chk ], [ %iy_g4, %gpu_c4_eval ], [ %by_e, %step_e ]
   %bs = phi i32 [ %is0, %entry ], [ %is_g0, %gpu_cand ], [ %is_g0, %gpu_cand2 ], [ %is_g3p, %gpu_c4_chk ], [ %is_g4, %gpu_c4_eval ], [ %bs_e, %step_e ]
   %x_l0 = sub i32 %bx, %step
-  %x_l = call i32 @qt_clamp(i32 %x_l0, i32 -124, i32 124)
+  %x_l = call i32 @qt_clamp(i32 %x_l0, i32 -512, i32 512)
   %sl_r = call i32 @qt_mc_sad(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %x_l, i32 %by)
   %cl = call i32 @qt_mv_cost(i32 %x_l, i32 %by, i32 %seed_x, i32 %seed_y, i32 %lam)
   %sl = add i32 %sl_r, %cl
@@ -3701,7 +3701,7 @@ step_l:
   %bs1 = select i1 %bl, i32 %sl, i32 %bs
 
   %x_r0 = add i32 %bx, %step
-  %x_r = call i32 @qt_clamp(i32 %x_r0, i32 -124, i32 124)
+  %x_r = call i32 @qt_clamp(i32 %x_r0, i32 -512, i32 512)
   %sr_r = call i32 @qt_mc_sad(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %x_r, i32 %by)
   %cr = call i32 @qt_mv_cost(i32 %x_r, i32 %by, i32 %seed_x, i32 %seed_y, i32 %lam)
   %sr = add i32 %sr_r, %cr
@@ -3711,7 +3711,7 @@ step_l:
   %bs2 = select i1 %br_c, i32 %sr, i32 %bs1
 
   %y_u0 = sub i32 %by, %step
-  %y_u = call i32 @qt_clamp(i32 %y_u0, i32 -124, i32 124)
+  %y_u = call i32 @qt_clamp(i32 %y_u0, i32 -512, i32 512)
   %su_r = call i32 @qt_mc_sad(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %bx, i32 %y_u)
   %cu = call i32 @qt_mv_cost(i32 %bx, i32 %y_u, i32 %seed_x, i32 %seed_y, i32 %lam)
   %su = add i32 %su_r, %cu
@@ -3721,7 +3721,7 @@ step_l:
   %bs3 = select i1 %bu, i32 %su, i32 %bs2
 
   %y_d0 = add i32 %by, %step
-  %y_d = call i32 @qt_clamp(i32 %y_d0, i32 -124, i32 124)
+  %y_d = call i32 @qt_clamp(i32 %y_d0, i32 -512, i32 512)
   %sd_r = call i32 @qt_mc_sad(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %bx, i32 %y_d)
   %cd = call i32 @qt_mv_cost(i32 %bx, i32 %y_d, i32 %seed_x, i32 %seed_y, i32 %lam)
   %sd = add i32 %sd_r, %cd
@@ -3782,7 +3782,7 @@ p1x1_go:
   %pf_0c = call i32 @qt_mv_cost(i32 %bx_e, i32 %by_e, i32 %seed_x, i32 %seed_y, i32 %lam_f)
   %pf_0  = add i32 %pf_0r, %pf_0c
   %px_l0 = sub i32 %bx_e, 1
-  %px_l  = call i32 @qt_clamp(i32 %px_l0, i32 -124, i32 124)
+  %px_l  = call i32 @qt_clamp(i32 %px_l0, i32 -512, i32 512)
   %pf_lr = call i32 @qt_mc_sad_1x1(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %px_l, i32 %by_e)
   %pf_lc = call i32 @qt_mv_cost(i32 %px_l, i32 %by_e, i32 %seed_x, i32 %seed_y, i32 %lam_f)
   %pf_l  = add i32 %pf_lr, %pf_lc
@@ -3791,7 +3791,7 @@ p1x1_go:
   %py1 = select i1 %pb_l, i32 %by_e, i32 %by_e
   %ps1 = select i1 %pb_l, i32 %pf_l, i32 %pf_0
   %px_r0 = add i32 %bx_e, 1
-  %px_r  = call i32 @qt_clamp(i32 %px_r0, i32 -124, i32 124)
+  %px_r  = call i32 @qt_clamp(i32 %px_r0, i32 -512, i32 512)
   %pf_rr = call i32 @qt_mc_sad_1x1(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %px_r, i32 %by_e)
   %pf_rc = call i32 @qt_mv_cost(i32 %px_r, i32 %by_e, i32 %seed_x, i32 %seed_y, i32 %lam_f)
   %pf_r  = add i32 %pf_rr, %pf_rc
@@ -3800,7 +3800,7 @@ p1x1_go:
   %py2 = select i1 %pb_r, i32 %by_e, i32 %py1
   %ps2 = select i1 %pb_r, i32 %pf_r, i32 %ps1
   %py_u0 = sub i32 %by_e, 1
-  %py_u  = call i32 @qt_clamp(i32 %py_u0, i32 -124, i32 124)
+  %py_u  = call i32 @qt_clamp(i32 %py_u0, i32 -512, i32 512)
   %pf_ur = call i32 @qt_mc_sad_1x1(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %px2, i32 %py_u)
   %pf_uc = call i32 @qt_mv_cost(i32 %px2, i32 %py_u, i32 %seed_x, i32 %seed_y, i32 %lam_f)
   %pf_u  = add i32 %pf_ur, %pf_uc
@@ -3809,7 +3809,7 @@ p1x1_go:
   %py3 = select i1 %pb_u, i32 %py_u, i32 %py2
   %ps3 = select i1 %pb_u, i32 %pf_u, i32 %ps2
   %py_d0 = add i32 %by_e, 1
-  %py_d  = call i32 @qt_clamp(i32 %py_d0, i32 -124, i32 124)
+  %py_d  = call i32 @qt_clamp(i32 %py_d0, i32 -512, i32 512)
   %pf_dr = call i32 @qt_mc_sad_1x1(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %px2, i32 %py_d)
   %pf_dc = call i32 @qt_mv_cost(i32 %px2, i32 %py_d, i32 %seed_x, i32 %seed_y, i32 %lam_f)
   %pf_d  = add i32 %pf_dr, %pf_dc
@@ -3848,7 +3848,7 @@ step_l:
   %by = phi i32 [ %iy, %entry ], [ %by4, %step_l ]
   %bs = phi i32 [ %is, %entry ], [ %bs4, %step_l ]
   %x_l0 = sub i32 %bx, %step
-  %x_l = call i32 @qt_clamp(i32 %x_l0, i32 -124, i32 124)
+  %x_l = call i32 @qt_clamp(i32 %x_l0, i32 -512, i32 512)
   %sl_r = call i32 @qt_mc_sad(ptr %src, ptr %ref1, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %x_l, i32 %by)
   %cl = call i32 @qt_mv_cost(i32 %x_l, i32 %by, i32 %seed_x, i32 %seed_y, i32 %lam)
   %sl = add i32 %sl_r, %cl
@@ -3858,7 +3858,7 @@ step_l:
   %bs1 = select i1 %bl, i32 %sl, i32 %bs
 
   %x_r0 = add i32 %bx, %step
-  %x_r = call i32 @qt_clamp(i32 %x_r0, i32 -124, i32 124)
+  %x_r = call i32 @qt_clamp(i32 %x_r0, i32 -512, i32 512)
   %sr_r = call i32 @qt_mc_sad(ptr %src, ptr %ref1, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %x_r, i32 %by)
   %cr = call i32 @qt_mv_cost(i32 %x_r, i32 %by, i32 %seed_x, i32 %seed_y, i32 %lam)
   %sr = add i32 %sr_r, %cr
@@ -3868,7 +3868,7 @@ step_l:
   %bs2 = select i1 %br_c, i32 %sr, i32 %bs1
 
   %y_u0 = sub i32 %by, %step
-  %y_u = call i32 @qt_clamp(i32 %y_u0, i32 -124, i32 124)
+  %y_u = call i32 @qt_clamp(i32 %y_u0, i32 -512, i32 512)
   %su_r = call i32 @qt_mc_sad(ptr %src, ptr %ref1, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %bx, i32 %y_u)
   %cu = call i32 @qt_mv_cost(i32 %bx, i32 %y_u, i32 %seed_x, i32 %seed_y, i32 %lam)
   %su = add i32 %su_r, %cu
@@ -3878,7 +3878,7 @@ step_l:
   %bs3 = select i1 %bu, i32 %su, i32 %bs2
 
   %y_d0 = add i32 %by, %step
-  %y_d = call i32 @qt_clamp(i32 %y_d0, i32 -124, i32 124)
+  %y_d = call i32 @qt_clamp(i32 %y_d0, i32 -512, i32 512)
   %sd_r = call i32 @qt_mc_sad(ptr %src, ptr %ref1, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %bx, i32 %y_d)
   %cd = call i32 @qt_mv_cost(i32 %bx, i32 %y_d, i32 %seed_x, i32 %seed_y, i32 %lam)
   %sd = add i32 %sd_r, %cd
@@ -3984,7 +3984,7 @@ step_l:
   %by = phi i32 [ %init_y, %entry ], [ %by4, %step_l ]
   %bs = phi i32 [ %is, %entry ], [ %bs4, %step_l ]
   %x_l0 = sub i32 %bx, %step
-  %x_l = call i32 @qt_clamp(i32 %x_l0, i32 -124, i32 124)
+  %x_l = call i32 @qt_clamp(i32 %x_l0, i32 -512, i32 512)
   %sl_r = call i32 @qt_mc_sad_comp(ptr %src, ptr %lbuf, ptr %gold, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %x_l, i32 %by)
   %cl = call i32 @qt_mv_cost(i32 %x_l, i32 %by, i32 %seed_x, i32 %seed_y, i32 %lam)
   %sl = add i32 %sl_r, %cl
@@ -3994,7 +3994,7 @@ step_l:
   %bs1 = select i1 %bl, i32 %sl, i32 %bs
 
   %x_r0 = add i32 %bx, %step
-  %x_r = call i32 @qt_clamp(i32 %x_r0, i32 -124, i32 124)
+  %x_r = call i32 @qt_clamp(i32 %x_r0, i32 -512, i32 512)
   %sr_r = call i32 @qt_mc_sad_comp(ptr %src, ptr %lbuf, ptr %gold, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %x_r, i32 %by)
   %cr = call i32 @qt_mv_cost(i32 %x_r, i32 %by, i32 %seed_x, i32 %seed_y, i32 %lam)
   %sr = add i32 %sr_r, %cr
@@ -4004,7 +4004,7 @@ step_l:
   %bs2 = select i1 %br_c, i32 %sr, i32 %bs1
 
   %y_u0 = sub i32 %by, %step
-  %y_u = call i32 @qt_clamp(i32 %y_u0, i32 -124, i32 124)
+  %y_u = call i32 @qt_clamp(i32 %y_u0, i32 -512, i32 512)
   %su_r = call i32 @qt_mc_sad_comp(ptr %src, ptr %lbuf, ptr %gold, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %bx, i32 %y_u)
   %cu = call i32 @qt_mv_cost(i32 %bx, i32 %y_u, i32 %seed_x, i32 %seed_y, i32 %lam)
   %su = add i32 %su_r, %cu
@@ -4014,7 +4014,7 @@ step_l:
   %bs3 = select i1 %bu, i32 %su, i32 %bs2
 
   %y_d0 = add i32 %by, %step
-  %y_d = call i32 @qt_clamp(i32 %y_d0, i32 -124, i32 124)
+  %y_d = call i32 @qt_clamp(i32 %y_d0, i32 -512, i32 512)
   %sd_r = call i32 @qt_mc_sad_comp(ptr %src, ptr %lbuf, ptr %gold, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %bx, i32 %y_d)
   %cd = call i32 @qt_mv_cost(i32 %bx, i32 %y_d, i32 %seed_x, i32 %seed_y, i32 %lam)
   %sd = add i32 %sd_r, %cd
@@ -5367,8 +5367,8 @@ l0_ye:
 eval_gc:
   %mvx_g0 = mul i32 %mvx, %dt
   %mvy_g0 = mul i32 %mvy, %dt
-  %pmvx1 = call i32 @qt_clamp(i32 %mvx_g0, i32 -124, i32 124)
-  %pmvy1 = call i32 @qt_clamp(i32 %mvy_g0, i32 -124, i32 124)
+  %pmvx1 = call i32 @qt_clamp(i32 %mvx_g0, i32 -512, i32 512)
+  %pmvy1 = call i32 @qt_clamp(i32 %mvy_g0, i32 -512, i32 512)
   %gmvx_p = alloca i32, align 4
   %gmvy_p = alloca i32, align 4
   %lam_r1 = shl i32 %lam_mv, 1
@@ -5670,8 +5670,8 @@ enc_dm1:
   call void @qt_enc_mv_pair(ptr %enc, ptr %bank, ptr %p_mj1, i32 %dmx1, i32 %dmy1)
   %mvx_g0 = mul i32 %mvx, %dt
   %mvy_g0 = mul i32 %mvy, %dt
-  %pmvx1 = call i32 @qt_clamp(i32 %mvx_g0, i32 -124, i32 124)
-  %pmvy1 = call i32 @qt_clamp(i32 %mvy_g0, i32 -124, i32 124)
+  %pmvx1 = call i32 @qt_clamp(i32 %mvx_g0, i32 -512, i32 512)
+  %pmvy1 = call i32 @qt_clamp(i32 %mvy_g0, i32 -512, i32 512)
   %gmvx = add i32 %pmvx1, %dmx1
   %gmvy = add i32 %pmvy1, %dmy1
   br label %store_grid
@@ -5731,8 +5731,8 @@ dec_dm1:
   %dmy1 = load i32, ptr %dmy1_p, align 4
   %mvx_g0 = mul i32 %mvx, %dt
   %mvy_g0 = mul i32 %mvy, %dt
-  %pmvx1 = call i32 @qt_clamp(i32 %mvx_g0, i32 -124, i32 124)
-  %pmvy1 = call i32 @qt_clamp(i32 %mvy_g0, i32 -124, i32 124)
+  %pmvx1 = call i32 @qt_clamp(i32 %mvx_g0, i32 -512, i32 512)
+  %pmvy1 = call i32 @qt_clamp(i32 %mvy_g0, i32 -512, i32 512)
   %gmvx_d = add i32 %pmvx1, %dmx1
   %gmvy_d = add i32 %pmvy1, %dmy1
   br label %apply_ref
@@ -6128,8 +6128,8 @@ alt_comp_me:
   %admy1 = load i32, ptr %dmy1_p, align 4
   %apx1_0 = mul i32 %mvx1, %dt
   %apy1_0 = mul i32 %mvy1, %dt
-  %apx1 = call i32 @qt_clamp(i32 %apx1_0, i32 -124, i32 124)
-  %apy1 = call i32 @qt_clamp(i32 %apy1_0, i32 -124, i32 124)
+  %apx1 = call i32 @qt_clamp(i32 %apx1_0, i32 -512, i32 512)
+  %apy1 = call i32 @qt_clamp(i32 %apy1_0, i32 -512, i32 512)
   %agx1 = add i32 %apx1, %admx1
   %agy1 = add i32 %apy1, %admy1
   %gbuf_a = alloca [4096 x i8], align 16
@@ -6165,8 +6165,8 @@ ac_ref0:
   %mvy2 = load i32, ptr %mvy2_p, align 4
   %apx2_0 = mul i32 %mvx2, %dt
   %apy2_0 = mul i32 %mvy2, %dt
-  %apx2 = call i32 @qt_clamp(i32 %apx2_0, i32 -124, i32 124)
-  %apy2 = call i32 @qt_clamp(i32 %apy2_0, i32 -124, i32 124)
+  %apx2 = call i32 @qt_clamp(i32 %apx2_0, i32 -512, i32 512)
+  %apy2 = call i32 @qt_clamp(i32 %apy2_0, i32 -512, i32 512)
   %admx2 = sub i32 %agx1, %apx2
   %admy2 = sub i32 %agy1, %apy2
   store i32 %admx2, ptr %dmx1_p, align 4
@@ -6197,8 +6197,8 @@ enc_ref1_mv:
   call void @qt_enc_mv_pair(ptr %enc, ptr %bank, ptr %p_mjr1, i32 %edmx1, i32 %edmy1)
   %epx1_0 = mul i32 %fmvx1, %dt
   %epy1_0 = mul i32 %fmvy1, %dt
-  %epx1 = call i32 @qt_clamp(i32 %epx1_0, i32 -124, i32 124)
-  %epy1 = call i32 @qt_clamp(i32 %epy1_0, i32 -124, i32 124)
+  %epx1 = call i32 @qt_clamp(i32 %epx1_0, i32 -512, i32 512)
+  %epy1 = call i32 @qt_clamp(i32 %epy1_0, i32 -512, i32 512)
   %egx1 = add i32 %epx1, %edmx1
   %egy1 = add i32 %epy1, %edmy1
   call void @qt_mvgrid_store(ptr %mv_grid, i32 %gw, i32 %gh, i32 %x, i32 %y, i32 %sz, i32 %fmvx1, i32 %fmvy1, i32 %rm1, i32 %egx1, i32 %egy1)
@@ -6483,8 +6483,8 @@ dec_ref1_mv:
   %ddmy1 = load i32, ptr %ddmy1_p, align 4
   %pmvx1_0 = mul i32 %mvx, %dt
   %pmvy1_0 = mul i32 %mvy, %dt
-  %dpmvx1 = call i32 @qt_clamp(i32 %pmvx1_0, i32 -124, i32 124)
-  %dpmvy1 = call i32 @qt_clamp(i32 %pmvy1_0, i32 -124, i32 124)
+  %dpmvx1 = call i32 @qt_clamp(i32 %pmvx1_0, i32 -512, i32 512)
+  %dpmvy1 = call i32 @qt_clamp(i32 %pmvy1_0, i32 -512, i32 512)
   %dgmvx = add i32 %dpmvx1, %ddmx1
   %dgmvy = add i32 %dpmvy1, %ddmy1
   call void @qt_mvgrid_store(ptr %mv_grid, i32 %gw, i32 %gh, i32 %x, i32 %y, i32 %sz, i32 %mvx, i32 %mvy, i32 %rmd, i32 %dgmvx, i32 %dgmvy)

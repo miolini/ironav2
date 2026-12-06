@@ -1322,3 +1322,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Added pure MLIR even-odd butterfly `@av2_fdct32x32_24` and `@av2_idct32x32_24` in `mlir/transforms.mlir`, wired 3-tier IDCT dispatch (`8×8` / `16×16` / `24×24`) with gated `has_hf3` CDF (`field 27` in `%QtCdfBank`) and `2.0×` perceptual QM on `HR2 (0..7, 16..23)` + `VB2 (16..23, 0..7)` in `ir/quadtree_codec.ll`.
   - Fixed `@qt_pick_apply_ref` to score `P2` (`dt >= 2`) compound mode using the exact `(5*lv + 3*gv + 4) >> 3` blend used by `@qt_mc_apply_ref`.
   - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4997.4 kbps`**, **`VMAF=61.34`** (`+0.20` over M120), **`SSIM=0.8723`** (`+0.0010`, first `0.872+`!), **`PSNR=28.89 dB`** (`+0.060 dB`, first `28.89+ dB`!), GStreamer GPU decode **`85.8 fps`** (`+25.8 fps` above `60 fps` target!), `make test` **35/35 pass**.
+
+### M122 — Wide `±128 px` MV Range & `±85 px` Apple Metal GPU Motion Estimation -> **`63.01 VMAF / 0.8816 SSIM / 29.21 dB / 4831 kbps / 88.9 fps`**!
+- **Date**: 2026-12-05
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`, `ir/metal_gpu_runtime.ll`
+- **Summary**:
+  - Motion-vector diagnostics on `2560×1440` `water` revealed fast water waves moving up to `67+ px` in 2 frames (`P2`) and `130+ px` in 4 frames (`LAST2`), hitting IronAV2's previous `±31 px` (`-124..124` qpel) clamp and `±24 px` Metal GPU ME window.
+  - Widened all 38 encoder/decoder MV clamps in `ir/quadtree_codec.ll` to `±128 px` (`-512..+512` qpel, fully supported by existing AV2 `MV_CLASS` escape coding), widened `@qt_me_search` diamond initial step to `128/64..1`, and widened the Apple Metal GPU `@av2_gpu_me_16x16` search kernel in `ir/metal_gpu_runtime.ll` from `[-24..+24]` to `[-80..+80]` (`step 8 -> [-4..+4] step 2 -> [-1..+1] step 1`).
+  - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4830.6 kbps`** (**`-166.8 kbps` lower than M121!**), **`VMAF=63.01`** (**`+1.67` over M121!**), **`SSIM=0.8816`** (**`+0.0093`, first `0.88+`!**), **`PSNR=29.21 dB`** (**`+0.32 dB`, first `29.2+ dB`!**), GStreamer GPU decode **`88.9 fps`** (`+28.9 fps` above `60 fps` target!), `make test` **35/35 pass**.

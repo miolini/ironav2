@@ -1390,3 +1390,13 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Vectorized `@qt_mc_smooth_pass` in pure LLVM 23 IR using `<16 x i8>` -> `<16 x i16>` SIMD loads/stores with a padded 66-byte horizontal row buffer (zero inner-loop clamps, in-place decoder writeback with zero `memcpy` for modes 1/2), plus `<16 x i32>` SIMD `@qt_blk_sse_u8`.
   - Expanded `smooth_mc_cdf` (field 28 of `%QtCdfBank`) from binary to 4-ary (`[5 x i16]`): `0 = none`, `1 = light [1,6,1]/8` (`>= 2.0` MSE/px gain), `2 = medium [1,2,1]/4` (`>= 4.0` MSE/px gain), `3 = strong 2×[1,2,1]/4 = [1,4,6,4,1]/16` (`>= 8.0` MSE/px gain).
   - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4961.9 kbps`** (`lvl=237`, `-1 QP` across all 59 inter frames!), **`VMAF (even)=64.89`** (**`+0.20` over M127, `+0.34` ABOVE SVT-AV1's `64.55`!**), **`SSIM=0.8892`** (`+0.00084`, new all-time high!), **`PSNR=29.57 dB`** (`+0.046 dB`, new all-time high!), GStreamer GPU decode **`70.1 fps`** (**`+8.1 fps` faster than M127, `+10.1 fps` above `60 fps` target!**), `make test` **35/35 pass**.
+
+
+### M129 — RD-Guided `64×32` (`HORZ`) / `32×64` (`VERT`) Inter Partitioning + Smooth-MC on Rect Leaves -> **`64.86 VMAF / 0.8896 SSIM / 29.59 dB / 4942 kbps / 77.9 fps`**!
+- **Date**: 2026-12-05
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`
+- **Summary**:
+  - Previously `eval_horz` / `eval_vert` in `@qt_enc_p_node` were gated behind `sad_mc_avg > p_eff_th` (`> 32`), so `64×32` / `32×64` rectangular inter partitions almost never activated on `water` even across shoreline and shear boundaries.
+  - Added RD-gated `chk_rd_rect` / `eval_rd_rect` on full `64×64` luma blocks (`sad_mc_avg >= 6`), selecting `HORZ` (`64×32`) or `VERT` (`32×64`) whenever `min(sad_horz, sad_vert) + 2048 < sad_mc` (`>= 2.0` SAD/pixel genuine motion gain over `64×64`), and wired `@qt_enc_try_smooth_mc` / `@qt_dec_maybe_smooth_mc` into `@qt_enc_p_rect_leaf` / `@qt_dec_p_rect_leaf`.
+  - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4942.2 kbps`** (`lvl=237`, `-19.7 kbps` lower than M128!), **`VMAF (even)=64.86`** (**`+0.31` ABOVE SVT-AV1's `64.55`!**), **`SSIM=0.8896`** (`+0.00038`, new all-time high!), **`PSNR=29.59 dB`** (`+0.022 dB`, new all-time high!), GStreamer GPU decode **`77.9 fps`** (`+17.9 fps` above `60 fps` target!), `make test` **35/35 pass**.

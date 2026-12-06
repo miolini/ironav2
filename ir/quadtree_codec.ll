@@ -5973,6 +5973,7 @@ store_grid:
   %yr_e = add i32 %y, %y2_e
   call void @qt_mvgrid_store(ptr %mv_grid, i32 %gw, i32 %gh, i32 %x,    i32 %y,    i32 %gsz_e, i32 %mvx, i32 %mvy, i32 %st_rm, i32 %st_gmx, i32 %st_gmy)
   call void @qt_mvgrid_store(ptr %mv_grid, i32 %gw, i32 %gh, i32 %xr_e, i32 %yr_e, i32 %gsz_e, i32 %mvx, i32 %mvy, i32 %st_rm, i32 %st_gmx, i32 %st_gmy)
+  call void @qt_enc_try_smooth_mc(ptr %enc, ptr %bank, ptr %src, ptr %ref_io, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 0)
   %p_hr = call ptr @qt_hr_cdf(ptr %bank, i32 %bw, i32 %bh)
   call void @qt_enc_leaf_dct(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %p_hr, ptr %src, ptr %ref_io, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %qstep)
   ret void
@@ -6039,6 +6040,7 @@ store_grid:
   %yr_e = add i32 %y, %y2_e
   call void @qt_mvgrid_store(ptr %mv_grid, i32 %gw, i32 %gh, i32 %x,    i32 %y,    i32 %gsz_e, i32 %mvx, i32 %mvy, i32 %st_rm, i32 %st_gmx, i32 %st_gmy)
   call void @qt_mvgrid_store(ptr %mv_grid, i32 %gw, i32 %gh, i32 %xr_e, i32 %yr_e, i32 %gsz_e, i32 %mvx, i32 %mvy, i32 %st_rm, i32 %st_gmx, i32 %st_gmy)
+  call void @qt_dec_maybe_smooth_mc(ptr %dec, ptr %bank, ptr %ref_io, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh)
   %p_hr = call ptr @qt_hr_cdf(ptr %bank, i32 %bw, i32 %bh)
   %hr = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_hr, i32 1)
   %has_res = icmp ne i32 %hr, 0
@@ -6208,7 +6210,64 @@ chk_mc_sp:
   %p_th_a = select i1 %p_is16, i32 %p_th16, i32 %p_th_0
   %p_eff_th = select i1 %p_is8, i32 %p_th8, i32 %p_th_a
   %do_sp_mc = icmp sgt i32 %sad_mc_avg, %p_eff_th
-  br i1 %do_sp_mc, label %chk_sp8_mc, label %emit_mc_res
+  br i1 %do_sp_mc, label %chk_sp8_mc, label %chk_rd_rect
+
+chk_rd_rect:
+  ; RD-guided 64x32 (HORZ) / 32x64 (VERT) on full 64x64 luma blocks when sad_mc_avg >= 6
+  %rr_is64 = icmp eq i32 %sz, 64
+  %rr_bw   = icmp eq i32 %bw, 64
+  %rr_bh   = icmp eq i32 %bh, 64
+  %rr_luma = icmp eq i32 %is_chroma, 0
+  %rr_sad  = icmp sge i32 %sad_mc_avg, 6
+  %rr_1 = and i1 %rr_is64, %rr_bw
+  %rr_2 = and i1 %rr_bh, %rr_luma
+  %rr_3 = and i1 %rr_1, %rr_2
+  %rr_go = and i1 %rr_3, %rr_sad
+  br i1 %rr_go, label %eval_rd_rect, label %emit_mc_res
+
+eval_rd_rect:
+  %rr_htx_p = alloca i32, align 4
+  %rr_hty_p = alloca i32, align 4
+  %rr_hbx_p = alloca i32, align 4
+  %rr_hby_p = alloca i32, align 4
+  %rr_vlx_p = alloca i32, align 4
+  %rr_vly_p = alloca i32, align 4
+  %rr_vrx_p = alloca i32, align 4
+  %rr_vry_p = alloca i32, align 4
+  %rr_ybot = add i32 %y, 32
+  %rr_xrt  = add i32 %x, 32
+  %rr_hs_t = call i32 @qt_me_search(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y,       i32 64, i32 32, i32 %pmvx, i32 %pmvy, i32 %lam_mv, ptr %rr_htx_p, ptr %rr_hty_p)
+  %rr_htx = load i32, ptr %rr_htx_p, align 4
+  %rr_hty = load i32, ptr %rr_hty_p, align 4
+  %rr_hs_b = call i32 @qt_me_search(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %rr_ybot, i32 64, i32 32, i32 %rr_htx, i32 %rr_hty, i32 %lam_mv, ptr %rr_hbx_p, ptr %rr_hby_p)
+  %rr_hs = add i32 %rr_hs_t, %rr_hs_b
+  %rr_vs_l = call i32 @qt_me_search(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0_off, i32 %x,      i32 %y, i32 32, i32 64, i32 %pmvx, i32 %pmvy, i32 %lam_mv, ptr %rr_vlx_p, ptr %rr_vly_p)
+  %rr_vlx = load i32, ptr %rr_vlx_p, align 4
+  %rr_vly = load i32, ptr %rr_vly_p, align 4
+  %rr_vs_r = call i32 @qt_me_search(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0_off, i32 %rr_xrt, i32 %y, i32 32, i32 64, i32 %rr_vlx, i32 %rr_vly, i32 %lam_mv, ptr %rr_vrx_p, ptr %rr_vry_p)
+  %rr_vs = add i32 %rr_vs_l, %rr_vs_r
+  %rr_h_better = icmp sle i32 %rr_hs, %rr_vs
+  %rr_best = select i1 %rr_h_better, i32 %rr_hs, i32 %rr_vs
+  ; Require >= 2.0 SAD/px gain (2048 over 1024 subsampled pixels) to pay for 1 extra MV
+  %rr_best_p = add i32 %rr_best, 2048
+  %rr_win = icmp slt i32 %rr_best_p, %sad_mc
+  br i1 %rr_win, label %rr_pick, label %emit_mc_res
+rr_pick:
+  br i1 %rr_h_better, label %rr_emit_h, label %rr_emit_v
+rr_emit_h:
+  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 4, ptr %p_pm, i32 %nsyms)
+  %rr_hbx = load i32, ptr %rr_hbx_p, align 4
+  %rr_hby = load i32, ptr %rr_hby_p, align 4
+  call void @qt_enc_p_rect_leaf(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %src, ptr %prev, ptr %gold, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y,       i32 64, i32 32, i32 %rr_htx, i32 %rr_hty, i32 %qstep, i32 %dt, i32 %lam_mv, ptr %mv_grid, i32 %gw, i32 %gh)
+  call void @qt_enc_p_rect_leaf(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %src, ptr %prev, ptr %gold, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %rr_ybot, i32 64, i32 32, i32 %rr_hbx, i32 %rr_hby, i32 %qstep, i32 %dt, i32 %lam_mv, ptr %mv_grid, i32 %gw, i32 %gh)
+  ret void
+rr_emit_v:
+  call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 5, ptr %p_pm, i32 %nsyms)
+  %rr_vrx = load i32, ptr %rr_vrx_p, align 4
+  %rr_vry = load i32, ptr %rr_vry_p, align 4
+  call void @qt_enc_p_rect_leaf(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %src, ptr %prev, ptr %gold, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %rh, i32 %y0_off, i32 %x,      i32 %y, i32 32, i32 64, i32 %rr_vlx, i32 %rr_vly, i32 %qstep, i32 %dt, i32 %lam_mv, ptr %mv_grid, i32 %gw, i32 %gh)
+  call void @qt_enc_p_rect_leaf(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %src, ptr %prev, ptr %gold, ptr %ref_io, ptr %last_mv, ptr %top_mv, i32 %w, i32 %rh, i32 %y0_off, i32 %rr_xrt, i32 %y, i32 32, i32 64, i32 %rr_vrx, i32 %rr_vry, i32 %qstep, i32 %dt, i32 %lam_mv, ptr %mv_grid, i32 %gw, i32 %gh)
+  ret void
 
 chk_sp8_mc:
   ; Try HORZ (64x32 or 32x16) before 4-way split on full luma blocks

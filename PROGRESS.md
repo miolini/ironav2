@@ -1493,3 +1493,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Calibrated the unidirectional L3/tail P-frame QP offset in `@ironav2_gst_enc_encode_frame` from `qp + 10` (`249`, causing the EOS-flushed last frame `B59` with no future reference to drop `-1.8 dB` to `26.23 dB`) to `qp - 8` (`231`), staying under `5000 kbps` at `lvl=239`.
   - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4993.6 kbps`** (`lvl=239`), **`PSNR=29.770 dB`** (**`+0.018 dB` over M138, new all-time high!**), **`SSIM=0.8920`** (**`+0.00031`, new all-time high!**), **`VMAF (even)=64.76`** (`+0.21` above SVT-AV1), GStreamer GPU decode **`71.0 fps`** (`+11.0 fps` above `60 fps` target!), `make test` **35/35 pass**.
+
+
+### M140 — Dedicated `BR` & `HF3` (`HR2/MR2`, `VB2/MB2`) TXB CDF Banks -> **`-20.5 kbps` Pure Lossless Savings (`4973.1 kbps`, Bit-Exact Quality)**!
+- **Date**: 2026-12-05
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`
+- **Summary**:
+  - Added 3 dedicated `%Av2Txb8Cdfs` fields to `%QtCdfBank` (fields 30..32: `txb_br_cdf`, `txb_hf3h_cdf`, `txb_hf3v_cdf`) so sparse `BR` (`[8..15,8..15]`) and `HF3` (`k=16..23`) sub-bands no longer pollute `HF2` (`HR`/`VB`) probability distributions.
+  - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4973.1 kbps`** (`lvl=239`, **`-20.5 kbps` lower** than M139 at 100% bit-exact quality: **`VMAF=64.76 | SSIM=0.8920 | PSNR=29.770 dB`**), `make test` **35/35 pass**.

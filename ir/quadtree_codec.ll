@@ -39,7 +39,7 @@
 ;  17: %Av2Txb8Cdfs txb_hf_cdf (dedicated 8x8 context-adaptive Level-Map TXB for sparse HR band)
 ;  18: [9 x i16] mv_class_r1_cdf (dedicated 8-ary AV2 MV_CLASS for ref1 delta MVs)
 ;  19: %Av2Txb8Cdfs txb_vb_cdf (dedicated 8x8 context-adaptive Level-Map TXB for VB band)
-%QtCdfBank = type { [7 x [3 x i16]], [7 x [7 x i16]], [3 x i16], [3 x i16], [3 x i16], [5 x [3 x i16]], [3 x i16], [6 x i16], [2 x [3 x i16]], %Av2TxbCdfs, [3 x [4 x i16]], [5 x i16], [5 x i16], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [9 x i16], %Av2Txb8Cdfs, [9 x i16], %Av2Txb8Cdfs, [2 x [9 x i16]], [4 x [3 x i16]], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [3 x i16], [3 x i16], [3 x i16], [7 x i16], [3 x i16] }
+%QtCdfBank = type { [7 x [3 x i16]], [7 x [7 x i16]], [3 x i16], [3 x i16], [3 x i16], [5 x [3 x i16]], [3 x i16], [6 x i16], [2 x [3 x i16]], %Av2TxbCdfs, [3 x [4 x i16]], [5 x i16], [5 x i16], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [9 x i16], %Av2Txb8Cdfs, [9 x i16], %Av2Txb8Cdfs, [2 x [9 x i16]], [4 x [3 x i16]], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [3 x i16], [3 x i16], [3 x i16], [7 x i16], [3 x i16], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs }
 
 ; AV2 Section 7.21 primary_ref_frame per-tile temporal CDF persistence caches
 ; Separate encoder/decoder & Luma/Chroma banks: [2 (P2=0, B1=1) x 32 (tile_idx=(y0>>6)&31)]
@@ -328,6 +328,12 @@ hri_done:
   store [7 x i16] [i16 14336, i16 11264, i16 8192, i16 5120, i16 2560, i16 0, i16 0], ptr %p_smc, align 2
   %p_hf3d = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 29
   store [3 x i16] [i16 8192, i16 0, i16 0], ptr %p_hf3d, align 2
+  %p_t32_br  = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 30
+  call void @av2_txb8_cdfs_init(ptr %p_t32_br, i32 1)
+  %p_t32_h3h = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 31
+  call void @av2_txb8_cdfs_init(ptr %p_t32_h3h, i32 1)
+  %p_t32_h3v = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 32
+  call void @av2_txb8_cdfs_init(ptr %p_t32_h3v, i32 1)
   ret void
 }
 
@@ -2160,27 +2166,30 @@ e32_vb_go:
   call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q32_vb, ptr %p_txbvb_e32, i32 %vb_knz_e)
   br i1 %has_br32_e, label %e32_br_go, label %e32_hf3_chk
 e32_br_go:
-  call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q32_br, ptr %p_txbhf_e32, i32 1)
+  %p_txbbr_e32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 30
+  call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q32_br, ptr %p_txbbr_e32, i32 1)
   br label %e32_hf3_chk
 e32_hf3_chk:
   br i1 %has_hf3_e, label %e32_hf3_go, label %e32_inv
 e32_hf3_go:
+  %p_txbh3h_e = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 31
+  %p_txbh3v_e = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 32
   %p_hf3d_e = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 29, i32 0
   %has_hf3d_e = icmp ne i32 %hf3d_sx, 0
   %hf3d_s_e = zext i1 %has_hf3d_e to i32
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %hf3d_s_e, ptr %p_hf3d_e, i32 1)
-  call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q32_hr2, ptr %p_txbhf_e32, i32 0)
+  call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q32_hr2, ptr %p_txbh3h_e, i32 0)
   %hr2_is0_e = icmp eq i32 %hr2_sx, 0
   %no_hf3d_e = xor i1 %has_hf3d_e, true
   %vb2_k_e = and i1 %hr2_is0_e, %no_hf3d_e
   %vb2_knz_e = zext i1 %vb2_k_e to i32
-  call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q32_vb2, ptr %p_txbvb_e32, i32 %vb2_knz_e)
+  call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q32_vb2, ptr %p_txbh3v_e, i32 %vb2_knz_e)
   br i1 %has_hf3d_e, label %e32_hf3d_go, label %e32_inv
 e32_hf3d_go:
-  call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q32_mr2, ptr %p_txbhf_e32, i32 0)
+  call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q32_mr2, ptr %p_txbh3h_e, i32 0)
   %mr2_is0_e = icmp eq i32 %mr2_sx, 0
   %mb2_knz_e = zext i1 %mr2_is0_e to i32
-  call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q32_mb2, ptr %p_txbvb_e32, i32 %mb2_knz_e)
+  call void @av2_txb_msac_encode_8x8_ctx(ptr %enc, ptr %q32_mb2, ptr %p_txbh3v_e, i32 %mb2_knz_e)
   br label %e32_inv
 e32_inv:
   br i1 %has_hf2_32, label %e32_inv_chk24, label %e32_inv8
@@ -3013,7 +3022,8 @@ d32_vb_go:
   call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q32_vb_d, ptr %p_txbvb_d32, i32 %vb_knz_d)
   br i1 %dhas_br32, label %d32_br_go, label %d32_br_z
 d32_br_go:
-  call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q32_br_d, ptr %p_txbhf_d32, i32 1)
+  %p_txbbr_d32 = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 30
+  call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q32_br_d, ptr %p_txbbr_d32, i32 1)
   br label %d32_hf3_chk
 d32_br_z:
   call void @llvm.memset.p0.i64(ptr align 16 %q32_br_d, i8 0, i64 256, i1 false)
@@ -3021,10 +3031,12 @@ d32_br_z:
 d32_hf3_chk:
   br i1 %dhas_hf3, label %d32_hf3_go, label %d32_hf3_z
 d32_hf3_go:
+  %p_txbh3h_d = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 31
+  %p_txbh3v_d = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 32
   %p_hf3d_d = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 29, i32 0
   %dhf3d_s = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_hf3d_d, i32 1)
   %dhas_hf3d = icmp ne i32 %dhf3d_s, 0
-  call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q32_hr2_d, ptr %p_txbhf_d32, i32 0)
+  call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q32_hr2_d, ptr %p_txbh3h_d, i32 0)
   br label %chk_hr2z_d
 chk_hr2z_d:
   %hz2d_i = phi i32 [ 0, %d32_hf3_go ], [ %hz2d_in, %chk_hr2z_d ]
@@ -3040,10 +3052,10 @@ d32_vb2_go:
   %no_hf3d_d = xor i1 %dhas_hf3d, true
   %vb2_k_d = and i1 %hr2_is0_d, %no_hf3d_d
   %vb2_knz_d = zext i1 %vb2_k_d to i32
-  call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q32_vb2_d, ptr %p_txbvb_d32, i32 %vb2_knz_d)
+  call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q32_vb2_d, ptr %p_txbh3v_d, i32 %vb2_knz_d)
   br i1 %dhas_hf3d, label %d32_hf3d_go, label %d32_hf3d_z
 d32_hf3d_go:
-  call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q32_mr2_d, ptr %p_txbhf_d32, i32 0)
+  call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q32_mr2_d, ptr %p_txbh3h_d, i32 0)
   br label %chk_mr2z_d
 chk_mr2z_d:
   %mz2d_i = phi i32 [ 0, %d32_hf3d_go ], [ %mz2d_in, %chk_mr2z_d ]
@@ -3057,7 +3069,7 @@ chk_mr2z_d:
 d32_mb2_go:
   %mr2_is0_d = icmp eq i32 %mz2d_an, 0
   %mb2_knz_d = zext i1 %mr2_is0_d to i32
-  call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q32_mb2_d, ptr %p_txbvb_d32, i32 %mb2_knz_d)
+  call void @av2_txb_msac_decode_8x8_ctx(ptr %dec, ptr %q32_mb2_d, ptr %p_txbh3v_d, i32 %mb2_knz_d)
   br label %dec32_body
 d32_hf3d_z:
   call void @llvm.memset.p0.i64(ptr align 16 %q32_mr2_d, i8 0, i64 256, i1 false)

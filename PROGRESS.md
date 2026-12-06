@@ -1827,3 +1827,13 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
     - **PSNR (`Average`)**: **`30.2396 dB`** (`+0.0096 dB` above SVT-AV1 `30.23 dB` — PASS)
     - **GStreamer GPU Decode**: **`71.6–73.7 fps`** (`65.6 fps` with raw YUV disk write; `+11.6 to +13.7 fps` above 60 fps target — PASS)
   - Verified `make verify && make test`: all 75 `.ll` + 11 `.mlir` verified, 35/35 native tests PASS.
+
+### M172 — Precomputed Constant MLIR 32x32 Transform Matrices, Zero-Skipping Stride-1 NEON Loops & SIMD OBMC (+30.5% Decoder Speed: 69.5 -> 90.7 fps!)
+- **Date**: 2026-12-06
+- **Status**: Complete
+- **Files**: `mlir/transforms.mlir`, `ir/quadtree_codec.ll`
+- **Summary**:
+  - Eliminated runtime trigonometric table construction (`fill_cos64_tab`, `fill_sin65_tab`, `fill_tx32_mat_f`, `fill_tx32_mat_t`) in `mlir/transforms.mlir` by embedding three static constant `memref.global "private" constant` `[768xi32]` matrices (`@tx32_mat_dct`, `@tx32_mat_adst`, `@tx32_mat_flip`, row-major `mat[k*32 + n]`).
+  - Rewrote `@av2_itx32x32_24` (`tx_type = 1..8`) in `mlir/transforms.mlir` with transposed loop order (`%k` outer with zero-skipping `scf.if %vnz`, `%n = 0..32` inner stride-1) so LLVM auto-vectorizes the inner accumulate to ARM64 NEON `mla.4s`; rewrote `@av2_ftx32x32_24` to use static matrices and transposed `%tmp[k*32 + r]` so both row and column passes are stride-1 over 32 elements.
+  - Vectorized `@qt_obmc_blend` in `ir/quadtree_codec.ll` with `<16 x i8> -> <16 x i16>` NEON SIMD for `top_x` (`bw >= 16`) and `<8 x i8> -> <8 x i16>` NEON SIMD for `left_x` (`ge32w`).
+  - Verified 100% bit-exactness on 5f 1440p (`171,631 B`, `VMAF=65.120`, `SSIM=0.917787`, `PSNR=30.7774 dB`), 35/35 native tests (`make verify && make test`), and 5-run median GStreamer Apple Metal GPU decode on `/tmp/base_m171_60f.mp4` (`2560x1440`, 60f): **`90.7 fps` (`0.6613s`, peak `92.1 fps`, `+30.5%` vs `69.5 fps` M171 baseline!)**.

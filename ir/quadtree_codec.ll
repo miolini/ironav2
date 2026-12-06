@@ -5599,6 +5599,26 @@ top_init:
   %tfy = and i32 %tmy, 3
   %tfx_c = sub i32 4, %tfx
   %tfy_c = sub i32 4, %tfy
+  %trx_s = add i32 %x, %tix
+  %trx_e = add i32 %trx_s, %bw
+  %top_in0 = icmp sge i32 %trx_s, 0
+  %top_in1 = icmp slt i32 %trx_e, %w
+  %bw_m16 = and i32 %bw, 15
+  %bw_a16 = icmp eq i32 %bw_m16, 0
+  %top_v0 = and i1 %top_in0, %top_in1
+  %top_simd = and i1 %top_v0, %bw_a16
+  %tfx16 = trunc i32 %tfx to i16
+  %tfxc16 = trunc i32 %tfx_c to i16
+  %tfy16 = trunc i32 %tfy to i16
+  %tfyc16 = trunc i32 %tfy_c to i16
+  %v_tfx0 = insertelement <16 x i16> poison, i16 %tfx16, i32 0
+  %v_tfx  = shufflevector <16 x i16> %v_tfx0, <16 x i16> poison, <16 x i32> zeroinitializer
+  %v_tfxc0 = insertelement <16 x i16> poison, i16 %tfxc16, i32 0
+  %v_tfxc  = shufflevector <16 x i16> %v_tfxc0, <16 x i16> poison, <16 x i32> zeroinitializer
+  %v_tfy0 = insertelement <16 x i16> poison, i16 %tfy16, i32 0
+  %v_tfy  = shufflevector <16 x i16> %v_tfy0, <16 x i16> poison, <16 x i32> zeroinitializer
+  %v_tfyc0 = insertelement <16 x i16> poison, i16 %tfyc16, i32 0
+  %v_tfyc  = shufflevector <16 x i16> %v_tfyc0, <16 x i16> poison, <16 x i32> zeroinitializer
   br label %top_y
 top_y:
   %tj = phi i32 [ 0, %top_init ], [ %tjn, %top_ye ]
@@ -5620,7 +5640,61 @@ top_y:
   %tdrow = mul i32 %tdy_r, %w
   %trrow = mul i32 %try, %w
   %trrow1 = mul i32 %try_p1, %w
-  br label %top_x
+  br i1 %top_simd, label %top_v_prep, label %top_x
+top_v_prep:
+  %tw16 = trunc i32 %tw to i16
+  %twc16 = trunc i32 %tw_c to i16
+  %v_tw0 = insertelement <16 x i16> poison, i16 %tw16, i32 0
+  %v_tw  = shufflevector <16 x i16> %v_tw0, <16 x i16> poison, <16 x i32> zeroinitializer
+  %v_twc0 = insertelement <16 x i16> poison, i16 %twc16, i32 0
+  %v_twc  = shufflevector <16 x i16> %v_twc0, <16 x i16> poison, <16 x i32> zeroinitializer
+  br label %top_vx
+top_vx:
+  %vti = phi i32 [ 0, %top_v_prep ], [ %vtin, %top_vx ]
+  %vtdx = add i32 %x, %vti
+  %vtrx = add i32 %trx_s, %vti
+  %vtrx1 = add i32 %vtrx, 1
+  %vtdi = add i32 %tdrow, %vtdx
+  %vtri00 = add i32 %trrow, %vtrx
+  %vtri01 = add i32 %trrow, %vtrx1
+  %vtri10 = add i32 %trrow1, %vtrx
+  %vtri11 = add i32 %trrow1, %vtrx1
+  %vtdp = getelementptr inbounds i8, ptr %dst, i32 %vtdi
+  %vtrp00 = getelementptr inbounds i8, ptr %prev, i32 %vtri00
+  %vtrp01 = getelementptr inbounds i8, ptr %prev, i32 %vtri01
+  %vtrp10 = getelementptr inbounds i8, ptr %prev, i32 %vtri10
+  %vtrp11 = getelementptr inbounds i8, ptr %prev, i32 %vtri11
+  %vtdb = load <16 x i8>, ptr %vtdp, align 1
+  %vtb00 = load <16 x i8>, ptr %vtrp00, align 1
+  %vtb01 = load <16 x i8>, ptr %vtrp01, align 1
+  %vtb10 = load <16 x i8>, ptr %vtrp10, align 1
+  %vtb11 = load <16 x i8>, ptr %vtrp11, align 1
+  %vtdv = zext <16 x i8> %vtdb to <16 x i16>
+  %vtv00 = zext <16 x i8> %vtb00 to <16 x i16>
+  %vtv01 = zext <16 x i8> %vtb01 to <16 x i16>
+  %vtv10 = zext <16 x i8> %vtb10 to <16 x i16>
+  %vtv11 = zext <16 x i8> %vtb11 to <16 x i16>
+  %vth0a = mul <16 x i16> %vtv00, %v_tfxc
+  %vth0b = mul <16 x i16> %vtv01, %v_tfx
+  %vth0  = add <16 x i16> %vth0a, %vth0b
+  %vth1a = mul <16 x i16> %vtv10, %v_tfxc
+  %vth1b = mul <16 x i16> %vtv11, %v_tfx
+  %vth1  = add <16 x i16> %vth1a, %vth1b
+  %vtva  = mul <16 x i16> %vth0, %v_tfyc
+  %vtvb  = mul <16 x i16> %vth1, %v_tfy
+  %vtvs  = add <16 x i16> %vtva, %vtvb
+  %vtvr  = add <16 x i16> %vtvs, splat (i16 8)
+  %vtrv  = lshr <16 x i16> %vtvr, splat (i16 4)
+  %vtp0  = mul <16 x i16> %vtdv, %v_tw
+  %vtp1  = mul <16 x i16> %vtrv, %v_twc
+  %vtsum = add <16 x i16> %vtp0, %vtp1
+  %vts32 = add <16 x i16> %vtsum, splat (i16 32)
+  %vtout = lshr <16 x i16> %vts32, splat (i16 6)
+  %vtout8 = trunc <16 x i16> %vtout to <16 x i8>
+  store <16 x i8> %vtout8, ptr %vtdp, align 1
+  %vtin = add i32 %vti, 16
+  %vtxc = icmp slt i32 %vtin, %bw
+  br i1 %vtxc, label %top_vx, label %top_ye
 top_x:
   %ti = phi i32 [ 0, %top_y ], [ %tin, %top_x ]
   %tdx_r = add i32 %x, %ti
@@ -5691,6 +5765,24 @@ left_init:
   %lfy = and i32 %lmy, 3
   %lfx_c = sub i32 4, %lfx
   %lfy_c = sub i32 4, %lfy
+  %lrx_s = add i32 %x, %lix
+  %lrx_e = add i32 %lrx_s, 8
+  %lft_in0 = icmp sge i32 %lrx_s, 0
+  %lft_in1 = icmp slt i32 %lrx_e, %w
+  %lft_v0 = and i1 %lft_in0, %lft_in1
+  %lft_simd = and i1 %lft_v0, %ge32w
+  %lfx16 = trunc i32 %lfx to i16
+  %lfxc16 = trunc i32 %lfx_c to i16
+  %lfy16 = trunc i32 %lfy to i16
+  %lfyc16 = trunc i32 %lfy_c to i16
+  %v_lfx0 = insertelement <8 x i16> poison, i16 %lfx16, i32 0
+  %v_lfx  = shufflevector <8 x i16> %v_lfx0, <8 x i16> poison, <8 x i32> zeroinitializer
+  %v_lfxc0 = insertelement <8 x i16> poison, i16 %lfxc16, i32 0
+  %v_lfxc  = shufflevector <8 x i16> %v_lfxc0, <8 x i16> poison, <8 x i32> zeroinitializer
+  %v_lfy0 = insertelement <8 x i16> poison, i16 %lfy16, i32 0
+  %v_lfy  = shufflevector <8 x i16> %v_lfy0, <8 x i16> poison, <8 x i32> zeroinitializer
+  %v_lfyc0 = insertelement <8 x i16> poison, i16 %lfyc16, i32 0
+  %v_lfyc  = shufflevector <8 x i16> %v_lfyc0, <8 x i16> poison, <8 x i32> zeroinitializer
   br label %left_y
 left_y:
   %lj = phi i32 [ 0, %left_init ], [ %ljn, %left_ye ]
@@ -5703,7 +5795,48 @@ left_y:
   %ldrow = mul i32 %ldy_r, %w
   %lrrow = mul i32 %lry, %w
   %lrrow1 = mul i32 %lry_p1, %w
-  br label %left_x
+  br i1 %lft_simd, label %left_vx, label %left_x
+left_vx:
+  %vldi = add i32 %ldrow, %x
+  %vlrx1 = add i32 %lrx_s, 1
+  %vlri00 = add i32 %lrrow, %lrx_s
+  %vlri01 = add i32 %lrrow, %vlrx1
+  %vlri10 = add i32 %lrrow1, %lrx_s
+  %vlri11 = add i32 %lrrow1, %vlrx1
+  %vldp = getelementptr inbounds i8, ptr %dst, i32 %vldi
+  %vlrp00 = getelementptr inbounds i8, ptr %prev, i32 %vlri00
+  %vlrp01 = getelementptr inbounds i8, ptr %prev, i32 %vlri01
+  %vlrp10 = getelementptr inbounds i8, ptr %prev, i32 %vlri10
+  %vlrp11 = getelementptr inbounds i8, ptr %prev, i32 %vlri11
+  %vldb = load <8 x i8>, ptr %vldp, align 1
+  %vlb00 = load <8 x i8>, ptr %vlrp00, align 1
+  %vlb01 = load <8 x i8>, ptr %vlrp01, align 1
+  %vlb10 = load <8 x i8>, ptr %vlrp10, align 1
+  %vlb11 = load <8 x i8>, ptr %vlrp11, align 1
+  %vldv = zext <8 x i8> %vldb to <8 x i16>
+  %vlv00 = zext <8 x i8> %vlb00 to <8 x i16>
+  %vlv01 = zext <8 x i8> %vlb01 to <8 x i16>
+  %vlv10 = zext <8 x i8> %vlb10 to <8 x i16>
+  %vlv11 = zext <8 x i8> %vlb11 to <8 x i16>
+  %vlh0a = mul <8 x i16> %vlv00, %v_lfxc
+  %vlh0b = mul <8 x i16> %vlv01, %v_lfx
+  %vlh0  = add <8 x i16> %vlh0a, %vlh0b
+  %vlh1a = mul <8 x i16> %vlv10, %v_lfxc
+  %vlh1b = mul <8 x i16> %vlv11, %v_lfx
+  %vlh1  = add <8 x i16> %vlh1a, %vlh1b
+  %vlva  = mul <8 x i16> %vlh0, %v_lfyc
+  %vlvb  = mul <8 x i16> %vlh1, %v_lfy
+  %vlvs  = add <8 x i16> %vlva, %vlvb
+  %vlvr  = add <8 x i16> %vlvs, splat (i16 8)
+  %vlrv  = lshr <8 x i16> %vlvr, splat (i16 4)
+  %vlp0  = mul <8 x i16> %vldv, <i16 45, i16 48, i16 51, i16 54, i16 57, i16 60, i16 63, i16 63>
+  %vlp1  = mul <8 x i16> %vlrv, <i16 19, i16 16, i16 13, i16 10, i16 7, i16 4, i16 1, i16 1>
+  %vlsum = add <8 x i16> %vlp0, %vlp1
+  %vls32 = add <8 x i16> %vlsum, splat (i16 32)
+  %vlout = lshr <8 x i16> %vls32, splat (i16 6)
+  %vlout8 = trunc <8 x i16> %vlout to <8 x i8>
+  store <8 x i8> %vlout8, ptr %vldp, align 1
+  br label %left_ye
 left_x:
   %li = phi i32 [ 0, %left_y ], [ %lin, %left_x ]
   %l_lim = select i1 %ge32w, i32 8, i32 4

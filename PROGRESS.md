@@ -1576,3 +1576,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `make test`: **35/35 native ARM64 tests passing**.
 - **Next**:
   - Add true 1-frame lookahead TPL on `I0` (`f0` vs `f1` so 100% of static shoreline gets `0.4375×` and 0% of moving water wastes `I0` bits) and rebalance RDOQ `lam` / `q32_hf2` to convert excess `+1.08+` VMAF headroom into `+0.10..+0.20 dB` PSNR and `+0.004..+0.006` SSIM while stacking `VAR_TX` / `ADST`.
+
+### Milestone 148 — RDOQ Lagrangian Rebalance (`lam=22`) Paired with M147 TPL `Delta-Q` (`29.901 dB / 0.89544 SSIM / 64.75 VMAF / 80.6 fps`) (PASS)
+- **Files modified**: `ir/quadtree_codec.ll`, `PROGRESS.md`.
+- **Implementation**:
+  - Rebalanced `@qt_rdoq_opt_eob_8x8` Lagrangian multiplier from `28 -> 22` in `ir/quadtree_codec.ll` to convert M147's `+1.08` VMAF headroom above SVT-AV1 into `+0.063 dB` PSNR and `+0.0019` SSIM while keeping `VMAF >= 64.55` and `gst_dec >= 80 fps`.
+- **Verification**:
+  - Full 60-frame 1440p `bench_gst_fast.sh` (`<= 5000 kbps`): **`4982.6 kbps (lvl=242, enc=109s, gst_dec=80.6 fps) | VMAF=64.751 (+0.20 above SVT-AV1) | SSIM=0.89544 (+0.0019) | PSNR=29.901 dB (+0.063 dB)`** — new all-time PSNR & SSIM record!
+- **Next**:
+  - Implement M149: True 1-frame lookahead TPL on `I0` (`f0` vs `f1`) so 100% of static shoreline receives `0.4375×` qstep and moving water on `I0` receives `1.125×` qstep, then stack AV2 `VAR_TX` (`1× TX_32X32` vs `4× TX_16X16`).

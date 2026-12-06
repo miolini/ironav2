@@ -475,6 +475,14 @@ ret_ok:
   i32 63
 ]
 
+@av2_txb_base_init_5 = private unnamed_addr constant [5 x [5 x i16]] [
+  [5 x i16] [i16 4754,  i16 1234,  i16 708,   i16 18688, i16 0], ; nbr_sum=0 (AV2 Default_Coeff_Base_Cdf ctx 15)
+  [5 x i16] [i16 14336, i16 4608,  i16 1536,  i16 18688, i16 0], ; nbr_sum=1
+  [5 x i16] [i16 20480, i16 8704,  i16 3584,  i16 18688, i16 0], ; nbr_sum=2
+  [5 x i16] [i16 25600, i16 13312, i16 6144,  i16 18688, i16 0], ; nbr_sum=3 (AV2 Default_Coeff_Base_Cdf ctx 1)
+  [5 x i16] [i16 28672, i16 18432, i16 10240, i16 18688, i16 0]  ; nbr_sum=4 (AV2 Default_Coeff_Base_Cdf ctx 2)
+]
+
 define void @av2_txb8_cdfs_init(ptr %c, i32 %is8x8) {
 entry:
   %p0 = getelementptr inbounds %Av2Txb8Cdfs, ptr %c, i32 0, i32 0
@@ -507,26 +515,20 @@ init_rest:
   store [4 x i16] [i16 1536,  i16 384,  i16 18688, i16 0], ptr %p2_7, align 2
   br label %bl
 bl:
-  %bi = phi i32 [ 0, %init_rest ], [ %bin, %b_next ]
+  %bi = phi i32 [ 0, %init_rest ], [ %bin, %bl ]
   %pb = getelementptr inbounds %Av2Txb8Cdfs, ptr %c, i32 0, i32 3, i32 %bi
   %bi_m1 = sub i32 %bi, 1
   %bi_r5 = srem i32 %bi_m1, 5
-  %is_zctx = icmp eq i32 %bi_r5, 0
-  %is_gt0 = icmp sgt i32 %bi, 0
-  %do_sp = and i1 %is_zctx, %is_gt0
-  br i1 %do_sp, label %b_sparse, label %b_norm
-b_sparse:
-  store [5 x i16] [i16 4096, i16 1024, i16 256, i16 18688, i16 0], ptr %pb, align 2
-  br label %b_next
-b_norm:
-  store [5 x i16] [i16 12288, i16 4096, i16 1536, i16 18688, i16 0], ptr %pb, align 2
-  br label %b_next
-b_next:
+  %is_dc0 = icmp eq i32 %bi, 0
+  %tier = select i1 %is_dc0, i32 2, i32 %bi_r5
+  %psrc = getelementptr inbounds [5 x [5 x i16]], ptr @av2_txb_base_init_5, i32 0, i32 %tier
+  %v_cdf = load [5 x i16], ptr %psrc, align 2
+  store [5 x i16] %v_cdf, ptr %pb, align 2
   %bin = add i32 %bi, 1
   %bc = icmp slt i32 %bin, 41
   br i1 %bc, label %bl, label %brl
 brl:
-  %ri = phi i32 [ 0, %b_next ], [ %rin, %brl ]
+  %ri = phi i32 [ 0, %bl ], [ %rin, %brl ]
   %pr = getelementptr inbounds %Av2Txb8Cdfs, ptr %c, i32 0, i32 4, i32 %ri
   store [5 x i16] [i16 10240, i16 4096, i16 1536, i16 18688, i16 0], ptr %pr, align 2
   %rin = add i32 %ri, 1

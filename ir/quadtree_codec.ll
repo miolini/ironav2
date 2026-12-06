@@ -1431,11 +1431,13 @@ xl:
   %xc = icmp slt i32 %in, %bw
   br i1 %xc, label %xl, label %ye
 ye:
-  %jn = add i32 %j, %st
+  %jn = add i32 %j, 1
   %yc = icmp slt i32 %jn, %bh
   br i1 %yc, label %yl, label %done
 done:
-  ret i32 %sx
+  %sx_h = lshr i32 %sx, 1
+  %sx_r = select i1 %big, i32 %sx_h, i32 %sx
+  ret i32 %sx_r
 }
 
 define internal i32 @qt_pick_intra_mode(ptr %src, ptr %rec, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh) {
@@ -8150,14 +8152,16 @@ pure_mc:
   ret void
 
 emit_mc_res:
-  ; Check Intra fallback (pmode=3) when MC residual is large (>12 avg SAD)
-  %try_ip = icmp sgt i32 %sad_mc_avg, 12
+  ; Check Intra fallback (pmode=3) when MC residual is >= 8 avg SAD (P2: 0 penalty; B1: +2 before compound)
+  %try_ip = icmp sge i32 %sad_mc_avg, 8
   br i1 %try_ip, label %chk_intra_p, label %do_mc_res
 chk_intra_p:
   %ip_mode = call i32 @qt_pick_intra_mode(ptr %src, ptr %ref_io, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh)
   %sad_ip = call i32 @qt_rect_sad(ptr %src, ptr %ref_io, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh)
   %sad_ip_avg = sdiv i32 %sad_ip, %mc_cnt
-  %sad_ip_b = add i32 %sad_ip_avg, 3
+  %ip_is_b1 = icmp slt i32 %dt, 0
+  %ip_pen = select i1 %ip_is_b1, i32 2, i32 0
+  %sad_ip_b = add i32 %sad_ip_avg, %ip_pen
   %use_ip = icmp slt i32 %sad_ip_b, %sad_mc_avg
   br i1 %use_ip, label %emit_intra_p, label %do_mc_res
 emit_intra_p:

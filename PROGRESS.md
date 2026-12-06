@@ -1751,3 +1751,19 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
     - **PSNR**: `30.0533 dB` (`+0.0178 dB` vs M165, new all-time high)
     - **GStreamer GPU Decode**: `71.1 fps` (`+11.1 fps` above 60 fps target)
   - Verified `make test`: 35/35 native tests PASS.
+
+### M167 — AV2 5-Tier `Default_Coeff_Base_Cdf` Q15 Init, `P2` `INTRA_IN_INTER` Fix & Anti-Aliased `@qt_rect_sad`
+- **Date**: 2026-12-06
+- **Status**: Complete
+- **Files**: `ir/txb_msac.ll`, `ir/quadtree_codec.ll`
+- **Summary**:
+  - Embedded 5-tier neighbor-sum Q15 initial CDFs (`@av2_txb_base_init_5`) derived from official AV2 `Default_Coeff_Base_Cdf` (`docs/all_tables.h`) into `@av2_txb8_cdfs_init` (`ir/txb_msac.ll`), replacing the flat 2-tier init across all 41 `base_ctx` contexts.
+  - Enabled `P2` `INTRA_IN_INTER` (`chk_intra_p` in `@qt_enc_p_node`) by lowering the trigger threshold (`>12 -> >=8`) and removing the `+3` SAD/px penalty on `P2` (`0` penalty on `P2`, `+2` on `B1` before compound evaluation).
+  - Eliminated vertical `step=2` Nyquist aliasing in `@qt_rect_sad` (`st_y = 1`, `>> 1` for `bw >= 16`) for accurate intra mode selection on horizontal wave ripples.
+  - Verified 60f 1440p GStreamer GPU benchmark (`bench_gst_fast.sh m167_stack 5000`):
+    - **Bitrate**: `4966.3 kbps` (`-15.3 kbps` vs M166, `33.7 kbps` spare under 5000 kbps, `lvl=251`)
+    - **VMAF (even)**: `64.626` (`+0.076` above SVT-AV1 `64.55`)
+    - **SSIM**: `0.902088` (`+0.000033` vs M166, new all-time high)
+    - **PSNR**: `30.0551 dB` (`+0.0018 dB` vs M166, new all-time high)
+    - **GStreamer GPU Decode**: `71.1 fps` (`+11.1 fps` above 60 fps target)
+  - Verified `make test`: 35/35 native tests PASS (`test_quadtree` `139 B -> 135 B`, `MSE=0.00`).

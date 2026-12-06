@@ -1663,3 +1663,13 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `make test`: **35/35 native ARM64 tests passing** (including 8/8 official AVM v15.0.0 conformance vectors == `dav2d`).
 - **Next**:
   - Close the remaining `-0.235 dB` PSNR and `-0.00385` SSIM gap to cross `30.23 dB` and `0.9047` simultaneously.
+
+### Milestone 158 — Uniform `hl=1` `P2` Hierarchical QP Allocation (`30.015 dB / 0.90115 SSIM / 64.56 VMAF / 71.9 fps`) (PASS)
+- **Files modified**: `ir/gst_ironav2.ll`, `PROGRESS.md`.
+- **Implementation**:
+  - Identified via frame-by-frame PSNR comparison against SVT-AV1 `hl=1` that legacy 16-frame GOP QP offsets (`L0=qp-42`, `L1=qp-33`, `L2=qp-24`, `P2=qp-23`) over-allocated bits to `fi=16,32,48` (`+0.66 dB` above SVT) while starving regular `P2` frames (`-0.75 dB` below SVT).
+  - Flattened `P2` QP allocation in `ir/gst_ironav2.ll` to uniform `qp - 28` across all `hl=1` `P2` reference frames.
+- **Verification**:
+  - Full 60-frame 1440p `bench_gst_fast.sh` (`<= 5000 kbps`): **`4974.6 kbps (-4.7 kbps, lvl=250) | VMAF=64.559 (+0.01 above SVT-AV1) | SSIM=0.90115 (+0.00030, crossed 0.901!) | PSNR=30.015 dB (+0.020 dB, crossed 30.0 dB!) | gst_dec=71.9 fps`**.
+- **Next**:
+  - Tune `P2`/`I0` QP offsets + `eval_rd_rect` MV-split thresholds + `TX_8X8` 9-ary `FLIPADST`/`ADST` to close the remaining `-0.215 dB` PSNR and `-0.00355` SSIM gap.

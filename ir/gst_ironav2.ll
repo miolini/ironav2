@@ -878,11 +878,11 @@ entry:
   %is_l1 = icmp eq i64 %m8, 0
   %m4  = and i64 %fc_p2, 3
   %is_l2 = icmp eq i64 %m4, 0
-  %q_l0_0 = sub i32 %qp, 40
+  %q_l0_0 = sub i32 %qp, 41
   %q_l0 = select i1 %is_l0, i32 %q_l0_0, i32 0
-  %q_l1_0 = sub i32 %qp, 32
-  %q_l2_0 = sub i32 %qp, 24
-  %q_p2_0 = sub i32 %qp, 23
+  %q_l1_0 = sub i32 %qp, 33
+  %q_l2_0 = sub i32 %qp, 25
+  %q_p2_0 = sub i32 %qp, 24
   %qp_t1 = select i1 %is_l2, i32 %q_l2_0, i32 %q_p2_0
   %qp_t2 = select i1 %is_l1, i32 %q_l1_0, i32 %qp_t1
   %qp_p2_raw = select i1 %is_l0, i32 %q_l0_0, i32 %qp_t2
@@ -904,21 +904,12 @@ entry:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %fut_y, ptr align 1 %ref_y, i64 %ny64, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %fut_u, ptr align 1 %ref_u, i64 %nc64, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %fut_v, ptr align 1 %ref_v, i64 %nc64, i1 false)
-  ; If fc_p2 % 8 == 2, LAST == GOLDEN -> skip redundant dual-ref
-  %p2_no_g = icmp eq i64 %m8, 2
+  ; Always use LAST2 (t-4) as second ref on P2 (except fc_p2==2 where LAST==LAST2==I0); dt_ratio=4/2=2 -> isi=5
+  %p2_no_g = icmp eq i64 %fc_p2, 2
   %p2_gy = select i1 %p2_no_g, ptr null, ptr %gold_y
   %p2_gu = select i1 %p2_no_g, ptr null, ptr %gold_u
   %p2_gv = select i1 %p2_no_g, ptr null, ptr %gold_v
-  ; dt_p2 = ((fc_p2 - 1) & 7 + 1) / 2 -> dt_code in {1, 2, 3}
-  %fcp2_m1 = sub i64 %fc_p2, 1
-  %dist_g = add i64 %fcp2_m1, 1
-  %dist_m8 = and i64 %fcp2_m1, 7
-  %dist_g2 = add i64 %dist_m8, 1
-  %dt_p2_64 = lshr i64 %dist_g2, 1
-  %dt_p2_c0 = sub i64 %dt_p2_64, 1
-  %dt_p2_c = trunc i64 %dt_p2_c0 to i32
-  %dt_p2_sh = shl i32 %dt_p2_c, 2
-  %isi_p2 = or i32 1, %dt_p2_sh
+  %isi_p2 = select i1 %p2_no_g, i32 1, i32 5
   %p2_pay = getelementptr inbounds i8, ptr %sf_buf, i64 16
   %p2_cap = sub i64 %sf_cap, 16
   %p2_len = call i64 @av2_qt_encode_yuv420_frame_mt_ref(
@@ -927,6 +918,11 @@ entry:
     ptr %p2_gy, ptr %p2_gu, ptr %p2_gv,
     i32 %w, i32 %h, i32 %isi_p2, i32 %qp_p2, i32 %sp_p2, i32 %skp_th,
     ptr %p2_pay, i64 %p2_cap, i32 %e_thr)
+
+  ; Save LAST (t-2) -> LAST2 (slot 1) BEFORE B1 overwrites LAST (slot 0)!
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gold_y, ptr align 1 %ref_y, i64 %ny64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gold_u, ptr align 1 %ref_u, i64 %nc64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gold_v, ptr align 1 %ref_v, i64 %nc64, i1 false)
 
   ; 2. Encode B1 in-place into LAST (slot 0) using prev=LAST (slot 0 = t-1) and gold=FUTURE (slot 2 = t+1), dt=-1 (isi=29)
   %b1_off = add i64 16, %p2_len
@@ -983,7 +979,7 @@ entry:
   %se_h = getelementptr inbounds i8, ptr %se_buf, i64 6
   store i16 %w16, ptr %se_w, align 1
   store i16 %h16, ptr %se_h, align 1
-  %se_fl_v = select i1 %is_l1, i8 36, i8 32 ; 0x24 or 0x20
+  %se_fl_v = select i1 true, i8 32, i8 32 ; 0x20 (LAST2 already saved before B1!)
   %se_fl = getelementptr inbounds i8, ptr %se_buf, i64 8
   %se_qp = getelementptr inbounds i8, ptr %se_buf, i64 9
   %se_sb = getelementptr inbounds i8, ptr %se_buf, i64 10
@@ -993,15 +989,10 @@ entry:
   store i8 %sb_i,    ptr %se_sb, align 1
   store i8 %bd8,     ptr %se_bd, align 1
 
-  ; 5. Swap FUTURE (slot 2) -> LAST (slot 0), update GOLDEN (slot 1) if is_l1 (fc_p2 % 8 == 0)
+  ; 5. Swap FUTURE (slot 2) -> LAST (slot 0); LAST2 (slot 1) already holds previous LAST!
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ref_y, ptr align 1 %fut_y, i64 %ny64, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ref_u, ptr align 1 %fut_u, i64 %nc64, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ref_v, ptr align 1 %fut_v, i64 %nc64, i1 false)
-  br i1 %is_l1, label %sf_upd_gold, label %sf_done
-sf_upd_gold:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gold_y, ptr align 1 %ref_y, i64 %ny64, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gold_u, ptr align 1 %ref_u, i64 %nc64, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gold_v, ptr align 1 %ref_v, i64 %nc64, i1 false)
   br label %sf_done
 sf_done:
   %fc_next = add i64 %fc_b1, 2
@@ -1193,6 +1184,10 @@ dec_sf_run:
   %ok_p2 = icmp eq i32 %rc_p2, 0
   br i1 %ok_p2, label %dec_sf_b1, label %fail
 dec_sf_b1:
+  ; Save LAST (t-2) -> LAST2 (slot 1) BEFORE B1 overwrites LAST (slot 0)!
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gy_d, ptr align 1 %ry, i64 %ny_d64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gu_d, ptr align 1 %ru, i64 %nc_d64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gv_d, ptr align 1 %rv, i64 %nc_d64, i1 false)
   ; 2. Decode B1 in-place into LAST (slot 0) using prev=LAST (slot 0) and gold=FUTURE (slot 2), dt=-1
   %rc_b1 = call i32 @av2_qt_decode_yuv420_frame_mt_ref(ptr %b1_pay, i64 %b1_len, ptr %ry, ptr %ru, ptr %rv, ptr %fy_d, ptr %fu_d, ptr %fv_d, i32 %w, i32 %h, i32 %d_thr0)
   %ok_b1 = icmp eq i32 %rc_b1, 0

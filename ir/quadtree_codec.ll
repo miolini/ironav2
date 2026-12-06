@@ -5527,9 +5527,7 @@ res_dual_ref:
   %dmx1_p = alloca i32, align 4
   %dmy1_p = alloca i32, align 4
   %rm1 = call i32 @qt_pick_apply_ref(ptr %src, ptr %prev, ptr %gold, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx1, i32 %mvy1, i32 %dt, i32 %lam_mv, ptr %dmx1_p, ptr %dmy1_p)
-  %rm1_is_c = icmp eq i32 %rm1, 2
-  %dt_is_b1 = icmp eq i32 %dt, -1
-  %do_alt_me = and i1 %rm1_is_c, %dt_is_b1
+  %do_alt_me = icmp eq i32 %rm1, 2
   br i1 %do_alt_me, label %alt_comp_me, label %enc_dual_mvs
 alt_comp_me:
   %admx1 = load i32, ptr %dmx1_p, align 4

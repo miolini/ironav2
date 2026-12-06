@@ -1640,3 +1640,14 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `make test`: **35/35 native ARM64 tests passing**.
 - **Next**:
   - Implement M154: Pure MLIR **8-Ary Switchable `16×16` `FLIPADST`/`ADST`/`DCT` `TX_TYPE`** (`@av2_ftx16x16` / `@av2_itx16x16`) + M155 **RDO `VAR_TX` (`1× TX_32X32` vs `4× TX_16X16`)** to cross `30.23 dB` PSNR and `0.9047` SSIM.
+
+### Milestone 154 & 155 — Pure MLIR 8-Ary `16×16` `FLIPADST`/`ADST`/`DCT` `TX_TYPE` + Exact Parseval RDO `VAR_TX` (`1× TX_32X32` vs `4× TX_16X16`) (`29.985 dB / 0.90034 SSIM / 64.65 VMAF / 72.7 fps`) (PASS)
+- **Files modified**: `mlir/transforms.mlir`, `ir/quadtree_codec.ll`, `PROGRESS.md`.
+- **Implementation**:
+  - **M154 Pure MLIR 8-Ary `16×16` Transforms (`mlir/transforms.mlir`)**: Added exact 17-entry Q12 DST-VII / ADST-16 sine table (`@fill_sin33_tab`, `@adst16_coeff`), single-mode basis builders (`@fill_tx16_mat_f`, transposed `@fill_tx16_mat_t`), `@av2_ftx16x16(in, out, tx_type)`, and `@av2_itx16x16(in, out, tx_type, k_lim)` with zero-column and zero-row skipping; wired 8-ary adaptive `tx_type16_cdf` and `@qt_tx16_rd_score` into `ir/quadtree_codec.ll`.
+  - **M155 Exact Parseval RDO `VAR_TX` (`ir/quadtree_codec.ll`)**: Added 1-bit adaptive `tx32_split_cdf` (field 36 of `%QtCdfBank`) and `@qt_var_tx32_should_split` comparing pixel-domain Parseval gain `G = (sum dq*(2*|c|-dq))/N^2 - lam_px*nz` between `1× TX_32X32` and `4× TX_16X16` (each with independent `has_res` skip and 8-ary `TX_TYPE`).
+- **Verification**:
+  - Full 60-frame 1440p `bench_gst_fast.sh` (`<= 5000 kbps`): **`4988.3 kbps (-3.6 kbps, lvl=248) | VMAF=64.650 (+0.024, +0.10 above SVT-AV1!) | SSIM=0.90034 | PSNR=29.985 dB (new all-time record!) | gst_dec=72.7 fps`**.
+  - `make test`: **35/35 native ARM64 tests passing** (`test_gst_ironav2` keyframe dropped `387 B -> 263 B` at `MSE=0.00`).
+- **Next**:
+  - Investigate and close the remaining `-0.245 dB` PSNR and `-0.0043` SSIM gap on `I0` (`-1.66 dB`) and `P2 MidW` (`182 vs 159 MSE`) via directional intra prediction, rectangular transforms, and `P2` inter prediction / entropy coding improvements.

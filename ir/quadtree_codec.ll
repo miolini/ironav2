@@ -12,7 +12,7 @@
 %Av2Msac = type { ptr, ptr, i64, i32, i32, i32 }
 %Av2MsacEnc = type { i64, i32, i32, ptr, i64, i64, i32 }
 %Av2TxbCdfs = type { [3 x i16], [6 x i16], [4 x i16], [5 x i16], [5 x i16], [3 x i16] }
-%Av2Txb8Cdfs = type { [3 x i16], [8 x i16], [4 x [4 x i16]], [16 x [5 x i16]], [6 x [5 x i16]], [3 x i16], [6 x [3 x i16]] }
+%Av2Txb8Cdfs = type { [3 x i16], [8 x i16], [8 x [4 x i16]], [41 x [5 x i16]], [11 x [5 x i16]], [3 x i16], [6 x [3 x i16]] }
 %Av2FrameContext = type {
   [4 x [9 x i16]], [7 x i16], [5 x i16], [3 x i16],
   [5 x i16], [5 x i16], [3 x i16], [9 x i16], [3 x i16], %Av2TxbCdfs

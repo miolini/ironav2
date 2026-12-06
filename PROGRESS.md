@@ -1219,3 +1219,15 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Added encoder-only 2-pass alternating joint compound MV refinement in `@qt_enc_p_node` (`res_dual_ref`): when a `B1` compound block (`rm == 2, dt == -1`) is chosen, extracts `gold(gmvx, gmvy)` and re-refines `mv0` on `prev` against `gold(mv1)` via `@qt_me_refine_comp`, then recomputes `dmx1/dmy1` and re-applies OPFL compound prediction.
   - Zero bitstream syntax change and zero decoder overhead.
   - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4985.6 kbps` (-8.4 kbps)**, **`VMAF=58.76`**, **`SSIM=0.8657` (+0.00022)**, **`PSNR=28.58 dB` (+0.009 dB)**, GStreamer GPU decode **`73.9 fps`** (`+13.9 fps` above `60 fps` target).
+
+### M111 — AV2 Full Directional TXB Context Suite (`base_ctx[41]`, `base_eob[8]`, `br_ctx[11]`, `eob_extra[6]`, Branchless 5-Neighbor Grid) -> **`60.31 VMAF`**!
+- **Date**: 2026-12-05
+- **Status**: Complete
+- **Files**: `ir/txb_msac.ll`, `ir/quadtree_codec.ll`, `ir/gst_ironav2.ll`
+- **Summary**:
+  - Upgraded `%Av2Txb8Cdfs` and `@txb_enc_ctx_core`/`@txb_dec_ctx_core` in `ir/txb_msac.ll` with AV2 directional & frequency-banded context modeling:
+    - `base_ctx[41]`: `DC=0` + `r==0` (`c<=2`/`c>=3`) + `c==0` (`r<=2`/`r>=3`) + interior `r>c` (`diag<=5`/`>=6`) + interior `c>=r` (`diag<=5`/`>=6`) × 5 neighbor levels.
+    - Branchless `10×10` zero-padded grid for the AV2-exact 5-neighbor template `(r,c+1), (r+1,c), (r+1,c+1), (r,c+2), (r+2,c)` (`@txb_nbr_sum`).
+    - Directional `base_eob[8]`, directional `br_ctx[11]`, and AV2 adaptive MSB `eob_extra_cdf[6]`.
+  - Total pure bit-exact entropy savings: **`~-150 kbps`**, reinvested into `P2 -21 / L2 -24 / L1 -32` anchor QPs in `ir/gst_ironav2.ll`.
+  - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4988.7 kbps`**, **`VMAF=60.31`** (`+1.55` over M110, `+10.31` over session baseline!), **`SSIM=0.8695`**, **`PSNR=28.73 dB`**, GStreamer GPU decode **`68.6 fps`** (`+8.6 fps` above `60 fps` target).

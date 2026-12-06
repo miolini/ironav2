@@ -1693,3 +1693,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Extended `@qt_pred_dir_fill`, `@qt_pick_intra_mode`, and `imode_cdf` (`field 7` of `%QtCdfBank`, `[12 x i16] -> [16 x i16]`, `n_symbols=14`) from 11-ary to 15-ary by adding 4 AV2 near-horizontal sub-angles (`11=H+7° (+1/8)`, `12=H-7° (-1/8)`, `13=H+14° (+1/4)`, `14=H-14° (-1/4)`) with 1/8-pel linear edge interpolation.
   - Measured `-8.95%` intra prediction MSE reduction on `I0` `water_1f.yuv` (`221/570` blocks improved) and `-550 B` on 5f (`I0 + 4` inter frames).
   - **Verification**: `make test` (35/35 native tests PASS); 60f 1440p GStreamer benchmark: `4971.6 kbps (lvl=250) | VMAF=64.736 (+0.163!) | SSIM=0.90123 (+0.00002) | PSNR=30.020 dB (+0.004 dB)`.
+
+### M161 — Luma-Only 1-Bit DPCM Wiener LR & Diagonal Compound ME Fix
+- **Date**: 2026-12-06
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`
+- **Summary**:
+  - Upgraded `@qt_wiener_enc_plane` and `@qt_wiener_dec_plane` to signal a 1-bit `lr_en` unit enable flag (`asum >= 1`, skipping zero-tap units cleanly) and DPCM-code `(w1, w2, v1, v2)` against the previous active restoration unit's taps, while skipping redundant Wiener restoration on chroma (`root_sz != 64`) where U/V SSIM is already `0.994+`.
+  - Fixed a diagonal MV refinement bug in both `@qt_me_refine` and `@qt_me_refine_comp` where vertical steps (`y_u`, `y_d`) evaluated `(%bx, %y_u/d)` instead of `(%bx2, %y_u/d)`, previously discarding horizontal improvements within the same refinement scale.
+  - **Verification**: `make test` (35/35 native tests PASS); 60f 1440p GStreamer benchmark: `4943.9 kbps (-27.7 kbps at lvl=250!) | VMAF=64.605 | SSIM=0.90114 | PSNR=30.016 dB | gst_dec=85.6 fps (+3.2 fps)`.

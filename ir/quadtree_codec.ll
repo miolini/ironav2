@@ -4795,21 +4795,21 @@ step_l:
 
   %y_u0 = sub i32 %by, %step
   %y_u = call i32 @qt_clamp(i32 %y_u0, i32 -512, i32 512)
-  %su_r = call i32 @qt_mc_sad(ptr %src, ptr %ref1, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %bx, i32 %y_u)
-  %cu = call i32 @qt_mv_cost(i32 %bx, i32 %y_u, i32 %seed_x, i32 %seed_y, i32 %lam)
+  %su_r = call i32 @qt_mc_sad(ptr %src, ptr %ref1, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %bx2, i32 %y_u)
+  %cu = call i32 @qt_mv_cost(i32 %bx2, i32 %y_u, i32 %seed_x, i32 %seed_y, i32 %lam)
   %su = add i32 %su_r, %cu
   %bu = icmp slt i32 %su, %bs2
-  %bx3 = select i1 %bu, i32 %bx, i32 %bx2
+  %bx3 = select i1 %bu, i32 %bx2, i32 %bx2
   %by3 = select i1 %bu, i32 %y_u, i32 %by2
   %bs3 = select i1 %bu, i32 %su, i32 %bs2
 
   %y_d0 = add i32 %by, %step
   %y_d = call i32 @qt_clamp(i32 %y_d0, i32 -512, i32 512)
-  %sd_r = call i32 @qt_mc_sad(ptr %src, ptr %ref1, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %bx, i32 %y_d)
-  %cd = call i32 @qt_mv_cost(i32 %bx, i32 %y_d, i32 %seed_x, i32 %seed_y, i32 %lam)
+  %sd_r = call i32 @qt_mc_sad(ptr %src, ptr %ref1, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %bx2, i32 %y_d)
+  %cd = call i32 @qt_mv_cost(i32 %bx2, i32 %y_d, i32 %seed_x, i32 %seed_y, i32 %lam)
   %sd = add i32 %sd_r, %cd
   %bd = icmp slt i32 %sd, %bs3
-  %bx4 = select i1 %bd, i32 %bx, i32 %bx3
+  %bx4 = select i1 %bd, i32 %bx2, i32 %bx3
   %by4 = select i1 %bd, i32 %y_d, i32 %by3
   %bs4 = select i1 %bd, i32 %sd, i32 %bs3
 
@@ -4931,21 +4931,21 @@ step_l:
 
   %y_u0 = sub i32 %by, %step
   %y_u = call i32 @qt_clamp(i32 %y_u0, i32 -512, i32 512)
-  %su_r = call i32 @qt_mc_sad_comp(ptr %src, ptr %lbuf, ptr %gold, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %bx, i32 %y_u)
-  %cu = call i32 @qt_mv_cost(i32 %bx, i32 %y_u, i32 %seed_x, i32 %seed_y, i32 %lam)
+  %su_r = call i32 @qt_mc_sad_comp(ptr %src, ptr %lbuf, ptr %gold, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %bx2, i32 %y_u)
+  %cu = call i32 @qt_mv_cost(i32 %bx2, i32 %y_u, i32 %seed_x, i32 %seed_y, i32 %lam)
   %su = add i32 %su_r, %cu
   %bu = icmp slt i32 %su, %bs2
-  %bx3 = select i1 %bu, i32 %bx, i32 %bx2
+  %bx3 = select i1 %bu, i32 %bx2, i32 %bx2
   %by3 = select i1 %bu, i32 %y_u, i32 %by2
   %bs3 = select i1 %bu, i32 %su, i32 %bs2
 
   %y_d0 = add i32 %by, %step
   %y_d = call i32 @qt_clamp(i32 %y_d0, i32 -512, i32 512)
-  %sd_r = call i32 @qt_mc_sad_comp(ptr %src, ptr %lbuf, ptr %gold, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %bx, i32 %y_d)
-  %cd = call i32 @qt_mv_cost(i32 %bx, i32 %y_d, i32 %seed_x, i32 %seed_y, i32 %lam)
+  %sd_r = call i32 @qt_mc_sad_comp(ptr %src, ptr %lbuf, ptr %gold, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %bx2, i32 %y_d)
+  %cd = call i32 @qt_mv_cost(i32 %bx2, i32 %y_d, i32 %seed_x, i32 %seed_y, i32 %lam)
   %sd = add i32 %sd_r, %cd
   %bd = icmp slt i32 %sd, %bs3
-  %bx4 = select i1 %bd, i32 %bx, i32 %bx3
+  %bx4 = select i1 %bd, i32 %bx2, i32 %bx3
   %by4 = select i1 %bd, i32 %y_d, i32 %by3
   %bs4 = select i1 %bd, i32 %sd, i32 %bs3
 
@@ -9338,6 +9338,14 @@ run:
   %pw2 = alloca i32, align 4
   %pv1 = alloca i32, align 4
   %pv2 = alloca i32, align 4
+  %pr_w1 = alloca i32, align 4
+  %pr_w2 = alloca i32, align 4
+  %pr_v1 = alloca i32, align 4
+  %pr_v2 = alloca i32, align 4
+  store i32 0, ptr %pr_w1, align 4
+  store i32 0, ptr %pr_w2, align 4
+  store i32 0, ptr %pr_v1, align 4
+  store i32 0, ptr %pr_v2, align 4
   %s_ru = call ptr @malloc(i64 65536)
   %r_ru = call ptr @malloc(i64 65536)
   %t_ru = call ptr @malloc(i64 65536)
@@ -9365,12 +9373,36 @@ ru_do:
   call void @qt_wiener_fit_v(ptr %s_ru, ptr %t_ru, i32 %rw, i32 %rh, ptr %pv1, ptr %pv2)
   %v1 = load i32, ptr %pv1, align 4
   %v2 = load i32, ptr %pv2, align 4
+  %aw1 = call i32 @qt_abs(i32 %w1)
+  %aw2 = call i32 @qt_abs(i32 %w2)
+  %av1 = call i32 @qt_abs(i32 %v1)
+  %av2 = call i32 @qt_abs(i32 %v2)
+  %as0 = add i32 %aw1, %aw2
+  %as1 = add i32 %av1, %av2
+  %asum = add i32 %as0, %as1
+  %lr_on = icmp sge i32 %asum, 1
+  %lr_b = zext i1 %lr_on to i32
+  call void @av2_msac_encode_bool_equi(ptr %enc, i32 %lr_b)
+  br i1 %lr_on, label %ru_emit, label %ru_xe
+ru_emit:
   call void @qt_wiener_apply_v(ptr %t_ru, ptr %r_ru, i32 %rw, i32 %rh, i32 %v1, i32 %v2)
   call void @qt_ru_copy_in(ptr %r_ru, ptr %ref_io, i32 %w, i32 %rx, i32 %ry, i32 %rw, i32 %rh)
-  call void @qt_enc_sint(ptr %enc, ptr %bank, i32 %w1)
-  call void @qt_enc_sint(ptr %enc, ptr %bank, i32 %w2)
-  call void @qt_enc_sint(ptr %enc, ptr %bank, i32 %v1)
-  call void @qt_enc_sint(ptr %enc, ptr %bank, i32 %v2)
+  %ow1 = load i32, ptr %pr_w1, align 4
+  %ow2 = load i32, ptr %pr_w2, align 4
+  %ov1 = load i32, ptr %pr_v1, align 4
+  %ov2 = load i32, ptr %pr_v2, align 4
+  %dw1 = sub i32 %w1, %ow1
+  %dw2 = sub i32 %w2, %ow2
+  %dv1 = sub i32 %v1, %ov1
+  %dv2 = sub i32 %v2, %ov2
+  store i32 %w1, ptr %pr_w1, align 4
+  store i32 %w2, ptr %pr_w2, align 4
+  store i32 %v1, ptr %pr_v1, align 4
+  store i32 %v2, ptr %pr_v2, align 4
+  call void @qt_enc_sint(ptr %enc, ptr %bank, i32 %dw1)
+  call void @qt_enc_sint(ptr %enc, ptr %bank, i32 %dw2)
+  call void @qt_enc_sint(ptr %enc, ptr %bank, i32 %dv1)
+  call void @qt_enc_sint(ptr %enc, ptr %bank, i32 %dv2)
   br label %ru_xe
 ru_xe:
   %rxn = add i32 %rx, 256
@@ -9397,6 +9429,14 @@ entry:
 ret_now:
   ret void
 run:
+  %pr_w1 = alloca i32, align 4
+  %pr_w2 = alloca i32, align 4
+  %pr_v1 = alloca i32, align 4
+  %pr_v2 = alloca i32, align 4
+  store i32 0, ptr %pr_w1, align 4
+  store i32 0, ptr %pr_w2, align 4
+  store i32 0, ptr %pr_v1, align 4
+  store i32 0, ptr %pr_v2, align 4
   %r_ru = call ptr @malloc(i64 65536)
   %t_ru = call ptr @malloc(i64 65536)
   br label %ru_y
@@ -9414,19 +9454,26 @@ ru_x:
   %ru_ok = and i1 %ru_ok_w, %ru_ok_h
   br i1 %ru_ok, label %ru_do, label %ru_xe
 ru_do:
-  %w1 = call i32 @qt_dec_sint(ptr %dec, ptr %bank)
-  %w2 = call i32 @qt_dec_sint(ptr %dec, ptr %bank)
-  %v1 = call i32 @qt_dec_sint(ptr %dec, ptr %bank)
-  %v2 = call i32 @qt_dec_sint(ptr %dec, ptr %bank)
-  %z1 = icmp eq i32 %w1, 0
-  %z2 = icmp eq i32 %w2, 0
-  %z3 = icmp eq i32 %v1, 0
-  %z4 = icmp eq i32 %v2, 0
-  %z12 = and i1 %z1, %z2
-  %z34 = and i1 %z3, %z4
-  %all_z = and i1 %z12, %z34
-  br i1 %all_z, label %ru_xe, label %ru_apply
+  %lr_b = call i32 @av2_msac_decode_bool_equi(ptr %dec)
+  %lr_on = icmp ne i32 %lr_b, 0
+  br i1 %lr_on, label %ru_apply, label %ru_xe
 ru_apply:
+  %dw1 = call i32 @qt_dec_sint(ptr %dec, ptr %bank)
+  %dw2 = call i32 @qt_dec_sint(ptr %dec, ptr %bank)
+  %dv1 = call i32 @qt_dec_sint(ptr %dec, ptr %bank)
+  %dv2 = call i32 @qt_dec_sint(ptr %dec, ptr %bank)
+  %ow1 = load i32, ptr %pr_w1, align 4
+  %ow2 = load i32, ptr %pr_w2, align 4
+  %ov1 = load i32, ptr %pr_v1, align 4
+  %ov2 = load i32, ptr %pr_v2, align 4
+  %w1 = add i32 %ow1, %dw1
+  %w2 = add i32 %ow2, %dw2
+  %v1 = add i32 %ov1, %dv1
+  %v2 = add i32 %ov2, %dv2
+  store i32 %w1, ptr %pr_w1, align 4
+  store i32 %w2, ptr %pr_w2, align 4
+  store i32 %v1, ptr %pr_v1, align 4
+  store i32 %v2, ptr %pr_v2, align 4
   call void @qt_ru_copy_out(ptr %ref_io, i32 %w, i32 %rx, i32 %ry, i32 %rw, i32 %rh, ptr %r_ru)
   call void @qt_wiener_apply_h(ptr %r_ru, ptr %t_ru, i32 %rw, i32 %rh, i32 %w1, i32 %w2)
   call void @qt_wiener_apply_v(ptr %t_ru, ptr %r_ru, i32 %rw, i32 %rh, i32 %v1, i32 %v2)
@@ -9666,13 +9713,13 @@ free_prev:
   br label %do_dbf
 do_dbf:
   call void @qt_deblock_plane(ptr %ref_io, i32 %w, i32 %h, i32 %qstep)
-  %e_do_cdef = icmp eq i32 %is_chroma, 0
-  br i1 %e_do_cdef, label %e_cdef_go, label %e_wiener_go
+  %e_do_cdef = icmp eq i32 %root_sz, 64
+  br i1 %e_do_cdef, label %e_cdef_go, label %e_done
 e_cdef_go:
   call void @qt_cdef_plane(ptr %ref_io, i32 %w, i32 %h, i32 %qstep)
-  br label %e_wiener_go
-e_wiener_go:
   call void @qt_wiener_enc_plane(ptr %enc, ptr %bank, ptr %src, ptr %ref_io, i32 %w, i32 %h)
+  br label %e_done
+e_done:
   ret void
 }
 
@@ -9759,13 +9806,13 @@ free_prev:
   br label %do_dbf
 do_dbf:
   call void @qt_deblock_plane(ptr %ref_io, i32 %w, i32 %h, i32 %qstep)
-  %d_do_cdef = icmp eq i32 %is_chroma, 0
-  br i1 %d_do_cdef, label %d_cdef_go, label %d_wiener_go
+  %d_do_cdef = icmp eq i32 %root_sz, 64
+  br i1 %d_do_cdef, label %d_cdef_go, label %d_done
 d_cdef_go:
   call void @qt_cdef_plane(ptr %ref_io, i32 %w, i32 %h, i32 %qstep)
-  br label %d_wiener_go
-d_wiener_go:
   call void @qt_wiener_dec_plane(ptr %dec, ptr %bank, ptr %ref_io, i32 %w, i32 %h)
+  br label %d_done
+d_done:
   ret void
 }
 

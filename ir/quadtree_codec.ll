@@ -6075,6 +6075,16 @@ define internal void @qt_enc_p_rect_leaf(
     i32 %mvx, i32 %mvy, i32 %qstep, i32 %dt, i32 %lam_mv,
     ptr %mv_grid, i32 %gw, i32 %gh) {
 entry:
+  %rlm_x0 = load i32, ptr %last_mv, align 4
+  %rlm_yp = getelementptr inbounds i32, ptr %last_mv, i64 1
+  %rlm_y0 = load i32, ptr %rlm_yp, align 4
+  %rtm_c0 = lshr i32 %x, 3
+  %rtm_i0 = shl i32 %rtm_c0, 1
+  %rtm_xp = getelementptr inbounds i32, ptr %top_mv, i32 %rtm_i0
+  %rtm_x0 = load i32, ptr %rtm_xp, align 4
+  %rtm_i1 = or i32 %rtm_i0, 1
+  %rtm_yp = getelementptr inbounds i32, ptr %top_mv, i32 %rtm_i1
+  %rtm_y0 = load i32, ptr %rtm_yp, align 4
   %pmvx_p = alloca i32, align 4
   %pmvy_p = alloca i32, align 4
   call void @qt_get_pmv(ptr %last_mv, ptr %top_mv, i32 %x, i32 %y, ptr %pmvx_p, ptr %pmvy_p)
@@ -6122,6 +6132,7 @@ store_grid:
   %yr_e = add i32 %y, %y2_e
   call void @qt_mvgrid_store(ptr %mv_grid, i32 %gw, i32 %gh, i32 %x,    i32 %y,    i32 %gsz_e, i32 %mvx, i32 %mvy, i32 %st_rm, i32 %st_gmx, i32 %st_gmy)
   call void @qt_mvgrid_store(ptr %mv_grid, i32 %gw, i32 %gh, i32 %xr_e, i32 %yr_e, i32 %gsz_e, i32 %mvx, i32 %mvy, i32 %st_rm, i32 %st_gmx, i32 %st_gmy)
+  call void @qt_obmc_blend(ptr %prev, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy, i32 %rlm_x0, i32 %rlm_y0, i32 %rtm_x0, i32 %rtm_y0)
   call void @qt_enc_try_smooth_mc(ptr %enc, ptr %bank, ptr %src, ptr %ref_io, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 0)
   %p_hr = call ptr @qt_hr_cdf(ptr %bank, i32 %bw, i32 %bh)
   call void @qt_enc_leaf_dct(ptr %enc, ptr %bank, ptr %txb_cdf, ptr %p_hr, ptr %src, ptr %ref_io, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %qstep)
@@ -6134,6 +6145,16 @@ define internal void @qt_dec_p_rect_leaf(
     i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh,
     i32 %qstep, i32 %dt, ptr %mv_grid, i32 %gw, i32 %gh) {
 entry:
+  %dlm_x0 = load i32, ptr %last_mv, align 4
+  %dlm_yp = getelementptr inbounds i32, ptr %last_mv, i64 1
+  %dlm_y0 = load i32, ptr %dlm_yp, align 4
+  %dtm_c0 = lshr i32 %x, 3
+  %dtm_i0 = shl i32 %dtm_c0, 1
+  %dtm_xp = getelementptr inbounds i32, ptr %top_mv, i32 %dtm_i0
+  %dtm_x0 = load i32, ptr %dtm_xp, align 4
+  %dtm_i1 = or i32 %dtm_i0, 1
+  %dtm_yp = getelementptr inbounds i32, ptr %top_mv, i32 %dtm_i1
+  %dtm_y0 = load i32, ptr %dtm_yp, align 4
   %pmvx_p = alloca i32, align 4
   %pmvy_p = alloca i32, align 4
   %dmx_p  = alloca i32, align 4
@@ -6189,6 +6210,7 @@ store_grid:
   %yr_e = add i32 %y, %y2_e
   call void @qt_mvgrid_store(ptr %mv_grid, i32 %gw, i32 %gh, i32 %x,    i32 %y,    i32 %gsz_e, i32 %mvx, i32 %mvy, i32 %st_rm, i32 %st_gmx, i32 %st_gmy)
   call void @qt_mvgrid_store(ptr %mv_grid, i32 %gw, i32 %gh, i32 %xr_e, i32 %yr_e, i32 %gsz_e, i32 %mvx, i32 %mvy, i32 %st_rm, i32 %st_gmx, i32 %st_gmy)
+  call void @qt_obmc_blend(ptr %prev, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy, i32 %dlm_x0, i32 %dlm_y0, i32 %dtm_x0, i32 %dtm_y0)
   call void @qt_dec_maybe_smooth_mc(ptr %dec, ptr %bank, ptr %ref_io, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh)
   %p_hr = call ptr @qt_hr_cdf(ptr %bank, i32 %bw, i32 %bh)
   %hr = call i32 @av2_msac_decode_symbol_adapt(ptr %dec, ptr %p_hr, i32 1)
@@ -6400,6 +6422,35 @@ eval_rd_rect:
   ; Require >= 2.0 SAD/px gain (2048 over 1024 subsampled pixels) to pay for 1 extra MV
   %rr_best_p = add i32 %rr_best, 2048
   %rr_win = icmp slt i32 %rr_best_p, %sad_mc
+  %rr_cur_best = select i1 %rr_win, i32 %rr_best_p, i32 %sad_mc
+  ; Also evaluate 4x 32x32 SPLIT on high-error 64x64 blocks (sad_mc_avg >= 12)
+  %rr_try4 = icmp sge i32 %sad_mc_avg, 12
+  br i1 %rr_try4, label %eval_rd_sp4, label %rr_decide
+eval_rd_sp4:
+  %q0x_p = alloca i32, align 4
+  %q0y_p = alloca i32, align 4
+  %q1x_p = alloca i32, align 4
+  %q1y_p = alloca i32, align 4
+  %q2x_p = alloca i32, align 4
+  %q2y_p = alloca i32, align 4
+  %q3x_p = alloca i32, align 4
+  %q3y_p = alloca i32, align 4
+  %s4_0 = call i32 @qt_me_search(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0_off, i32 %x,      i32 %y,       i32 32, i32 32, i32 %pmvx, i32 %pmvy, i32 %lam_mv, ptr %q0x_p, ptr %q0y_p)
+  %q0x = load i32, ptr %q0x_p, align 4
+  %q0y = load i32, ptr %q0y_p, align 4
+  %s4_1 = call i32 @qt_me_search(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0_off, i32 %rr_xrt, i32 %y,       i32 32, i32 32, i32 %q0x,  i32 %q0y,  i32 %lam_mv, ptr %q1x_p, ptr %q1y_p)
+  %s4_2 = call i32 @qt_me_search(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0_off, i32 %x,      i32 %rr_ybot, i32 32, i32 32, i32 %q0x,  i32 %q0y,  i32 %lam_mv, ptr %q2x_p, ptr %q2y_p)
+  %q2x = load i32, ptr %q2x_p, align 4
+  %q2y = load i32, ptr %q2y_p, align 4
+  %s4_3 = call i32 @qt_me_search(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0_off, i32 %rr_xrt, i32 %rr_ybot, i32 32, i32 32, i32 %q2x,  i32 %q2y,  i32 %lam_mv, ptr %q3x_p, ptr %q3y_p)
+  %s4_01 = add i32 %s4_0, %s4_1
+  %s4_23 = add i32 %s4_2, %s4_3
+  %s4_tot = add i32 %s4_01, %s4_23
+  ; Require >= 4.5 SAD/px gain (4608 over 1024 subsampled pixels) to pay for 3 extra MVs
+  %s4_p = add i32 %s4_tot, 4608
+  %sp4_win = icmp slt i32 %s4_p, %rr_cur_best
+  br i1 %sp4_win, label %emit_split, label %rr_decide
+rr_decide:
   br i1 %rr_win, label %rr_pick, label %emit_mc_res
 rr_pick:
   br i1 %rr_h_better, label %rr_emit_h, label %rr_emit_v

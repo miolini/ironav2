@@ -1419,3 +1419,13 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Per-tile MSE diagnostics showed static background tiles `T0` (`y=0..256`) and `T1` (`y=256..512`) drifted up to `5×` (`0.7 -> 3.7` and `22.4 -> 43.6` MSE) because `gold` (slot 1) was overwritten with `LAST (t-2)` on every superframe.
   - Preserved `I0` in slot 1 (`GOLDEN`) across the entire GOP in both encoder (`@ironav2_gst_enc_encode_superframe`) and decoder (`dec_sf_b1`), eliminating static-background multi-hop drift and removing 25 redundant full-frame `1440p` `memcpy`s per 60 frames.
   - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4973.9 kbps`** (`lvl=237`), **`VMAF (even)=64.98`** (**`+0.09` over M130, `+0.43` ABOVE SVT-AV1's `64.55`!**), **`SSIM=0.8900`** (`+0.00039`, first time breaking `0.8900`!), **`PSNR=29.614 dB`** (`+0.020 dB`, new all-time high!), GStreamer GPU decode **`78.1 fps`** (`+18.1 fps` above `60 fps` target!), `make test` **35/35 pass**.
+
+
+### M132 — RD-Guided `4 × 32×32` (`SPLIT`) Inter Partitioning + `OBMC` on Rect Leaves -> **`65.03 VMAF (FIRST 65.0+!) / 0.8901 SSIM / 29.62 dB / 4974 kbps / 62.0 fps`**!
+- **Date**: 2026-12-05
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`
+- **Summary**:
+  - Added RD-gated `4 × 32×32` (`SPLIT`) evaluation in `eval_rd_rect` on high-error `64×64` luma blocks (`sad_mc_avg >= 12`), selecting `SPLIT` when `sad_4x32 + 4608 < min(sad_64, best_rect + 2048)` (`>= 4.5` SAD/pixel genuine motion gain).
+  - Wired `@qt_obmc_blend` (using pre-update causal left/top MVs) into `@qt_enc_p_rect_leaf` and `@qt_dec_p_rect_leaf` so `64×32` and `32×64` rectangular leaves preserve AV2 overlapped-block motion compensation.
+  - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4973.9 kbps`** (`lvl=237`), **`VMAF (even)=65.03`** (**first time breaking `65.0` VMAF, `+0.48` ABOVE SVT-AV1's `64.55`!**), **`SSIM=0.8901`** (new all-time high!), **`PSNR=29.616 dB`** (new all-time high!), GStreamer GPU decode **`62.0 fps`** (`+2.0 fps` above `60 fps` target), `make test` **35/35 pass**.

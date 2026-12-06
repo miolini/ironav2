@@ -1511,3 +1511,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Vectorized `@qt_wiener_apply_h` (interior `[2..w-3]` in 16-pixel chunks) and `@qt_wiener_apply_v` (`[0..w&~15]` in 16-pixel chunks) using `@qt_wiener5_step_v16` (`<16 x i16>` with `@llvm.abs.v16i16` + `@qt_clamp255_v16`, mathematically overflow-free for `w1,w2 in [-31,31]` since `62*510 + 64 = 31684 < 32767`).
   - 100% bit-exact with M140 (`4973.1 kbps | VMAF=64.76 | SSIM=0.8920 | PSNR=29.770 dB`), `make test` **35/35 pass**.
+
+
+### M142 — Bit-Exact 16-Wide `<16 x i16>` SIMD Horizontal In-Loop Deblocking (`@qt_deblock_plane`)
+- **Date**: 2026-12-05
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`
+- **Summary**:
+  - Vectorized the horizontal edge loop (`y = 16, 32, 48, ...`) in `@qt_deblock_plane` to branchless 16-wide `<16 x i16>` SIMD using `@llvm.abs.v16i16`, `@llvm.smax.v16i16`, `@llvm.smin.v16i16`, and `@qt_clamp255_v16` (with scalar tail for non-16 widths), and removed a dead `@qt_clamp255` call in the vertical edge loop.
+  - 100% bit-exact with M140/M141 (`1,243,276 B` = `4973.1 kbps` at `qp=239`), `make gst` clean, `make test` **35/35 pass**.

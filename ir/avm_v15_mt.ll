@@ -1852,9 +1852,9 @@ mt_plan:
   %h_num = add i32 %h, %nt0
   %h_num1 = sub i32 %h_num, 1
   %sh0 = sdiv i32 %h_num1, %nt0
-  %sh1 = add i32 %sh0, 31
-  %sh2 = and i32 %sh1, -32
-  %step_h = call i32 @llvm.smax.i32(i32 %sh2, i32 32)
+  %sh1 = add i32 %sh0, 127
+  %sh2 = and i32 %sh1, -128
+  %step_h = call i32 @llvm.smax.i32(i32 %sh2, i32 128)
   %nt_n0 = add i32 %h, %step_h
   %nt_n1 = sub i32 %nt_n0, 1
   %ntiles = sdiv i32 %nt_n1, %step_h

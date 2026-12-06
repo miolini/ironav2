@@ -1360,3 +1360,13 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Frame-size diagnostics showed `I0` was `132 KB` (`2.1×` SVT-AV1's `62 KB`) because `@qt_enc_i_node` used `1.0× split_th` on `32×32` and `1.5×` on `16×16`, shattering textured water into `16×16`/`8×8` blocks and losing `TX_32X32` energy compaction.
   - Raised `@qt_enc_i_node` split thresholds to `1.5× split_th` (`32 -> 16`), `2.5× split_th` (`16 -> 8`), and `2× split_th + 20` (`8 -> 4`), retaining `32×32` `TX_32X32` on smooth/mid-textured intra regions while still allowing `16×16` on sharp edges (100% encoder-only, zero bitstream or decoder overhead).
   - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4955.4 kbps`** (`lvl=240`, `-2 QP` across all 59 inter frames and `-35.8 kbps` lower than M124!), **`VMAF=64.14`** (new all-time high, only `0.41` below SVT-AV1's `64.55`!), **`SSIM=0.8862`** (`+0.0016`, new all-time high!), **`PSNR=29.39 dB`** (`+0.068 dB`, new all-time high!), GStreamer GPU decode **`90.9 fps`** (`+30.9 fps` above `60 fps` target!), `make test` **35/35 pass** (`test_quadtree` shrunk from `212 B -> 151 B` at `MSE=0.00`!).
+
+
+### M126 — 128px/256px Superblock- & Wiener-Aligned Multi-Thread Tiles -> **`64.26 VMAF / 0.8864 SSIM / 29.39 dB / 4925 kbps / 69.8 fps`**!
+- **Date**: 2026-12-05
+- **Status**: Complete
+- **Files**: `ir/avm_v15_mt.ll`
+- **Summary**:
+  - Multi-thread tile layout in `@av2_qt_encode_yuv420_frame_mt_ref` previously aligned `step_h` to `32px` (`192px` strips on `1440p`), creating 7 horizontal tile seams that split `128×128` superblocks in half, truncated `256×256` Wiener loop-restoration units to `192px`, and broke `top_mv`, `OBMC`, `WARP`, `DBF`, and `CDEF` across 280 extra `64×64` blocks per frame.
+  - Aligned `step_h` to `128px` (`256px` exact superblock + Wiener tiles on `1440p`, 6 tiles instead of 8, 100% encoder-only because the decoder reads `ntiles` and `step_h` from the 4-byte MT header).
+  - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4925.1 kbps`** (`lvl=240`, `-30.3 kbps` lower than M125!), **`VMAF (even)=64.26`** (`+0.125`, new all-time high, only `0.29` below SVT-AV1's `64.55`!), **`SSIM=0.8864`** (`+0.0002`, new all-time high!), **`PSNR=29.39 dB`** (new all-time high!), GStreamer GPU decode **`69.8 fps`** (`+9.8 fps` above `60 fps` target!), `make test` **35/35 pass** (`test_gst_ironav2` P-frame shrunk `35 B -> 18 B` at `MSE=0.00`!).

@@ -1628,3 +1628,15 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - 60-frame 2560×1440 30fps GStreamer Metal GPU decode (`ironav2dec threads=8 gpu-accel=true`): **`84.6 - 90.7 fps`** (up from `74.1 fps`, `+30.7 fps` above `60 fps` target, bit-exact with M151 `0.89842 SSIM / 64.63 VMAF / 29.906 dB`).
 - **Next**:
   - Implement M153: Pure MLIR **AV2 Switchable `ADST` / `FlipADST` 2D Transform (`TX_TYPE`)** on `16×16` & `8×8` blocks + RDO `VAR_TX` (`1× TX_32X32` vs `4× TX_16X16`) to close the remaining `-0.32 dB` PSNR and `-0.0063` SSIM gap.
+
+### Milestone 153 — Pure MLIR 8-Ary AV2 Switchable `32×32` `FLIPADST`/`ADST`/`DCT` `TX_TYPE` (`29.984 dB / 0.90035 SSIM / 64.63 VMAF / 88.1 fps`) (PASS)
+- **Files modified**: `mlir/transforms.mlir`, `ir/quadtree_codec.ll`, `PROGRESS.md`.
+- **Implementation**:
+  - **Pure MLIR 8-Ary `32×32` Separable Transform Kernels (`mlir/transforms.mlir`)**: Added exact 33-entry Q12 DST-VII / ADST-32 sine table (`@fill_sin65_tab`, `@adst32_coeff`), single-mode basis builders (`@fill_tx32_mat_f`, transposed `@fill_tx32_mat_t` for stride-1 NEON dot products), `@av2_ftx32x32_24(in, out, tx_type)`, and `@av2_itx32x32_24(in, out, tx_type, k_lim)` with zero-column AND zero-row skipping supporting all 8 separable `DCT`/`ADST`/`FLIPADST` modes (`0=DCT_DCT`..`7=ADST_FLIPADST`).
+  - **Adaptive 8-Ary `TX_TYPE` RDO & MSAC Signaling (`ir/quadtree_codec.ll`)**: Added 8-ary `tx_type32_cdf` (`[9 x i16]`, `n_symbols=7`) to `%QtCdfBank`, Parseval R-D scorer `@qt_tx32_rd_score`, and Lagrangian RDO loop over `tx_type=0..7` on non-zero `TX_32X32` blocks (`nz0 >= 3`, non-DCT penalty `36/256 * q^2`).
+- **Verification**:
+  - Full 60-frame 1440p `bench_gst_fast.sh` (`<= 5000 kbps`): **`4991.9 kbps (lvl=248) | VMAF=64.626 (+0.08 above SVT-AV1) | SSIM=0.90035 (+0.00193, new all-time record!) | PSNR=29.984 dB (+0.078 dB, new all-time record!)`**.
+  - Optimized single-mode transposed basis + zero-row/zero-col skipping `gst_dec` (`ironav2dec threads=8 gpu-accel=true`): **`88.1 fps`** (bit-exact `4991.9 kbps`, `+24.7 fps` over unoptimized `63.4 fps`).
+  - `make test`: **35/35 native ARM64 tests passing**.
+- **Next**:
+  - Implement M154: Pure MLIR **8-Ary Switchable `16×16` `FLIPADST`/`ADST`/`DCT` `TX_TYPE`** (`@av2_ftx16x16` / `@av2_itx16x16`) + M155 **RDO `VAR_TX` (`1× TX_32X32` vs `4× TX_16X16`)** to cross `30.23 dB` PSNR and `0.9047` SSIM.

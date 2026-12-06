@@ -1465,3 +1465,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Extended the branchless soft edge gate in `@qt_wiener_apply_h/v` and `@qt_wiener_fit_h/v` with a third quarter-strength tier (`48 <= |d1| < 72 -> ashr 2`, `>= 72 -> 0`).
   - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4973.8 kbps`** (`lvl=239`), **`PSNR=29.749 dB`** (new all-time high!), **`SSIM=0.8916`** (new all-time high!), **`VMAF (even)=64.74`** (`+0.031` over M135, `+0.19` ABOVE SVT-AV1's `64.55`!), GStreamer GPU decode **`61.3 fps`**, `make test` **35/35 pass**.
+
+
+### M137 — `TX_32X32` `MR2 + MB2` Diagonal `k=16..23` Sub-Bands at `1.25×` QM -> **`29.75 dB PSNR / 0.8917 SSIM / 64.76 VMAF / 4972 kbps / 61.4 fps`**!
+- **Date**: 2026-12-05
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`
+- **Summary**:
+  - Added `MR2` (`[8..15, 16..23]`) and `MB2` (`[16..23, 8..15]`) diagonal `8×8` sub-bands to `TX_32X32` at `q32_hf3 = 1.25× q32_ac`, gated behind a 1-bit adaptive `has_hf3_d` flag (field 29 of `%QtCdfBank`) only when `has_hf3 == 1`, with zero extra IDCT cost (`@av2_idct32x32_24` already computes the full `24×24` grid).
+  - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4972.2 kbps`** (`lvl=239`, `-1.6 kbps` lower than M136), **`PSNR=29.752 dB`** (new all-time high!), **`SSIM=0.8917`** (new all-time high!), **`VMAF (even)=64.76`** (`+0.017` over M136, `+0.21` ABOVE SVT-AV1's `64.55`!), GStreamer GPU decode **`61.4 fps`**, `make test` **35/35 pass**.

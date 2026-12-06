@@ -1456,3 +1456,12 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Summary**:
   - Lowered `TX_32X32` `HF3` (`HR2/VB2`, `k = 16..23`) quantization step from `1.5×` to `1.25× q32_ac` (matching `HF2 = 1.25× q32_ac`) in both encoder and decoder (`ir/quadtree_codec.ll`).
   - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4972.4 kbps`** (`lvl=239`), **`PSNR=29.744 dB`** (**`+0.045 dB` over M134, only `0.486 dB` remaining to SVT-AV1's `30.23 dB`!**), **`SSIM=0.8915`** (`+0.0004` over M134, new all-time high!), **`VMAF (even)=64.71`** (**`+0.16` ABOVE SVT-AV1's `64.55`!**), GStreamer GPU decode **`64.6 fps`** (`+4.6 fps` above `60 fps` target), `make test` **35/35 pass**.
+
+
+### M136 — 3-Stage Soft-Gated Wiener Loop Restoration (`<24: 100%, 24..47: 50%, 48..71: 25%`) -> **`29.75 dB PSNR / 0.8916 SSIM / 64.74 VMAF / 4974 kbps / 61.3 fps`**!
+- **Date**: 2026-12-05
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`
+- **Summary**:
+  - Extended the branchless soft edge gate in `@qt_wiener_apply_h/v` and `@qt_wiener_fit_h/v` with a third quarter-strength tier (`48 <= |d1| < 72 -> ashr 2`, `>= 72 -> 0`).
+  - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4973.8 kbps`** (`lvl=239`), **`PSNR=29.749 dB`** (new all-time high!), **`SSIM=0.8916`** (new all-time high!), **`VMAF (even)=64.74`** (`+0.031` over M135, `+0.19` ABOVE SVT-AV1's `64.55`!), GStreamer GPU decode **`61.3 fps`**, `make test` **35/35 pass**.

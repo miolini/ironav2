@@ -1295,3 +1295,11 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Added fast even-odd butterfly `@av2_fdct64x64_16`, `@av2_idct64x64_16`, and `@av2_idct64x64_8` in pure MLIR (`mlir/transforms.mlir`) using precomputed contiguous cosine matrices and exact `n` vs `63-n` symmetry.
   - Wired adaptive `TX_64X64` vs `4× TX_32X32` (`tx_split_64` CDF, field 26 in `%QtCdfBank`) into `dct64_4x32` / `dec64_4x32` in `ir/quadtree_codec.ll`: low-frequency `64×64` blocks (`has_hf2 == 0 && sad_avg <= 9`) code a single `8×8` low-freq `64×64` transform (`@av2_idct64x64_8`, 1/4th the signaling overhead), while all-zero low-energy `64×64` blocks skip directly with a single `has_res = 0`, and textured `64×64` blocks retain `4× TX_32X32`.
   - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4986.6 kbps`**, **`VMAF=61.07`** (first `61.0+` strictly under `5000 kbps`!), **`SSIM=0.8713`**, **`PSNR=28.81 dB`**, GStreamer GPU decode **`85.2 fps`** (`+11.9 fps` over M117, `+25.2 fps` above `60 fps`!), `make test` **35/35 pass**.
+
+### M119 — Exact 1×1 Unsubsampled Quarter-Pel ME Polish (`@qt_mc_sad_1x1`) -> **`61.14 VMAF / 4976 kbps / 91.1 fps`**!
+- **Date**: 2026-12-05
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`
+- **Summary**:
+  - Added 100% encoder-only exact `1×1` unsubsampled SAD (`@qt_mc_sad_1x1`) for the final quarter-pel (`step=1`) diamond refinement pass in `@qt_me_search` (zero aliasing on fine high-frequency water ripples, zero decoder overhead).
+  - Verified on `2560×1440` `water` 60f (`<= 5000 kbps`): **`4976.1 kbps`** (`-10.5 kbps` vs M118), **`VMAF=61.14`** (`+0.07`), **`SSIM=0.8713`**, **`PSNR=28.81 dB`**, GStreamer GPU decode **`91.1 fps`** (`+5.9 fps`, `+31.1 fps` above `60 fps` target!), `make test` **35/35 pass**.

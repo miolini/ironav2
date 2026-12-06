@@ -3381,6 +3381,65 @@ done:
   ret i32 %sad_x
 }
 
+; Exact 1x1 unsubsampled SAD for final quarter-pel ME polish (zero aliasing on fine water ripples)
+define internal i32 @qt_mc_sad_1x1(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %mvx, i32 %mvy) {
+entry:
+  %wm1 = sub i32 %w, 1
+  %hm1 = sub i32 %rh, 1
+  %ix = ashr i32 %mvx, 2
+  %iy = ashr i32 %mvy, 2
+  %fx = and i32 %mvx, 3
+  %fy = and i32 %mvy, 3
+  %is_hx = icmp ne i32 %fx, 0
+  %is_hy = icmp ne i32 %fy, 0
+  %any_h = or i1 %is_hx, %is_hy
+  br label %yl
+yl:
+  %j = phi i32 [ 0, %entry ], [ %jn, %ye ]
+  %sad_y = phi i32 [ 0, %entry ], [ %sad_x, %ye ]
+  %sy = add i32 %y, %j
+  %ry_g = add i32 %sy, %y0
+  %ry0 = add i32 %ry_g, %iy
+  %ry = call i32 @qt_clamp(i32 %ry0, i32 0, i32 %hm1)
+  %srow = mul i32 %sy, %w
+  %rrow = mul i32 %ry, %w
+  br label %xl
+xl:
+  %i = phi i32 [ 0, %yl ], [ %in, %xl_e ]
+  %sad_c = phi i32 [ %sad_y, %yl ], [ %sad_x, %xl_e ]
+  %sx = add i32 %x, %i
+  %rx0 = add i32 %sx, %ix
+  %si = add i32 %srow, %sx
+  %ps = getelementptr inbounds i8, ptr %src, i32 %si
+  %sb = load i8, ptr %ps, align 1
+  %sv = zext i8 %sb to i32
+  br i1 %any_h, label %half_p, label %int_p
+int_p:
+  %rx = call i32 @qt_clamp(i32 %rx0, i32 0, i32 %wm1)
+  %ri = add i32 %rrow, %rx
+  %pr = getelementptr inbounds i8, ptr %prev, i32 %ri
+  %rb = load i8, ptr %pr, align 1
+  %rv0 = zext i8 %rb to i32
+  br label %xl_e
+half_p:
+  %rv_h = call i32 @qt_sample_hp(ptr %prev, i32 %w, i32 %wm1, i32 %hm1, i32 %rx0, i32 %ry0, i32 %fx, i32 %fy)
+  br label %xl_e
+xl_e:
+  %rv = phi i32 [ %rv0, %int_p ], [ %rv_h, %half_p ]
+  %df = sub i32 %sv, %rv
+  %adf = call i32 @qt_abs(i32 %df)
+  %sad_x = add i32 %sad_c, %adf
+  %in = add i32 %i, 1
+  %xc = icmp slt i32 %in, %bw
+  br i1 %xc, label %xl, label %ye
+ye:
+  %jn = add i32 %j, 1
+  %yc = icmp slt i32 %jn, %bh
+  br i1 %yc, label %yl, label %done
+done:
+  ret i32 %sad_x
+}
+
 define internal i32 @qt_mv_cost(i32 %mx, i32 %my, i32 %sx, i32 %sy, i32 %lam) alwaysinline {
 entry:
   %dx = sub i32 %mx, %sx
@@ -3580,8 +3639,55 @@ step_e:
   %cont = icmp sgt i32 %step_n, 0
   br i1 %cont, label %step_l, label %done
 done:
-  store i32 %bx_e, ptr %out_mvx, align 4
-  store i32 %by_e, ptr %out_mvy, align 4
+  ; Final 1x1 unsubsampled quarter-pel polish (4 cardinal neighbors at step=1 for bw >= 16)
+  %do_p1x1 = icmp sge i32 %bw, 16
+  br i1 %do_p1x1, label %p1x1_go, label %ret_me
+p1x1_go:
+  %lam_f = shl i32 %lam, 2
+  %pf_0r = call i32 @qt_mc_sad_1x1(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %bx_e, i32 %by_e)
+  %pf_0c = call i32 @qt_mv_cost(i32 %bx_e, i32 %by_e, i32 %seed_x, i32 %seed_y, i32 %lam_f)
+  %pf_0  = add i32 %pf_0r, %pf_0c
+  %px_l0 = sub i32 %bx_e, 1
+  %px_l  = call i32 @qt_clamp(i32 %px_l0, i32 -124, i32 124)
+  %pf_lr = call i32 @qt_mc_sad_1x1(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %px_l, i32 %by_e)
+  %pf_lc = call i32 @qt_mv_cost(i32 %px_l, i32 %by_e, i32 %seed_x, i32 %seed_y, i32 %lam_f)
+  %pf_l  = add i32 %pf_lr, %pf_lc
+  %pb_l  = icmp slt i32 %pf_l, %pf_0
+  %px1 = select i1 %pb_l, i32 %px_l, i32 %bx_e
+  %py1 = select i1 %pb_l, i32 %by_e, i32 %by_e
+  %ps1 = select i1 %pb_l, i32 %pf_l, i32 %pf_0
+  %px_r0 = add i32 %bx_e, 1
+  %px_r  = call i32 @qt_clamp(i32 %px_r0, i32 -124, i32 124)
+  %pf_rr = call i32 @qt_mc_sad_1x1(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %px_r, i32 %by_e)
+  %pf_rc = call i32 @qt_mv_cost(i32 %px_r, i32 %by_e, i32 %seed_x, i32 %seed_y, i32 %lam_f)
+  %pf_r  = add i32 %pf_rr, %pf_rc
+  %pb_r  = icmp slt i32 %pf_r, %ps1
+  %px2 = select i1 %pb_r, i32 %px_r, i32 %px1
+  %py2 = select i1 %pb_r, i32 %by_e, i32 %py1
+  %ps2 = select i1 %pb_r, i32 %pf_r, i32 %ps1
+  %py_u0 = sub i32 %by_e, 1
+  %py_u  = call i32 @qt_clamp(i32 %py_u0, i32 -124, i32 124)
+  %pf_ur = call i32 @qt_mc_sad_1x1(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %px2, i32 %py_u)
+  %pf_uc = call i32 @qt_mv_cost(i32 %px2, i32 %py_u, i32 %seed_x, i32 %seed_y, i32 %lam_f)
+  %pf_u  = add i32 %pf_ur, %pf_uc
+  %pb_u  = icmp slt i32 %pf_u, %ps2
+  %px3 = select i1 %pb_u, i32 %px2, i32 %px2
+  %py3 = select i1 %pb_u, i32 %py_u, i32 %py2
+  %ps3 = select i1 %pb_u, i32 %pf_u, i32 %ps2
+  %py_d0 = add i32 %by_e, 1
+  %py_d  = call i32 @qt_clamp(i32 %py_d0, i32 -124, i32 124)
+  %pf_dr = call i32 @qt_mc_sad_1x1(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %px2, i32 %py_d)
+  %pf_dc = call i32 @qt_mv_cost(i32 %px2, i32 %py_d, i32 %seed_x, i32 %seed_y, i32 %lam_f)
+  %pf_d  = add i32 %pf_dr, %pf_dc
+  %pb_d  = icmp slt i32 %pf_d, %ps3
+  %px4 = select i1 %pb_d, i32 %px2, i32 %px3
+  %py4 = select i1 %pb_d, i32 %py_d, i32 %py3
+  br label %ret_me
+ret_me:
+  %fx_out = phi i32 [ %bx_e, %done ], [ %px4, %p1x1_go ]
+  %fy_out = phi i32 [ %by_e, %done ], [ %py4, %p1x1_go ]
+  store i32 %fx_out, ptr %out_mvx, align 4
+  store i32 %fy_out, ptr %out_mvy, align 4
   %cf = call i32 @qt_mv_cost(i32 %bx_e, i32 %by_e, i32 %seed_x, i32 %seed_y, i32 %lam)
   %pure_sad = sub i32 %bs_e, %cf
   ret i32 %pure_sad

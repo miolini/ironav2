@@ -1915,3 +1915,16 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Verified 100% SHA-256 bit-exactness (`MP4 = 07ca97b9...`, `YUV = f0a94e5a...`) and `make verify && make test` (35/35 PASS):
     - **GStreamer GPU Decode (60f 1440p, 5-run median)**: **`138.4 fps`** (peak `141.0 fps`, `1.46×` vs M175 `95.1 fps`; **`189.4 fps` net decode** excluding `116.7 ms` `gst-launch + qtdemux` startup!)
     - **Encoder (60f 1440p)**: **`8.012s`** (`7.49 fps`, `1.55×` vs M175 `12.445s`)
+
+### M179 — Zero-Copy Fused NEON `<16 x i16>` ME, 3-Row Shared 6-Tap Sub-Pel Pass, Reciprocal R-D Scoring & Parallel Wiener Encoder — `6.981s` (`1.78×` Encode), 100% SHA-256 Bit-Exact!
+- **Date**: 2026-12-08
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`
+- **Summary**:
+  - Replaced `pbuf`/`gbuf` stack-buffered `@qt_mc_pred_packed` + separate SAD/SSE loops with zero-copy fused NEON SIMD kernels (`@qt_mc_sad`, `@qt_mc_sse_1x1`, `@qt_mc_sad_comp`, `@qt_mc_sse_comp`), using branchless hoisted 6-tap filter weights (`@qt_w6_v16_w`), unsigned `<16 x i16>` SAD accumulators, and `u16*u16 -> <16 x i32>` SSE accumulators.
+  - Added `@qt_mc_h6_strip`, `@qt_mc_v6_sad_from_tmp`, `@qt_mc_v6_sse_from_tmp`, `@qt_mc_sad_3y`, and `@qt_mc_sse_3y` to share a single horizontal 6-tap strip across 3 vertical sub-pel neighbors in `@qt_me_search` (`step <= 2` and 8-neighbor `p1x1_go` SSE polish, cutting 2D horizontal 6-tap passes by up to 3×).
+  - Replaced all 576 hardware `sdiv` instructions in `@qt_tx32_rd_score` with exact 64-bit unsigned reciprocal multiplication (`inv_q = ceil(2^32 / q)`) and 4-wide `<4 x i32>` vectorization on the high-frequency region.
+  - Parallelized `@qt_wiener_enc_plane` across all 256×256 restoration units via `@av2_qt_pool_dispatch` with deterministic raster-order MSAC emission.
+  - Verified 100% SHA-256 bit-exactness (`MP4 = 07ca97b9...`, `YUV = f0a94e5a...`) and `make verify && make test` (35/35 PASS):
+    - **Encoder (60f 1440p, `threads=8`)**: `8.012s` -> **`6.981s`** (`8.59 fps`, **`1.78×` vs M175** `12.445s`; total CPU `user` dropped to `23.24s`!)
+    - **GStreamer GPU Decode (60f 1440p, 5-run median)**: **`138.5 fps`** (peak `142.1 fps`, `1.46×` vs M175 `95.1 fps`)

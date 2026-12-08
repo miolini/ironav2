@@ -60,6 +60,7 @@ declare i64 @av2_qt_encode_yuv420_tile_ref(ptr, ptr, ptr, ptr, ptr, ptr, ptr, pt
 declare i32 @av2_qt_decode_yuv420_tile_ref(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, i32, i32)
 declare void @av2_qt_deblock_tile_seams(ptr, ptr, ptr, i32, i32, i32, i32)
 declare void @av2_qt_cdef_luma_plane(ptr, i32, i32, i32)
+declare void @av2_qt_cdef_2luma_planes(ptr, ptr, i32, i32, i32, i32)
 declare i64 @av2_qt_wiener_enc_luma(ptr, ptr, i32, i32, ptr, i64)
 declare void @av2_qt_wiener_dec_luma(ptr, i64, ptr, i32, i32)
 
@@ -2311,6 +2312,275 @@ dec_ret:
 }
 
 ; ============================================================================
+; Frame-Level Parallel Dual-Frame Decoder (P[t+2] + B[t-1] simultaneously!)
+; Runs all 12 tiles of 2 independent frames across all 12 CPU cores in a single
+; work-stealing dispatch + batched 2-plane Apple Metal GPU CDEF command buffer!
+; ============================================================================
+%QtDecFrameSpec = type {
+  ptr, i64,
+  ptr, ptr, ptr,
+  ptr, ptr, ptr,
+  ptr, ptr, ptr
+}
+
+define internal i32 @qt_parse_dec_frame_tasks(
+    ptr %spec, i32 %w, i32 %h, ptr %tasks, i32 %base_idx,
+    ptr %out_ntiles, ptr %out_step_h, ptr %out_q, ptr %out_lr_off) {
+entry:
+  %p_in  = getelementptr inbounds %QtDecFrameSpec, ptr %spec, i32 0, i32 0
+  %p_len = getelementptr inbounds %QtDecFrameSpec, ptr %spec, i32 0, i32 1
+  %p_dy  = getelementptr inbounds %QtDecFrameSpec, ptr %spec, i32 0, i32 2
+  %p_du  = getelementptr inbounds %QtDecFrameSpec, ptr %spec, i32 0, i32 3
+  %p_dv  = getelementptr inbounds %QtDecFrameSpec, ptr %spec, i32 0, i32 4
+  %p_py  = getelementptr inbounds %QtDecFrameSpec, ptr %spec, i32 0, i32 5
+  %p_pu  = getelementptr inbounds %QtDecFrameSpec, ptr %spec, i32 0, i32 6
+  %p_pv  = getelementptr inbounds %QtDecFrameSpec, ptr %spec, i32 0, i32 7
+  %p_gy  = getelementptr inbounds %QtDecFrameSpec, ptr %spec, i32 0, i32 8
+  %p_gu  = getelementptr inbounds %QtDecFrameSpec, ptr %spec, i32 0, i32 9
+  %p_gv  = getelementptr inbounds %QtDecFrameSpec, ptr %spec, i32 0, i32 10
+  %in_buf = load ptr, ptr %p_in,  align 8
+  %in_len = load i64, ptr %p_len, align 8
+  %dst_y  = load ptr, ptr %p_dy,  align 8
+  %dst_u  = load ptr, ptr %p_du,  align 8
+  %dst_v  = load ptr, ptr %p_dv,  align 8
+  %prev_y = load ptr, ptr %p_py,  align 8
+  %prev_u = load ptr, ptr %p_pu,  align 8
+  %prev_v = load ptr, ptr %p_pv,  align 8
+  %gold_y = load ptr, ptr %p_gy,  align 8
+  %gold_u = load ptr, ptr %p_gu,  align 8
+  %gold_v = load ptr, ptr %p_gv,  align 8
+  %ok_len = icmp uge i64 %in_len, 8
+  br i1 %ok_len, label %chk_m, label %fail
+chk_m:
+  %m = load i8, ptr %in_buf, align 1
+  %is_fe = icmp eq i8 %m, -2
+  br i1 %is_fe, label %hdr, label %fail
+hdr:
+  %p_nt = getelementptr inbounds i8, ptr %in_buf, i64 1
+  %nt8 = load i8, ptr %p_nt, align 1
+  %ntiles = zext i8 %nt8 to i32
+  %nt_ok1 = icmp sge i32 %ntiles, 1
+  %nt_ok2 = icmp sle i32 %ntiles, 16
+  %nt_ok = and i1 %nt_ok1, %nt_ok2
+  br i1 %nt_ok, label %go, label %fail
+go:
+  %p_sh = getelementptr inbounds i8, ptr %in_buf, i64 2
+  %sh16 = load i16, ptr %p_sh, align 1
+  %step_h = zext i16 %sh16 to i32
+  %nt64 = zext i32 %ntiles to i64
+  %hdr_lens = shl i64 %nt64, 2
+  %hdr_sz = add i64 4, %hdr_lens
+  %w64 = zext i32 %w to i64
+  %cw64 = lshr i64 %w64, 1
+  br label %dprep
+dprep:
+  %t = phi i32 [ 0, %go ], [ %t_n, %dprep_b ]
+  %off = phi i64 [ %hdr_sz, %go ], [ %off_n, %dprep_b ]
+  %td = icmp sge i32 %t, %ntiles
+  br i1 %td, label %ok, label %dprep_b
+dprep_b:
+  %t64 = zext i32 %t to i64
+  %lo_off0 = shl i64 %t64, 2
+  %lo_off = add i64 4, %lo_off0
+  %p_lo = getelementptr inbounds i8, ptr %in_buf, i64 %lo_off
+  %tlen32 = load i32, ptr %p_lo, align 1
+  %tlen = zext i32 %tlen32 to i64
+  %ib_t = getelementptr inbounds i8, ptr %in_buf, i64 %off
+  %off_n = add i64 %off, %tlen
+  %y0 = mul i32 %t, %step_h
+  %y1_0 = add i32 %y0, %step_h
+  %y1 = call i32 @llvm.smin.i32(i32 %y1_0, i32 %h)
+  %th = sub i32 %y1, %y0
+  %y0_64 = zext i32 %y0 to i64
+  %cy0_64 = lshr i64 %y0_64, 1
+  %y_off = mul i64 %y0_64, %w64
+  %c_off = mul i64 %cy0_64, %cw64
+  %ry_t = getelementptr inbounds i8, ptr %dst_y, i64 %y_off
+  %ru_t = getelementptr inbounds i8, ptr %dst_u, i64 %c_off
+  %rv_t = getelementptr inbounds i8, ptr %dst_v, i64 %c_off
+  %idx = add i32 %base_idx, %t
+  %idx64 = zext i32 %idx to i64
+  %tk = getelementptr inbounds %QtDecTileTask, ptr %tasks, i64 %idx64
+  %f0  = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 0
+  %f1  = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 1
+  %f2  = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 2
+  %f3  = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 3
+  %f4  = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 4
+  %f5  = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 5
+  %f6  = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 6
+  %f7  = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 7
+  %f8  = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 8
+  %f9  = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 9
+  %f10 = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 10
+  %f11 = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 11
+  %f12 = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 12
+  %f13 = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 13
+  %f14 = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 14
+  %f15 = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 15
+  store ptr %ib_t,   ptr %f0,  align 8
+  store i64 %tlen,   ptr %f1,  align 8
+  store ptr %ry_t,   ptr %f2,  align 8
+  store ptr %ru_t,   ptr %f3,  align 8
+  store ptr %rv_t,   ptr %f4,  align 8
+  store i32 %w,      ptr %f5,  align 4
+  store i32 %th,     ptr %f6,  align 4
+  store i32 0,       ptr %f7,  align 4
+  store ptr %gold_y, ptr %f8,  align 8
+  store ptr %gold_u, ptr %f9,  align 8
+  store ptr %gold_v, ptr %f10, align 8
+  store ptr %prev_y, ptr %f11, align 8
+  store ptr %prev_u, ptr %f12, align 8
+  store ptr %prev_v, ptr %f13, align 8
+  store i32 %h,      ptr %f14, align 4
+  store i32 %y0,     ptr %f15, align 4
+  %t_n = add nuw nsw i32 %t, 1
+  br label %dprep
+ok:
+  %q_off = add i64 %hdr_sz, 1
+  %p_q8 = getelementptr inbounds i8, ptr %in_buf, i64 %q_off
+  %q8 = load i8, ptr %p_q8, align 1
+  %q32 = zext i8 %q8 to i32
+  store i32 %ntiles, ptr %out_ntiles, align 4
+  store i32 %step_h, ptr %out_step_h, align 4
+  store i32 %q32,    ptr %out_q,      align 4
+  store i64 %off,    ptr %out_lr_off, align 8
+  ret i32 1
+fail:
+  ret i32 0
+}
+
+define i32 @av2_qt_decode_pair_mt_prev(ptr %spec_a, ptr %spec_b, i32 %w, i32 %h, i32 %nthreads) {
+entry:
+  %tasks = alloca [32 x %QtDecTileTask], align 8
+  %nta_p = alloca i32, align 4
+  %sha_p = alloca i32, align 4
+  %qa_p  = alloca i32, align 4
+  %lra_p = alloca i64, align 8
+  %ntb_p = alloca i32, align 4
+  %shb_p = alloca i32, align 4
+  %qb_p  = alloca i32, align 4
+  %lrb_p = alloca i64, align 8
+  %ok_a = call i32 @qt_parse_dec_frame_tasks(ptr %spec_a, i32 %w, i32 %h, ptr %tasks, i32 0, ptr %nta_p, ptr %sha_p, ptr %qa_p, ptr %lra_p)
+  %a_good = icmp ne i32 %ok_a, 0
+  br i1 %a_good, label %parse_b, label %fallback
+parse_b:
+  %nta = load i32, ptr %nta_p, align 4
+  %ok_b = call i32 @qt_parse_dec_frame_tasks(ptr %spec_b, i32 %w, i32 %h, ptr %tasks, i32 %nta, ptr %ntb_p, ptr %shb_p, ptr %qb_p, ptr %lrb_p)
+  %b_good = icmp ne i32 %ok_b, 0
+  br i1 %b_good, label %run_pair, label %fallback
+run_pair:
+  %ntb = load i32, ptr %ntb_p, align 4
+  %ntot = add i32 %nta, %ntb
+  %stride = ptrtoint ptr getelementptr (%QtDecTileTask, ptr null, i32 1) to i64
+  call void @av2_qt_pool_dispatch(ptr @qt_dec_tile_worker, ptr %tasks, i64 %stride, i32 %ntot)
+
+  %pa_in  = getelementptr inbounds %QtDecFrameSpec, ptr %spec_a, i32 0, i32 0
+  %pa_len = getelementptr inbounds %QtDecFrameSpec, ptr %spec_a, i32 0, i32 1
+  %pa_dy  = getelementptr inbounds %QtDecFrameSpec, ptr %spec_a, i32 0, i32 2
+  %pa_du  = getelementptr inbounds %QtDecFrameSpec, ptr %spec_a, i32 0, i32 3
+  %pa_dv  = getelementptr inbounds %QtDecFrameSpec, ptr %spec_a, i32 0, i32 4
+  %pb_in  = getelementptr inbounds %QtDecFrameSpec, ptr %spec_b, i32 0, i32 0
+  %pb_len = getelementptr inbounds %QtDecFrameSpec, ptr %spec_b, i32 0, i32 1
+  %pb_dy  = getelementptr inbounds %QtDecFrameSpec, ptr %spec_b, i32 0, i32 2
+  %pb_du  = getelementptr inbounds %QtDecFrameSpec, ptr %spec_b, i32 0, i32 3
+  %pb_dv  = getelementptr inbounds %QtDecFrameSpec, ptr %spec_b, i32 0, i32 4
+  %ina  = load ptr, ptr %pa_in,  align 8
+  %lena = load i64, ptr %pa_len, align 8
+  %dya  = load ptr, ptr %pa_dy,  align 8
+  %dua  = load ptr, ptr %pa_du,  align 8
+  %dva  = load ptr, ptr %pa_dv,  align 8
+  %inb  = load ptr, ptr %pb_in,  align 8
+  %lenb = load i64, ptr %pb_len, align 8
+  %dyb  = load ptr, ptr %pb_dy,  align 8
+  %dub  = load ptr, ptr %pb_du,  align 8
+  %dvb  = load ptr, ptr %pb_dv,  align 8
+  %sha = load i32, ptr %sha_p, align 4
+  %shb = load i32, ptr %shb_p, align 4
+  %qa  = load i32, ptr %qa_p,  align 4
+  %qb  = load i32, ptr %qb_p,  align 4
+  %offa = load i64, ptr %lra_p, align 8
+  %offb = load i64, ptr %lrb_p, align 8
+
+  call void @av2_qt_deblock_tile_seams(ptr %dya, ptr %dua, ptr %dva, i32 %w, i32 %h, i32 %sha, i32 %qa)
+  call void @av2_qt_deblock_tile_seams(ptr %dyb, ptr %dub, ptr %dvb, i32 %w, i32 %h, i32 %shb, i32 %qb)
+  call void @av2_qt_cdef_2luma_planes(ptr %dya, ptr %dyb, i32 %w, i32 %h, i32 %qa, i32 %qb)
+
+  %lra_e = add i64 %offa, 2
+  %has_lra = icmp ule i64 %lra_e, %lena
+  br i1 %has_lra, label %do_lra, label %chk_lrb
+do_lra:
+  %p_lha = getelementptr inbounds i8, ptr %ina, i64 %offa
+  %lla16 = load i16, ptr %p_lha, align 1
+  %lla = zext i16 %lla16 to i64
+  %p_lpa = getelementptr inbounds i8, ptr %ina, i64 %lra_e
+  call void @av2_qt_wiener_dec_luma(ptr %p_lpa, i64 %lla, ptr %dya, i32 %w, i32 %h)
+  br label %chk_lrb
+chk_lrb:
+  %lrb_e = add i64 %offb, 2
+  %has_lrb = icmp ule i64 %lrb_e, %lenb
+  br i1 %has_lrb, label %do_lrb, label %ret_ok
+do_lrb:
+  %p_lhb = getelementptr inbounds i8, ptr %inb, i64 %offb
+  %llb16 = load i16, ptr %p_lhb, align 1
+  %llb = zext i16 %llb16 to i64
+  %p_lpb = getelementptr inbounds i8, ptr %inb, i64 %lrb_e
+  call void @av2_qt_wiener_dec_luma(ptr %p_lpb, i64 %llb, ptr %dyb, i32 %w, i32 %h)
+  br label %ret_ok
+ret_ok:
+  ret i32 0
+
+fallback:
+  %fa0  = getelementptr inbounds %QtDecFrameSpec, ptr %spec_a, i32 0, i32 0
+  %fa1  = getelementptr inbounds %QtDecFrameSpec, ptr %spec_a, i32 0, i32 1
+  %fa2  = getelementptr inbounds %QtDecFrameSpec, ptr %spec_a, i32 0, i32 2
+  %fa3  = getelementptr inbounds %QtDecFrameSpec, ptr %spec_a, i32 0, i32 3
+  %fa4  = getelementptr inbounds %QtDecFrameSpec, ptr %spec_a, i32 0, i32 4
+  %fa5  = getelementptr inbounds %QtDecFrameSpec, ptr %spec_a, i32 0, i32 5
+  %fa6  = getelementptr inbounds %QtDecFrameSpec, ptr %spec_a, i32 0, i32 6
+  %fa7  = getelementptr inbounds %QtDecFrameSpec, ptr %spec_a, i32 0, i32 7
+  %fa8  = getelementptr inbounds %QtDecFrameSpec, ptr %spec_a, i32 0, i32 8
+  %fa9  = getelementptr inbounds %QtDecFrameSpec, ptr %spec_a, i32 0, i32 9
+  %fa10 = getelementptr inbounds %QtDecFrameSpec, ptr %spec_a, i32 0, i32 10
+  %a0 = load ptr, ptr %fa0, align 8
+  %a1 = load i64, ptr %fa1, align 8
+  %a2 = load ptr, ptr %fa2, align 8
+  %a3 = load ptr, ptr %fa3, align 8
+  %a4 = load ptr, ptr %fa4, align 8
+  %a5 = load ptr, ptr %fa5, align 8
+  %a6 = load ptr, ptr %fa6, align 8
+  %a7 = load ptr, ptr %fa7, align 8
+  %a8 = load ptr, ptr %fa8, align 8
+  %a9 = load ptr, ptr %fa9, align 8
+  %a10 = load ptr, ptr %fa10, align 8
+  %ra = call i32 @av2_qt_decode_yuv420_frame_mt_prev(ptr %a0, i64 %a1, ptr %a2, ptr %a3, ptr %a4, ptr %a5, ptr %a6, ptr %a7, ptr %a8, ptr %a9, ptr %a10, i32 %w, i32 %h, i32 %nthreads)
+  %fb0  = getelementptr inbounds %QtDecFrameSpec, ptr %spec_b, i32 0, i32 0
+  %fb1  = getelementptr inbounds %QtDecFrameSpec, ptr %spec_b, i32 0, i32 1
+  %fb2  = getelementptr inbounds %QtDecFrameSpec, ptr %spec_b, i32 0, i32 2
+  %fb3  = getelementptr inbounds %QtDecFrameSpec, ptr %spec_b, i32 0, i32 3
+  %fb4  = getelementptr inbounds %QtDecFrameSpec, ptr %spec_b, i32 0, i32 4
+  %fb5  = getelementptr inbounds %QtDecFrameSpec, ptr %spec_b, i32 0, i32 5
+  %fb6  = getelementptr inbounds %QtDecFrameSpec, ptr %spec_b, i32 0, i32 6
+  %fb7  = getelementptr inbounds %QtDecFrameSpec, ptr %spec_b, i32 0, i32 7
+  %fb8  = getelementptr inbounds %QtDecFrameSpec, ptr %spec_b, i32 0, i32 8
+  %fb9  = getelementptr inbounds %QtDecFrameSpec, ptr %spec_b, i32 0, i32 9
+  %fb10 = getelementptr inbounds %QtDecFrameSpec, ptr %spec_b, i32 0, i32 10
+  %b0 = load ptr, ptr %fb0, align 8
+  %b1 = load i64, ptr %fb1, align 8
+  %b2 = load ptr, ptr %fb2, align 8
+  %b3 = load ptr, ptr %fb3, align 8
+  %b4 = load ptr, ptr %fb4, align 8
+  %b5 = load ptr, ptr %fb5, align 8
+  %b6 = load ptr, ptr %fb6, align 8
+  %b7 = load ptr, ptr %fb7, align 8
+  %b8 = load ptr, ptr %fb8, align 8
+  %b9 = load ptr, ptr %fb9, align 8
+  %b10 = load ptr, ptr %fb10, align 8
+  %rb = call i32 @av2_qt_decode_yuv420_frame_mt_prev(ptr %b0, i64 %b1, ptr %b2, ptr %b3, ptr %b4, ptr %b5, ptr %b6, ptr %b7, ptr %b8, ptr %b9, ptr %b10, i32 %w, i32 %h, i32 %nthreads)
+  %rc = or i32 %ra, %rb
+  ret i32 %rc
+}
+
+; ============================================================================
 ; Persistent Hybrid Spin-Sleep Work-Stealing Thread Pool (Pure LLVM 23 IR)
 ; Eliminates per-frame pthread_create/pthread_join (~660 OS thread spawns/2s).
 ; ============================================================================
@@ -2556,3 +2826,4 @@ do_lr:
 dec_ret:
   ret i32 0
 }
+

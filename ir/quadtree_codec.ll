@@ -108,6 +108,7 @@ declare void @llvm.memcpy.p0.p0.i64(ptr noalias writeonly, ptr noalias readonly,
 declare void @av2_msac_enc_init(ptr, ptr, i64, i32)
 declare i32 @ironav2_metal_me_lookup(ptr, i32, i32, ptr, ptr)
 declare i32 @ironav2_metal_cdef_plane(ptr, i32, i32, i32)
+declare i32 @ironav2_metal_cdef_2planes(ptr, ptr, i32, i32, i32, i32)
 declare void @av2_msac_encode_symbol_adapt(ptr, i32, ptr, i32)
 declare void @av2_msac_encode_bool_equi(ptr, i32)
 declare i64 @av2_msac_enc_finish(ptr)
@@ -12441,6 +12442,33 @@ define void @av2_qt_cdef_luma_plane(ptr %ry_io, i32 %w, i32 %h, i32 %base_q) {
 entry:
   %qstep = call i32 @av2_qindex_to_step(i32 %base_q)
   call void @qt_cdef_plane(ptr %ry_io, i32 %w, i32 %h, i32 %qstep)
+  ret void
+}
+
+define void @av2_qt_cdef_2luma_planes(ptr %ry0, ptr %ry1, i32 %w, i32 %h, i32 %q0, i32 %q1) {
+entry:
+  %qs0 = call i32 @av2_qindex_to_step(i32 %q0)
+  %qs1 = call i32 @av2_qindex_to_step(i32 %q1)
+  %s0_0 = ashr i32 %qs0, 6
+  %s0 = call i32 @qt_clamp(i32 %s0_0, i32 0, i32 6)
+  %s1_0 = ashr i32 %qs1, 6
+  %s1 = call i32 @qt_clamp(i32 %s1_0, i32 0, i32 6)
+  %ok_w = icmp sge i32 %w, 4
+  %ok_h = icmp sge i32 %h, 4
+  %s_any = or i32 %s0, %s1
+  %ok_s = icmp sgt i32 %s_any, 0
+  %ok0 = and i1 %ok_w, %ok_h
+  %ok = and i1 %ok0, %ok_s
+  br i1 %ok, label %try_gpu, label %done
+try_gpu:
+  %g = call i32 @ironav2_metal_cdef_2planes(ptr %ry0, ptr %ry1, i32 %w, i32 %h, i32 %s0, i32 %s1)
+  %g_ok = icmp ne i32 %g, 0
+  br i1 %g_ok, label %done, label %fallback
+fallback:
+  call void @qt_cdef_plane(ptr %ry0, i32 %w, i32 %h, i32 %qs0)
+  call void @qt_cdef_plane(ptr %ry1, i32 %w, i32 %h, i32 %qs1)
+  br label %done
+done:
   ret void
 }
 

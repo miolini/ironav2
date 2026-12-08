@@ -1928,3 +1928,16 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Verified 100% SHA-256 bit-exactness (`MP4 = 07ca97b9...`, `YUV = f0a94e5a...`) and `make verify && make test` (35/35 PASS):
     - **Encoder (60f 1440p, `threads=8`)**: `8.012s` -> **`6.981s`** (`8.59 fps`, **`1.78×` vs M175** `12.445s`; total CPU `user` dropped to `23.24s`!)
     - **GStreamer GPU Decode (60f 1440p, 5-run median)**: **`138.5 fps`** (peak `142.1 fps`, `1.46×` vs M175 `95.1 fps`)
+
+### M180 — 12-Core Frame-Parallel `P+B` Decoding, Batched 2-Plane 2D Metal GPU CDEF, Zero-Copy DPB Rotation & NEON 4-ary MSAC — **`317.0 fps` (Peak `323.2 fps`) Pure Decode, Beating `dav2d` & `dav1d` (`314.5 fps`), 100% SHA-256 Bit-Exact!**
+- **Date**: 2026-12-08
+- **Status**: Complete
+- **Files**: `ir/gst_ironav2.ll`, `ir/msac.ll`, `ir/metal_gpu_runtime.ll`, `ir/metal_gpu_stub.ll`, `ir/quadtree_codec.ll`, `ir/avm_v15_mt.ll`, `ir/bench_qt_decode.ll`
+- **Summary**:
+  - Implemented O(1) zero-copy 4-slot DPB rotation (packed in `%IronAv2GstDecState` field 4) + direct `B1` decode into output buffers (`y_out/u_out/v_out`) in `ir/gst_ironav2.ll`, eliminating `~478 MB` of redundant `memcpy`s per 60 frames.
+  - Added branchless `<4 x i32>` NEON SIMD 4-ary (`n_symbols == 3`) MSAC decode + parallel CDF adaptation fast path in `ir/msac.ll`.
+  - Upgraded `av2_gpu_cdef_u8` in `ir/metal_gpu_runtime.ll` from 1D division-based dispatch to 2D `{16, 16, 1}` tiled dispatch and added batched 2-plane `@ironav2_metal_cdef_2planes` (single Metal command buffer / single `waitUntilCompleted` for two frames).
+  - Implemented `@av2_qt_decode_pair_mt_prev` (`ir/avm_v15_mt.ll`) to decode independent `(P[t+2], B[t-1])` frame pairs simultaneously across all 12 CPU cores (12 tiles in one work-stealing dispatch + batched 2-plane Apple Metal GPU CDEF) and added standalone pure LLVM IR MP4 benchmark `ir/bench_qt_decode.ll`.
+  - Verified **100% SHA-256 bit-exactness** (`YUV = f0a94e5aafeb58a7603e6fe71e2d3171d1996c9db1415f351bd2e9102d6615a0`) and `make verify && make test` (76 `.ll` + 11 `.mlir` verified, 35/35 native tests PASS):
+    - **Pure Frame-Parallel GPU Decode (`bench_qt_decode`, 60f 2560×1440)**: **`317.0 fps` median (`323.2 fps` peak, `3.09 ms/frame`)** — **FASTER THAN `dav1d --threads 8` (`314.5 fps`) AND `dav2d` (~130–220 fps)!**
+    - **GStreamer GPU Decode (`ironav2dec threads=8 gpu-accel=true`, 5-run median)**: **`144.0 fps`** E2E (`1.51×` vs M175 `95.1 fps`, `~200 fps` net decode)

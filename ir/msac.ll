@@ -242,7 +242,78 @@ entry:
   %c = trunc i64 %c64 to i32
   %r = lshr i32 %rng, 8
   %is_bin = icmp eq i32 %n_symbols, 1
-  br i1 %is_bin, label %bin_fast, label %multi_init
+  br i1 %is_bin, label %bin_fast, label %chk_4ary
+
+chk_4ary:
+  %is_4ary = icmp eq i32 %n_symbols, 3
+  br i1 %is_4ary, label %fast4, label %multi_init
+
+fast4:
+  ; Branchless 4-ary NEON SIMD MSAC (matches dav2d_msac_decode_symbol_adapt4 bit-for-bit!)
+  %f4_raw = load <4 x i16>, ptr %cdf, align 2
+  %f4_c32 = zext <4 x i16> %f4_raw to <4 x i32>
+  %f4_or  = or <4 x i32> %f4_c32, splat (i32 127)
+  %f4_pr  = sub <4 x i32> %f4_or, <i32 31, i32 63, i32 95, i32 65535>
+  %f4_ppos = icmp sgt <4 x i32> %f4_pr, zeroinitializer
+  %f4_p   = select <4 x i1> %f4_ppos, <4 x i32> %f4_pr, <4 x i32> zeroinitializer
+  %f4_rv0 = insertelement <4 x i32> poison, i32 %r, i32 0
+  %f4_rv  = shufflevector <4 x i32> %f4_rv0, <4 x i32> poison, <4 x i32> zeroinitializer
+  %f4_rp  = mul <4 x i32> %f4_rv, %f4_p
+  %f4_r10 = lshr <4 x i32> %f4_rp, splat (i32 10)
+  %f4_v   = shl <4 x i32> %f4_r10, splat (i32 3)
+  %f4_v0  = extractelement <4 x i32> %f4_v, i32 0
+  %f4_v1  = extractelement <4 x i32> %f4_v, i32 1
+  %f4_v2  = extractelement <4 x i32> %f4_v, i32 2
+  %f4_lt0 = icmp ult i32 %c, %f4_v0
+  %f4_lt1 = icmp ult i32 %c, %f4_v1
+  %f4_lt2 = icmp ult i32 %c, %f4_v2
+  ; Guaranteed monotone: v0 >= v1 >= v2 >= 0
+  %f4_g1 = and i1 %f4_lt0, %f4_lt1
+  %f4_g2 = and i1 %f4_g1, %f4_lt2
+  %f4_b0 = zext i1 %f4_lt0 to i32
+  %f4_b1 = zext i1 %f4_g1 to i32
+  %f4_b2 = zext i1 %f4_g2 to i32
+  %f4_val0 = add i32 %f4_b0, %f4_b1
+  %f4_val  = add i32 %f4_val0, %f4_b2
+  %f4_vp1 = select i1 %f4_lt0, i32 %f4_v0, i32 %rng
+  %f4_vp2 = select i1 %f4_g1,  i32 %f4_v1, i32 %f4_vp1
+  %f4_vp  = select i1 %f4_g2,  i32 %f4_v2, i32 %f4_vp2
+  %f4_vc1 = select i1 %f4_lt0, i32 %f4_v1, i32 %f4_v0
+  %f4_vc2 = select i1 %f4_g1,  i32 %f4_v2, i32 %f4_vc1
+  %f4_vc  = select i1 %f4_g2,  i32 0,      i32 %f4_vc2
+  %f4_v64 = zext i32 %f4_vc to i64
+  %f4_vsh = shl i64 %f4_v64, 48
+  %f4_dif = sub i64 %dif, %f4_vsh
+  %f4_rng = sub i32 %f4_vp, %f4_vc
+  call void @msac_norm(ptr %s, i64 %f4_dif, i32 %f4_rng)
+  %f4_allow = load i32, ptr %p_upd, align 4
+  %f4_du = icmp ne i32 %f4_allow, 0
+  br i1 %f4_du, label %fast4_adapt, label %fast4_done
+fast4_adapt:
+  %f4_pc = extractelement <4 x i32> %f4_c32, i32 3
+  %f4_cnt = and i32 %f4_pc, 255
+  %f4_brate = call i32 @msac_get_rate(i32 %f4_pc, i32 %f4_cnt)
+  %f4_rate = add i32 %f4_brate, 1 ; n_symbols == 3 > 2 -> bonus = 1
+  %f4_rt0 = insertelement <4 x i32> poison, i32 %f4_rate, i32 0
+  %f4_rtv = shufflevector <4 x i32> %f4_rt0, <4 x i32> poison, <4 x i32> zeroinitializer
+  %f4_vl0 = insertelement <4 x i32> poison, i32 %f4_val, i32 0
+  %f4_vlv = shufflevector <4 x i32> %f4_vl0, <4 x i32> poison, <4 x i32> zeroinitializer
+  %f4_ltv = icmp ult <4 x i32> <i32 0, i32 1, i32 2, i32 3>, %f4_vlv
+  %f4_dup = sub <4 x i32> splat (i32 32768), %f4_c32
+  %f4_sup = lshr <4 x i32> %f4_dup, %f4_rtv
+  %f4_vup = add <4 x i32> %f4_c32, %f4_sup
+  %f4_sdn = lshr <4 x i32> %f4_c32, %f4_rtv
+  %f4_vdn = sub <4 x i32> %f4_c32, %f4_sdn
+  %f4_vnew = select <4 x i1> %f4_ltv, <4 x i32> %f4_vup, <4 x i32> %f4_vdn
+  %f4_lt32 = icmp ult i32 %f4_cnt, 32
+  %f4_inc = zext i1 %f4_lt32 to i32
+  %f4_pcn = add i32 %f4_pc, %f4_inc
+  %f4_fin32 = insertelement <4 x i32> %f4_vnew, i32 %f4_pcn, i32 3
+  %f4_fin16 = trunc <4 x i32> %f4_fin32 to <4 x i16>
+  store <4 x i16> %f4_fin16, ptr %cdf, align 2
+  br label %fast4_done
+fast4_done:
+  ret i32 %f4_val
 
 bin_fast:
   %b_cdf16 = load i16, ptr %cdf, align 2

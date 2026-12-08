@@ -1144,15 +1144,28 @@ alloc_qt:
   store ptr %rv_n, ptr %p11_o, align 8
   store i32 %w, ptr %p_aw, align 4
   store i32 %h, ptr %p_ah, align 4
+  %p_smap_i = getelementptr inbounds %IronAv2GstDecState, ptr %st, i32 0, i32 4
+  store i32 228, ptr %p_smap_i, align 4 ; (l2=3<<6)|(fut=2<<4)|(gold=1<<2)|last=0
   br label %run_qt_dec
 
 run_qt_dec:
   %p9  = getelementptr inbounds %IronAv2GstDecState, ptr %st, i32 0, i32 9
   %p10 = getelementptr inbounds %IronAv2GstDecState, ptr %st, i32 0, i32 10
   %p11 = getelementptr inbounds %IronAv2GstDecState, ptr %st, i32 0, i32 11
-  %ry = load ptr, ptr %p9,  align 8
-  %ru = load ptr, ptr %p10, align 8
-  %rv = load ptr, ptr %p11, align 8
+  %ry_base = load ptr, ptr %p9,  align 8
+  %ru_base = load ptr, ptr %p10, align 8
+  %rv_base = load ptr, ptr %p11, align 8
+  %p_smap = getelementptr inbounds %IronAv2GstDecState, ptr %st, i32 0, i32 4
+  %smap0 = load i32, ptr %p_smap, align 4
+  %smap_z = icmp eq i32 %smap0, 0
+  %smap = select i1 %smap_z, i32 228, i32 %smap0
+  %s_last = and i32 %smap, 3
+  %s_g0   = lshr i32 %smap, 2
+  %s_gold = and i32 %s_g0, 3
+  %s_f0   = lshr i32 %smap, 4
+  %s_fut  = and i32 %s_f0, 3
+  %s_l0   = lshr i32 %smap, 6
+  %s_l2   = and i32 %s_l0, 3
   %p_dthr0 = getelementptr inbounds %IronAv2GstDecCfg, ptr %st, i32 0, i32 0, i64 0
   %d_thr0 = load i32, ptr %p_dthr0, align 4
   %cw_d = lshr i32 %w, 1
@@ -1161,15 +1174,30 @@ run_qt_dec:
   %nc_d = mul i32 %cw_d, %ch_d
   %ny_d64 = zext i32 %ny_d to i64
   %nc_d64 = zext i32 %nc_d to i64
-  %gy_d = getelementptr inbounds i8, ptr %ry, i64 %ny_d64
-  %gu_d = getelementptr inbounds i8, ptr %ru, i64 %nc_d64
-  %gv_d = getelementptr inbounds i8, ptr %rv, i64 %nc_d64
-  %fy_d = getelementptr inbounds i8, ptr %gy_d, i64 %ny_d64
-  %fu_d = getelementptr inbounds i8, ptr %gu_d, i64 %nc_d64
-  %fv_d = getelementptr inbounds i8, ptr %gv_d, i64 %nc_d64
-  %l2y_d = getelementptr inbounds i8, ptr %fy_d, i64 %ny_d64
-  %l2u_d = getelementptr inbounds i8, ptr %fu_d, i64 %nc_d64
-  %l2v_d = getelementptr inbounds i8, ptr %fv_d, i64 %nc_d64
+  %sl_64 = zext i32 %s_last to i64
+  %sg_64 = zext i32 %s_gold to i64
+  %sf_64 = zext i32 %s_fut  to i64
+  %s2_64 = zext i32 %s_l2   to i64
+  %oy_last = mul i64 %sl_64, %ny_d64
+  %oc_last = mul i64 %sl_64, %nc_d64
+  %oy_gold = mul i64 %sg_64, %ny_d64
+  %oc_gold = mul i64 %sg_64, %nc_d64
+  %oy_fut  = mul i64 %sf_64, %ny_d64
+  %oc_fut  = mul i64 %sf_64, %nc_d64
+  %oy_l2   = mul i64 %s2_64, %ny_d64
+  %oc_l2   = mul i64 %s2_64, %nc_d64
+  %ry    = getelementptr inbounds i8, ptr %ry_base, i64 %oy_last
+  %ru    = getelementptr inbounds i8, ptr %ru_base, i64 %oc_last
+  %rv    = getelementptr inbounds i8, ptr %rv_base, i64 %oc_last
+  %gy_d  = getelementptr inbounds i8, ptr %ry_base, i64 %oy_gold
+  %gu_d  = getelementptr inbounds i8, ptr %ru_base, i64 %oc_gold
+  %gv_d  = getelementptr inbounds i8, ptr %rv_base, i64 %oc_gold
+  %fy_d  = getelementptr inbounds i8, ptr %ry_base, i64 %oy_fut
+  %fu_d  = getelementptr inbounds i8, ptr %ru_base, i64 %oc_fut
+  %fv_d  = getelementptr inbounds i8, ptr %rv_base, i64 %oc_fut
+  %l2y_d = getelementptr inbounds i8, ptr %ry_base, i64 %oy_l2
+  %l2u_d = getelementptr inbounds i8, ptr %ru_base, i64 %oc_l2
+  %l2v_d = getelementptr inbounds i8, ptr %rv_base, i64 %oc_l2
   %p_fl8_0 = getelementptr inbounds i8, ptr %tu, i64 8
   %dfl8_0 = load i8, ptr %p_fl8_0, align 1
   %dfl_0 = zext i8 %dfl8_0 to i32
@@ -1178,13 +1206,26 @@ run_qt_dec:
   br i1 %is_se, label %dec_show_existing, label %chk_sf
 
 dec_show_existing:
-  ; SHOW_EXISTING_FRAME (flags & 0x20): swap FUTURE (slot 2) -> LAST (slot 0), update GOLDEN if flags & 0x04
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ry, ptr align 1 %fy_d, i64 %ny_d64, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ru, ptr align 1 %fu_d, i64 %nc_d64, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %rv, ptr align 1 %fv_d, i64 %nc_d64, i1 false)
+  ; SHOW_EXISTING_FRAME (flags & 0x20): O(1) zero-copy DPB rotation:
+  ; new_last = s_fut, new_l2 = s_last, new_fut = s_l2, new_gold = s_gold
+  %ns_g = shl i32 %s_gold, 2
+  %ns_f = shl i32 %s_l2, 4
+  %ns_2 = shl i32 %s_last, 6
+  %ns0  = or i32 %s_fut, %ns_g
+  %ns1  = or i32 %ns0, %ns_f
+  %ns_m = or i32 %ns1, %ns_2
+  store i32 %ns_m, ptr %p_smap, align 4
   %se_rf = and i32 %dfl_0, 4
   %se_upd_g = icmp ne i32 %se_rf, 0
-  br i1 %se_upd_g, label %dec_upd_gold, label %post_qt
+  br i1 %se_upd_g, label %dec_se_upd_gold, label %post_qt
+dec_se_upd_gold:
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gy_d, ptr align 1 %fy_d, i64 %ny_d64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gu_d, ptr align 1 %fu_d, i64 %nc_d64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gv_d, ptr align 1 %fv_d, i64 %nc_d64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ry,   ptr align 1 %fy_d, i64 %ny_d64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ru,   ptr align 1 %fu_d, i64 %nc_d64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %rv,   ptr align 1 %fv_d, i64 %nc_d64, i1 false)
+  br label %post_qt
 
 chk_sf:
   %is_sf_b = and i32 %dfl_0, 8
@@ -1206,19 +1247,24 @@ dec_sf_run:
   %p2_pay = getelementptr inbounds i8, ptr %tu, i64 16
   %b1_pay = getelementptr inbounds i8, ptr %tu, i64 %p2_end
   %b1_len = sub i64 %tu_len, %p2_end
-  ; 1. Decode P2 directly into FUTURE (slot 2) reading prev=LAST (slot 0), gold=GOLDEN (slot 1), last2=LAST2 (slot 3) — ZERO 11 MB copy!
+  ; 1. Decode P2 directly into FUTURE slot reading prev=LAST, gold=GOLDEN, last2=LAST2 — ZERO copy!
   call void @av2_qt_set_dec_last2(ptr %l2y_d, ptr %l2u_d, ptr %l2v_d)
   %rc_p2 = call i32 @av2_qt_decode_yuv420_frame_mt_prev(ptr %p2_pay, i64 %p2_len, ptr %fy_d, ptr %fu_d, ptr %fv_d, ptr %ry, ptr %ru, ptr %rv, ptr %gy_d, ptr %gu_d, ptr %gv_d, i32 %w, i32 %h, i32 %d_thr0)
   call void @av2_qt_set_dec_last2(ptr null, ptr null, ptr null)
   %ok_p2 = icmp eq i32 %rc_p2, 0
   br i1 %ok_p2, label %dec_sf_b1, label %fail
 dec_sf_b1:
-  ; Save LAST (slot 0 = P[t-2]) -> LAST2 (slot 3) BEFORE B1 overwrites slot 0!
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %l2y_d, ptr align 1 %ry, i64 %ny_d64, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %l2u_d, ptr align 1 %ru, i64 %nc_d64, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %l2v_d, ptr align 1 %rv, i64 %nc_d64, i1 false)
-  ; 2. Decode B1 directly into LAST (slot 0) reading prev=LAST2 (slot 3 = P[t-2]) and gold=FUTURE (slot 2), ZERO dsnap copy!
-  %rc_b1 = call i32 @av2_qt_decode_yuv420_frame_mt_prev(ptr %b1_pay, i64 %b1_len, ptr %ry, ptr %ru, ptr %rv, ptr %l2y_d, ptr %l2u_d, ptr %l2v_d, ptr %fy_d, ptr %fu_d, ptr %fv_d, i32 %w, i32 %h, i32 %d_thr0)
+  ; 2. Decode non-reference B1 DIRECTLY into (y_out, u_out, v_out) when strides are packed — ZERO copy!
+  %st_y_ok = icmp eq i32 %y_stride, %w
+  %st_u_ok = icmp eq i32 %uv_stride, %cw_d
+  %can_direct = and i1 %st_y_ok, %st_u_ok
+  br i1 %can_direct, label %dec_sf_b1_direct, label %dec_sf_b1_buf
+dec_sf_b1_direct:
+  %rc_b1d = call i32 @av2_qt_decode_yuv420_frame_mt_prev(ptr %b1_pay, i64 %b1_len, ptr %y_out, ptr %u_out, ptr %v_out, ptr %ry, ptr %ru, ptr %rv, ptr %fy_d, ptr %fu_d, ptr %fv_d, i32 %w, i32 %h, i32 %d_thr0)
+  %ok_b1d = icmp eq i32 %rc_b1d, 0
+  br i1 %ok_b1d, label %post_qt_dims, label %fail
+dec_sf_b1_buf:
+  %rc_b1 = call i32 @av2_qt_decode_yuv420_frame_mt_prev(ptr %b1_pay, i64 %b1_len, ptr %l2y_d, ptr %l2u_d, ptr %l2v_d, ptr %ry, ptr %ru, ptr %rv, ptr %fy_d, ptr %fu_d, ptr %fv_d, i32 %w, i32 %h, i32 %d_thr0)
   %ok_b1 = icmp eq i32 %rc_b1, 0
   br i1 %ok_b1, label %post_qt, label %fail
 
@@ -1248,11 +1294,16 @@ dec_upd_gold:
   br label %post_qt
 
 post_qt:
+  %out_sy = phi ptr [ %fy_d, %dec_show_existing ], [ %fy_d, %dec_se_upd_gold ], [ %l2y_d, %dec_sf_b1_buf ], [ %ry, %chk_dec_gold ], [ %ry, %dec_upd_gold ]
+  %out_su = phi ptr [ %fu_d, %dec_show_existing ], [ %fu_d, %dec_se_upd_gold ], [ %l2u_d, %dec_sf_b1_buf ], [ %ru, %chk_dec_gold ], [ %ru, %dec_upd_gold ]
+  %out_sv = phi ptr [ %fv_d, %dec_show_existing ], [ %fv_d, %dec_se_upd_gold ], [ %l2v_d, %dec_sf_b1_buf ], [ %rv, %chk_dec_gold ], [ %rv, %dec_upd_gold ]
   %cw = lshr i32 %w, 1
   %ch = lshr i32 %h, 1
-  call void @gst_copy_u8_plane(ptr %ry, i32 %w, ptr %y_out, i32 %y_stride, i32 %w, i32 %h)
-  call void @gst_copy_u8_plane(ptr %ru, i32 %cw, ptr %u_out, i32 %uv_stride, i32 %cw, i32 %ch)
-  call void @gst_copy_u8_plane(ptr %rv, i32 %cw, ptr %v_out, i32 %uv_stride, i32 %cw, i32 %ch)
+  call void @gst_copy_u8_plane(ptr %out_sy, i32 %w, ptr %y_out, i32 %y_stride, i32 %w, i32 %h)
+  call void @gst_copy_u8_plane(ptr %out_su, i32 %cw, ptr %u_out, i32 %uv_stride, i32 %cw, i32 %ch)
+  call void @gst_copy_u8_plane(ptr %out_sv, i32 %cw, ptr %v_out, i32 %uv_stride, i32 %cw, i32 %ch)
+  br label %post_qt_dims
+post_qt_dims:
   %has_wo = icmp ne ptr %w_out, null
   br i1 %has_wo, label %st_wo, label %chk_ho
 st_wo:

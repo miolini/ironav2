@@ -19,3 +19,8 @@ define i32 @ironav2_metal_cdef_plane(ptr %buf, i32 %w, i32 %h, i32 %s) {
 entry:
   ret i32 0
 }
+
+define i32 @ironav2_metal_cdef_2planes(ptr %buf0, ptr %buf1, i32 %w, i32 %h, i32 %s0, i32 %s1) {
+entry:
+  ret i32 0
+}

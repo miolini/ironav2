@@ -44,6 +44,7 @@ declare void @avm_v15_dec_set_mt_pool(ptr, ptr)
 declare void @avm_v15_dec_set_extra_dpb(ptr, ptr, ptr, ptr)
 declare void @avm_v15_dec_set_pool_slot(ptr, i32, ptr, ptr, ptr)
 declare i32 @ironav2_metal_me_prepare(ptr, ptr, ptr, i32, i32)
+declare i32 @ironav2_metal_me_prepare_pair(ptr, ptr, ptr, ptr, ptr, ptr, i32, i32)
 declare void @ironav2_metal_me_clear()
 declare void @avm_v15_dec_set_mi_grid(ptr, ptr)
 declare i32 @avm_v15_dec_get_free_dpb(ptr, ptr, ptr, ptr)
@@ -2825,5 +2826,281 @@ do_lr:
   br label %dec_ret
 dec_ret:
   ret i32 0
+}
+
+; ============================================================================
+; Frame-Level Parallel Dual-Frame Encoder (P[t+2] + B[t-1] simultaneously!)
+; Runs all 12 tiles of 2 independent frames across all 12 CPU cores in a single
+; work-stealing dispatch + batched Metal GPU ME & 2-plane Metal GPU CDEF!
+; ============================================================================
+%QtEncFrameSpec = type {
+  ptr, ptr, ptr,
+  ptr, ptr, ptr,
+  ptr, ptr, ptr,
+  ptr, ptr, ptr,
+  i32, i32, i32, i32,
+  ptr, i64,
+  i64
+}
+
+define internal void @qt_fill_enc_frame_tasks(
+    ptr %spec, i32 %w, i32 %h, i32 %step_h, i32 %ntiles,
+    ptr %tasks, i32 %base_idx, ptr %tmp_buf, i64 %tcap) {
+entry:
+  %p0  = getelementptr inbounds %QtEncFrameSpec, ptr %spec, i32 0, i32 0
+  %p1  = getelementptr inbounds %QtEncFrameSpec, ptr %spec, i32 0, i32 1
+  %p2  = getelementptr inbounds %QtEncFrameSpec, ptr %spec, i32 0, i32 2
+  %p3  = getelementptr inbounds %QtEncFrameSpec, ptr %spec, i32 0, i32 3
+  %p4  = getelementptr inbounds %QtEncFrameSpec, ptr %spec, i32 0, i32 4
+  %p5  = getelementptr inbounds %QtEncFrameSpec, ptr %spec, i32 0, i32 5
+  %p6  = getelementptr inbounds %QtEncFrameSpec, ptr %spec, i32 0, i32 6
+  %p7  = getelementptr inbounds %QtEncFrameSpec, ptr %spec, i32 0, i32 7
+  %p8  = getelementptr inbounds %QtEncFrameSpec, ptr %spec, i32 0, i32 8
+  %p9  = getelementptr inbounds %QtEncFrameSpec, ptr %spec, i32 0, i32 9
+  %p10 = getelementptr inbounds %QtEncFrameSpec, ptr %spec, i32 0, i32 10
+  %p11 = getelementptr inbounds %QtEncFrameSpec, ptr %spec, i32 0, i32 11
+  %p12 = getelementptr inbounds %QtEncFrameSpec, ptr %spec, i32 0, i32 12
+  %p13 = getelementptr inbounds %QtEncFrameSpec, ptr %spec, i32 0, i32 13
+  %p14 = getelementptr inbounds %QtEncFrameSpec, ptr %spec, i32 0, i32 14
+  %p15 = getelementptr inbounds %QtEncFrameSpec, ptr %spec, i32 0, i32 15
+  %y_src    = load ptr, ptr %p0,  align 8
+  %u_src    = load ptr, ptr %p1,  align 8
+  %v_src    = load ptr, ptr %p2,  align 8
+  %dst_y    = load ptr, ptr %p3,  align 8
+  %dst_u    = load ptr, ptr %p4,  align 8
+  %dst_v    = load ptr, ptr %p5,  align 8
+  %prev_y   = load ptr, ptr %p6,  align 8
+  %prev_u   = load ptr, ptr %p7,  align 8
+  %prev_v   = load ptr, ptr %p8,  align 8
+  %gold_y   = load ptr, ptr %p9,  align 8
+  %gold_u   = load ptr, ptr %p10, align 8
+  %gold_v   = load ptr, ptr %p11, align 8
+  %is_inter = load i32, ptr %p12, align 4
+  %base_q   = load i32, ptr %p13, align 4
+  %split_th = load i32, ptr %p14, align 4
+  %skip_th  = load i32, ptr %p15, align 4
+  %w64 = zext i32 %w to i64
+  %cw64 = lshr i64 %w64, 1
+  br label %loop
+loop:
+  %t = phi i32 [ 0, %entry ], [ %tn, %body ]
+  %td = icmp sge i32 %t, %ntiles
+  br i1 %td, label %done, label %body
+body:
+  %idx = add i32 %base_idx, %t
+  %idx64 = zext i32 %idx to i64
+  %y0 = mul i32 %t, %step_h
+  %y1_0 = add i32 %y0, %step_h
+  %y1 = call i32 @llvm.smin.i32(i32 %y1_0, i32 %h)
+  %th = sub i32 %y1, %y0
+  %y0_64 = zext i32 %y0 to i64
+  %cy0_64 = lshr i64 %y0_64, 1
+  %y_off = mul i64 %y0_64, %w64
+  %c_off = mul i64 %cy0_64, %cw64
+  %ys_t = getelementptr inbounds i8, ptr %y_src, i64 %y_off
+  %us_t = getelementptr inbounds i8, ptr %u_src, i64 %c_off
+  %vs_t = getelementptr inbounds i8, ptr %v_src, i64 %c_off
+  %ry_t = getelementptr inbounds i8, ptr %dst_y, i64 %y_off
+  %ru_t = getelementptr inbounds i8, ptr %dst_u, i64 %c_off
+  %rv_t = getelementptr inbounds i8, ptr %dst_v, i64 %c_off
+  %boff = mul i64 %idx64, %tcap
+  %ob_t = getelementptr inbounds i8, ptr %tmp_buf, i64 %boff
+  %tk = getelementptr inbounds %QtEncTileTask, ptr %tasks, i64 %idx64
+  %f0  = getelementptr inbounds %QtEncTileTask, ptr %tk, i32 0, i32 0
+  %f1  = getelementptr inbounds %QtEncTileTask, ptr %tk, i32 0, i32 1
+  %f2  = getelementptr inbounds %QtEncTileTask, ptr %tk, i32 0, i32 2
+  %f3  = getelementptr inbounds %QtEncTileTask, ptr %tk, i32 0, i32 3
+  %f4  = getelementptr inbounds %QtEncTileTask, ptr %tk, i32 0, i32 4
+  %f5  = getelementptr inbounds %QtEncTileTask, ptr %tk, i32 0, i32 5
+  %f6  = getelementptr inbounds %QtEncTileTask, ptr %tk, i32 0, i32 6
+  %f7  = getelementptr inbounds %QtEncTileTask, ptr %tk, i32 0, i32 7
+  %f8  = getelementptr inbounds %QtEncTileTask, ptr %tk, i32 0, i32 8
+  %f9  = getelementptr inbounds %QtEncTileTask, ptr %tk, i32 0, i32 9
+  %f10 = getelementptr inbounds %QtEncTileTask, ptr %tk, i32 0, i32 10
+  %f11 = getelementptr inbounds %QtEncTileTask, ptr %tk, i32 0, i32 11
+  %f12 = getelementptr inbounds %QtEncTileTask, ptr %tk, i32 0, i32 12
+  %f13 = getelementptr inbounds %QtEncTileTask, ptr %tk, i32 0, i32 13
+  %f14 = getelementptr inbounds %QtEncTileTask, ptr %tk, i32 0, i32 14
+  %f15 = getelementptr inbounds %QtEncTileTask, ptr %tk, i32 0, i32 15
+  %f16 = getelementptr inbounds %QtEncTileTask, ptr %tk, i32 0, i32 16
+  %f17 = getelementptr inbounds %QtEncTileTask, ptr %tk, i32 0, i32 17
+  %f18 = getelementptr inbounds %QtEncTileTask, ptr %tk, i32 0, i32 18
+  %f19 = getelementptr inbounds %QtEncTileTask, ptr %tk, i32 0, i32 19
+  %f20 = getelementptr inbounds %QtEncTileTask, ptr %tk, i32 0, i32 20
+  %f21 = getelementptr inbounds %QtEncTileTask, ptr %tk, i32 0, i32 21
+  %f22 = getelementptr inbounds %QtEncTileTask, ptr %tk, i32 0, i32 22
+  store ptr %ys_t,     ptr %f0,  align 8
+  store ptr %us_t,     ptr %f1,  align 8
+  store ptr %vs_t,     ptr %f2,  align 8
+  store ptr %ry_t,     ptr %f3,  align 8
+  store ptr %ru_t,     ptr %f4,  align 8
+  store ptr %rv_t,     ptr %f5,  align 8
+  store i32 %w,        ptr %f6,  align 4
+  store i32 %th,       ptr %f7,  align 4
+  store i32 %is_inter, ptr %f8,  align 4
+  store i32 %base_q,   ptr %f9,  align 4
+  store i32 %split_th, ptr %f10, align 4
+  store i32 %skip_th,  ptr %f11, align 4
+  store ptr %ob_t,     ptr %f12, align 8
+  store i64 %tcap,     ptr %f13, align 8
+  store i64 0,         ptr %f14, align 8
+  store ptr %gold_y,   ptr %f15, align 8
+  store ptr %gold_u,   ptr %f16, align 8
+  store ptr %gold_v,   ptr %f17, align 8
+  store ptr %prev_y,   ptr %f18, align 8
+  store ptr %prev_u,   ptr %f19, align 8
+  store ptr %prev_v,   ptr %f20, align 8
+  store i32 %h,        ptr %f21, align 4
+  store i32 %y0,       ptr %f22, align 4
+  %tn = add nuw nsw i32 %t, 1
+  br label %loop
+done:
+  ret void
+}
+
+define internal i64 @qt_pack_enc_frame(
+    ptr %spec, ptr %tasks, i32 %base_idx, i32 %ntiles, i32 %step_h, i32 %w, i32 %h) {
+entry:
+  %p0  = getelementptr inbounds %QtEncFrameSpec, ptr %spec, i32 0, i32 0
+  %p3  = getelementptr inbounds %QtEncFrameSpec, ptr %spec, i32 0, i32 3
+  %p16 = getelementptr inbounds %QtEncFrameSpec, ptr %spec, i32 0, i32 16
+  %p17 = getelementptr inbounds %QtEncFrameSpec, ptr %spec, i32 0, i32 17
+  %y_src   = load ptr, ptr %p0,  align 8
+  %dst_y   = load ptr, ptr %p3,  align 8
+  %out_buf = load ptr, ptr %p16, align 8
+  %cap     = load i64, ptr %p17, align 8
+  store i8 -2, ptr %out_buf, align 1
+  %nt8 = trunc i32 %ntiles to i8
+  %p_nt = getelementptr inbounds i8, ptr %out_buf, i64 1
+  store i8 %nt8, ptr %p_nt, align 1
+  %sh16 = trunc i32 %step_h to i16
+  %p_sh = getelementptr inbounds i8, ptr %out_buf, i64 2
+  store i16 %sh16, ptr %p_sh, align 1
+  %nt64 = zext i32 %ntiles to i64
+  %hdr_lens = shl i64 %nt64, 2
+  %hdr_sz = add i64 4, %hdr_lens
+  br label %ploop
+ploop:
+  %pk = phi i32 [ 0, %entry ], [ %pkn, %pbody ]
+  %pos = phi i64 [ %hdr_sz, %entry ], [ %pos_n, %pbody ]
+  %pd = icmp sge i32 %pk, %ntiles
+  br i1 %pd, label %pdone, label %pbody
+pbody:
+  %pk64 = zext i32 %pk to i64
+  %idx = add i32 %base_idx, %pk
+  %idx64 = zext i32 %idx to i64
+  %tk_p = getelementptr inbounds %QtEncTileTask, ptr %tasks, i64 %idx64
+  %pl_p = getelementptr inbounds %QtEncTileTask, ptr %tk_p, i32 0, i32 14
+  %pb_p = getelementptr inbounds %QtEncTileTask, ptr %tk_p, i32 0, i32 12
+  %tlen = load i64, ptr %pl_p, align 8
+  %tbuf = load ptr, ptr %pb_p, align 8
+  %tlen32 = trunc i64 %tlen to i32
+  %lo_off0 = shl i64 %pk64, 2
+  %lo_off = add i64 4, %lo_off0
+  %p_lo = getelementptr inbounds i8, ptr %out_buf, i64 %lo_off
+  store i32 %tlen32, ptr %p_lo, align 1
+  %dst_p = getelementptr inbounds i8, ptr %out_buf, i64 %pos
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %dst_p, ptr align 1 %tbuf, i64 %tlen, i1 false)
+  %pos_n = add i64 %pos, %tlen
+  %pkn = add nuw nsw i32 %pk, 1
+  br label %ploop
+pdone:
+  %lr_hdr_p = getelementptr inbounds i8, ptr %out_buf, i64 %pos
+  %lr_pay_off = add i64 %pos, 2
+  %lr_pay_p = getelementptr inbounds i8, ptr %out_buf, i64 %lr_pay_off
+  %lr_cap = sub i64 %cap, %lr_pay_off
+  %lr_len = call i64 @av2_qt_wiener_enc_luma(ptr %y_src, ptr %dst_y, i32 %w, i32 %h, ptr %lr_pay_p, i64 %lr_cap)
+  %lr_len16 = trunc i64 %lr_len to i16
+  store i16 %lr_len16, ptr %lr_hdr_p, align 1
+  %pos_fin = add i64 %lr_pay_off, %lr_len
+  ret i64 %pos_fin
+}
+
+define void @av2_qt_encode_pair_mt_ref(ptr %spec_a, ptr %spec_b, i32 %w, i32 %h, i32 %nthreads) {
+entry:
+  %nt0 = call i32 @llvm.smin.i32(i32 %nthreads, i32 16)
+  %h_num = add i32 %h, %nt0
+  %h_num1 = sub i32 %h_num, 1
+  %sh0 = sdiv i32 %h_num1, %nt0
+  %sh1 = add i32 %sh0, 127
+  %sh2 = and i32 %sh1, -128
+  %step_h = call i32 @llvm.smax.i32(i32 %sh2, i32 128)
+  %nt_n0 = add i32 %h, %step_h
+  %nt_n1 = sub i32 %nt_n0, 1
+  %ntiles = sdiv i32 %nt_n1, %step_h
+
+  %w64 = zext i32 %w to i64
+  %sh64 = zext i32 %step_h to i64
+  %tpx = mul i64 %w64, %sh64
+  %tpx3 = mul i64 %tpx, 3
+  %tcap0 = lshr i64 %tpx3, 1
+  %tcap = add i64 %tcap0, 65536
+  %ntot = shl i32 %ntiles, 1
+  %ntot64 = zext i32 %ntot to i64
+  %tot_tmp = mul i64 %ntot64, %tcap
+  %cur_cap = load i64, ptr @g_qt_enc_tmp_cap, align 8
+  %cur_ptr = load ptr, ptr @g_qt_enc_tmp_ptr, align 8
+  %cap_ok = icmp uge i64 %cur_cap, %tot_tmp
+  br i1 %cap_ok, label %have_tmp, label %grow_tmp
+grow_tmp:
+  call void @free(ptr %cur_ptr)
+  %new_tmp = call ptr @malloc(i64 %tot_tmp)
+  store ptr %new_tmp, ptr @g_qt_enc_tmp_ptr, align 8
+  store i64 %tot_tmp, ptr @g_qt_enc_tmp_cap, align 8
+  br label %have_tmp
+have_tmp:
+  %tmp_buf = phi ptr [ %cur_ptr, %entry ], [ %new_tmp, %grow_tmp ]
+
+  %pa_ys = getelementptr inbounds %QtEncFrameSpec, ptr %spec_a, i32 0, i32 0
+  %pa_dy = getelementptr inbounds %QtEncFrameSpec, ptr %spec_a, i32 0, i32 3
+  %pa_du = getelementptr inbounds %QtEncFrameSpec, ptr %spec_a, i32 0, i32 4
+  %pa_dv = getelementptr inbounds %QtEncFrameSpec, ptr %spec_a, i32 0, i32 5
+  %pa_py = getelementptr inbounds %QtEncFrameSpec, ptr %spec_a, i32 0, i32 6
+  %pa_gy = getelementptr inbounds %QtEncFrameSpec, ptr %spec_a, i32 0, i32 9
+  %pa_q  = getelementptr inbounds %QtEncFrameSpec, ptr %spec_a, i32 0, i32 13
+  %pa_ob = getelementptr inbounds %QtEncFrameSpec, ptr %spec_a, i32 0, i32 18
+  %pb_ys = getelementptr inbounds %QtEncFrameSpec, ptr %spec_b, i32 0, i32 0
+  %pb_dy = getelementptr inbounds %QtEncFrameSpec, ptr %spec_b, i32 0, i32 3
+  %pb_du = getelementptr inbounds %QtEncFrameSpec, ptr %spec_b, i32 0, i32 4
+  %pb_dv = getelementptr inbounds %QtEncFrameSpec, ptr %spec_b, i32 0, i32 5
+  %pb_py = getelementptr inbounds %QtEncFrameSpec, ptr %spec_b, i32 0, i32 6
+  %pb_gy = getelementptr inbounds %QtEncFrameSpec, ptr %spec_b, i32 0, i32 9
+  %pb_q  = getelementptr inbounds %QtEncFrameSpec, ptr %spec_b, i32 0, i32 13
+  %pb_ob = getelementptr inbounds %QtEncFrameSpec, ptr %spec_b, i32 0, i32 18
+
+  %ysa = load ptr, ptr %pa_ys, align 8
+  %dya = load ptr, ptr %pa_dy, align 8
+  %dua = load ptr, ptr %pa_du, align 8
+  %dva = load ptr, ptr %pa_dv, align 8
+  %pya = load ptr, ptr %pa_py, align 8
+  %gya = load ptr, ptr %pa_gy, align 8
+  %qa  = load i32, ptr %pa_q,  align 4
+  %ysb = load ptr, ptr %pb_ys, align 8
+  %dyb = load ptr, ptr %pb_dy, align 8
+  %dub = load ptr, ptr %pb_du, align 8
+  %dvb = load ptr, ptr %pb_dv, align 8
+  %pyb = load ptr, ptr %pb_py, align 8
+  %gyb = load ptr, ptr %pb_gy, align 8
+  %qb  = load i32, ptr %pb_q,  align 4
+
+  %_gme = call i32 @ironav2_metal_me_prepare_pair(ptr %ysa, ptr %pya, ptr %gya, ptr %ysb, ptr %pyb, ptr %gyb, i32 %w, i32 %h)
+
+  %tasks = alloca [32 x %QtEncTileTask], align 8
+  call void @qt_fill_enc_frame_tasks(ptr %spec_a, i32 %w, i32 %h, i32 %step_h, i32 %ntiles, ptr %tasks, i32 0,       ptr %tmp_buf, i64 %tcap)
+  call void @qt_fill_enc_frame_tasks(ptr %spec_b, i32 %w, i32 %h, i32 %step_h, i32 %ntiles, ptr %tasks, i32 %ntiles, ptr %tmp_buf, i64 %tcap)
+
+  %enc_stride = ptrtoint ptr getelementptr (%QtEncTileTask, ptr null, i32 1) to i64
+  call void @av2_qt_pool_dispatch(ptr @qt_enc_tile_worker, ptr %tasks, i64 %enc_stride, i32 %ntot)
+  call void @ironav2_metal_me_clear()
+
+  call void @av2_qt_deblock_tile_seams(ptr %dya, ptr %dua, ptr %dva, i32 %w, i32 %h, i32 %step_h, i32 %qa)
+  call void @av2_qt_deblock_tile_seams(ptr %dyb, ptr %dub, ptr %dvb, i32 %w, i32 %h, i32 %step_h, i32 %qb)
+  call void @av2_qt_cdef_2luma_planes(ptr %dya, ptr %dyb, i32 %w, i32 %h, i32 %qa, i32 %qb)
+
+  %nba = call i64 @qt_pack_enc_frame(ptr %spec_a, ptr %tasks, i32 0,       i32 %ntiles, i32 %step_h, i32 %w, i32 %h)
+  %nbb = call i64 @qt_pack_enc_frame(ptr %spec_b, ptr %tasks, i32 %ntiles, i32 %ntiles, i32 %step_h, i32 %w, i32 %h)
+  store i64 %nba, ptr %pa_ob, align 8
+  store i64 %nbb, ptr %pb_ob, align 8
+  ret void
 }
 

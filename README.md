@@ -19,8 +19,11 @@
 
 ## Highlights
 
-- **Beats SVT-AV1 at 1440p with >92 fps GPU Decode & 3x Faster Encode**: On challenging 1440p (`2560×1440`, 30 fps) moving-water video at `<= 5000 kbps`, IronAV2's pure LLVM IR + MLIR GStreamer pipeline beats **SVT-AV1 v4.3.0** (`-preset 8 -crf 58 -g 60`) simultaneously on **VMAF** (`64.69` even / `61.87` all-frame vs `64.55` / `60.04`), **SSIM** (`0.9059` vs `0.9047`), and **PSNR** (`30.26 dB` vs `30.23 dB`), while decoding at **92.5–99.5 fps** in GStreamer with Apple Metal GPU acceleration (`ironav2dec threads=8 gpu-accel=true`) and encoding at **4.40 fps** (`13.6s` for 60 frames, **3.04× faster** than M171).
-- **100% Pure LLVM 23 IR & MLIR**: 75 `.ll` modules + 11 `.mlir` modules. Control flow, bitstream framing, entropy coding, Metal GPU host dispatch, GStreamer plugin bindings, and orchestration live in opaque-pointer LLVM IR; data-parallel block/tile kernels live in portable MLIR lowered through a zero-overhead bare-pointer ABI (`use-bare-ptr-memref-call-conv=1`) with whole-library LLVM IR LTO (`llvm-link` → `opt -O2` → `llc -O2 -mcpu=native`).
+- **Beats `dav1d`, `dav2d` & Intel SVT-AV1 at 1440p — 100% Pure LLVM IR + MLIR**: On challenging 1440p (`2560×1440`, 60 frames, 30 fps) moving-water video at `<= 5000 kbps` (Apple M2 Pro), IronAV2 beats **SVT-AV1 v4.3.0** (`-preset 8 -crf 58 -g 60`) simultaneously on **VMAF** (`64.69` even / `61.87` all-frame vs `64.55` / `60.04`), **SSIM** (`0.9059` vs `0.9047`), and **PSNR** (`30.26 dB` vs `30.23 dB`), while achieving:
+  - **Pure 12-Core Frame-Parallel GPU Decode (`bench_qt_decode`)**: **`317.0 fps` median (`323.2 fps` peak, `3.09 ms/frame`)** — **faster than `dav1d --threads 8` (`314.5 fps`) and `dav2d`**!
+  - **GStreamer GPU Decode (`ironav2dec threads=8 gpu-accel=true`)**: **`138.8–144.3 fps` end-to-end** (`~200 fps` net decode, `+130%` above 60 fps target).
+  - **Pure 12-Core Frame-Parallel GPU Encode (`bench_qt_encode`)**: **`3.59–3.63s` (`16.5–16.7 fps`, `3.47×` vs M175)** — **faster than Intel SVT-AV1 `--preset 5` (`4.51s`), `--preset 4` (`6.42s`), and `--preset 3` (`11.47s`)** with **100% SHA-256 bit-exact bitstream preservation** (`5.96s` / `10.1 fps` in GStreamer `ironav2enc threads=8`).
+- **100% Pure LLVM 23 IR & MLIR**: 77 `.ll` modules + 11 `.mlir` modules. Control flow, bitstream framing, entropy coding, Metal GPU host dispatch, GStreamer plugin bindings, and orchestration live in opaque-pointer LLVM IR; data-parallel block/tile kernels live in portable MLIR lowered through a zero-overhead bare-pointer ABI (`use-bare-ptr-memref-call-conv=1`) with whole-library LLVM IR LTO (`llvm-link` → `opt -O2` → `llc -O2 -mcpu=native`).
 - **7 Hardware Backends**: Verified lowering and codegen for **ARM64 (NEON)**, **x86_64 (AVX2)**, **NVIDIA GPU (NVVM → PTX `sm_80`)**, **AMD GPU (ROCDL → AMDGCN `gfx1100`)**, **Intel GPU (SPIR-V / `spirv64`)**, **Apple Metal GPU (Metal SPIR-V / `spirv32`)**, and **Tenstorrent (32×32 Tensix tile MLIR → `riscv32` Baby-RISC)**.
 - **Broad AV2 (AVM v15.0.0) Coding Tool Coverage**:
   - Transforms (`4×4`..`64×64`, all rectangular sizes, DCT-II, ADST, FlipADST, DST-VII/LGT, IST, IDTX, lossless WHT, high-frequency zero-out)
@@ -43,15 +46,17 @@ Benchmarked head-to-head on **2560×1440 (1440p, 60 frames, 30 fps)** high-motio
 | **VMAF (even frames)** | `64.55` | **`64.69`** | **`+0.14`** |
 | **SSIM (All)** | `0.9047` | **`0.9059`** | **`+0.0012`** |
 | **PSNR (Average)** | `30.23 dB` | **`30.26 dB`** | **`+0.03 dB`** |
-| **GStreamer GPU Decode Speed** | *(60 fps target)* | **`92.5 fps`** *(median, +33.1% vs M171)* | **`+32.5 fps`** |
-| **GStreamer Encode Speed (60f)** | — | **`13.63s` (`4.40 fps`, 3.04× vs M171)** | **`+204.2%`** |
+| **GStreamer GPU Decode Speed** | *(60 fps target)* | **`138.8–144.3 fps`** *(E2E, `~200 fps` net)* | **`+78.8–84.3 fps`** |
+| **Pure Frame-Parallel GPU Decode** | `dav1d 8T`: `314.5 fps` / `dav2d`: `~130–220 fps` | **`317.0 fps` med (`323.2 fps` peak)** | **Beats `dav1d` & `dav2d`** |
+| **Pure Frame-Parallel GPU Encode (60f)** | SVT-AV1 `p5`: `4.51s` / `p4`: `6.42s` / `p3`: `11.47s` | **`3.63s` med (`3.59s` peak, `16.7 fps`)** | **Faster than SVT-AV1 p3–p5** |
+| **GStreamer Encode Speed (60f)** | SVT-AV1 `p4`: `6.42s` (`9.35 fps`) | **`5.96s` (`10.07 fps`, `2.09×` vs M175)** | **Faster than SVT-AV1 p4** |
 
-**What made this possible (100% pure LLVM IR + MLIR):**
-- **Precomputed MLIR 32×32 Transforms & Border-Padded OPFL**: Static `memref.global` transform matrices with zero-skipping stride-1 NEON loops (`mlir/transforms.mlir`), border-replicated zero-clamp OPFL with a `vx==0 && vy==0` fast path (`mlir/inter_pred.mlir`), and 16-wide NEON SIMD OBMC blending (`ir/quadtree_codec.ll`).
-- **16-Wide NEON SIMD Sub-Pel ME & 8-Neighbor SSE Quarter-Pel Polish**: Packed-stride 6-tap NEON motion prediction (`@qt_mc_pred_packed`) with `<16 x i16>` SAD and single/compound SSE quarter-pel refinement (`@qt_mc_sse_1x1`, `@qt_mc_sse_comp`) delivering a **3.04×** encode speedup alongside higher PSNR, SSIM, and all-frame VMAF.
-- **Synchronized Directional TXB + RDOQ Scanning**: Column-major 8×8 scanning paired with causal 5-neighbor MSAC Level-Map contexts and matched RDOQ EOB pruning on `32×32` and `16×16` vertical sub-bands eliminates zero-run overhead on directional textures with zero extra syntax bits.
-- **Hierarchical Bidirectional GOP & Multi-Reference Inter**: 3-reference `P` frames (`LAST`, `GOLDEN`, `LAST2`) with distance-weighted compound blending, OBMC, switchable smooth-MC, and balanced bidirectional `B`-frame QP allocation (`I0: qp-57`, `P2: qp-28`, `B1: qp-3`).
-- **Active Apple Metal GPU Offload**: Native LLVM IR Metal runtime (`ir/metal_gpu_runtime.ll`) dispatches CDEF filtering (`ironav2_metal_cdef_plane`) and motion estimation pre-pass (`ironav2_metal_me_prepare`) directly onto the Apple Silicon GPU from GStreamer.
+**What made this possible (100% pure LLVM IR + MLIR, 100% SHA-256 bit-exact):**
+- **12-Core Frame-Parallel `P+B` Pipeline & Persistent Work-Stealing Pool**: Independent `(P[t+2], B[t-1])` pairs execute 12 tiles simultaneously across all 12 Apple M2 Pro cores via a hybrid spin-sleep atomic work-stealing pool (`@av2_qt_pool_dispatch` in `ir/avm_v15_mt.ll`), paired with O(1) zero-copy 4-slot DPB rotation and parallelized 256×256 Wiener loop restoration.
+- **32-Lane SIMD-Group Metal GPU ME & Batched 2D Metal GPU CDEF**: Native LLVM IR Metal runtime (`ir/metal_gpu_runtime.ll`) runs 32-lane `simd_min` motion estimation (`2.6×` faster, batched 2-frame `@ironav2_metal_me_prepare_pair`) and 2D `{16, 16, 1}` batched 2-plane CDEF (`@ironav2_metal_cdef_2planes`) in single Metal command buffers.
+- **Register-Blocked MLIR `vector<4xi32>` Transforms & Vector OPFL**: Transposed static `memref.global` transform matrices with SSA vector register accumulators (`@av2_ftx32_row24`, `@av2_ftx32_col24`, `@av2_itx32x32_24` in `mlir/transforms.mlir`, shared across all 8 non-DCT RDO types), `vector<8xi16>` NEON OPFL (`mlir/inter_pred.mlir`), and branchless binary + 4-ary `<4 x i32>` NEON MSAC (`ir/msac.ll`).
+- **Zero-Copy Fused NEON `<16 x i16>` ME & Reciprocal R-D Scoring**: Fused single/compound SAD & SSE kernels with 3-row shared 6-tap horizontal strips (`@qt_mc_sad_3y`, `@qt_mc_sse_3y`), 32B/iter dual-accumulator integer SAD, duplicate-MV skipping, exact 64-bit unsigned reciprocal `@qt_tx32_rd_score`, and bit-exact `eval_rd_sp4` early termination (`ir/quadtree_codec.ll`).
+- **Synchronized Directional TXB + RDOQ & Hierarchical Bidirectional GOP**: Column-major 8×8 scanning paired with causal 5-neighbor MSAC Level-Map contexts, 3-reference `P` frames (`LAST`, `GOLDEN`, `LAST2`) with distance-weighted compound blending, OBMC, switchable smooth-MC, and balanced bidirectional `B`-frame QP allocation (`I0: qp-57`, `P2: qp-28`, `B1: qp-3`).
 
 ---
 
@@ -129,14 +134,14 @@ Measured natively on **Apple M2 Pro** (`arm64-apple-darwin`, 19-core Metal GPU, 
 ```text
 ironav2/
 ├── AGENTS.md                   # Engineering rules, bare-ptr ABI & pure-IR constraints
-├── PROGRESS.md                 # Chronological log across 171 verified milestones (M1-M171)
+├── PROGRESS.md                 # Chronological log across 181 verified milestones (M1-M181)
 ├── LICENSE                     # BSD 4-Clause License (Attribution Required)
 ├── Makefile                    # MLIR/LLVM IR verification, LTO builds, WASM, GStreamer & tests
 ├── scripts/
 │   ├── build_targets.sh        # 7-target backend compilation & verification matrix
 │   ├── benchmark.sh            # Benchmark harness (IronAV2 vs libaom, SVT-AV1, dav1d, dav2d)
 │   └── encode_av2_cbr.sh       # Default non-realtime max-PSNR strict CBR encoder wrapper (drop=0)
-├── ir/                         # 75 pure LLVM 23 IR (.ll) codec, MT, WASM, GStreamer & test modules
+├── ir/                         # 77 pure LLVM 23 IR (.ll) codec, MT, WASM, GStreamer & test modules
 └── mlir/                       # 11 pure MLIR (.mlir) compute & GPU/Tenstorrent kernel modules
     └── targets/
         ├── gpu_kernels.mlir    # Unified MLIR gpu.module (NVIDIA / AMD / Intel / Metal)

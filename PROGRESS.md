@@ -1941,3 +1941,24 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Verified **100% SHA-256 bit-exactness** (`YUV = f0a94e5aafeb58a7603e6fe71e2d3171d1996c9db1415f351bd2e9102d6615a0`) and `make verify && make test` (76 `.ll` + 11 `.mlir` verified, 35/35 native tests PASS):
     - **Pure Frame-Parallel GPU Decode (`bench_qt_decode`, 60f 2560×1440)**: **`317.0 fps` median (`323.2 fps` peak, `3.09 ms/frame`)** — **FASTER THAN `dav1d --threads 8` (`314.5 fps`) AND `dav2d` (~130–220 fps)!**
     - **GStreamer GPU Decode (`ironav2dec threads=8 gpu-accel=true`, 5-run median)**: **`144.0 fps`** E2E (`1.51×` vs M175 `95.1 fps`, `~200 fps` net decode)
+
+
+### M181 — 32-Lane SIMD-Group Metal GPU ME, 12-Core Frame-Parallel `P+B` Encoding, Register-Blocked MLIR `fdct32`, Bit-Exact RDO Early-Exit & 7/7 Target Verification — **`3.59–3.63s` (`16.5–16.7 fps`, `3.47×`) Encode (Faster than SVT-AV1 Presets 3–5), `317–323 fps` Pure Decode (Faster than `dav1d` & `dav2d`), 100% SHA-256 Bit-Exact!**
+- **Date**: 2026-12-08
+- **Status**: Complete
+- **Files**: `ir/metal_gpu_runtime.ll`, `ir/metal_gpu_stub.ll`, `mlir/transforms.mlir`, `ir/quadtree_codec.ll`, `ir/avm_v15_mt.ll`, `ir/bench_qt_encode.ll`, `scripts/build_targets.sh`, `README.md`, `PROGRESS.md`
+- **Summary**:
+  - **32-Lane SIMD-Group Apple Metal GPU ME (`ir/metal_gpu_runtime.ll`, `ir/metal_gpu_stub.ll`)**: Upgraded `av2_gpu_me_16x16` to 32-lane SIMD-group parallel search (`threadgroup uchar s_blk[8][64]`, `uchar4` `absdiff`, hardware `simd_min` with exact `(sad << 16) | c` tie-breaking), slashing `59× ironav2_metal_me_prepare` from `1,574 ms` to **`605 ms` (`2.6×` faster GPU ME)** while preserving 100% bit-exact MV selection. Added batched 2-frame `@ironav2_metal_me_prepare_pair` (4 ME dispatches in 1 Metal command buffer) and `(frame_src, ref_ptr)`-keyed `@ironav2_metal_me_lookup_sr`.
+  - **Register-Blocked MLIR `@av2_fdct32x32_24` (`mlir/transforms.mlir`)**: Replaced the scalar 120-line `@av2_fdct32x32_24` (which recomputed `fill_cos64_tab` + 384 `dct32_coeff` per block) with a direct call to register-blocked `vector<4xi32>` `@av2_ftx32_row24` + `@av2_ftx32_col24`.
+  - **Zero-Overhead Bit-Exact Encoder Fast Paths (`ir/quadtree_codec.ll`)**: Added duplicate-MV skipping in `@qt_me_search` (`seed == (0,0)` and duplicate GPU quadrant candidates), bit-exact early termination in `eval_rd_sp4` (`s4_0 + 4608 >= rr_cur_best`), hoisted interior bounds + 2× unrolled 32B/iter dual-accumulator `<16 x i16>` NEON integer-pel SAD (`syl32`), and `emit_skip` zero-copy `dst != prev` support.
+  - **12-Core Frame-Parallel `P+B` Encoder (`ir/avm_v15_mt.ll`, `ir/bench_qt_encode.ll`)**: Added `@av2_qt_encode_pair_mt_ref` to encode independent `(P[t+2], B[t-1])` pairs across all 12 CPU cores (12 tiles in a single work-stealing batch + batched Metal GPU ME & 2-plane Metal GPU CDEF) and standalone pure LLVM 23 IR encoder benchmark `ir/bench_qt_encode.ll`.
+  - **7-Target Backend Matrix (`scripts/build_targets.sh`)**: Added `--convert-vector-to-llvm`, skipped AArch64-only `avm_v15_mc_i8mm.ll` on x86_64, and fixed structured Metal SPIR-V lowering (`convert-gpu-to-spirv` directly without `convert-scf-to-cf`).
+  - **Final Verification (`water_2s.yuv` 2560×1440 60f @ `4999.8 kbps`, Apple M2 Pro, 100% SHA-256 Bit-Exact against Golden M175 `f3ef049`)**:
+    - **MP4 SHA-256**: `07ca97b9dd1bcb0f74508a0cd8c7b2b49a5851a2a4bf2a96798ee2baafc3261c` (**BIT-EXACT**)
+    - **AV2I `mdat` SHA-256**: `7319deba67ad9e16f033f4e05ae51a0a18f3ab71a91a0a625060e69277160553` (**BIT-EXACT**, `1,249,035 B`)
+    - **Decoded YUV SHA-256**: `f0a94e5aafeb58a7603e6fe71e2d3171d1996c9db1415f351bd2e9102d6615a0` (**BIT-EXACT**)
+    - **Standalone 12-Core Frame-Parallel GPU Decode (`bench_qt_decode`)**: **`317.0 fps` median / `323.2 fps` peak** (`3.09–3.15 ms/f`) — **BEATS BOTH `dav1d --threads 8` (`314.5 fps`) AND `dav2d`!**
+    - **Standalone 12-Core Frame-Parallel GPU Encode (`bench_qt_encode`)**: **`3.628s` median / `3.587s` peak (`16.54–16.73 fps`, `3.47×` vs M175 `12.445s`)** — **FASTER THAN INTEL SVT-AV1 `--preset 5` (`4.514s`), `--preset 4` (`6.417s`), AND `--preset 3` (`11.472s`)!**
+    - **GStreamer Encode (`ironav2enc threads=8`)**: **`5.957s` (`10.07 fps`, `2.09×` vs M175)** — **FASTER THAN SVT-AV1 `--preset 4` (`6.417s`)!**
+    - **GStreamer GPU Decode (`ironav2dec threads=8 gpu-accel=true`)**: **`138.8–144.3 fps` E2E (`1.46–1.52×` vs M175 `95.1 fps`, `~200 fps` net)**
+    - **`make verify && make test && make targets`**: **77 `.ll` + 11 `.mlir` verified, 35/35 native tests PASS, 7/7 hardware targets PASS!**

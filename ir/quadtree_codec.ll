@@ -107,6 +107,7 @@ declare void @llvm.memcpy.p0.p0.i64(ptr noalias writeonly, ptr noalias readonly,
 
 declare void @av2_msac_enc_init(ptr, ptr, i64, i32)
 declare i32 @ironav2_metal_me_lookup(ptr, i32, i32, ptr, ptr)
+declare i32 @ironav2_metal_me_lookup_sr(ptr, ptr, i32, i32, ptr, ptr)
 declare i32 @ironav2_metal_cdef_plane(ptr, i32, i32, i32)
 declare i32 @ironav2_metal_cdef_2planes(ptr, ptr, i32, i32, i32, i32)
 declare void @av2_msac_encode_symbol_adapt(ptr, i32, ptr, i32)
@@ -5088,10 +5089,79 @@ f2d:
   %s2d_q = lshr i32 %s2d_r, 2
   ret i32 %s2d_q
 
-; Integer MV fast path: direct unsigned <16 x i16> SAD
+; Integer MV fast path: hoisted interior bounds + 32B/iter dual-acc NEON <16 x i16> SAD
 syl:
-  %sj = phi i32 [ 0, %entry ], [ %sjn, %sye ]
-  %sv_acc_y = phi <16 x i16> [ zeroinitializer, %entry ], [ %sv_acc_x, %sye ]
+  %sy_base = add i32 %y, %y0
+  %sy_r0 = add i32 %sy_base, %iy
+  %sy_re = add i32 %sy_r0, %bh
+  %sy_in0 = icmp sge i32 %sy_r0, 0
+  %sy_in1 = icmp sle i32 %sy_re, %rh
+  %sy_in = and i1 %sy_in0, %sy_in1
+  %bw_rem32 = and i32 %bw, 31
+  %is_m32 = icmp eq i32 %bw_rem32, 0
+  %fast32 = and i1 %sy_in, %is_m32
+  br i1 %fast32, label %syl32_init, label %syl_c
+
+syl32_init:
+  %f32_sb0_r = mul i32 %y, %w
+  %f32_sb0 = add i32 %f32_sb0_r, %x
+  %f32_rb0_r = mul i32 %sy_r0, %w
+  %f32_rb0 = add i32 %f32_rb0_r, %rx_min
+  br label %syl32
+syl32:
+  %f32_j = phi i32 [ 0, %syl32_init ], [ %f32_jn, %syl32_ye ]
+  %f32_sb = phi i32 [ %f32_sb0, %syl32_init ], [ %f32_sbn, %syl32_ye ]
+  %f32_rb = phi i32 [ %f32_rb0, %syl32_init ], [ %f32_rbn, %syl32_ye ]
+  %f32_a0y = phi <16 x i16> [ zeroinitializer, %syl32_init ], [ %f32_a0x, %syl32_ye ]
+  %f32_a1y = phi <16 x i16> [ zeroinitializer, %syl32_init ], [ %f32_a1x, %syl32_ye ]
+  br label %sxl32
+sxl32:
+  %f32_i = phi i32 [ 0, %syl32 ], [ %f32_in, %sxl32 ]
+  %f32_a0 = phi <16 x i16> [ %f32_a0y, %syl32 ], [ %f32_a0x, %sxl32 ]
+  %f32_a1 = phi <16 x i16> [ %f32_a1y, %syl32 ], [ %f32_a1x, %sxl32 ]
+  %f32_si0 = add i32 %f32_sb, %f32_i
+  %f32_ri0 = add i32 %f32_rb, %f32_i
+  %f32_si1 = add i32 %f32_si0, 16
+  %f32_ri1 = add i32 %f32_ri0, 16
+  %f32_ps0 = getelementptr inbounds i8, ptr %src, i32 %f32_si0
+  %f32_pr0 = getelementptr inbounds i8, ptr %prev, i32 %f32_ri0
+  %f32_ps1 = getelementptr inbounds i8, ptr %src, i32 %f32_si1
+  %f32_pr1 = getelementptr inbounds i8, ptr %prev, i32 %f32_ri1
+  %f32_s8_0 = load <16 x i8>, ptr %f32_ps0, align 1
+  %f32_r8_0 = load <16 x i8>, ptr %f32_pr0, align 1
+  %f32_s8_1 = load <16 x i8>, ptr %f32_ps1, align 1
+  %f32_r8_1 = load <16 x i8>, ptr %f32_pr1, align 1
+  %f32_s16_0 = zext <16 x i8> %f32_s8_0 to <16 x i16>
+  %f32_r16_0 = zext <16 x i8> %f32_r8_0 to <16 x i16>
+  %f32_s16_1 = zext <16 x i8> %f32_s8_1 to <16 x i16>
+  %f32_r16_1 = zext <16 x i8> %f32_r8_1 to <16 x i16>
+  %f32_d0 = sub <16 x i16> %f32_s16_0, %f32_r16_0
+  %f32_d1 = sub <16 x i16> %f32_s16_1, %f32_r16_1
+  %f32_ab0 = call <16 x i16> @llvm.abs.v16i16(<16 x i16> %f32_d0, i1 false)
+  %f32_ab1 = call <16 x i16> @llvm.abs.v16i16(<16 x i16> %f32_d1, i1 false)
+  %f32_a0x = add <16 x i16> %f32_a0, %f32_ab0
+  %f32_a1x = add <16 x i16> %f32_a1, %f32_ab1
+  %f32_in = add i32 %f32_i, 32
+  %f32_xc = icmp slt i32 %f32_in, %bw
+  br i1 %f32_xc, label %sxl32, label %syl32_ye
+syl32_ye:
+  %f32_sbn = add i32 %f32_sb, %w
+  %f32_rbn = add i32 %f32_rb, %w
+  %f32_jn = add i32 %f32_j, 1
+  %f32_yc = icmp slt i32 %f32_jn, %bh
+  br i1 %f32_yc, label %syl32, label %syl32_done
+syl32_done:
+  %f32_z0 = zext <16 x i16> %f32_a0x to <16 x i32>
+  %f32_z1 = zext <16 x i16> %f32_a1x to <16 x i32>
+  %f32_zt = add <16 x i32> %f32_z0, %f32_z1
+  %f32_sum = call i32 @llvm.vector.reduce.add.v16i32(<16 x i32> %f32_zt)
+  %f32_sum_r = add i32 %f32_sum, 2
+  %f32_sum_q = lshr i32 %f32_sum_r, 2
+  ret i32 %f32_sum_q
+
+syl_c:
+  %sj = phi i32 [ 0, %syl ], [ %sjn, %sye ]
+  %sv_acc_y = phi <16 x i16> [ zeroinitializer, %syl ], [ %sv_acc_x, %sye ]
   %ssy = add i32 %y, %sj
   %sry_g = add i32 %ssy, %y0
   %sry0 = add i32 %sry_g, %iy
@@ -5102,8 +5172,8 @@ syl:
   %srb = add i32 %srrow, %rx_min
   br label %sxl
 sxl:
-  %si_x = phi i32 [ 0, %syl ], [ %si_xn, %sxl ]
-  %sv_acc = phi <16 x i16> [ %sv_acc_y, %syl ], [ %sv_acc_x, %sxl ]
+  %si_x = phi i32 [ 0, %syl_c ], [ %si_xn, %sxl ]
+  %sv_acc = phi <16 x i16> [ %sv_acc_y, %syl_c ], [ %sv_acc_x, %sxl ]
   %ssi = add i32 %ssb, %si_x
   %sri = add i32 %srb, %si_x
   %sps = getelementptr inbounds i8, ptr %src, i32 %ssi
@@ -5121,7 +5191,7 @@ sxl:
 sye:
   %sjn = add i32 %sj, 1
   %syc = icmp slt i32 %sjn, %bh
-  br i1 %syc, label %syl, label %sdone
+  br i1 %syc, label %syl_c, label %sdone
 sdone:
   %sv_acc32 = zext <16 x i16> %sv_acc_x to <16 x i32>
   %ssum = call i32 @llvm.vector.reduce.add.v16i32(<16 x i32> %sv_acc32)
@@ -5665,7 +5735,14 @@ entry:
   %s0_r = call i32 @qt_mc_sad(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 0, i32 0)
   %c0 = call i32 @qt_mv_cost(i32 0, i32 0, i32 %seed_x, i32 %seed_y, i32 %lam)
   %s0 = add i32 %s0_r, %c0
-  %ss = call i32 @qt_mc_sad(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %seed_x, i32 %seed_y)
+  %sd_or = or i32 %seed_x, %seed_y
+  %sd_nz = icmp ne i32 %sd_or, 0
+  br i1 %sd_nz, label %eval_seed, label %got_seed
+eval_seed:
+  %ss_e = call i32 @qt_mc_sad(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %seed_x, i32 %seed_y)
+  br label %got_seed
+got_seed:
+  %ss = phi i32 [ %s0_r, %entry ], [ %ss_e, %eval_seed ]
   %use_s = icmp sle i32 %ss, %s0
   %ix0 = select i1 %use_s, i32 %seed_x, i32 0
   %iy0 = select i1 %use_s, i32 %seed_y, i32 0
@@ -5682,7 +5759,12 @@ entry:
   %gy_c = add i32 %y_abs, %gy_off
   %gx_q = select i1 %ge32_g, i32 %gx_c, i32 %x
   %gy_q = select i1 %ge32_g, i32 %gy_c, i32 %y_abs
-  %g_hit = call i32 @ironav2_metal_me_lookup(ptr %prev, i32 %gx_q, i32 %gy_q, ptr %gmx_p, ptr %gmy_p)
+  %y0_64g = zext i32 %y0 to i64
+  %w_64g  = zext i32 %w to i64
+  %y0w_g  = mul i64 %y0_64g, %w_64g
+  %ny0w_g = sub i64 0, %y0w_g
+  %fsrc_g = getelementptr i8, ptr %src, i64 %ny0w_g
+  %g_hit = call i32 @ironav2_metal_me_lookup_sr(ptr %fsrc_g, ptr %prev, i32 %gx_q, i32 %gy_q, ptr %gmx_p, ptr %gmy_p)
   %has_gpu = icmp ne i32 %g_hit, 0
   br i1 %has_gpu, label %gpu_cand, label %step_l
 gpu_cand:
@@ -5690,43 +5772,86 @@ gpu_cand:
   %gmy0 = load i32, ptr %gmy_p, align 4
   %gmx = call i32 @qt_clamp(i32 %gmx0, i32 -512, i32 512)
   %gmy = call i32 @qt_clamp(i32 %gmy0, i32 -512, i32 512)
+  %g1_dx0 = xor i32 %gmx, %ix0
+  %g1_dy0 = xor i32 %gmy, %iy0
+  %g1_d0 = or i32 %g1_dx0, %g1_dy0
+  %g1_new = icmp ne i32 %g1_d0, 0
+  br i1 %g1_new, label %gpu_c1_ev, label %gpu_c1_done
+gpu_c1_ev:
   %sg_r = call i32 @qt_mc_sad(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %gmx, i32 %gmy)
   %cg = call i32 @qt_mv_cost(i32 %gmx, i32 %gmy, i32 %seed_x, i32 %seed_y, i32 %lam)
   %sg = add i32 %sg_r, %cg
   %use_g = icmp slt i32 %sg, %is0
-  %ix_g0 = select i1 %use_g, i32 %gmx, i32 %ix0
-  %iy_g0 = select i1 %use_g, i32 %gmy, i32 %iy0
-  %is_g0 = select i1 %use_g, i32 %sg, i32 %is0
+  %ix_g0e = select i1 %use_g, i32 %gmx, i32 %ix0
+  %iy_g0e = select i1 %use_g, i32 %gmy, i32 %iy0
+  %is_g0e = select i1 %use_g, i32 %sg, i32 %is0
+  br label %gpu_c1_done
+gpu_c1_done:
+  %ix_g0 = phi i32 [ %ix0, %gpu_cand ], [ %ix_g0e, %gpu_c1_ev ]
+  %iy_g0 = phi i32 [ %iy0, %gpu_cand ], [ %iy_g0e, %gpu_c1_ev ]
+  %is_g0 = phi i32 [ %is0, %gpu_cand ], [ %is_g0e, %gpu_c1_ev ]
   br i1 %ge32_g, label %gpu_cand2, label %step_l
 gpu_cand2:
   %gx_3q = mul i32 %gx_off, 3
   %gy_3q = mul i32 %gy_off, 3
   %gx_c2 = add i32 %x, %gx_3q
   %gy_c2 = add i32 %y_abs, %gy_3q
-  %gh2 = call i32 @ironav2_metal_me_lookup(ptr %prev, i32 %gx_c2, i32 %gy_c2, ptr %gmx_p, ptr %gmy_p)
+  %gh2 = call i32 @ironav2_metal_me_lookup_sr(ptr %fsrc_g, ptr %prev, i32 %gx_c2, i32 %gy_c2, ptr %gmx_p, ptr %gmy_p)
   %hg2 = icmp ne i32 %gh2, 0
-  br i1 %hg2, label %gpu_c2_eval, label %step_l
-gpu_c2_eval:
+  br i1 %hg2, label %gpu_c2_chk, label %step_l
+gpu_c2_chk:
   %gmx2_0 = load i32, ptr %gmx_p, align 4
   %gmy2_0 = load i32, ptr %gmy_p, align 4
   %gmx2 = call i32 @qt_clamp(i32 %gmx2_0, i32 -512, i32 512)
   %gmy2 = call i32 @qt_clamp(i32 %gmy2_0, i32 -512, i32 512)
+  %g2_xa = xor i32 %gmx2, %gmx
+  %g2_ya = xor i32 %gmy2, %gmy
+  %g2_da = or i32 %g2_xa, %g2_ya
+  %g2_xb = xor i32 %gmx2, %ix_g0
+  %g2_yb = xor i32 %gmy2, %iy_g0
+  %g2_db = or i32 %g2_xb, %g2_yb
+  %g2_na = icmp ne i32 %g2_da, 0
+  %g2_nb = icmp ne i32 %g2_db, 0
+  %g2_new = and i1 %g2_na, %g2_nb
+  br i1 %g2_new, label %gpu_c2_eval, label %gpu_c2_done
+gpu_c2_eval:
   %sg2_r = call i32 @qt_mc_sad(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %gmx2, i32 %gmy2)
   %cg2 = call i32 @qt_mv_cost(i32 %gmx2, i32 %gmy2, i32 %seed_x, i32 %seed_y, i32 %lam)
   %sg2 = add i32 %sg2_r, %cg2
   %use_g2 = icmp slt i32 %sg2, %is_g0
-  %ix_g2 = select i1 %use_g2, i32 %gmx2, i32 %ix_g0
-  %iy_g2 = select i1 %use_g2, i32 %gmy2, i32 %iy_g0
-  %is_g2 = select i1 %use_g2, i32 %sg2, i32 %is_g0
+  %ix_g2e = select i1 %use_g2, i32 %gmx2, i32 %ix_g0
+  %iy_g2e = select i1 %use_g2, i32 %gmy2, i32 %iy_g0
+  %is_g2e = select i1 %use_g2, i32 %sg2, i32 %is_g0
+  br label %gpu_c2_done
+gpu_c2_done:
+  %ix_g2 = phi i32 [ %ix_g0, %gpu_c2_chk ], [ %ix_g2e, %gpu_c2_eval ]
+  %iy_g2 = phi i32 [ %iy_g0, %gpu_c2_chk ], [ %iy_g2e, %gpu_c2_eval ]
+  %is_g2 = phi i32 [ %is_g0, %gpu_c2_chk ], [ %is_g2e, %gpu_c2_eval ]
   ; Also check TR (gx_c2, gy_c) and BL (gx_c, gy_c2) quadrants
-  %gh3 = call i32 @ironav2_metal_me_lookup(ptr %prev, i32 %gx_c2, i32 %gy_c, ptr %gmx_p, ptr %gmy_p)
+  %gh3 = call i32 @ironav2_metal_me_lookup_sr(ptr %fsrc_g, ptr %prev, i32 %gx_c2, i32 %gy_c, ptr %gmx_p, ptr %gmy_p)
   %hg3 = icmp ne i32 %gh3, 0
-  br i1 %hg3, label %gpu_c3_eval, label %gpu_c4_chk
-gpu_c3_eval:
+  br i1 %hg3, label %gpu_c3_chk, label %gpu_c4_chk
+gpu_c3_chk:
   %gmx3_0 = load i32, ptr %gmx_p, align 4
   %gmy3_0 = load i32, ptr %gmy_p, align 4
   %gmx3 = call i32 @qt_clamp(i32 %gmx3_0, i32 -512, i32 512)
   %gmy3 = call i32 @qt_clamp(i32 %gmy3_0, i32 -512, i32 512)
+  %g3_xa = xor i32 %gmx3, %gmx
+  %g3_ya = xor i32 %gmy3, %gmy
+  %g3_da = or i32 %g3_xa, %g3_ya
+  %g3_xb = xor i32 %gmx3, %gmx2
+  %g3_yb = xor i32 %gmy3, %gmy2
+  %g3_db = or i32 %g3_xb, %g3_yb
+  %g3_xc = xor i32 %gmx3, %ix_g2
+  %g3_yc = xor i32 %gmy3, %iy_g2
+  %g3_dc = or i32 %g3_xc, %g3_yc
+  %g3_na = icmp ne i32 %g3_da, 0
+  %g3_nb = icmp ne i32 %g3_db, 0
+  %g3_nc = icmp ne i32 %g3_dc, 0
+  %g3_n0 = and i1 %g3_na, %g3_nb
+  %g3_new = and i1 %g3_n0, %g3_nc
+  br i1 %g3_new, label %gpu_c3_eval, label %gpu_c4_chk
+gpu_c3_eval:
   %sg3_r = call i32 @qt_mc_sad(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %gmx3, i32 %gmy3)
   %cg3 = call i32 @qt_mv_cost(i32 %gmx3, i32 %gmy3, i32 %seed_x, i32 %seed_y, i32 %lam)
   %sg3 = add i32 %sg3_r, %cg3
@@ -5736,17 +5861,33 @@ gpu_c3_eval:
   %is_g3 = select i1 %use_g3, i32 %sg3, i32 %is_g2
   br label %gpu_c4_chk
 gpu_c4_chk:
-  %ix_g3p = phi i32 [ %ix_g2, %gpu_c2_eval ], [ %ix_g3, %gpu_c3_eval ]
-  %iy_g3p = phi i32 [ %iy_g2, %gpu_c2_eval ], [ %iy_g3, %gpu_c3_eval ]
-  %is_g3p = phi i32 [ %is_g2, %gpu_c2_eval ], [ %is_g3, %gpu_c3_eval ]
-  %gh4 = call i32 @ironav2_metal_me_lookup(ptr %prev, i32 %gx_c, i32 %gy_c2, ptr %gmx_p, ptr %gmy_p)
+  %ix_g3p = phi i32 [ %ix_g2, %gpu_c2_done ], [ %ix_g2, %gpu_c3_chk ], [ %ix_g3, %gpu_c3_eval ]
+  %iy_g3p = phi i32 [ %iy_g2, %gpu_c2_done ], [ %iy_g2, %gpu_c3_chk ], [ %iy_g3, %gpu_c3_eval ]
+  %is_g3p = phi i32 [ %is_g2, %gpu_c2_done ], [ %is_g2, %gpu_c3_chk ], [ %is_g3, %gpu_c3_eval ]
+  %gh4 = call i32 @ironav2_metal_me_lookup_sr(ptr %fsrc_g, ptr %prev, i32 %gx_c, i32 %gy_c2, ptr %gmx_p, ptr %gmy_p)
   %hg4 = icmp ne i32 %gh4, 0
-  br i1 %hg4, label %gpu_c4_eval, label %step_l
-gpu_c4_eval:
+  br i1 %hg4, label %gpu_c4_chk2, label %step_l
+gpu_c4_chk2:
   %gmx4_0 = load i32, ptr %gmx_p, align 4
   %gmy4_0 = load i32, ptr %gmy_p, align 4
   %gmx4 = call i32 @qt_clamp(i32 %gmx4_0, i32 -512, i32 512)
   %gmy4 = call i32 @qt_clamp(i32 %gmy4_0, i32 -512, i32 512)
+  %g4_xa = xor i32 %gmx4, %gmx
+  %g4_ya = xor i32 %gmy4, %gmy
+  %g4_da = or i32 %g4_xa, %g4_ya
+  %g4_xb = xor i32 %gmx4, %gmx2
+  %g4_yb = xor i32 %gmy4, %gmy2
+  %g4_db = or i32 %g4_xb, %g4_yb
+  %g4_xc = xor i32 %gmx4, %ix_g3p
+  %g4_yc = xor i32 %gmy4, %iy_g3p
+  %g4_dc = or i32 %g4_xc, %g4_yc
+  %g4_na = icmp ne i32 %g4_da, 0
+  %g4_nb = icmp ne i32 %g4_db, 0
+  %g4_nc = icmp ne i32 %g4_dc, 0
+  %g4_n0 = and i1 %g4_na, %g4_nb
+  %g4_new = and i1 %g4_n0, %g4_nc
+  br i1 %g4_new, label %gpu_c4_eval, label %step_l
+gpu_c4_eval:
   %sg4_r = call i32 @qt_mc_sad(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %gmx4, i32 %gmy4)
   %cg4 = call i32 @qt_mv_cost(i32 %gmx4, i32 %gmy4, i32 %seed_x, i32 %seed_y, i32 %lam)
   %sg4 = add i32 %sg4_r, %cg4
@@ -5757,10 +5898,10 @@ gpu_c4_eval:
   br label %step_l
 step_l:
   ; Steps in quarter-pel units: 128..1 on CPU-only, or 64..1 when seeded by Metal GPU 2D search!
-  %step = phi i32 [ 128, %entry ], [ 64, %gpu_cand ], [ 64, %gpu_cand2 ], [ 64, %gpu_c4_chk ], [ 64, %gpu_c4_eval ], [ %step_n, %step_e ]
-  %bx = phi i32 [ %ix0, %entry ], [ %ix_g0, %gpu_cand ], [ %ix_g0, %gpu_cand2 ], [ %ix_g3p, %gpu_c4_chk ], [ %ix_g4, %gpu_c4_eval ], [ %bx_e, %step_e ]
-  %by = phi i32 [ %iy0, %entry ], [ %iy_g0, %gpu_cand ], [ %iy_g0, %gpu_cand2 ], [ %iy_g3p, %gpu_c4_chk ], [ %iy_g4, %gpu_c4_eval ], [ %by_e, %step_e ]
-  %bs = phi i32 [ %is0, %entry ], [ %is_g0, %gpu_cand ], [ %is_g0, %gpu_cand2 ], [ %is_g3p, %gpu_c4_chk ], [ %is_g4, %gpu_c4_eval ], [ %bs_e, %step_e ]
+  %step = phi i32 [ 128, %got_seed ], [ 64, %gpu_c1_done ], [ 64, %gpu_cand2 ], [ 64, %gpu_c4_chk ], [ 64, %gpu_c4_chk2 ], [ 64, %gpu_c4_eval ], [ %step_n, %step_e ]
+  %bx = phi i32 [ %ix0, %got_seed ], [ %ix_g0, %gpu_c1_done ], [ %ix_g0, %gpu_cand2 ], [ %ix_g3p, %gpu_c4_chk ], [ %ix_g3p, %gpu_c4_chk2 ], [ %ix_g4, %gpu_c4_eval ], [ %bx_e, %step_e ]
+  %by = phi i32 [ %iy0, %got_seed ], [ %iy_g0, %gpu_c1_done ], [ %iy_g0, %gpu_cand2 ], [ %iy_g3p, %gpu_c4_chk ], [ %iy_g3p, %gpu_c4_chk2 ], [ %iy_g4, %gpu_c4_eval ], [ %by_e, %step_e ]
+  %bs = phi i32 [ %is0, %got_seed ], [ %is_g0, %gpu_c1_done ], [ %is_g0, %gpu_cand2 ], [ %is_g3p, %gpu_c4_chk ], [ %is_g3p, %gpu_c4_chk2 ], [ %is_g4, %gpu_c4_eval ], [ %bs_e, %step_e ]
   %x_l0 = sub i32 %bx, %step
   %x_l = call i32 @qt_clamp(i32 %x_l0, i32 -512, i32 512)
   %x_r0 = add i32 %bx, %step
@@ -9451,7 +9592,12 @@ eval_gc:
   %gpu_gx_p = alloca i32, align 4
   %gpu_gy_p = alloca i32, align 4
   %gpu_y_abs = add i32 %y, %y0_off
-  %gpu_g_hit = call i32 @ironav2_metal_me_lookup(ptr %gold, i32 %x, i32 %gpu_y_abs, ptr %gpu_gx_p, ptr %gpu_gy_p)
+  %gy0_64 = zext i32 %y0_off to i64
+  %gw_64  = zext i32 %w to i64
+  %gy0w   = mul i64 %gy0_64, %gw_64
+  %ngy0w  = sub i64 0, %gy0w
+  %gfsrc  = getelementptr i8, ptr %src, i64 %ngy0w
+  %gpu_g_hit = call i32 @ironav2_metal_me_lookup_sr(ptr %gfsrc, ptr %gold, i32 %x, i32 %gpu_y_abs, ptr %gpu_gx_p, ptr %gpu_gy_p)
   %has_gpu_g = icmp ne i32 %gpu_g_hit, 0
   br i1 %has_gpu_g, label %try_gpu_g, label %run_comp_ref
 try_gpu_g:
@@ -9987,6 +10133,7 @@ decide_skip:
 
 emit_skip:
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 0, ptr %p_pm, i32 %nsyms)
+  call void @qt_mc_copy(ptr %prev, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 0, i32 0)
   call void @qt_set_mv(ptr %last_mv, ptr %top_mv, i32 %w, i32 %x, i32 %bw, i32 0, i32 0)
   %st_sk = icmp eq i32 %is_chroma, 0
   br i1 %st_sk, label %st_sk_go, label %ret_now
@@ -10136,16 +10283,28 @@ eval_rd_sp4:
   %q3x_p = alloca i32, align 4
   %q3y_p = alloca i32, align 4
   %s4_0 = call i32 @qt_me_search(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0_off, i32 %x,      i32 %y,       i32 32, i32 32, i32 %pmvx, i32 %pmvy, i32 %lam_mv, ptr %q0x_p, ptr %q0y_p)
+  %s4_lb0 = add i32 %s4_0, 4608
+  %s4_ok0 = icmp slt i32 %s4_lb0, %rr_cur_best
+  br i1 %s4_ok0, label %eval_rd_sp4_1, label %rr_decide
+eval_rd_sp4_1:
   %q0x = load i32, ptr %q0x_p, align 4
   %q0y = load i32, ptr %q0y_p, align 4
   %s4_1 = call i32 @qt_me_search(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0_off, i32 %rr_xrt, i32 %y,       i32 32, i32 32, i32 %q0x,  i32 %q0y,  i32 %lam_mv, ptr %q1x_p, ptr %q1y_p)
+  %s4_01 = add i32 %s4_0, %s4_1
+  %s4_lb1 = add i32 %s4_01, 4608
+  %s4_ok1 = icmp slt i32 %s4_lb1, %rr_cur_best
+  br i1 %s4_ok1, label %eval_rd_sp4_2, label %rr_decide
+eval_rd_sp4_2:
   %s4_2 = call i32 @qt_me_search(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0_off, i32 %x,      i32 %rr_ybot, i32 32, i32 32, i32 %q0x,  i32 %q0y,  i32 %lam_mv, ptr %q2x_p, ptr %q2y_p)
+  %s4_012 = add i32 %s4_01, %s4_2
+  %s4_lb2 = add i32 %s4_012, 4608
+  %s4_ok2 = icmp slt i32 %s4_lb2, %rr_cur_best
+  br i1 %s4_ok2, label %eval_rd_sp4_3, label %rr_decide
+eval_rd_sp4_3:
   %q2x = load i32, ptr %q2x_p, align 4
   %q2y = load i32, ptr %q2y_p, align 4
   %s4_3 = call i32 @qt_me_search(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0_off, i32 %rr_xrt, i32 %rr_ybot, i32 32, i32 32, i32 %q2x,  i32 %q2y,  i32 %lam_mv, ptr %q3x_p, ptr %q3y_p)
-  %s4_01 = add i32 %s4_0, %s4_1
-  %s4_23 = add i32 %s4_2, %s4_3
-  %s4_tot = add i32 %s4_01, %s4_23
+  %s4_tot = add i32 %s4_012, %s4_3
   ; Require >= 4.5 SAD/px gain (4608 over 1024 subsampled pixels) to pay for 3 extra MVs
   %s4_p = add i32 %s4_tot, 4608
   %sp4_win = icmp slt i32 %s4_p, %rr_cur_best

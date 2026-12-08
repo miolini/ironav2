@@ -24,3 +24,13 @@ define i32 @ironav2_metal_cdef_2planes(ptr %buf0, ptr %buf1, i32 %w, i32 %h, i32
 entry:
   ret i32 0
 }
+
+define i32 @ironav2_metal_me_prepare_pair(ptr %src0, ptr %r0a, ptr %r0b, ptr %src1, ptr %r1a, ptr %r1b, i32 %w, i32 %h) {
+entry:
+  ret i32 0
+}
+
+define i32 @ironav2_metal_me_lookup_sr(ptr %src_ptr, ptr %ref_ptr, i32 %x, i32 %y, ptr %out_mvx, ptr %out_mvy) {
+entry:
+  ret i32 0
+}

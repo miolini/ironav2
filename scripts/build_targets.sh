@@ -28,6 +28,7 @@ MLIR_TO_LLVM_PASSES=(
   --convert-arith-to-llvm
   --convert-math-to-llvm
   --convert-index-to-llvm
+  --convert-vector-to-llvm
   --finalize-memref-to-llvm
   --convert-func-to-llvm=use-bare-ptr-memref-call-conv=1
   --reconcile-unrealized-casts
@@ -71,11 +72,16 @@ echo "      -> OK (${#ALL_LLS[@]} modules lowered to AArch64 assembly)"
 
 # 2. x86_64 (AVX2)
 echo "[2/7] Target: x86_64 (x86_64-unknown-linux-gnu, +avx2)"
+X86_CNT=0
 for ll in "${ALL_LLS[@]}"; do
   base="$(basename "$ll" .ll)"
+  case "$base" in
+    avm_v15_mc_i8mm) continue ;;
+  esac
   "$LLC" -mtriple=x86_64-unknown-linux-gnu -mattr=+avx2,+fma -O2 "$ll" -o "$OUT/x86_64/${base}.s"
+  X86_CNT=$((X86_CNT + 1))
 done
-echo "      -> OK (${#ALL_LLS[@]} modules lowered to x86_64 AVX2 assembly)"
+echo "      -> OK (${X86_CNT} modules lowered to x86_64 AVX2 assembly)"
 
 # 3. NVIDIA GPU (NVVM -> PTX sm_80)
 echo "[3/7] Target: nvidia gpu (nvptx64-nvidia-cuda, sm_80)"
@@ -124,7 +130,7 @@ echo "      -> OK (MLIR SPIR-V + LLVM spirv64 generated)"
 echo "[6/7] Target: metal gpu (Apple Metal SPIR-V + air64/spirv32 profile)"
 if [ -f "mlir/targets/gpu_kernels.mlir" ]; then
   "$MLIR_OPT" mlir/targets/gpu_kernels.mlir \
-    --pass-pipeline='builtin.module(convert-scf-to-cf,convert-gpu-to-spirv,spirv.module(spirv-lower-abi-attrs,spirv-update-vce))' \
+    --pass-pipeline='builtin.module(convert-gpu-to-spirv,spirv.module(spirv-lower-abi-attrs,spirv-update-vce))' \
     -o "$OUT/metal/gpu_kernels_metal_spirv.mlir"
 fi
 for ll in build/ir/mlir_*.ll; do

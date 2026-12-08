@@ -1879,3 +1879,14 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
     - **SSIM (`All`)**: **`0.905875`** (`+0.001175` above SVT-AV1 `0.9047`, `+0.000193` above M171 `0.905682`)
     - **PSNR (`Average`)**: **`30.2568 dB`** (`+0.0268 dB` above SVT-AV1 `30.23 dB`, `+0.0172 dB` above M171 `30.2396 dB`)
   - Verified `make verify && make test`: all 75 `.ll` + 11 `.mlir` verified, 35/35 native tests PASS.
+
+### M176 — Unified Whole-Program LLVM IR + MLIR LTO (`-O3 -mcpu=native`) — 1.55× Encode (`8.04s`) & 1.19× Decode (`113.0 fps`), 100% SHA-256 Bit-Exact!
+- **Date**: 2026-12-08
+- **Status**: Complete
+- **Files**: `Makefile`
+- **Summary**:
+  - Upgraded MLIR kernel lowering (`mlir_*.bc` / `mlir_*.o`) and `gst_ironav2.o` from `-O2` to `opt -mcpu=native -passes='default<O3>'` + `llc -O3 -mcpu=native`.
+  - Added unified whole-program LTO target `libironav2_gst.lto.o` linking `gst_ironav2.bc` + all 31 LLVM IR `.bc` modules + all 9 MLIR `.bc` modules into a single `-O3 -mcpu=native` LTO object for `libgstironav2.dylib`, enabling cross-module inlining and target-aware NEON vectorization across the LLVM IR <-> MLIR boundary.
+  - Verified 100% SHA-256 bit-exactness on 60f 2560x1440 (`MP4 = 07ca97b9...`, `YUV = f0a94e5a...`), `make test` 35/35 PASS:
+    - **Encoder (60f, `threads=8`)**: `12.445s` (`4.82 fps`) -> **`8.041s` (`7.46 fps`, `1.55×` faster!)**
+    - **GStreamer GPU Decode (5-run median, `threads=8`)**: `95.1 fps` -> **`113.0 fps`** (peak `115.8 fps`, `1.19×` faster!)

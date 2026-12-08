@@ -67,13 +67,13 @@ $(IR_GEN_DIR)/mlir_%.ll: mlir/%.mlir | dirs
 	@echo "[MLIR->LLVM] $<"
 	@$(MLIR_OPT) $< $(MLIR_TO_LLVM_PASSES) | $(MLIR_TRANSLATE) --mlir-to-llvmir -o $@
 
-# Compile lowered MLIR LLVM IR -> native host object (.o)
+# Compile lowered MLIR LLVM IR -> native host object (.o) with -O3 -mcpu=native
 $(IR_GEN_DIR)/mlir_%.bc: $(IR_GEN_DIR)/mlir_%.ll | dirs
-	@$(OPT) -O2 $< -o $@
+	@$(OPT) -mcpu=native -passes='default<O3>' $< -o $@
 
 $(OBJ_DIR)/mlir_%.o: $(IR_GEN_DIR)/mlir_%.bc | dirs
 	@echo "[OPT+LLC] $< -> $@"
-	@$(LLC) -O2 -mcpu=native -filetype=obj $< -o $@
+	@$(LLC) -O3 -mcpu=native -relocation-model=pic -filetype=obj $< -o $@
 
 # Compile hand-written pure LLVM IR -> native host object (.o)
 $(IR_GEN_DIR)/ir_%.bc: ir/%.ll | dirs
@@ -81,15 +81,15 @@ $(IR_GEN_DIR)/ir_%.bc: ir/%.ll | dirs
 
 $(OBJ_DIR)/ir_%.o: $(IR_GEN_DIR)/ir_%.bc | dirs
 	@echo "[LLVM-AS+LLC] $< -> $@"
-	@$(OPT) -passes='verify,default<O3>' $< -o $(IR_GEN_DIR)/ir_$*.opt.bc
-	@$(LLC) -O3 -mcpu=native -filetype=obj $(IR_GEN_DIR)/ir_$*.opt.bc -o $@
+	@$(OPT) -mcpu=native -passes='verify,default<O3>' $< -o $(IR_GEN_DIR)/ir_$*.opt.bc
+	@$(LLC) -O3 -mcpu=native -relocation-model=pic -filetype=obj $(IR_GEN_DIR)/ir_$*.opt.bc -o $@
 
-# Whole-library LLVM IR LTO object (-O3 -mcpu=native: cross-module inlining across MSAC, TXB, frame_codec, bitstream, OBU)
+# Whole-library LLVM IR + MLIR LTO object (-O3 -mcpu=native: cross-module inlining across IR and MLIR)
 $(OBJ_DIR)/libironav2_ir.lto.o: $(LIB_IR_BCS) | dirs
 	@echo "[LTO] Linking $(words $(LIB_IR_BCS)) LLVM IR modules -> $@"
 	@$(LLVM_LINK) $(LIB_IR_BCS) -o $(IR_GEN_DIR)/libironav2_ir.bc
-	@$(OPT) -passes='default<O3>' $(IR_GEN_DIR)/libironav2_ir.bc -o $(IR_GEN_DIR)/libironav2_ir.opt.bc
-	@$(LLC) -O3 -mcpu=native -filetype=obj $(IR_GEN_DIR)/libironav2_ir.opt.bc -o $@
+	@$(OPT) -mcpu=native -passes='default<O3>' $(IR_GEN_DIR)/libironav2_ir.bc -o $(IR_GEN_DIR)/libironav2_ir.opt.bc
+	@$(LLC) -O3 -mcpu=native -relocation-model=pic -filetype=obj $(IR_GEN_DIR)/libironav2_ir.opt.bc -o $@
 
 # Verify all .ll and .mlir modules parse and pass IR verification
 verify: dirs
@@ -194,12 +194,20 @@ wasm: dirs $(WASM_IR_BCS) $(WASM_MLIR_BCS)
 	@ls -lh $(BUILD_DIR)/wasm/ironav2.wasm
 
 # Build loadable GStreamer 1.0 plugin shared library (ironav2enc + ironav2dec) in 100% pure LLVM IR + MLIR
+# Full unified LLVM IR + MLIR whole-program LTO (-O3 -mcpu=native)
 $(OBJ_DIR)/gst_ironav2.o: ir/gst_ironav2.ll | dirs
 	@$(LLVM_AS) ir/gst_ironav2.ll -o $(IR_GEN_DIR)/gst_ironav2.bc
-	@$(OPT) -passes='verify,default<O2>' $(IR_GEN_DIR)/gst_ironav2.bc -o $(IR_GEN_DIR)/gst_ironav2.opt.bc
-	@$(LLC) -O2 -mcpu=native -relocation-model=pic -filetype=obj $(IR_GEN_DIR)/gst_ironav2.opt.bc -o $@
+	@$(OPT) -mcpu=native -passes='verify,default<O3>' $(IR_GEN_DIR)/gst_ironav2.bc -o $(IR_GEN_DIR)/gst_ironav2.opt.bc
+	@$(LLC) -O3 -mcpu=native -relocation-model=pic -filetype=obj $(IR_GEN_DIR)/gst_ironav2.opt.bc -o $@
 
-gst: dirs $(OBJ_DIR)/gst_ironav2.o $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS)
+$(OBJ_DIR)/libironav2_gst.lto.o: ir/gst_ironav2.ll $(LIB_IR_BCS) $(MLIR_KERNEL_BCS) | dirs
+	@echo "[FULL-LTO] Linking gst_ironav2 + $(words $(LIB_IR_BCS)) IR + $(words $(MLIR_KERNEL_BCS)) MLIR -> $@"
+	@$(LLVM_AS) ir/gst_ironav2.ll -o $(IR_GEN_DIR)/gst_ironav2.bc
+	@$(LLVM_LINK) $(IR_GEN_DIR)/gst_ironav2.bc $(LIB_IR_BCS) $(MLIR_KERNEL_BCS) -o $(IR_GEN_DIR)/libironav2_gst.bc
+	@$(OPT) -mcpu=native -passes='default<O3>' $(IR_GEN_DIR)/libironav2_gst.bc -o $(IR_GEN_DIR)/libironav2_gst.opt.bc
+	@$(LLC) -O3 -mcpu=native -relocation-model=pic -filetype=obj $(IR_GEN_DIR)/libironav2_gst.opt.bc -o $@
+
+gst: dirs $(OBJ_DIR)/libironav2_gst.lto.o
 	@mkdir -p $(BUILD_DIR)/gst
 	@UNAME_S=$$(uname -s); \
 	if [ "$$UNAME_S" = "Darwin" ]; then \
@@ -216,7 +224,7 @@ gst: dirs $(OBJ_DIR)/gst_ironav2.o $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_
 		GST_LIBS="$$(pkg-config --libs gstreamer-1.0 gstreamer-video-1.0 gobject-2.0 glib-2.0 2>/dev/null || true)"; \
 	fi; \
 	echo "[GST-PLUGIN] Linking pure LLVM IR + MLIR -> $(BUILD_DIR)/gst/libgstironav2.$$GST_EXT"; \
-	$(CLANG) $$GST_FLAGS $(OBJ_DIR)/gst_ironav2.o $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS) $$GST_LIBS $(METAL_LDFLAGS) -o $(BUILD_DIR)/gst/libgstironav2.$$GST_EXT; \
+	$(CLANG) $$GST_FLAGS $(OBJ_DIR)/libironav2_gst.lto.o $$GST_LIBS $(METAL_LDFLAGS) -o $(BUILD_DIR)/gst/libgstironav2.$$GST_EXT; \
 	ls -lh $(BUILD_DIR)/gst/libgstironav2.$$GST_EXT
 
 clean:

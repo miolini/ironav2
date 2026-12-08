@@ -1890,3 +1890,14 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Verified 100% SHA-256 bit-exactness on 60f 2560x1440 (`MP4 = 07ca97b9...`, `YUV = f0a94e5a...`), `make test` 35/35 PASS:
     - **Encoder (60f, `threads=8`)**: `12.445s` (`4.82 fps`) -> **`8.041s` (`7.46 fps`, `1.55×` faster!)**
     - **GStreamer GPU Decode (5-run median, `threads=8`)**: `95.1 fps` -> **`113.0 fps`** (peak `115.8 fps`, `1.19×` faster!)
+
+### M177 — Register-Blocked `vector<4xi32>` MLIR 32×32 Transforms & 3× Shared Row Transform (Bit-Exact!)
+- **Date**: 2026-12-08
+- **Status**: Complete
+- **Files**: `Makefile`, `mlir/transforms.mlir`, `ir/quadtree_codec.ll`
+- **Summary**:
+  - Enabled `--convert-vector-to-llvm` in `MLIR_TO_LLVM_PASSES` (`Makefile`) so MLIR kernels lower explicit `vector<...>` dialect SIMD operations directly to ARM64 NEON / x86_64 AVX2 / WASM SIMD128.
+  - Added precomputed transposed `[768xi32]` matrices (`@tx32_mat_dct_t`, `@tx32_mat_adst_t`, `@tx32_mat_flip_t`) and split 32×32 forward transform into `@av2_ftx32_row24` + `@av2_ftx32_col24` using 6× `vector<4xi32>` SSA register accumulators (eliminating horizontal dot-product reductions and stack spills).
+  - Updated `tx32_rdo_l` in `ir/quadtree_codec.ll` to compute the 3 row transforms (`DCT`, `ADST`, `FlipADST`) once and share them across all 8 non-DCT transform types (`2.67×` fewer row passes).
+  - Rewrote `@av2_itx32x32_24` in `mlir/transforms.mlir` with 8× `vector<4xi32>` SSA register accumulators and zero-skipping, slashing `av2_itx32x32_24` decoder CPU samples by **3.6×** (`116 -> 32`) and `av2_ftx32x32_24` encoder CPU samples by **7.2×** (`5,521 -> 763`).
+  - Verified 100% SHA-256 bit-exactness on 60f 1440p (`MP4 = 07ca97b9...`, `YUV = f0a94e5a...`).

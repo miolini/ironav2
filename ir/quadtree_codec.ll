@@ -152,6 +152,8 @@ declare void @av2_idct32x32_8x8(ptr, ptr)
 declare void @av2_fdct32x32_24(ptr, ptr)
 declare void @av2_idct32x32_24(ptr, ptr)
 declare void @av2_ftx32x32_24(ptr, ptr, i32)
+declare void @av2_ftx32_row24(ptr, ptr, i32)
+declare void @av2_ftx32_col24(ptr, ptr, i32)
 declare void @av2_itx32x32_24(ptr, ptr, i32, i32)
 declare void @av2_fdct64x64_16(ptr, ptr)
 declare void @av2_idct64x64_16(ptr, ptr)
@@ -2448,6 +2450,12 @@ e32_tx:
   br i1 %try_adst32, label %tx32_rdo_init, label %tx32_rdo_done
 tx32_rdo_init:
   %c32_try = alloca [1024 x i32], align 16
+  %tmp_dct  = alloca [768 x i32], align 16
+  %tmp_adst = alloca [768 x i32], align 16
+  %tmp_flip = alloca [768 x i32], align 16
+  call void @av2_ftx32_row24(ptr %r32, ptr %tmp_dct,  i32 0)
+  call void @av2_ftx32_row24(ptr %r32, ptr %tmp_adst, i32 1)
+  call void @av2_ftx32_row24(ptr %r32, ptr %tmp_flip, i32 2)
   %q32_64 = sext i32 %q32_ac to i64
   %q32_sq = mul i64 %q32_64, %q32_64
   %tx32_pen0 = mul i64 %q32_sq, 36
@@ -2457,7 +2465,29 @@ tx32_rdo_l:
   %t32_i = phi i32 [ 1, %tx32_rdo_init ], [ %t32_in, %tx32_rdo_next ]
   %t32_best = phi i32 [ 0, %tx32_rdo_init ], [ %t32_bn, %tx32_rdo_next ]
   %t32_brd  = phi i64 [ %rd32_0, %tx32_rdo_init ], [ %t32_brdn, %tx32_rdo_next ]
-  call void @av2_ftx32x32_24(ptr %r32, ptr %c32_try, i32 %t32_i)
+  ; Pick shared precomputed row transform (DCT: 2,5 | ADST: 1,3,7 | Flip: 4,6,8)
+  %tr_e1 = icmp eq i32 %t32_i, 1
+  %tr_e3 = icmp eq i32 %t32_i, 3
+  %tr_e7 = icmp eq i32 %t32_i, 7
+  %tr_a0 = or i1 %tr_e1, %tr_e3
+  %tr_adst = or i1 %tr_a0, %tr_e7
+  %tr_e4 = icmp eq i32 %t32_i, 4
+  %tr_e6 = icmp eq i32 %t32_i, 6
+  %tr_e8 = icmp eq i32 %t32_i, 8
+  %tr_f0 = or i1 %tr_e4, %tr_e6
+  %tr_flip = or i1 %tr_f0, %tr_e8
+  %tmp_sel0 = select i1 %tr_adst, ptr %tmp_adst, ptr %tmp_dct
+  %tmp_sel  = select i1 %tr_flip, ptr %tmp_flip, ptr %tmp_sel0
+  ; Pick column transform (DCT: 1,4 | ADST: 2,3,6 | Flip: 5,7,8)
+  %tc_e2 = icmp eq i32 %t32_i, 2
+  %tc_a0 = or i1 %tc_e2, %tr_e3
+  %tc_adst = or i1 %tc_a0, %tr_e6
+  %tc_e5 = icmp eq i32 %t32_i, 5
+  %tc_f0 = or i1 %tc_e5, %tr_e7
+  %tc_flip = or i1 %tc_f0, %tr_e8
+  %ck_0 = select i1 %tc_adst, i32 1, i32 0
+  %ck_s = select i1 %tc_flip, i32 2, i32 %ck_0
+  call void @av2_ftx32_col24(ptr %tmp_sel, ptr %c32_try, i32 %ck_s)
   %rd_t0 = call i64 @qt_tx32_rd_score(ptr %c32_try, i32 %dc32, i32 %q32_ac, i32 %q32_hf2, ptr %tx32_nz_p)
   %rd_t = add i64 %rd_t0, %tx32_pen
   %t_win = icmp slt i64 %rd_t, %t32_brd

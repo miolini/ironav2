@@ -25,6 +25,7 @@ MLIR_TO_LLVM_PASSES := \
 	--convert-math-to-llvm \
 	--convert-index-to-llvm \
 	--finalize-memref-to-llvm \
+	--convert-vector-to-llvm \
 	--convert-func-to-llvm=use-bare-ptr-memref-call-conv=1 \
 	--reconcile-unrealized-casts
 

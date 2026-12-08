@@ -241,12 +241,59 @@ entry:
   %c64 = lshr i64 %dif, 48
   %c = trunc i64 %c64 to i32
   %r = lshr i32 %rng, 8
+  %is_bin = icmp eq i32 %n_symbols, 1
+  br i1 %is_bin, label %bin_fast, label %multi_init
+
+bin_fast:
+  %b_cdf16 = load i16, ptr %cdf, align 2
+  %b_cdf32 = zext i16 %b_cdf16 to i32
+  %b_or = or i32 %b_cdf32, 127
+  %b_p = sub i32 %b_or, 63
+  %b_rp = mul i32 %r, %b_p
+  %b_rp10 = lshr i32 %b_rp, 10
+  %b_v = shl i32 %b_rp10, 3
+  %b_is1 = icmp ult i32 %c, %b_v
+  %b_val = zext i1 %b_is1 to i32
+  %b_vcur = select i1 %b_is1, i32 0, i32 %b_v
+  %b_vprev = select i1 %b_is1, i32 %b_v, i32 %rng
+  %b_v64 = zext i32 %b_vcur to i64
+  %b_vsh = shl i64 %b_v64, 48
+  %b_dif = sub i64 %dif, %b_vsh
+  %b_rng = sub i32 %b_vprev, %b_vcur
+  call void @msac_norm(ptr %s, i64 %b_dif, i32 %b_rng)
+  %b_allow = load i32, ptr %p_upd, align 4
+  %b_du = icmp ne i32 %b_allow, 0
+  br i1 %b_du, label %bin_adapt, label %bin_done
+bin_adapt:
+  %b_ppc = getelementptr inbounds i16, ptr %cdf, i32 1
+  %b_pc16 = load i16, ptr %b_ppc, align 2
+  %b_pc = zext i16 %b_pc16 to i32
+  %b_cnt = and i32 %b_pc, 255
+  %b_rate = call i32 @msac_get_rate(i32 %b_pc, i32 %b_cnt)
+  %b_dup = sub i32 32768, %b_cdf32
+  %b_sup = lshr i32 %b_dup, %b_rate
+  %b_vup = add i32 %b_cdf32, %b_sup
+  %b_sdn = lshr i32 %b_cdf32, %b_rate
+  %b_vdn = sub i32 %b_cdf32, %b_sdn
+  %b_vnew = select i1 %b_is1, i32 %b_vup, i32 %b_vdn
+  %b_vnew16 = trunc i32 %b_vnew to i16
+  store i16 %b_vnew16, ptr %cdf, align 2
+  %b_lt32 = icmp ult i32 %b_cnt, 32
+  %b_inc = zext i1 %b_lt32 to i32
+  %b_pcn = add i32 %b_pc, %b_inc
+  %b_pcn16 = trunc i32 %b_pcn to i16
+  store i16 %b_pcn16, ptr %b_ppc, align 2
+  br label %bin_done
+bin_done:
+  ret i32 %b_val
+
+multi_init:
   %tbl_row = sub i32 %n_symbols, 1
   br label %search
 
 search:
-  %val = phi i32 [ 0, %entry ], [ %val_next, %search_cont ]
-  %v_prev = phi i32 [ %rng, %entry ], [ %v_cur, %search_cont ]
+  %val = phi i32 [ 0, %multi_init ], [ %val_next, %search_cont ]
+  %v_prev = phi i32 [ %rng, %multi_init ], [ %v_cur, %search_cont ]
   %p_cdf = getelementptr inbounds i16, ptr %cdf, i32 %val
   %cdf16 = load i16, ptr %p_cdf, align 2
   %cdf32 = zext i16 %cdf16 to i32

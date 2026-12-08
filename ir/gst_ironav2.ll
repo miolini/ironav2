@@ -227,6 +227,7 @@ declare i64 @av2_qt_encode_yuv420_frame_mt(ptr, ptr, ptr, ptr, ptr, ptr, i32, i3
 declare i32 @av2_qt_decode_yuv420_frame_mt(ptr, i64, ptr, ptr, ptr, i32, i32, i32)
 declare i64 @av2_qt_encode_yuv420_frame_mt_ref(ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, i32, i32, i32, i32, ptr, i64, i32)
 declare i32 @av2_qt_decode_yuv420_frame_mt_ref(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, i32)
+declare i32 @av2_qt_decode_yuv420_frame_mt_prev(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, i32)
 declare void @av2_qt_set_enc_last2(ptr, ptr, ptr)
 declare void @av2_qt_set_dec_last2(ptr, ptr, ptr)
 declare void @av2_inloop_cdef_lr_frame(ptr, i32, i32, i32)
@@ -1205,12 +1206,9 @@ dec_sf_run:
   %p2_pay = getelementptr inbounds i8, ptr %tu, i64 16
   %b1_pay = getelementptr inbounds i8, ptr %tu, i64 %p2_end
   %b1_len = sub i64 %tu_len, %p2_end
-  ; 1. Copy LAST (slot 0) -> FUTURE (slot 2), decode P2 in-place into FUTURE (slot 2) using GOLDEN (slot 1)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %fy_d, ptr align 1 %ry, i64 %ny_d64, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %fu_d, ptr align 1 %ru, i64 %nc_d64, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %fv_d, ptr align 1 %rv, i64 %nc_d64, i1 false)
+  ; 1. Decode P2 directly into FUTURE (slot 2) reading prev=LAST (slot 0), gold=GOLDEN (slot 1), last2=LAST2 (slot 3) — ZERO 11 MB copy!
   call void @av2_qt_set_dec_last2(ptr %l2y_d, ptr %l2u_d, ptr %l2v_d)
-  %rc_p2 = call i32 @av2_qt_decode_yuv420_frame_mt_ref(ptr %p2_pay, i64 %p2_len, ptr %fy_d, ptr %fu_d, ptr %fv_d, ptr %gy_d, ptr %gu_d, ptr %gv_d, i32 %w, i32 %h, i32 %d_thr0)
+  %rc_p2 = call i32 @av2_qt_decode_yuv420_frame_mt_prev(ptr %p2_pay, i64 %p2_len, ptr %fy_d, ptr %fu_d, ptr %fv_d, ptr %ry, ptr %ru, ptr %rv, ptr %gy_d, ptr %gu_d, ptr %gv_d, i32 %w, i32 %h, i32 %d_thr0)
   call void @av2_qt_set_dec_last2(ptr null, ptr null, ptr null)
   %ok_p2 = icmp eq i32 %rc_p2, 0
   br i1 %ok_p2, label %dec_sf_b1, label %fail
@@ -1219,8 +1217,8 @@ dec_sf_b1:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %l2y_d, ptr align 1 %ry, i64 %ny_d64, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %l2u_d, ptr align 1 %ru, i64 %nc_d64, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %l2v_d, ptr align 1 %rv, i64 %nc_d64, i1 false)
-  ; 2. Decode B1 in-place into LAST (slot 0) using prev=LAST (slot 0) and gold=FUTURE (slot 2), dt=-1
-  %rc_b1 = call i32 @av2_qt_decode_yuv420_frame_mt_ref(ptr %b1_pay, i64 %b1_len, ptr %ry, ptr %ru, ptr %rv, ptr %fy_d, ptr %fu_d, ptr %fv_d, i32 %w, i32 %h, i32 %d_thr0)
+  ; 2. Decode B1 directly into LAST (slot 0) reading prev=LAST2 (slot 3 = P[t-2]) and gold=FUTURE (slot 2), ZERO dsnap copy!
+  %rc_b1 = call i32 @av2_qt_decode_yuv420_frame_mt_prev(ptr %b1_pay, i64 %b1_len, ptr %ry, ptr %ru, ptr %rv, ptr %l2y_d, ptr %l2u_d, ptr %l2v_d, ptr %fy_d, ptr %fu_d, ptr %fv_d, i32 %w, i32 %h, i32 %d_thr0)
   %ok_b1 = icmp eq i32 %rc_b1, 0
   br i1 %ok_b1, label %post_qt, label %fail
 

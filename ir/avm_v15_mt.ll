@@ -2000,13 +2000,6 @@ tspawn_b:
   store ptr %psnap_v, ptr %f20, align 8
   store i32 %h, ptr %f21, align 4
   store i32 %y0, ptr %f22, align 4
-
-  %is_t0 = icmp eq i32 %t, 0
-  br i1 %is_t0, label %tspawn_next, label %tspawn_pth
-
-tspawn_pth:
-  %ptid = getelementptr inbounds [16 x ptr], ptr %tids, i64 0, i64 %t64
-  %_pc = call i32 @pthread_create(ptr %ptid, ptr null, ptr @qt_enc_tile_worker, ptr %tk)
   br label %tspawn_next
 
 tspawn_next:
@@ -2014,21 +2007,9 @@ tspawn_next:
   br label %tspawn
 
 trun0:
-  %_r0 = call ptr @qt_enc_tile_worker(ptr %tasks)
-  br label %tjoin
-
-tjoin:
-  %tj = phi i32 [ 1, %trun0 ], [ %tj_n, %tjoin_b ]
-  %tjd = icmp sge i32 %tj, %ntiles
-  br i1 %tjd, label %pack_hdr, label %tjoin_b
-
-tjoin_b:
-  %tj64 = zext i32 %tj to i64
-  %pjid = getelementptr inbounds [16 x ptr], ptr %tids, i64 0, i64 %tj64
-  %jid = load ptr, ptr %pjid, align 8
-  %_pj = call i32 @pthread_join(ptr %jid, ptr null)
-  %tj_n = add nuw nsw i32 %tj, 1
-  br label %tjoin
+  %enc_stride = ptrtoint ptr getelementptr (%QtEncTileTask, ptr null, i32 1) to i64
+  call void @av2_qt_pool_dispatch(ptr @qt_enc_tile_worker, ptr %tasks, i64 %enc_stride, i32 %ntiles)
+  br label %pack_hdr
 
 pack_hdr:
   call void @ironav2_metal_me_clear()
@@ -2324,6 +2305,253 @@ do_lr:
   %lr_len = zext i16 %lr_len16 to i64
   %p_lr_pay = getelementptr inbounds i8, ptr %in_buf, i64 %lr_end_chk
   call void @av2_qt_wiener_dec_luma(ptr %p_lr_pay, i64 %lr_len, ptr %ry_io, i32 %w, i32 %h)
+  br label %dec_ret
+dec_ret:
+  ret i32 0
+}
+
+; ============================================================================
+; Persistent Hybrid Spin-Sleep Work-Stealing Thread Pool (Pure LLVM 23 IR)
+; Eliminates per-frame pthread_create/pthread_join (~660 OS thread spawns/2s).
+; ============================================================================
+@g_qt_pool_init = internal global i32 0, align 4
+@g_qt_pool_gen  = internal global i32 0, align 4
+@g_qt_pool_fn   = internal global ptr null, align 8
+@g_qt_pool_base = internal global ptr null, align 8
+@g_qt_pool_str  = internal global i64 0, align 8
+@g_qt_pool_nt   = internal global i32 0, align 4
+@g_qt_pool_next = internal global i32 0, align 4
+@g_qt_pool_done = internal global i32 0, align 4
+@g_qt_pool_mtx  = internal global [64 x i8] zeroinitializer, align 8
+@g_qt_pool_cnd  = internal global [64 x i8] zeroinitializer, align 8
+@g_qt_pool_tids = internal global [15 x ptr] zeroinitializer, align 8
+
+define internal void @qt_pool_run_tasks() {
+entry:
+  %fn = load ptr, ptr @g_qt_pool_fn, align 8
+  %base = load ptr, ptr @g_qt_pool_base, align 8
+  %str = load i64, ptr @g_qt_pool_str, align 8
+  %nt = load i32, ptr @g_qt_pool_nt, align 4
+  br label %loop
+loop:
+  %idx = atomicrmw add ptr @g_qt_pool_next, i32 1 acq_rel, align 4
+  %in_b = icmp slt i32 %idx, %nt
+  br i1 %in_b, label %exec, label %done
+exec:
+  %idx64 = zext i32 %idx to i64
+  %off = mul i64 %idx64, %str
+  %arg = getelementptr inbounds i8, ptr %base, i64 %off
+  %_r = call ptr %fn(ptr %arg)
+  %_d = atomicrmw add ptr @g_qt_pool_done, i32 1 release, align 4
+  br label %loop
+done:
+  ret void
+}
+
+define internal ptr @qt_pool_worker(ptr %unused) {
+entry:
+  br label %outer
+outer:
+  %my_gen = phi i32 [ 0, %entry ], [ %cur_gen, %work ]
+  br label %spin
+spin:
+  %sc = phi i32 [ 0, %outer ], [ %sc_n, %spin_next ]
+  %g0 = load atomic i32, ptr @g_qt_pool_gen acquire, align 4
+  %chg0 = icmp ne i32 %g0, %my_gen
+  br i1 %chg0, label %work, label %spin_next
+spin_next:
+  %sc_n = add nuw nsw i32 %sc, 1
+  %sc_lim = icmp slt i32 %sc_n, 4000
+  br i1 %sc_lim, label %spin, label %sleep_lock
+sleep_lock:
+  %_l = call i32 @pthread_mutex_lock(ptr @g_qt_pool_mtx)
+  br label %sleep_chk
+sleep_chk:
+  %g1 = load atomic i32, ptr @g_qt_pool_gen acquire, align 4
+  %chg1 = icmp ne i32 %g1, %my_gen
+  br i1 %chg1, label %sleep_unlock, label %do_wait
+do_wait:
+  %_w = call i32 @pthread_cond_wait(ptr @g_qt_pool_cnd, ptr @g_qt_pool_mtx)
+  br label %sleep_chk
+sleep_unlock:
+  %_u = call i32 @pthread_mutex_unlock(ptr @g_qt_pool_mtx)
+  br label %work
+work:
+  %cur_gen = phi i32 [ %g0, %spin ], [ %g1, %sleep_unlock ]
+  call void @qt_pool_run_tasks()
+  br label %outer
+}
+
+define void @av2_qt_pool_dispatch(ptr %fn, ptr %base, i64 %stride, i32 %ntasks) {
+entry:
+  %init = load i32, ptr @g_qt_pool_init, align 4
+  %is_init = icmp ne i32 %init, 0
+  br i1 %is_init, label %go, label %do_init
+do_init:
+  %_mi = call i32 @pthread_mutex_init(ptr @g_qt_pool_mtx, ptr null)
+  %_ci = call i32 @pthread_cond_init(ptr @g_qt_pool_cnd, ptr null)
+  store i32 1, ptr @g_qt_pool_init, align 4
+  br label %sp_l
+sp_l:
+  %wi = phi i32 [ 0, %do_init ], [ %wi_n, %sp_l ]
+  %wi64 = zext i32 %wi to i64
+  %ptid = getelementptr inbounds [15 x ptr], ptr @g_qt_pool_tids, i64 0, i64 %wi64
+  %_pc = call i32 @pthread_create(ptr %ptid, ptr null, ptr @qt_pool_worker, ptr null)
+  %wi_n = add nuw nsw i32 %wi, 1
+  %sp_c = icmp slt i32 %wi_n, 11
+  br i1 %sp_c, label %sp_l, label %go
+go:
+  store ptr %fn, ptr @g_qt_pool_fn, align 8
+  store ptr %base, ptr @g_qt_pool_base, align 8
+  store i64 %stride, ptr @g_qt_pool_str, align 8
+  store i32 %ntasks, ptr @g_qt_pool_nt, align 4
+  store atomic i32 0, ptr @g_qt_pool_next release, align 4
+  store atomic i32 0, ptr @g_qt_pool_done release, align 4
+  %_l = call i32 @pthread_mutex_lock(ptr @g_qt_pool_mtx)
+  %_g = atomicrmw add ptr @g_qt_pool_gen, i32 1 release, align 4
+  %_b = call i32 @pthread_cond_broadcast(ptr @g_qt_pool_cnd)
+  %_u = call i32 @pthread_mutex_unlock(ptr @g_qt_pool_mtx)
+  call void @qt_pool_run_tasks()
+  br label %wait_done
+wait_done:
+  %dn = load atomic i32, ptr @g_qt_pool_done acquire, align 4
+  %all_done = icmp sge i32 %dn, %ntasks
+  br i1 %all_done, label %ret_now, label %wait_done
+ret_now:
+  ret void
+}
+
+; Zero-copy-prev persistent-pool MT decoder: decodes directly into (dst_y, dst_u, dst_v)
+; reading prev from (prev_y, prev_u, prev_v) without copying 5.5 MB into dsnap!
+define i32 @av2_qt_decode_yuv420_frame_mt_prev(
+    ptr %in_buf, i64 %in_len,
+    ptr %dst_y, ptr %dst_u, ptr %dst_v,
+    ptr %prev_y, ptr %prev_u, ptr %prev_v,
+    ptr %gy_in, ptr %gu_in, ptr %gv_in,
+    i32 %w, i32 %h, i32 %nthreads) {
+entry:
+  %ok4 = icmp uge i64 %in_len, 4
+  br i1 %ok4, label %chk_magic, label %single
+chk_magic:
+  %m0 = load i8, ptr %in_buf, align 1
+  %is_mt = icmp eq i8 %m0, -2
+  br i1 %is_mt, label %mt_dec, label %single
+
+single:
+  %rc1 = call i32 @av2_qt_decode_yuv420_frame_ref(ptr %in_buf, i64 %in_len, ptr %dst_y, ptr %dst_u, ptr %dst_v, ptr %gy_in, ptr %gu_in, ptr %gv_in, i32 %w, i32 %h)
+  ret i32 %rc1
+
+mt_dec:
+  %p_nt = getelementptr inbounds i8, ptr %in_buf, i64 1
+  %nt8 = load i8, ptr %p_nt, align 1
+  %ntiles = zext i8 %nt8 to i32
+  %p_sh = getelementptr inbounds i8, ptr %in_buf, i64 2
+  %sh16 = load i16, ptr %p_sh, align 1
+  %step_h = zext i16 %sh16 to i32
+  %nt64 = zext i32 %ntiles to i64
+  %hdr_lens = shl i64 %nt64, 2
+  %hdr_sz = add i64 4, %hdr_lens
+  %w64 = zext i32 %w to i64
+  %cw64 = lshr i64 %w64, 1
+  %tasks = alloca [16 x %QtDecTileTask], align 8
+  br label %dprep
+
+dprep:
+  %t = phi i32 [ 0, %mt_dec ], [ %t_n, %dprep_b ]
+  %off = phi i64 [ %hdr_sz, %mt_dec ], [ %off_n, %dprep_b ]
+  %td = icmp sge i32 %t, %ntiles
+  br i1 %td, label %ddisp, label %dprep_b
+
+dprep_b:
+  %t64 = zext i32 %t to i64
+  %lo_off0 = shl i64 %t64, 2
+  %lo_off = add i64 4, %lo_off0
+  %p_lo = getelementptr inbounds i8, ptr %in_buf, i64 %lo_off
+  %tlen32 = load i32, ptr %p_lo, align 1
+  %tlen = zext i32 %tlen32 to i64
+  %ib_t = getelementptr inbounds i8, ptr %in_buf, i64 %off
+  %off_n = add i64 %off, %tlen
+
+  %y0 = mul i32 %t, %step_h
+  %y1_0 = add i32 %y0, %step_h
+  %y1 = call i32 @llvm.smin.i32(i32 %y1_0, i32 %h)
+  %th = sub i32 %y1, %y0
+  %y0_64 = zext i32 %y0 to i64
+  %cy0_64 = lshr i64 %y0_64, 1
+  %y_off = mul i64 %y0_64, %w64
+  %c_off = mul i64 %cy0_64, %cw64
+  %ry_t = getelementptr inbounds i8, ptr %dst_y, i64 %y_off
+  %ru_t = getelementptr inbounds i8, ptr %dst_u, i64 %c_off
+  %rv_t = getelementptr inbounds i8, ptr %dst_v, i64 %c_off
+
+  %tk = getelementptr inbounds [16 x %QtDecTileTask], ptr %tasks, i64 0, i64 %t64
+  %f0 = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 0
+  %f1 = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 1
+  %f2 = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 2
+  %f3 = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 3
+  %f4 = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 4
+  %f5 = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 5
+  %f6 = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 6
+  %f7 = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 7
+  %f8 = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 8
+  %f9 = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 9
+  %f10 = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 10
+  %f11 = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 11
+  %f12 = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 12
+  %f13 = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 13
+  %f14 = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 14
+  %f15 = getelementptr inbounds %QtDecTileTask, ptr %tk, i32 0, i32 15
+  store ptr %ib_t, ptr %f0, align 8
+  store i64 %tlen, ptr %f1, align 8
+  store ptr %ry_t, ptr %f2, align 8
+  store ptr %ru_t, ptr %f3, align 8
+  store ptr %rv_t, ptr %f4, align 8
+  store i32 %w, ptr %f5, align 4
+  store i32 %th, ptr %f6, align 4
+  store i32 0, ptr %f7, align 4
+  store ptr %gy_in, ptr %f8, align 8
+  store ptr %gu_in, ptr %f9, align 8
+  store ptr %gv_in, ptr %f10, align 8
+  store ptr %prev_y, ptr %f11, align 8
+  store ptr %prev_u, ptr %f12, align 8
+  store ptr %prev_v, ptr %f13, align 8
+  store i32 %h, ptr %f14, align 4
+  store i32 %y0, ptr %f15, align 4
+  %t_n = add nuw nsw i32 %t, 1
+  br label %dprep
+
+ddisp:
+  %use_pth = icmp sgt i32 %nthreads, 1
+  br i1 %use_pth, label %do_mt, label %do_seq
+do_mt:
+  %stride = ptrtoint ptr getelementptr (%QtDecTileTask, ptr null, i32 1) to i64
+  call void @av2_qt_pool_dispatch(ptr @qt_dec_tile_worker, ptr %tasks, i64 %stride, i32 %ntiles)
+  br label %ddone
+do_seq:
+  %si = phi i32 [ 0, %ddisp ], [ %si_n, %do_seq ]
+  %si64 = zext i32 %si to i64
+  %stk = getelementptr inbounds [16 x %QtDecTileTask], ptr %tasks, i64 0, i64 %si64
+  %_sr = call ptr @qt_dec_tile_worker(ptr %stk)
+  %si_n = add nuw nsw i32 %si, 1
+  %sc = icmp slt i32 %si_n, %ntiles
+  br i1 %sc, label %do_seq, label %ddone
+
+ddone:
+  %q_off = add i64 %hdr_sz, 1
+  %p_t0_q = getelementptr inbounds i8, ptr %in_buf, i64 %q_off
+  %t0_q8 = load i8, ptr %p_t0_q, align 1
+  %t0_q = zext i8 %t0_q8 to i32
+  call void @av2_qt_deblock_tile_seams(ptr %dst_y, ptr %dst_u, ptr %dst_v, i32 %w, i32 %h, i32 %step_h, i32 %t0_q)
+  call void @av2_qt_cdef_luma_plane(ptr %dst_y, i32 %w, i32 %h, i32 %t0_q)
+  %lr_end_chk = add i64 %off, 2
+  %has_lr = icmp ule i64 %lr_end_chk, %in_len
+  br i1 %has_lr, label %do_lr, label %dec_ret
+do_lr:
+  %p_lr_hdr = getelementptr inbounds i8, ptr %in_buf, i64 %off
+  %lr_len16 = load i16, ptr %p_lr_hdr, align 1
+  %lr_len = zext i16 %lr_len16 to i64
+  %p_lr_pay = getelementptr inbounds i8, ptr %in_buf, i64 %lr_end_chk
+  call void @av2_qt_wiener_dec_luma(ptr %p_lr_pay, i64 %lr_len, ptr %dst_y, i32 %w, i32 %h)
   br label %dec_ret
 dec_ret:
   ret i32 0

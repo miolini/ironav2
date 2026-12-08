@@ -1901,3 +1901,17 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Updated `tx32_rdo_l` in `ir/quadtree_codec.ll` to compute the 3 row transforms (`DCT`, `ADST`, `FlipADST`) once and share them across all 8 non-DCT transform types (`2.67×` fewer row passes).
   - Rewrote `@av2_itx32x32_24` in `mlir/transforms.mlir` with 8× `vector<4xi32>` SSA register accumulators and zero-skipping, slashing `av2_itx32x32_24` decoder CPU samples by **3.6×** (`116 -> 32`) and `av2_ftx32x32_24` encoder CPU samples by **7.2×** (`5,521 -> 763`).
   - Verified 100% SHA-256 bit-exactness on 60f 1440p (`MP4 = 07ca97b9...`, `YUV = f0a94e5a...`).
+
+### M178 — Persistent 12-Core Work-Stealing Pool, Parallel Wiener Restoration, Zero-Copy `prev` Decode, Vector OPFL & Binary MSAC Fast Path — `138.4 fps` E2E (`189.4 fps` Net Decode), 100% SHA-256 Bit-Exact!
+- **Date**: 2026-12-08
+- **Status**: Complete
+- **Files**: `mlir/inter_pred.mlir`, `ir/msac.ll`, `ir/avm_v15_mt.ll`, `ir/quadtree_codec.ll`, `ir/gst_ironav2.ll`
+- **Summary**:
+  - Vectorized `@av2_inter_opfl_block_u8` in `mlir/inter_pred.mlir` with explicit `vector<8xi8>` -> `vector<8xi16>` NEON SIMD for both interior row copies and `vx==0&&vy==0` / active 8×8 OPFL refinement.
+  - Added a branchless `n_symbols == 1` binary fast path to `@av2_msac_decode_symbol_adapt` in `ir/msac.ll`.
+  - Added a persistent 12-core hybrid spin-sleep atomic work-stealing thread pool (`@av2_qt_pool_dispatch` in `ir/avm_v15_mt.ll`), eliminating 660 per-frame `pthread_create`/`pthread_join` calls per 60 frames across both encoder and decoder.
+  - Added zero-copy-prev decoder entry `@av2_qt_decode_yuv420_frame_mt_prev` + `dec_skip` copy in `ir/quadtree_codec.ll`, eliminating `~490 MB` of redundant DPB/snapshot `memcpy`s per 60 frames in `ir/gst_ironav2.ll`.
+  - Parallelized `@qt_wiener_dec_plane` across all active 256×256 restoration units via `@av2_qt_pool_dispatch` with stack-allocated scratch buffers (eliminating per-frame 64 KB `malloc`/`free` calls).
+  - Verified 100% SHA-256 bit-exactness (`MP4 = 07ca97b9...`, `YUV = f0a94e5a...`) and `make verify && make test` (35/35 PASS):
+    - **GStreamer GPU Decode (60f 1440p, 5-run median)**: **`138.4 fps`** (peak `141.0 fps`, `1.46×` vs M175 `95.1 fps`; **`189.4 fps` net decode** excluding `116.7 ms` `gst-launch + qtdemux` startup!)
+    - **Encoder (60f 1440p)**: **`8.012s`** (`7.49 fps`, `1.55×` vs M175 `12.445s`)

@@ -1044,7 +1044,20 @@ module {
     %p0_pad = memref.alloca() : memref<4356xi8>
     %p1_pad = memref.alloca() : memref<4356xi8>
 
-    // Copy interior rows + left/right border replication
+    // Copy interior rows (8-wide vector<8xi8> when bw is multiple of 8) + left/right border replication
+    %c7_i32 = arith.constant 7 : i32
+    %bw_rem = arith.andi %bw, %c7_i32 : i32
+    %bh_rem = arith.andi %bh, %c7_i32 : i32
+    %rem_or = arith.ori %bw_rem, %bh_rem : i32
+    %is_m8 = arith.cmpi eq, %rem_or, %c0_i32 : i32
+    %v1_16 = arith.constant dense<1> : vector<8xi16>
+    %v4_16 = arith.constant dense<4> : vector<8xi16>
+    %v8_16 = arith.constant dense<8> : vector<8xi16>
+    %v0_16 = arith.constant dense<0> : vector<8xi16>
+    %v12_16 = arith.constant dense<12> : vector<8xi16>
+    %vm12_16 = arith.constant dense<-12> : vector<8xi16>
+    %v255_16 = arith.constant dense<255> : vector<8xi16>
+
     scf.for %j = %c0 to %bh_idx step %c1 {
       %ji = arith.index_cast %j : index to i32
       %r0_i32 = arith.muli %ji, %bw : i32
@@ -1056,14 +1069,26 @@ module {
       %jp1 = arith.addi %j, %c1 : index
       %dp_row = arith.muli %jp1, %sp : index
       %dp_in = arith.addi %dp_row, %c1 : index
-      scf.for %i = %c0 to %bw_idx step %c1 {
-        %s0 = arith.addi %r0, %i : index
-        %s1 = arith.addi %r1, %i : index
-        %d = arith.addi %dp_in, %i : index
-        %v0 = memref.load %p0[%s0] : memref<4096xi8>
-        %v1 = memref.load %p1_io[%s1] : memref<16777216xi8>
-        memref.store %v0, %p0_pad[%d] : memref<4356xi8>
-        memref.store %v1, %p1_pad[%d] : memref<4356xi8>
+      scf.if %is_m8 {
+        scf.for %i = %c0 to %bw_idx step %c8 {
+          %s0 = arith.addi %r0, %i : index
+          %s1 = arith.addi %r1, %i : index
+          %d = arith.addi %dp_in, %i : index
+          %v0 = vector.load %p0[%s0] : memref<4096xi8>, vector<8xi8>
+          %v1 = vector.load %p1_io[%s1] : memref<16777216xi8>, vector<8xi8>
+          vector.store %v0, %p0_pad[%d] : memref<4356xi8>, vector<8xi8>
+          vector.store %v1, %p1_pad[%d] : memref<4356xi8>, vector<8xi8>
+        }
+      } else {
+        scf.for %i = %c0 to %bw_idx step %c1 {
+          %s0 = arith.addi %r0, %i : index
+          %s1 = arith.addi %r1, %i : index
+          %d = arith.addi %dp_in, %i : index
+          %v0 = memref.load %p0[%s0] : memref<4096xi8>
+          %v1 = memref.load %p1_io[%s1] : memref<16777216xi8>
+          memref.store %v0, %p0_pad[%d] : memref<4356xi8>
+          memref.store %v1, %p1_pad[%d] : memref<4356xi8>
+        }
       }
       // Left border = col 1, right border = col bw
       %p0_l0 = memref.load %p0_pad[%dp_in] : memref<4356xi8>
@@ -1189,10 +1214,103 @@ module {
         %vy_hi = arith.cmpi sgt, %vy1, %c4_i32 : i32
         %vy = arith.select %vy_hi, %c4_i32, %vy1 : i32
 
-        // 3. Apply OPFL refinement directly to p1_io (fast path when vx==0 && vy==0!)
+        // 3. Apply OPFL refinement directly to p1_io (explicit vector<8xi16> NEON SIMD when is_m8!)
         %vx_z = arith.cmpi eq, %vx, %c0_i32 : i32
         %vy_z = arith.cmpi eq, %vy, %c0_i32 : i32
         %both_z = arith.andi %vx_z, %vy_z : i1
+        scf.if %is_m8 {
+          scf.if %both_z {
+            scf.for %j = %by to %ey_idx step %c1 {
+              %ji = arith.index_cast %j : index to i32
+              %y_g = arith.addi %y0, %ji : i32
+              %r1_0 = arith.muli %y_g, %w : i32
+              %r1_i32 = arith.addi %r1_0, %x0 : i32
+              %r1 = arith.index_cast %r1_i32 : i32 to index
+              %jp1 = arith.addi %j, %c1 : index
+              %row_c = arith.muli %jp1, %sp : index
+              %row_in = arith.addi %row_c, %c1 : index
+              %ic = arith.addi %row_in, %bx : index
+              %dst = arith.addi %r1, %bx : index
+              %p0_8 = vector.load %p0_pad[%ic] : memref<4356xi8>, vector<8xi8>
+              %p1_8 = vector.load %p1_pad[%ic] : memref<4356xi8>, vector<8xi8>
+              %p0_16 = arith.extui %p0_8 : vector<8xi8> to vector<8xi16>
+              %p1_16 = arith.extui %p1_8 : vector<8xi8> to vector<8xi16>
+              %avg0 = arith.addi %p0_16, %p1_16 : vector<8xi16>
+              %avg1 = arith.addi %avg0, %v1_16 : vector<8xi16>
+              %avg = arith.shrsi %avg1, %v1_16 : vector<8xi16>
+              %out8 = arith.trunci %avg : vector<8xi16> to vector<8xi8>
+              vector.store %out8, %p1_io[%dst] : memref<16777216xi8>, vector<8xi8>
+            }
+          } else {
+            %vx16 = arith.trunci %vx : i32 to i16
+            %vy16 = arith.trunci %vy : i32 to i16
+            %vvx = vector.broadcast %vx16 : i16 to vector<8xi16>
+            %vvy = vector.broadcast %vy16 : i16 to vector<8xi16>
+            scf.for %j = %by to %ey_idx step %c1 {
+              %ji = arith.index_cast %j : index to i32
+              %y_g = arith.addi %y0, %ji : i32
+              %r1_0 = arith.muli %y_g, %w : i32
+              %r1_i32 = arith.addi %r1_0, %x0 : i32
+              %r1 = arith.index_cast %r1_i32 : i32 to index
+              %jp1 = arith.addi %j, %c1 : index
+              %row_c = arith.muli %jp1, %sp : index
+              %row_in = arith.addi %row_c, %c1 : index
+              %row_u = arith.subi %row_in, %sp : index
+              %row_d = arith.addi %row_in, %sp : index
+              %ic = arith.addi %row_in, %bx : index
+              %il = arith.subi %ic, %c1 : index
+              %ir = arith.addi %ic, %c1 : index
+              %iu = arith.addi %row_u, %bx : index
+              %id = arith.addi %row_d, %bx : index
+              %dst = arith.addi %r1, %bx : index
+
+              %p0_c8 = vector.load %p0_pad[%ic] : memref<4356xi8>, vector<8xi8>
+              %p0_l8 = vector.load %p0_pad[%il] : memref<4356xi8>, vector<8xi8>
+              %p0_r8 = vector.load %p0_pad[%ir] : memref<4356xi8>, vector<8xi8>
+              %p0_u8 = vector.load %p0_pad[%iu] : memref<4356xi8>, vector<8xi8>
+              %p0_d8 = vector.load %p0_pad[%id] : memref<4356xi8>, vector<8xi8>
+              %p1_c8 = vector.load %p1_pad[%ic] : memref<4356xi8>, vector<8xi8>
+              %p1_l8 = vector.load %p1_pad[%il] : memref<4356xi8>, vector<8xi8>
+              %p1_r8 = vector.load %p1_pad[%ir] : memref<4356xi8>, vector<8xi8>
+              %p1_u8 = vector.load %p1_pad[%iu] : memref<4356xi8>, vector<8xi8>
+              %p1_d8 = vector.load %p1_pad[%id] : memref<4356xi8>, vector<8xi8>
+
+              %p0_c = arith.extui %p0_c8 : vector<8xi8> to vector<8xi16>
+              %p0_l = arith.extui %p0_l8 : vector<8xi8> to vector<8xi16>
+              %p0_r = arith.extui %p0_r8 : vector<8xi8> to vector<8xi16>
+              %p0_u = arith.extui %p0_u8 : vector<8xi8> to vector<8xi16>
+              %p0_d = arith.extui %p0_d8 : vector<8xi8> to vector<8xi16>
+              %p1_c = arith.extui %p1_c8 : vector<8xi8> to vector<8xi16>
+              %p1_l = arith.extui %p1_l8 : vector<8xi8> to vector<8xi16>
+              %p1_r = arith.extui %p1_r8 : vector<8xi8> to vector<8xi16>
+              %p1_u = arith.extui %p1_u8 : vector<8xi8> to vector<8xi16>
+              %p1_d = arith.extui %p1_d8 : vector<8xi8> to vector<8xi16>
+
+              %gx0 = arith.subi %p0_r, %p0_l : vector<8xi16>
+              %gx1 = arith.subi %p1_r, %p1_l : vector<8xi16>
+              %gy0 = arith.subi %p0_d, %p0_u : vector<8xi16>
+              %gy1 = arith.subi %p1_d, %p1_u : vector<8xi16>
+              %dgx = arith.subi %gx1, %gx0 : vector<8xi16>
+              %dgy = arith.subi %gy1, %gy0 : vector<8xi16>
+              %tx = arith.muli %vvx, %dgx : vector<8xi16>
+              %ty = arith.muli %vvy, %dgy : vector<8xi16>
+              %ts = arith.addi %tx, %ty : vector<8xi16>
+              %tr = arith.addi %ts, %v8_16 : vector<8xi16>
+              %del0 = arith.shrsi %tr, %v4_16 : vector<8xi16>
+              %del1 = arith.maxsi %del0, %vm12_16 : vector<8xi16>
+              %del  = arith.minsi %del1, %v12_16 : vector<8xi16>
+
+              %avg0 = arith.addi %p0_c, %p1_c : vector<8xi16>
+              %avg1 = arith.addi %avg0, %v1_16 : vector<8xi16>
+              %avg  = arith.shrsi %avg1, %v1_16 : vector<8xi16>
+              %val0 = arith.addi %avg, %del : vector<8xi16>
+              %val1 = arith.maxsi %val0, %v0_16 : vector<8xi16>
+              %val  = arith.minsi %val1, %v255_16 : vector<8xi16>
+              %out8 = arith.trunci %val : vector<8xi16> to vector<8xi8>
+              vector.store %out8, %p1_io[%dst] : memref<16777216xi8>, vector<8xi8>
+            }
+          }
+        } else {
         scf.if %both_z {
           scf.for %j = %by to %ey_idx step %c1 {
             %ji = arith.index_cast %j : index to i32
@@ -1287,6 +1405,7 @@ module {
               memref.store %val8, %p1_io[%dst] : memref<16777216xi8>
             }
           }
+        }
         }
       }
     }

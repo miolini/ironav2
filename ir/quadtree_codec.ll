@@ -151,6 +151,7 @@ declare void @av2_idct32x32(ptr, ptr)
 declare void @av2_idct32x32_8x8(ptr, ptr)
 declare void @av2_fdct32x32_24(ptr, ptr)
 declare void @av2_idct32x32_24(ptr, ptr)
+declare void @av2_qt_pool_dispatch(ptr, ptr, i64, i32)
 declare void @av2_ftx32x32_24(ptr, ptr, i32)
 declare void @av2_ftx32_row24(ptr, ptr, i32)
 declare void @av2_ftx32_col24(ptr, ptr, i32)
@@ -9338,6 +9339,7 @@ dec_mode:
   %is_skip = icmp eq i32 %mode, 0
   br i1 %is_skip, label %dec_skip, label %chk_sp
 dec_skip:
+  call void @qt_mc_copy(ptr %prev, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 0, i32 0)
   call void @qt_set_mv(ptr %last_mv, ptr %top_mv, i32 %w, i32 %x, i32 %bw, i32 0, i32 0)
   %dst_sk = icmp eq i32 %is_chroma, 0
   br i1 %dst_sk, label %dst_sk_go, label %ret_now
@@ -10430,6 +10432,39 @@ ru_done:
   ret void
 }
 
+%QtWienerUnit = type { ptr, i32, i32, i32, i32, i32, i32, i32, i32, i32 }
+
+define internal ptr @qt_wiener_dec_unit_worker(ptr %arg) {
+entry:
+  %p_ref = getelementptr inbounds %QtWienerUnit, ptr %arg, i32 0, i32 0
+  %p_w   = getelementptr inbounds %QtWienerUnit, ptr %arg, i32 0, i32 1
+  %p_rx  = getelementptr inbounds %QtWienerUnit, ptr %arg, i32 0, i32 2
+  %p_ry  = getelementptr inbounds %QtWienerUnit, ptr %arg, i32 0, i32 3
+  %p_rw  = getelementptr inbounds %QtWienerUnit, ptr %arg, i32 0, i32 4
+  %p_rh  = getelementptr inbounds %QtWienerUnit, ptr %arg, i32 0, i32 5
+  %p_w1  = getelementptr inbounds %QtWienerUnit, ptr %arg, i32 0, i32 6
+  %p_w2  = getelementptr inbounds %QtWienerUnit, ptr %arg, i32 0, i32 7
+  %p_v1  = getelementptr inbounds %QtWienerUnit, ptr %arg, i32 0, i32 8
+  %p_v2  = getelementptr inbounds %QtWienerUnit, ptr %arg, i32 0, i32 9
+  %ref_io = load ptr, ptr %p_ref, align 8
+  %w  = load i32, ptr %p_w,  align 4
+  %rx = load i32, ptr %p_rx, align 4
+  %ry = load i32, ptr %p_ry, align 4
+  %rw = load i32, ptr %p_rw, align 4
+  %rh = load i32, ptr %p_rh, align 4
+  %w1 = load i32, ptr %p_w1, align 4
+  %w2 = load i32, ptr %p_w2, align 4
+  %v1 = load i32, ptr %p_v1, align 4
+  %v2 = load i32, ptr %p_v2, align 4
+  %r_ru = alloca [65536 x i8], align 16
+  %t_ru = alloca [65536 x i8], align 16
+  call void @qt_ru_copy_out(ptr %ref_io, i32 %w, i32 %rx, i32 %ry, i32 %rw, i32 %rh, ptr %r_ru)
+  call void @qt_wiener_apply_h(ptr %r_ru, ptr %t_ru, i32 %rw, i32 %rh, i32 %w1, i32 %w2)
+  call void @qt_wiener_apply_v(ptr %t_ru, ptr %r_ru, i32 %rw, i32 %rh, i32 %v1, i32 %v2)
+  call void @qt_ru_copy_in(ptr %r_ru, ptr %ref_io, i32 %w, i32 %rx, i32 %ry, i32 %rw, i32 %rh)
+  ret ptr null
+}
+
 define internal void @qt_wiener_dec_plane(
     ptr %dec, ptr %bank, ptr %ref_io, i32 %w, i32 %h) {
 entry:
@@ -10448,8 +10483,9 @@ run:
   store i32 0, ptr %pr_w2, align 4
   store i32 0, ptr %pr_v1, align 4
   store i32 0, ptr %pr_v2, align 4
-  %r_ru = call ptr @malloc(i64 65536)
-  %t_ru = call ptr @malloc(i64 65536)
+  %units = alloca [256 x %QtWienerUnit], align 8
+  %nu_p = alloca i32, align 4
+  store i32 0, ptr %nu_p, align 4
   br label %ru_y
 ru_y:
   %ry = phi i32 [ 0, %run ], [ %ryn, %ru_ye ]
@@ -10485,10 +10521,42 @@ ru_apply:
   store i32 %w2, ptr %pr_w2, align 4
   store i32 %v1, ptr %pr_v1, align 4
   store i32 %v2, ptr %pr_v2, align 4
-  call void @qt_ru_copy_out(ptr %ref_io, i32 %w, i32 %rx, i32 %ry, i32 %rw, i32 %rh, ptr %r_ru)
-  call void @qt_wiener_apply_h(ptr %r_ru, ptr %t_ru, i32 %rw, i32 %rh, i32 %w1, i32 %w2)
-  call void @qt_wiener_apply_v(ptr %t_ru, ptr %r_ru, i32 %rw, i32 %rh, i32 %v1, i32 %v2)
-  call void @qt_ru_copy_in(ptr %r_ru, ptr %ref_io, i32 %w, i32 %rx, i32 %ry, i32 %rw, i32 %rh)
+  %nu = load i32, ptr %nu_p, align 4
+  %nu_ok = icmp slt i32 %nu, 256
+  br i1 %nu_ok, label %ru_push, label %ru_fallback
+ru_push:
+  %nu64 = zext i32 %nu to i64
+  %u = getelementptr inbounds [256 x %QtWienerUnit], ptr %units, i64 0, i64 %nu64
+  %u0 = getelementptr inbounds %QtWienerUnit, ptr %u, i32 0, i32 0
+  %u1 = getelementptr inbounds %QtWienerUnit, ptr %u, i32 0, i32 1
+  %u2 = getelementptr inbounds %QtWienerUnit, ptr %u, i32 0, i32 2
+  %u3 = getelementptr inbounds %QtWienerUnit, ptr %u, i32 0, i32 3
+  %u4 = getelementptr inbounds %QtWienerUnit, ptr %u, i32 0, i32 4
+  %u5 = getelementptr inbounds %QtWienerUnit, ptr %u, i32 0, i32 5
+  %u6 = getelementptr inbounds %QtWienerUnit, ptr %u, i32 0, i32 6
+  %u7 = getelementptr inbounds %QtWienerUnit, ptr %u, i32 0, i32 7
+  %u8 = getelementptr inbounds %QtWienerUnit, ptr %u, i32 0, i32 8
+  %u9 = getelementptr inbounds %QtWienerUnit, ptr %u, i32 0, i32 9
+  store ptr %ref_io, ptr %u0, align 8
+  store i32 %w,  ptr %u1, align 4
+  store i32 %rx, ptr %u2, align 4
+  store i32 %ry, ptr %u3, align 4
+  store i32 %rw, ptr %u4, align 4
+  store i32 %rh, ptr %u5, align 4
+  store i32 %w1, ptr %u6, align 4
+  store i32 %w2, ptr %u7, align 4
+  store i32 %v1, ptr %u8, align 4
+  store i32 %v2, ptr %u9, align 4
+  %nu_n = add i32 %nu, 1
+  store i32 %nu_n, ptr %nu_p, align 4
+  br label %ru_xe
+ru_fallback:
+  %fb_r = alloca [65536 x i8], align 16
+  %fb_t = alloca [65536 x i8], align 16
+  call void @qt_ru_copy_out(ptr %ref_io, i32 %w, i32 %rx, i32 %ry, i32 %rw, i32 %rh, ptr %fb_r)
+  call void @qt_wiener_apply_h(ptr %fb_r, ptr %fb_t, i32 %rw, i32 %rh, i32 %w1, i32 %w2)
+  call void @qt_wiener_apply_v(ptr %fb_t, ptr %fb_r, i32 %rw, i32 %rh, i32 %v1, i32 %v2)
+  call void @qt_ru_copy_in(ptr %fb_r, ptr %ref_io, i32 %w, i32 %rx, i32 %ry, i32 %rw, i32 %rh)
   br label %ru_xe
 ru_xe:
   %rxn = add i32 %rx, 256
@@ -10499,8 +10567,14 @@ ru_ye:
   %ryc = icmp slt i32 %ryn, %h
   br i1 %ryc, label %ru_y, label %ru_done
 ru_done:
-  call void @free(ptr %r_ru)
-  call void @free(ptr %t_ru)
+  %nu_tot = load i32, ptr %nu_p, align 4
+  %has_u = icmp sgt i32 %nu_tot, 0
+  br i1 %has_u, label %ru_disp, label %ru_ret
+ru_disp:
+  %ustr = ptrtoint ptr getelementptr (%QtWienerUnit, ptr null, i32 1) to i64
+  call void @av2_qt_pool_dispatch(ptr @qt_wiener_dec_unit_worker, ptr %units, i64 %ustr, i32 %nu_tot)
+  br label %ru_ret
+ru_ret:
   ret void
 }
 ; AV2 TPL Temporal-Persistence Per-Superblock Delta-Q (Section 5.9.17 / 6.8.15)

@@ -13,6 +13,10 @@
 
 *Zero C, C++, Rust, Go, Python, or hand-written Assembly in the codec or test suite. Compiles from one IR codebase to CPUs, GPUs, and tile accelerators.*
 
+<br/>
+
+<img src="docs/benchmark_banner.svg" alt="IronAV2 1440p Codec Performance Comparison against dav1d, dav2d, and SVT-AV1" width="100%"/>
+
 </div>
 
 ---

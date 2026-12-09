@@ -27,6 +27,7 @@
 @wasm_av2_w        = internal global i32 0, align 4
 @wasm_av2_h        = internal global i32 0, align 4
 @wasm_av2_nframes  = internal global i32 0, align 4
+@wasm_av2_smap     = internal global i32 228, align 4
 
 declare i32 @av2_mp4_demux(ptr, i64, ptr)
 declare i32 @av2_mp4_get_samples(ptr, ptr, ptr, ptr, i32)
@@ -45,7 +46,30 @@ declare i32 @av2_decode_yuv420_p_frame(ptr, ptr, ptr, ptr, ptr, ptr)
 declare i32 @av2_qt_decode_yuv420_frame(ptr, i64, ptr, ptr, ptr, i32, i32)
 declare i32 @av2_qt_decode_yuv420_frame_ref(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32)
 declare i32 @av2_qt_decode_yuv420_tile_ref(ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, i32, i32)
+declare void @av2_qt_deblock_tile_seams(ptr, ptr, ptr, i32, i32, i32, i32)
+declare void @av2_qt_cdef_luma_plane(ptr, i32, i32, i32)
+declare void @av2_qt_wiener_dec_luma(ptr, i64, ptr, i32, i32)
+declare void @av2_qt_set_dec_last2(ptr, ptr, ptr)
 declare void @av2_inloop_cdef_lr_frame(ptr, i32, i32, i32)
+
+; Single-threaded work-stealing pool stub for wasm32
+define void @av2_qt_pool_dispatch(ptr %fn, ptr %tasks, i64 %stride, i32 %ntasks) {
+entry:
+  %has = icmp sgt i32 %ntasks, 0
+  br i1 %has, label %loop, label %done
+loop:
+  %i = phi i32 [ 0, %entry ], [ %in, %loop ]
+  %i64 = zext i32 %i to i64
+  %off = mul i64 %i64, %stride
+  %off32 = trunc i64 %off to i32
+  %tk = getelementptr inbounds i8, ptr %tasks, i32 %off32
+  %_r = call ptr %fn(ptr %tk)
+  %in = add nuw nsw i32 %i, 1
+  %cont = icmp slt i32 %in, %ntasks
+  br i1 %cont, label %loop, label %done
+done:
+  ret void
+}
 
 define internal i32 @wasm_ensure_init() alwaysinline {
 entry:
@@ -696,6 +720,7 @@ init_dec:
   store i32 %w,       ptr @wasm_av2_w, align 4
   store i32 %h,       ptr @wasm_av2_h, align 4
   store i32 %nf,      ptr @wasm_av2_nframes, align 4
+  store i32 228,      ptr @wasm_av2_smap, align 4
 
   %has_io = icmp ne ptr %info_out, null
   br i1 %has_io, label %wr_info, label %ret_nf
@@ -724,10 +749,13 @@ err_smp:
   ret i32 -3
 }
 
-; Helper: decode single-tile or 0xFE multi-tile QT/MSAC payload into (ry,ru,rv) with optional (gy,gu,gv)
-define internal i32 @wasm_av2_dec_payload(
+; Helper: decode single-tile or 0xFE multi-tile QT/MSAC payload into (ry,ru,rv)
+; reading prev from (py,pu,pv) and gold/future from (gy,gu,gv), with M181 post-tile
+; seam deblocking, CDEF, and Wiener loop restoration.
+define internal i32 @wasm_av2_dec_payload_prev(
     ptr %pay, i64 %psz64,
     ptr %ry, ptr %ru, ptr %rv,
+    ptr %py, ptr %pu, ptr %pv,
     ptr %gy, ptr %gu, ptr %gv,
     i32 %w, i32 %h) {
 entry:
@@ -751,11 +779,14 @@ mt:
   %hdr_sz = add i32 4, %hdr_l
   %cw32 = lshr i32 %w, 1
   %ch32 = lshr i32 %h, 1
+  %same_prev = icmp eq ptr %ry, %py
+  br i1 %same_prev, label %mt_snap, label %tloop_pre
+mt_snap:
   %wy_sz = mul i32 %w, %h
   %wc_sz = mul i32 %cw32, %ch32
   %wc_sz2 = shl i32 %wc_sz, 1
   %wf_sz = add i32 %wy_sz, %wc_sz2
-  %wsnap = call ptr @ironav2_wasm_alloc(i32 %wf_sz)
+  %wsnap = call ptr @wasm_bump_alloc(i32 %wf_sz)
   %wsnap_u = getelementptr inbounds i8, ptr %wsnap, i32 %wy_sz
   %wsnap_v = getelementptr inbounds i8, ptr %wsnap_u, i32 %wc_sz
   %wy_sz64 = zext i32 %wy_sz to i64
@@ -763,10 +794,15 @@ mt:
   call void @llvm.memcpy.p0.p0.i64(ptr %wsnap, ptr %ry, i64 %wy_sz64, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr %wsnap_u, ptr %ru, i64 %wc_sz64, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr %wsnap_v, ptr %rv, i64 %wc_sz64, i1 false)
+  br label %tloop_pre
+tloop_pre:
+  %ref_y = phi ptr [ %wsnap, %mt_snap ], [ %py, %mt ]
+  %ref_u = phi ptr [ %wsnap_u, %mt_snap ], [ %pu, %mt ]
+  %ref_v = phi ptr [ %wsnap_v, %mt_snap ], [ %pv, %mt ]
   br label %tloop
 tloop:
-  %ti = phi i32 [ 0, %mt ], [ %ti_n, %tbody ]
-  %toff = phi i32 [ %hdr_sz, %mt ], [ %toff_n, %tbody ]
+  %ti = phi i32 [ 0, %tloop_pre ], [ %ti_n, %tbody ]
+  %toff = phi i32 [ %hdr_sz, %tloop_pre ], [ %toff_n, %tbody ]
   %tdone = icmp sge i32 %ti, %ntiles
   br i1 %tdone, label %done, label %tbody
 tbody:
@@ -788,11 +824,40 @@ tbody:
   %td_y = getelementptr inbounds i8, ptr %ry, i32 %ty_off
   %td_u = getelementptr inbounds i8, ptr %ru, i32 %tc_off
   %td_v = getelementptr inbounds i8, ptr %rv, i32 %tc_off
-  %_trc = call i32 @av2_qt_decode_yuv420_tile_ref(ptr %tib, i64 %tlen64, ptr %td_y, ptr %td_u, ptr %td_v, ptr %wsnap, ptr %wsnap_u, ptr %wsnap_v, ptr %gy, ptr %gu, ptr %gv, i32 %w, i32 %th, i32 %h, i32 %ty0)
+  %_trc = call i32 @av2_qt_decode_yuv420_tile_ref(ptr %tib, i64 %tlen64, ptr %td_y, ptr %td_u, ptr %td_v, ptr %ref_y, ptr %ref_u, ptr %ref_v, ptr %gy, ptr %gu, ptr %gv, i32 %w, i32 %th, i32 %h, i32 %ty0)
   %ti_n = add i32 %ti, 1
   br label %tloop
 done:
+  %q_off = add i32 %hdr_sz, 1
+  %p_t0_q = getelementptr inbounds i8, ptr %pay, i32 %q_off
+  %t0_q8 = load i8, ptr %p_t0_q, align 1
+  %t0_q = zext i8 %t0_q8 to i32
+  call void @av2_qt_deblock_tile_seams(ptr %ry, ptr %ru, ptr %rv, i32 %w, i32 %h, i32 %step_h, i32 %t0_q)
+  call void @av2_qt_cdef_luma_plane(ptr %ry, i32 %w, i32 %h, i32 %t0_q)
+  %toff64 = zext i32 %toff to i64
+  %lr_end_chk = add i64 %toff64, 2
+  %has_lr = icmp ule i64 %lr_end_chk, %psz64
+  br i1 %has_lr, label %do_lr, label %ret_ok
+do_lr:
+  %p_lr_hdr = getelementptr inbounds i8, ptr %pay, i32 %toff
+  %lr_len16 = load i16, ptr %p_lr_hdr, align 1
+  %lr_len = zext i16 %lr_len16 to i64
+  %lr_pay_off = add i32 %toff, 2
+  %p_lr_pay = getelementptr inbounds i8, ptr %pay, i32 %lr_pay_off
+  call void @av2_qt_wiener_dec_luma(ptr %p_lr_pay, i64 %lr_len, ptr %ry, i32 %w, i32 %h)
+  br label %ret_ok
+ret_ok:
   ret i32 0
+}
+
+define internal i32 @wasm_av2_dec_payload(
+    ptr %pay, i64 %psz64,
+    ptr %ry, ptr %ru, ptr %rv,
+    ptr %gy, ptr %gu, ptr %gv,
+    i32 %w, i32 %h) {
+entry:
+  %rc = call i32 @wasm_av2_dec_payload_prev(ptr %pay, i64 %psz64, ptr %ry, ptr %ru, ptr %rv, ptr %ry, ptr %ru, ptr %rv, ptr %gy, ptr %gu, ptr %gv, i32 %w, i32 %h)
+  ret i32 %rc
 }
 
 ; Decode frame `frame_idx` of the opened av02 MP4 directly into caller's Y, U, V 8-bit planes
@@ -950,51 +1015,111 @@ dec_av2i:
   %uv_h_a = add i32 %h, 1
   %uv_h_b = ashr i32 %uv_h_a, 1
   %uv_sz = mul i32 %uv_w_b, %uv_h_b
-  %dpb_u = getelementptr inbounds i8, ptr %dpb, i32 %y_sz
-  %dpb_v = getelementptr inbounds i8, ptr %dpb_u, i32 %uv_sz
   %uv_sz2 = shl i32 %uv_sz, 1
   %frm_sz_g = add i32 %y_sz, %uv_sz2
-  %gold   = getelementptr inbounds i8, ptr %dpb, i32 %frm_sz_g
-  %gold_u = getelementptr inbounds i8, ptr %gold, i32 %y_sz
-  %gold_v = getelementptr inbounds i8, ptr %gold_u, i32 %uv_sz
-  %pay   = getelementptr inbounds i8, ptr %tu, i32 12
-  %psz64 = sub i64 %sz64, 12
-  %has4  = icmp uge i64 %psz64, 4
-  br i1 %has4, label %av2i_chk_mt, label %av2i_single
+  %y_sz64  = zext i32 %y_sz to i64
+  %uv_sz64 = zext i32 %uv_sz to i64
+  %fsz64   = zext i32 %frm_sz_g to i64
 
-av2i_chk_mt:
-  %m0 = load i8, ptr %pay, align 1
-  %is_mt = icmp eq i8 %m0, -2
-  br i1 %is_mt, label %av2i_mt, label %av2i_single
+  ; 4-slot O(1) DPB map (matches gst_ironav2.ll bit-for-bit)
+  %smap0 = load i32, ptr @wasm_av2_smap, align 4
+  %smap_z = icmp eq i32 %smap0, 0
+  %smap = select i1 %smap_z, i32 228, i32 %smap0
+  %s_last = and i32 %smap, 3
+  %s_g0   = lshr i32 %smap, 2
+  %s_gold = and i32 %s_g0, 3
+  %s_f0   = lshr i32 %smap, 4
+  %s_fut  = and i32 %s_f0, 3
+  %s_l0   = lshr i32 %smap, 6
+  %s_l2   = and i32 %s_l0, 3
 
-av2i_single:
-  %qrc_s = call i32 @av2_qt_decode_yuv420_frame_ref(ptr %pay, i64 %psz64, ptr %dpb, ptr %dpb_u, ptr %dpb_v, ptr %gold, ptr %gold_u, ptr %gold_v, i32 %w, i32 %h)
-  br label %av2i_copy
+  %off_last = mul i32 %s_last, %frm_sz_g
+  %off_gold = mul i32 %s_gold, %frm_sz_g
+  %off_fut  = mul i32 %s_fut,  %frm_sz_g
+  %off_l2   = mul i32 %s_l2,   %frm_sz_g
 
-av2i_mt:
-  %_mt_rc = call i32 @wasm_av2_dec_payload(ptr %pay, i64 %psz64, ptr %dpb, ptr %dpb_u, ptr %dpb_v, ptr %gold, ptr %gold_u, ptr %gold_v, i32 %w, i32 %h)
-  br label %av2i_copy
+  %ry_w   = getelementptr inbounds i8, ptr %dpb, i32 %off_last
+  %ru_w   = getelementptr inbounds i8, ptr %ry_w, i32 %y_sz
+  %rv_w   = getelementptr inbounds i8, ptr %ru_w, i32 %uv_sz
+  %gy_w   = getelementptr inbounds i8, ptr %dpb, i32 %off_gold
+  %gu_w   = getelementptr inbounds i8, ptr %gy_w, i32 %y_sz
+  %gv_w   = getelementptr inbounds i8, ptr %gu_w, i32 %uv_sz
+  %fy_w   = getelementptr inbounds i8, ptr %dpb, i32 %off_fut
+  %fu_w   = getelementptr inbounds i8, ptr %fy_w, i32 %y_sz
+  %fv_w   = getelementptr inbounds i8, ptr %fu_w, i32 %uv_sz
+  %l2y_w  = getelementptr inbounds i8, ptr %dpb, i32 %off_l2
+  %l2u_w  = getelementptr inbounds i8, ptr %l2y_w, i32 %y_sz
+  %l2v_w  = getelementptr inbounds i8, ptr %l2u_w, i32 %uv_sz
 
-av2i_copy:
-  %qrc = phi i32 [ %qrc_s, %av2i_single ], [ %_mt_rc, %av2i_mt ]
   %p_wfl8 = getelementptr inbounds i8, ptr %tu, i32 8
   %wfl8 = load i8, ptr %p_wfl8, align 1
   %wfl = zext i8 %wfl8 to i32
+  %w_se_b = and i32 %wfl, 32
+  %w_is_se = icmp ne i32 %w_se_b, 0
+  br i1 %w_is_se, label %av2i_show_existing, label %av2i_chk_sf
+
+av2i_show_existing:
+  ; SHOW_EXISTING_FRAME (flags & 0x20): O(1) DPB rotation
+  %wns_g = shl i32 %s_gold, 2
+  %wns_f = shl i32 %s_l2, 4
+  %wns_2 = shl i32 %s_last, 6
+  %wns0  = or i32 %s_fut, %wns_g
+  %wns1  = or i32 %wns0, %wns_f
+  %wns_m = or i32 %wns1, %wns_2
+  store i32 %wns_m, ptr @wasm_av2_smap, align 4
+  %wse_rf = and i32 %wfl, 4
+  %wse_ug = icmp ne i32 %wse_rf, 0
+  br i1 %wse_ug, label %av2i_se_gold, label %av2i_se_out
+av2i_se_gold:
+  call void @llvm.memcpy.p0.p0.i64(ptr %gy_w, ptr %fy_w, i64 %fsz64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr %ry_w, ptr %fy_w, i64 %fsz64, i1 false)
+  br label %av2i_se_out
+av2i_se_out:
+  call void @llvm.memcpy.p0.p0.i64(ptr %y_out, ptr %fy_w, i64 %y_sz64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr %u_out, ptr %fu_w, i64 %uv_sz64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr %v_out, ptr %fv_w, i64 %uv_sz64, i1 false)
+  ret i32 0
+
+av2i_chk_sf:
+  %w_sf_b = and i32 %wfl, 8
+  %w_is_sf = icmp ne i32 %w_sf_b, 0
+  br i1 %w_is_sf, label %av2i_superframe, label %av2i_single_frame
+
+av2i_superframe:
+  ; SUPERFRAME (flags & 0x08): [12-byte AV2I | u32 p2_len | P2 payload | B1 payload]
+  %p_p2l = getelementptr inbounds i8, ptr %tu, i32 12
+  %p2_len32 = load i32, ptr %p_p2l, align 1
+  %p2_len64 = zext i32 %p2_len32 to i64
+  %p2_end32 = add i32 16, %p2_len32
+  %p2_end64 = zext i32 %p2_end32 to i64
+  %p2_pay = getelementptr inbounds i8, ptr %tu, i32 16
+  %b1_pay = getelementptr inbounds i8, ptr %tu, i32 %p2_end32
+  %b1_len64 = sub i64 %sz64, %p2_end64
+  ; 1. Decode P2 into FUTURE slot reading prev=LAST, gold=GOLDEN, last2=LAST2
+  call void @av2_qt_set_dec_last2(ptr %l2y_w, ptr %l2u_w, ptr %l2v_w)
+  %rc_p2w = call i32 @wasm_av2_dec_payload_prev(ptr %p2_pay, i64 %p2_len64, ptr %fy_w, ptr %fu_w, ptr %fv_w, ptr %ry_w, ptr %ru_w, ptr %rv_w, ptr %gy_w, ptr %gu_w, ptr %gv_w, i32 %w, i32 %h)
+  call void @av2_qt_set_dec_last2(ptr null, ptr null, ptr null)
+  ; 2. Decode B1 directly into (y_out, u_out, v_out) reading prev=LAST, gold=FUTURE
+  %rc_b1w = call i32 @wasm_av2_dec_payload_prev(ptr %b1_pay, i64 %b1_len64, ptr %y_out, ptr %u_out, ptr %v_out, ptr %ry_w, ptr %ru_w, ptr %rv_w, ptr %fy_w, ptr %fu_w, ptr %fv_w, i32 %w, i32 %h)
+  ret i32 %rc_b1w
+
+av2i_single_frame:
+  %pay   = getelementptr inbounds i8, ptr %tu, i32 12
+  %psz64 = sub i64 %sz64, 12
+  %qrc = call i32 @wasm_av2_dec_payload_prev(ptr %pay, i64 %psz64, ptr %ry_w, ptr %ru_w, ptr %rv_w, ptr %ry_w, ptr %ru_w, ptr %rv_w, ptr %gy_w, ptr %gu_w, ptr %gv_w, i32 %w, i32 %h)
   %w_is_k = icmp eq i32 %wfl, 0
   %w_rf = and i32 %wfl, 4
   %w_has_rf = icmp ne i32 %w_rf, 0
   %w_upd_g = or i1 %w_is_k, %w_has_rf
   br i1 %w_upd_g, label %av2i_upd_gold, label %av2i_out
 av2i_upd_gold:
-  %fsz64 = zext i32 %frm_sz_g to i64
-  call void @llvm.memcpy.p0.p0.i64(ptr %gold, ptr %dpb, i64 %fsz64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr %gy_w, ptr %ry_w, i64 %fsz64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr %l2y_w, ptr %ry_w, i64 %fsz64, i1 false)
   br label %av2i_out
 av2i_out:
-  %y_sz64  = zext i32 %y_sz to i64
-  %uv_sz64 = zext i32 %uv_sz to i64
-  call void @llvm.memcpy.p0.p0.i64(ptr %y_out, ptr %dpb, i64 %y_sz64, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr %u_out, ptr %dpb_u, i64 %uv_sz64, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr %v_out, ptr %dpb_v, i64 %uv_sz64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr %y_out, ptr %ry_w, i64 %y_sz64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr %u_out, ptr %ru_w, i64 %uv_sz64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr %v_out, ptr %rv_w, i64 %uv_sz64, i1 false)
   ret i32 %qrc
 
 dec_avm:

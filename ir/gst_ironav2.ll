@@ -748,9 +748,11 @@ run_qt:
   %pay_cap = sub i64 %out_cap, 12
   %p_ethr = getelementptr inbounds %IronAv2GstEncCfg, ptr %st, i32 0, i32 0, i64 13
   %e_thr = load i32, ptr %p_ethr, align 4
-  ; 4-Layer Hierarchical QP: Key (qp-50), L0 (fc%16==0: qp-40), L1 (fc%8==0: qp-28), L2 (fc%4==0: qp-18), L3 P (qp+10)
+  ; 4-Layer Hierarchical QP: Key (qp-57, or qp-26 in low-bitrate mode skip_th>15)
   %is_key_q = icmp eq i32 %is_inter, 0
-  %qp_m70 = sub i32 %qp, 57
+  %k_lbr = icmp sgt i32 %skp_th, 15
+  %k_off = select i1 %k_lbr, i32 26, i32 57
+  %qp_m70 = sub i32 %qp, %k_off
   %qp_lt16 = icmp slt i32 %qp_m70, 16
   %qp_k = select i1 %qp_lt16, i32 16, i32 %qp_m70
   %fc_m16 = and i64 %fc, 15
@@ -891,18 +893,20 @@ entry:
   %fc_b1  = load i64, ptr %p_fc,   align 8
   %fc_p2  = add i64 %fc_b1, 1
 
-  ; P2 hierarchical QP: L0(16): qp-40, L1(8): qp-28, L2(4): qp-18, P2(2): qp-8
+  ; P2 hierarchical QP: standard qp-28; low-bitrate (skip_th>15) qp-14 so P2 can scale above q227
+  %sf_lbr = icmp sgt i32 %skp_th, 15
+  %p2_off = select i1 %sf_lbr, i32 14, i32 28
   %m16 = and i64 %fc_p2, 15
   %is_l0 = icmp eq i64 %m16, 0
   %m8  = and i64 %fc_p2, 7
   %is_l1 = icmp eq i64 %m8, 0
   %m4  = and i64 %fc_p2, 3
   %is_l2 = icmp eq i64 %m4, 0
-  %q_l0_0 = sub i32 %qp, 28
+  %q_l0_0 = sub i32 %qp, %p2_off
   %q_l0 = select i1 %is_l0, i32 %q_l0_0, i32 0
-  %q_l1_0 = sub i32 %qp, 28
-  %q_l2_0 = sub i32 %qp, 28
-  %q_p2_0 = sub i32 %qp, 28
+  %q_l1_0 = sub i32 %qp, %p2_off
+  %q_l2_0 = sub i32 %qp, %p2_off
+  %q_p2_0 = sub i32 %qp, %p2_off
   %qp_t1 = select i1 %is_l2, i32 %q_l2_0, i32 %q_p2_0
   %qp_t2 = select i1 %is_l1, i32 %q_l1_0, i32 %qp_t1
   %qp_p2_raw = select i1 %is_l0, i32 %q_l0_0, i32 %qp_t2
@@ -912,8 +916,9 @@ entry:
   %sp_p2_d = lshr i32 %sp_p2_q2, 11
   %sp_p2 = add i32 %sp_p2_d, 4
 
-  ; B1 non-reference bidirectional QP: qp - 3 (paired with SSE quarter-pel ME polish)
-  %qp_b1_0 = sub i32 %qp, 3
+  ; B1 non-reference bidirectional QP: qp - 3 (or qp in low-bitrate mode skip_th>15)
+  %b1_qoff = select i1 %sf_lbr, i32 0, i32 3
+  %qp_b1_0 = sub i32 %qp, %b1_qoff
   %qp_b1_gt = icmp sgt i32 %qp_b1_0, 255
   %qp_b1 = select i1 %qp_b1_gt, i32 255, i32 %qp_b1_0
   %sp_b1_q2 = mul i32 %qp_b1, %qp_b1

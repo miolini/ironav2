@@ -1975,3 +1975,16 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
     - **`500k` Mean (6 videos)**: **VMAF `10.84 -> 32.50` (`+21.66`, `3.0×`)**, **SSIM `0.7326 -> 0.7970` (`+0.0644`)**, **PSNR `25.15 -> 27.45 dB` (`+2.30 dB`)**
     - **`50k` Mean (6 videos, all `<= 49.9 kbps`)**: **SSIM `0.6760 -> 0.7007` (`+0.0247`)**, **PSNR `21.97 -> 24.34 dB` (`+2.37 dB`)**
   - Verified `make verify && make test` (77 `.ll` + 11 `.mlir` verified, 35/35 native tests PASS) and 18/18 WASM stream decode verification in `ironav2.wasm`.
+
+### M183 — Low-Bitrate GOP QP Hierarchy, `I0` AQ Cap, Base-AC RDOQ & Partition Discipline — **`500k` Mean VMAF `33.98` (`+1.48`, `SSIM 0.8009`, `PSNR 27.76 dB`), `50k` Mean `PSNR 24.81 dB` (`+0.47 dB`, `SSIM 0.7081`)**
+- **Date**: 2026-12-09
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`, `ir/gst_ironav2.ll`, `PROGRESS.md` (plus `ironav2.github.io`: `streams/*_{500k,50k}.mp4`, `app.js`, `index.html`)
+- **Summary**:
+  - **Balanced Low-Bitrate GOP QP Hierarchy (`ir/gst_ironav2.ll`)**: When `skip_th > 15` (leaving standard `<= 15` / `5000k` streams 100% bit-exact), adjusted `I0` (`qp - 26` vs `qp - 57`), `P2` (`qp - 14` vs `qp - 28`), and `B1` (`qp` vs `qp - 3`), stopping `I0` keyframes from consuming 30–46% of total stream bitrate and allowing `P2` to scale cleanly above `q=227`.
+  - **`I0` Keyframe AQ Cap & Partition Discipline (`ir/quadtree_codec.ll`)**: Clamped `@qt_sb_tpl_dq_idx` to `dq_idx >= 1` (`0.625×` qstep instead of `0.25×`) on `I0` when `skip_th > 15`, and raised `@qt_enc_i_node` split threshold by `+12` to prefer clean 32×32/16×16 intra blocks over fragmented 8×8/4×4 blocks at low bitrates.
+  - **Base-AC Low-Bitrate RDOQ (`ir/quadtree_codec.ll`)**: Extended `@qt_rdoq_opt_eob_8x8_scan` (when `@qt_enc_lowbr != 0`) to prune marginal `|q| == 1` AC coefficients (`bpos != 0`) across base 8×8/16×16/32×32 blocks with `1.45×` lambda (`32/22`), eliminating mosquito noise and freeing bits for higher resolutions (`512×288` / `640×360` at `50k`, `1920×1080` on `night_city 500k`).
+  - **Verified Perceptual Results (6 demo videos)**:
+    - **`500k` Mean**: **VMAF `32.50 -> 33.98` (`+1.48`, `3.13×` vs original `10.84`)**, **SSIM `0.7970 -> 0.8009`**, **PSNR `27.45 -> 27.76 dB` (`+0.31 dB`)** (`stones` hit `VMAF 59.79`, `street` `39.18`, `night_city` `25.91` at `1080p30`).
+    - **`50k` Mean (all `<= 49.9 kbps`)**: **SSIM `0.7007 -> 0.7081` (`+0.0074`)**, **PSNR `24.34 -> 24.81 dB` (`+0.47 dB`, `+2.84 dB` vs original `21.97 dB`)** (now `512×288` and `640×360`).
+  - Verified `make verify && make test` (77 `.ll` + 11 `.mlir` verified, 35/35 native tests PASS) and 18/18 WASM stream decode verification in `ironav2.wasm`.

@@ -48,6 +48,7 @@
 @qt_dec_last2_y = internal global ptr null, align 8
 @qt_dec_last2_u = internal global ptr null, align 8
 @qt_dec_last2_v = internal global ptr null, align 8
+@qt_enc_lowbr  = internal global i32 0, align 4
 
 define void @av2_qt_set_enc_last2(ptr %ly, ptr %lu, ptr %lv) {
 entry:
@@ -1909,9 +1910,12 @@ entry:
 define internal void @qt_rdoq_opt_eob_8x8_scan(
     ptr %c_raw, ptr %q_buf, i32 %c_stride, i32 %q_stride, i32 %dc_q, i32 %ac_q, ptr %scan) {
 entry:
+  %lbr_v = load i32, ptr @qt_enc_lowbr, align 4
+  %lbr_on = icmp ne i32 %lbr_v, 0
+  %lam_mul = select i1 %lbr_on, i64 32, i64 22
   %ac64 = sext i32 %ac_q to i64
   %ac2 = mul i64 %ac64, %ac64
-  %ac2_14 = mul i64 %ac2, 22
+  %ac2_14 = mul i64 %ac2, %lam_mul
   %lam16 = ashr i64 %ac2_14, 12
   %lam_ok = icmp sgt i64 %lam16, 0
   br i1 %lam_ok, label %find_eob, label %done
@@ -1978,7 +1982,10 @@ bk_nz:
   %aq = call i32 @qt_abs(i32 %qv)
   %is1 = icmp eq i32 %aq, 1
   %is_hf = icmp eq i32 %dc_q, %ac_q
-  %try_z1 = and i1 %is1, %is_hf
+  %is_ac_nz = xor i1 %is_dc, true
+  %lbr_ac = and i1 %lbr_on, %is_ac_nz
+  %allow_z1 = or i1 %is_hf, %lbr_ac
+  %try_z1 = and i1 %is1, %allow_z1
   %thr1 = mul i64 %lam16, 48
   %prune1 = icmp slt i64 %dd_nz, %thr1
   %do_z1 = and i1 %try_z1, %prune1
@@ -9178,7 +9185,11 @@ decide_split:
   %i_th8  = add i32 %i_sp2, 20
   %i_th_0 = select i1 %i_is32, i32 %i_th32, i32 %split_th
   %i_th_a = select i1 %i_is16, i32 %i_th16, i32 %i_th_0
-  %i_eff_th = select i1 %i_is8, i32 %i_th8, i32 %i_th_a
+  %i_eff_th0 = select i1 %i_is8, i32 %i_th8, i32 %i_th_a
+  %i_lbr_v = load i32, ptr @qt_enc_lowbr, align 4
+  %i_lbr_on = icmp ne i32 %i_lbr_v, 0
+  %i_eff_hi = add i32 %i_eff_th0, 12
+  %i_eff_th = select i1 %i_lbr_on, i32 %i_eff_hi, i32 %i_eff_th0
   %do_sp_mad = icmp sgt i32 %mad, %i_eff_th
   ; Force-split partial-edge blocks (e.g. 64x56 at 1080p, 64x48 at 4K) so they never fall into 4x4 %coarse
   %ie_gt8 = icmp sgt i32 %sz, 8
@@ -12281,7 +12292,14 @@ xl:
   %dq_en   = and i1 %dq_e0, %dq_qok
   br i1 %dq_en, label %do_dq, label %got_q
 do_dq:
-  %di = call i32 @qt_sb_tpl_dq_idx(ptr %src, ptr %prev, ptr %gold, i32 %w, i32 %h, i32 %y0_off, i32 %x, i32 %y, i32 %root_sz, i32 %is_inter)
+  %di0 = call i32 @qt_sb_tpl_dq_idx(ptr %src, ptr %prev, ptr %gold, i32 %w, i32 %h, i32 %y0_off, i32 %x, i32 %y, i32 %root_sz, i32 %is_inter)
+  ; In low-bitrate mode (skip_th > 15), cap I0 keyframe AQ at dq_idx >= 1 (0.625x instead of 0.25x)
+  %dq_is_i = icmp eq i32 %is_inter, 0
+  %dq_lbr  = icmp sgt i32 %skip_th, 15
+  %dq_di0  = icmp eq i32 %di0, 0
+  %dq_cap0 = and i1 %dq_is_i, %dq_lbr
+  %dq_cap  = and i1 %dq_cap0, %dq_di0
+  %di = select i1 %dq_cap, i32 1, i32 %di0
   %p_dqc = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 33, i32 0
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 %di, ptr %p_dqc, i32 3)
   %sb_qs0 = call i32 @qt_dq_scale_qstep(i32 %qstep, i32 %di, i32 %is_inter)
@@ -12485,6 +12503,9 @@ entry:
   %ctx = alloca %Av2FrameContext, align 8
   %bank = alloca %QtCdfBank, align 4
   %enc = alloca %Av2MsacEnc, align 8
+  %lbr_flag_b = icmp sgt i32 %skip_th, 15
+  %lbr_flag = zext i1 %lbr_flag_b to i32
+  store i32 %lbr_flag, ptr @qt_enc_lowbr, align 4
 
   %is_p_bit = and i32 %is_inter, 1
   %is_p = icmp ne i32 %is_p_bit, 0

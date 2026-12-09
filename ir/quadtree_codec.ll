@@ -10118,7 +10118,11 @@ decide_skip:
   %p_pm = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 1, i32 %depth
   %can_split = icmp sgt i32 %sz, 4
   %nsyms = select i1 %can_split, i32 5, i32 1
-  %sk_0_base = call i32 @qt_min(i32 %skip_th, i32 2)
+  %sk_hi = icmp sgt i32 %skip_th, 11
+  %sk_ex = sub i32 %skip_th, 11
+  %sk_ex_h = lshr i32 %sk_ex, 1
+  %sk_hi_v = add i32 %sk_ex_h, 2
+  %sk_0_lo = call i32 @qt_min(i32 %skip_th, i32 2)
   %am_d = call i32 @qt_abs(i32 %mean_d)
   %sk_p2 = icmp sge i32 %dt, 0
   %sk_64 = icmp eq i32 %sz, 64
@@ -10127,7 +10131,8 @@ decide_skip:
   %sk_d1 = and i1 %sk_p2, %sk_64
   %sk_d2 = and i1 %sk_lu, %sk_dc
   %sk_drift = and i1 %sk_d1, %sk_d2
-  %sk_0 = select i1 %sk_drift, i32 1, i32 %sk_0_base
+  %sk_0_std = select i1 %sk_drift, i32 1, i32 %sk_0_lo
+  %sk_0 = select i1 %sk_hi, i32 %sk_hi_v, i32 %sk_0_std
   %do_skip = icmp sle i32 %sad_avg, %sk_0
   br i1 %do_skip, label %emit_skip, label %chk_split
 
@@ -10208,7 +10213,9 @@ me_done:
   %mc_cnt_ok = icmp sgt i32 %mc_cnt0, 0
   %mc_cnt = select i1 %mc_cnt_ok, i32 %mc_cnt0, i32 1
   %sad_mc_avg = sdiv i32 %sad_mc, %mc_cnt
-  %mc_skip = icmp sle i32 %sad_mc_avg, 1
+  %mc_sk_hi = add i32 %sk_ex, 1
+  %mc_sk_th = select i1 %sk_hi, i32 %mc_sk_hi, i32 1
+  %mc_skip = icmp sle i32 %sad_mc_avg, %mc_sk_th
   br i1 %mc_skip, label %emit_mc_pure, label %chk_mc_sp
 
 chk_mc_sp:

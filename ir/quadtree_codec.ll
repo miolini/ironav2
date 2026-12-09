@@ -9179,7 +9179,24 @@ decide_split:
   %i_th_0 = select i1 %i_is32, i32 %i_th32, i32 %split_th
   %i_th_a = select i1 %i_is16, i32 %i_th16, i32 %i_th_0
   %i_eff_th = select i1 %i_is8, i32 %i_th8, i32 %i_th_a
-  %do_sp = icmp sgt i32 %mad, %i_eff_th
+  %do_sp_mad = icmp sgt i32 %mad, %i_eff_th
+  ; Force-split partial-edge blocks (e.g. 64x56 at 1080p, 64x48 at 4K) so they never fall into 4x4 %coarse
+  %ie_gt8 = icmp sgt i32 %sz, 8
+  %ie_ge32 = icmp sge i32 %sz, 32
+  %ie_hsz = lshr i32 %sz, 1
+  %ie_w_eq = icmp eq i32 %bw, %sz
+  %ie_h_eq = icmp eq i32 %bh, %sz
+  %ie_w_hf = icmp eq i32 %bw, %ie_hsz
+  %ie_h_hf = icmp eq i32 %bh, %ie_hsz
+  %ie_sq = and i1 %ie_w_eq, %ie_h_eq
+  %ie_rh = and i1 %ie_w_eq, %ie_h_hf
+  %ie_rv = and i1 %ie_w_hf, %ie_h_eq
+  %ie_rc0 = or i1 %ie_rh, %ie_rv
+  %ie_rc = and i1 %ie_ge32, %ie_rc0
+  %ie_ok = or i1 %ie_sq, %ie_rc
+  %ie_bad = xor i1 %ie_ok, true
+  %ie_force = and i1 %ie_gt8, %ie_bad
+  %do_sp = or i1 %do_sp_mad, %ie_force
   %p_sp = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 0, i32 %depth
   br i1 %do_sp, label %emit_split, label %emit_nosplit
 
@@ -10078,6 +10095,7 @@ dy:
   %j = phi i32 [ 0, %calc_diff ], [ %jn, %dy_e ]
   %sum_y = phi i32 [ 0, %calc_diff ], [ %sum_x, %dy_e ]
   %sad_y = phi i32 [ 0, %calc_diff ], [ %sad_x, %dy_e ]
+  %max_y = phi i32 [ 0, %calc_diff ], [ %max_x, %dy_e ]
   %cnt_y = phi i32 [ 0, %calc_diff ], [ %cnt_x, %dy_e ]
   %yy = add i32 %y, %j
   %pyy = add i32 %yy, %y0_off
@@ -10090,6 +10108,7 @@ dx:
   %i = phi i32 [ 0, %dy ], [ %in, %dx ]
   %sum_c = phi i32 [ %sum_y, %dy ], [ %sum_x, %dx ]
   %sad_c = phi i32 [ %sad_y, %dy ], [ %sad_x, %dx ]
+  %max_c = phi i32 [ %max_y, %dy ], [ %max_x, %dx ]
   %cnt_c = phi i32 [ %cnt_y, %dy ], [ %cnt_x, %dx ]
   %idx = add i32 %base, %i
   %pidx = add i32 %pbase, %i
@@ -10103,6 +10122,8 @@ dx:
   %adf = call i32 @qt_abs(i32 %df)
   %sum_x = add i32 %sum_c, %df
   %sad_x = add i32 %sad_c, %adf
+  %is_gt_mx = icmp sgt i32 %adf, %max_c
+  %max_x = select i1 %is_gt_mx, i32 %adf, i32 %max_c
   %cnt_x = add i32 %cnt_c, 1
   %in = add i32 %i, %step
   %xc = icmp slt i32 %in, %bw
@@ -10118,8 +10139,9 @@ decide_skip:
   %p_pm = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 1, i32 %depth
   %can_split = icmp sgt i32 %sz, 4
   %nsyms = select i1 %can_split, i32 5, i32 1
-  %sk_hi = icmp sgt i32 %skip_th, 11
-  %sk_ex = sub i32 %skip_th, 11
+  %sk_hi = icmp sgt i32 %skip_th, 15
+  %sk_hi_not = xor i1 %sk_hi, true
+  %sk_ex = sub i32 %skip_th, 15
   %sk_ex_h = lshr i32 %sk_ex, 1
   %sk_hi_v = add i32 %sk_ex_h, 2
   %sk_0_lo = call i32 @qt_min(i32 %skip_th, i32 2)
@@ -10133,7 +10155,12 @@ decide_skip:
   %sk_drift = and i1 %sk_d1, %sk_d2
   %sk_0_std = select i1 %sk_drift, i32 1, i32 %sk_0_lo
   %sk_0 = select i1 %sk_hi, i32 %sk_hi_v, i32 %sk_0_std
-  %do_skip = icmp sle i32 %sad_avg, %sk_0
+  %do_skip_sad = icmp sle i32 %sad_avg, %sk_0
+  ; Prevent emit_skip from freezing isolated bright chroma dots or dark streaks
+  %mx_lim = select i1 %sk_lu, i32 24, i32 16
+  %mx_ok = icmp slt i32 %max_x, %mx_lim
+  %skip_guard = or i1 %sk_hi, %mx_ok
+  %do_skip = and i1 %do_skip_sad, %skip_guard
   br i1 %do_skip, label %emit_skip, label %chk_split
 
 emit_skip:
@@ -10147,6 +10174,25 @@ st_sk_go:
   ret void
 
 chk_split:
+  ; Force-split partial-edge blocks (e.g. 64x56 at 1080p, 64x48 at 4K) so they never fall into 4x4 %coarse
+  %pe_gt8 = icmp sgt i32 %sz, 8
+  %pe_ge32 = icmp sge i32 %sz, 32
+  %pe_hsz = lshr i32 %sz, 1
+  %pe_w_eq = icmp eq i32 %bw, %sz
+  %pe_h_eq = icmp eq i32 %bh, %sz
+  %pe_w_hf = icmp eq i32 %bw, %pe_hsz
+  %pe_h_hf = icmp eq i32 %bh, %pe_hsz
+  %pe_sq = and i1 %pe_w_eq, %pe_h_eq
+  %pe_rh = and i1 %pe_w_eq, %pe_h_hf
+  %pe_rv = and i1 %pe_w_hf, %pe_h_eq
+  %pe_rc0 = or i1 %pe_rh, %pe_rv
+  %pe_rc = and i1 %pe_ge32, %pe_rc0
+  %pe_ok = or i1 %pe_sq, %pe_rc
+  %pe_bad = xor i1 %pe_ok, true
+  %pe_force = and i1 %pe_gt8, %pe_bad
+  br i1 %pe_force, label %emit_split, label %chk_split_go
+
+chk_split_go:
   br i1 %can_split, label %chk_me_first, label %emit_leaf
 
 chk_me_first:
@@ -10215,7 +10261,9 @@ me_done:
   %sad_mc_avg = sdiv i32 %sad_mc, %mc_cnt
   %mc_sk_hi = add i32 %sk_ex, 1
   %mc_sk_th = select i1 %sk_hi, i32 %mc_sk_hi, i32 1
-  %mc_skip = icmp sle i32 %sad_mc_avg, %mc_sk_th
+  %mc_skip0 = icmp sle i32 %sad_mc_avg, %mc_sk_th
+  %mc_skip_ch_ok = or i1 %sk_lu, %skip_guard
+  %mc_skip = and i1 %mc_skip0, %mc_skip_ch_ok
   br i1 %mc_skip, label %emit_mc_pure, label %chk_mc_sp
 
 chk_mc_sp:
@@ -10233,8 +10281,20 @@ chk_mc_sp:
   %p_th8  = add i32 %p_sp2, 12
   %p_th_0 = select i1 %p_is64, i32 %p_th32, i32 %p_th32
   %p_th_a = select i1 %p_is16, i32 %p_th16, i32 %p_th_0
-  %p_eff_th = select i1 %p_is8, i32 %p_th8, i32 %p_th_a
-  %do_sp_mc = icmp sgt i32 %sad_mc_avg, %p_eff_th
+  %p_eff_th0 = select i1 %p_is8, i32 %p_th8, i32 %p_th_a
+  ; Chroma has ~4x narrower dynamic range than luma: tighten chroma split threshold when skip_th <= 11
+  %p_ch_th0 = lshr i32 %p_eff_th0, 2
+  %p_ch_lt3 = icmp slt i32 %p_ch_th0, 3
+  %p_ch_th = select i1 %p_ch_lt3, i32 3, i32 %p_ch_th0
+  %use_ch_th = and i1 %is_ch_me, %sk_hi_not
+  %p_eff_th = select i1 %use_ch_th, i32 %p_ch_th, i32 %p_eff_th0
+  %do_sp_mc0 = icmp sgt i32 %sad_mc_avg, %p_eff_th
+  ; Also split 32x32/16x16 chroma blocks that have a localized high-contrast chroma edge (max_x >= 16)
+  %ch_big_mx = icmp sge i32 %max_x, 16
+  %ch_gt8 = icmp sgt i32 %sz, 8
+  %ch_sp1 = and i1 %use_ch_th, %ch_big_mx
+  %ch_sp2 = and i1 %ch_sp1, %ch_gt8
+  %do_sp_mc = or i1 %do_sp_mc0, %ch_sp2
   br i1 %do_sp_mc, label %chk_sp8_mc, label %chk_rd_rect
 
 chk_rd_rect:

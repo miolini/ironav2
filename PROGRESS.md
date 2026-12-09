@@ -1988,3 +1988,16 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
     - **`500k` Mean**: **VMAF `32.50 -> 33.98` (`+1.48`, `3.13×` vs original `10.84`)**, **SSIM `0.7970 -> 0.8009`**, **PSNR `27.45 -> 27.76 dB` (`+0.31 dB`)** (`stones` hit `VMAF 59.79`, `street` `39.18`, `night_city` `25.91` at `1080p30`).
     - **`50k` Mean (all `<= 49.9 kbps`)**: **SSIM `0.7007 -> 0.7081` (`+0.0074`)**, **PSNR `24.34 -> 24.81 dB` (`+0.47 dB`, `+2.84 dB` vs original `21.97 dB`)** (now `512×288` and `640×360`).
   - Verified `make verify && make test` (77 `.ll` + 11 `.mlir` verified, 35/35 native tests PASS) and 18/18 WASM stream decode verification in `ironav2.wasm`.
+
+### M184 — Temporal- & Chroma-Aware Per-Tile RDOQ, Rate-Aware MV Lambda, `4×4` AC Deadzone & `B1`/Chroma MC-Pure Boost — **`500k` Mean VMAF `35.55` (`+1.57`, 6/6 Videos Improved, `3.28×` vs Original `10.84`)**
+- **Date**: 2026-12-09
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`, `PROGRESS.md` (plus `ironav2.github.io`: `streams/*_{500k,50k}.mp4`, `app.js`, `index.html`)
+- **Summary**:
+  - **Thread-Private Temporal/Chroma-Aware RDOQ (`ir/quadtree_codec.ll`)**: Added field 38 (`rdoq_mul`) to `%QtCdfBank` (per-tile stack alloca, 100% thread-safe and portable across all 7 targets + WASM) set in `@qt_enc_plane` when `skip_th > 15`: `I0` luma `24`, `P2` luma `28`, `B1` non-reference luma `44` (`2.0×`), chroma `56` (`2.55×`), while keeping `skip_th <= 15` (`5000k`) at `22` (100% bit-exact).
+  - **`4×4` Low-Bitrate AC Deadzone Pruning (`do_tx:`)**: Zeroed marginal `|q| == 1` AC coefficients (`i=1..15`, `|c| < 0.75 * q4_ac`) when `rdoq_mul > 22` to suppress 4×4 ringing.
+  - **Rate-Aware MV Lambda & Partition Penalties (`@qt_enc_p_node`)**: In low-bitrate mode (`skip_th > 15`), raised `lam_mv` to `clamp(qstep >> 7, 1, 14)` (from `clamp(qstep >> 8, 1, 6)`), scaled `eval_rd_rect` / `eval_rd_sp4` MV split penalties by `1.5×` (`3072` / `6912`), and boosted zero-residual MC (`emit_mc_pure`) threshold by `+2` on non-reference `B1` luma and `+3` on chroma.
+  - **Verified Perceptual Results (6 demo videos, 6/6 improved on `500k`)**:
+    - **`500k` Mean**: **VMAF `33.98 -> 35.55` (`+1.57`, `3.28×` vs original `10.84`)**, **SSIM `0.8009 -> 0.8027` (`+0.0019`)** (`stones` `62.04` at `1080p24`, `street` `40.31`, `dogs` `36.62`, `horse` `33.85`, `night_city` `27.14` at `1080p30`, `water` `13.35`).
+    - **`50k` Mean (all `<= 49.9 kbps`)**: **VMAF `0.39 -> 0.54` (`+0.15`)**, **SSIM `0.7081 -> 0.7089`**, **PSNR `24.81 -> 24.82 dB`**.
+  - Verified `make verify && make test` (77 `.ll` + 11 `.mlir` verified, 35/35 native tests PASS) and 18/18 WASM stream decode verification in `ironav2.wasm`.

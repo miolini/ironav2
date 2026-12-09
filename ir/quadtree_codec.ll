@@ -39,7 +39,7 @@
 ;  17: %Av2Txb8Cdfs txb_hf_cdf (dedicated 8x8 context-adaptive Level-Map TXB for sparse HR band)
 ;  18: [9 x i16] mv_class_r1_cdf (dedicated 8-ary AV2 MV_CLASS for ref1 delta MVs)
 ;  19: %Av2Txb8Cdfs txb_vb_cdf (dedicated 8x8 context-adaptive Level-Map TXB for VB band)
-%QtCdfBank = type { [7 x [3 x i16]], [7 x [7 x i16]], [3 x i16], [3 x i16], [3 x i16], [5 x [3 x i16]], [3 x i16], [16 x i16], [2 x [3 x i16]], %Av2TxbCdfs, [3 x [4 x i16]], [5 x i16], [5 x i16], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [9 x i16], %Av2Txb8Cdfs, [9 x i16], %Av2Txb8Cdfs, [2 x [9 x i16]], [4 x [3 x i16]], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [3 x i16], [3 x i16], [3 x i16], [9 x i16], [3 x i16], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [5 x i16], [10 x i16], [10 x i16], [3 x i16], [3 x [6 x i16]] }
+%QtCdfBank = type { [7 x [3 x i16]], [7 x [7 x i16]], [3 x i16], [3 x i16], [3 x i16], [5 x [3 x i16]], [3 x i16], [16 x i16], [2 x [3 x i16]], %Av2TxbCdfs, [3 x [4 x i16]], [5 x i16], [5 x i16], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [9 x i16], %Av2Txb8Cdfs, [9 x i16], %Av2Txb8Cdfs, [2 x [9 x i16]], [4 x [3 x i16]], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [3 x i16], [3 x i16], [3 x i16], [9 x i16], [3 x i16], %Av2Txb8Cdfs, %Av2Txb8Cdfs, %Av2Txb8Cdfs, [5 x i16], [10 x i16], [10 x i16], [3 x i16], [3 x [6 x i16]], i32 }
 
 ; AV2 3rd-Reference (LAST2 = P[t-4]) per-plane pointers for P2 frames (dt == 3)
 @qt_enc_last2_y = internal global ptr null, align 8
@@ -1901,18 +1901,17 @@ entry:
 }
 
 define internal void @qt_rdoq_opt_eob_8x8(
-    ptr %c_raw, ptr %q_buf, i32 %c_stride, i32 %q_stride, i32 %dc_q, i32 %ac_q) {
+    ptr %c_raw, ptr %q_buf, i32 %c_stride, i32 %q_stride, i32 %dc_q, i32 %ac_q, i32 %rdoq_mul) {
 entry:
-  call void @qt_rdoq_opt_eob_8x8_scan(ptr %c_raw, ptr %q_buf, i32 %c_stride, i32 %q_stride, i32 %dc_q, i32 %ac_q, ptr @qt_scan_8x8)
+  call void @qt_rdoq_opt_eob_8x8_scan(ptr %c_raw, ptr %q_buf, i32 %c_stride, i32 %q_stride, i32 %dc_q, i32 %ac_q, ptr @qt_scan_8x8, i32 %rdoq_mul)
   ret void
 }
 
 define internal void @qt_rdoq_opt_eob_8x8_scan(
-    ptr %c_raw, ptr %q_buf, i32 %c_stride, i32 %q_stride, i32 %dc_q, i32 %ac_q, ptr %scan) {
+    ptr %c_raw, ptr %q_buf, i32 %c_stride, i32 %q_stride, i32 %dc_q, i32 %ac_q, ptr %scan, i32 %rdoq_mul) {
 entry:
-  %lbr_v = load i32, ptr @qt_enc_lowbr, align 4
-  %lbr_on = icmp ne i32 %lbr_v, 0
-  %lam_mul = select i1 %lbr_on, i64 32, i64 22
+  %lbr_on = icmp sgt i32 %rdoq_mul, 22
+  %lam_mul = sext i32 %rdoq_mul to i64
   %ac64 = sext i32 %ac_q to i64
   %ac2 = mul i64 %ac64, %ac64
   %ac2_14 = mul i64 %ac2, %lam_mul
@@ -2091,6 +2090,10 @@ entry:
   %qcoeff  = alloca [16 x i32], align 16
   %dqcoeff = alloca [16 x i32], align 16
   %inv_res = alloca [16 x i32], align 16
+  %p_rmul  = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 38
+  %rmul_0  = load i32, ptr %p_rmul, align 4
+  %rmul_ok = icmp sge i32 %rmul_0, 22
+  %rmul    = select i1 %rmul_ok, i32 %rmul_0, i32 22
   %is4w = icmp eq i32 %bw, 4
   %is4h = icmp eq i32 %bh, 4
   %is44 = and i1 %is4w, %is4h
@@ -2318,13 +2321,13 @@ p64ye:
   %p64yc = icmp slt i32 %p64jn, 8
   br i1 %p64yc, label %p64y, label %rdoq64_go
 rdoq64_go:
-  call void @qt_rdoq_opt_eob_8x8(ptr %c64, ptr %q64_8, i32 16, i32 8, i32 %dc64, i32 %q64_ac)
+  call void @qt_rdoq_opt_eob_8x8(ptr %c64, ptr %q64_8, i32 16, i32 8, i32 %dc64, i32 %q64_ac, i32 %rmul)
   %c64_hr_p = getelementptr inbounds [256 x i32], ptr %c64, i32 0, i32 8
   %c64_vb_p = getelementptr inbounds [256 x i32], ptr %c64, i32 0, i32 128
   %c64_br_p = getelementptr inbounds [256 x i32], ptr %c64, i32 0, i32 136
-  call void @qt_rdoq_opt_eob_8x8(ptr %c64_hr_p, ptr %q64_hr, i32 16, i32 8, i32 %q64_hf2, i32 %q64_hf2)
-  call void @qt_rdoq_opt_eob_8x8(ptr %c64_vb_p, ptr %q64_vb, i32 16, i32 8, i32 %q64_hf2, i32 %q64_hf2)
-  call void @qt_rdoq_opt_eob_8x8(ptr %c64_br_p, ptr %q64_br, i32 16, i32 8, i32 %q64_hf2, i32 %q64_hf2)
+  call void @qt_rdoq_opt_eob_8x8(ptr %c64_hr_p, ptr %q64_hr, i32 16, i32 8, i32 %q64_hf2, i32 %q64_hf2, i32 %rmul)
+  call void @qt_rdoq_opt_eob_8x8(ptr %c64_vb_p, ptr %q64_vb, i32 16, i32 8, i32 %q64_hf2, i32 %q64_hf2, i32 %rmul)
+  call void @qt_rdoq_opt_eob_8x8(ptr %c64_br_p, ptr %q64_br, i32 16, i32 8, i32 %q64_hf2, i32 %q64_hf2, i32 %rmul)
   br label %s64_y
 s64_y:
   %s64j = phi i32 [ 0, %rdoq64_go ], [ %s64jn, %s64_ye ]
@@ -2801,7 +2804,7 @@ h32ye:
   %h32yc = icmp slt i32 %h32jn, 8
   br i1 %h32yc, label %h32y, label %rdoq32_go
 rdoq32_go:
-  call void @qt_rdoq_opt_eob_8x8_scan(ptr %c32, ptr %q32_8, i32 32, i32 8, i32 %dc32, i32 %q32_ac, ptr @qt_col_scan_8x8)
+  call void @qt_rdoq_opt_eob_8x8_scan(ptr %c32, ptr %q32_8, i32 32, i32 8, i32 %dc32, i32 %q32_ac, ptr @qt_col_scan_8x8, i32 %rmul)
   %c32_hr_p  = getelementptr inbounds [1024 x i32], ptr %c32, i32 0, i32 8
   %c32_vb_p  = getelementptr inbounds [1024 x i32], ptr %c32, i32 0, i32 256
   %c32_br_p  = getelementptr inbounds [1024 x i32], ptr %c32, i32 0, i32 264
@@ -2809,13 +2812,13 @@ rdoq32_go:
   %c32_vb2_p = getelementptr inbounds [1024 x i32], ptr %c32, i32 0, i32 512
   %c32_mr2_p = getelementptr inbounds [1024 x i32], ptr %c32, i32 0, i32 272
   %c32_mb2_p = getelementptr inbounds [1024 x i32], ptr %c32, i32 0, i32 520
-  call void @qt_rdoq_opt_eob_8x8(ptr %c32_hr_p,  ptr %q32_hr,  i32 32, i32 8, i32 %q32_hf2, i32 %q32_hf2)
-  call void @qt_rdoq_opt_eob_8x8_scan(ptr %c32_vb_p,  ptr %q32_vb,  i32 32, i32 8, i32 %q32_hf2, i32 %q32_hf2, ptr @qt_col_scan_8x8)
-  call void @qt_rdoq_opt_eob_8x8(ptr %c32_br_p,  ptr %q32_br,  i32 32, i32 8, i32 %q32_hf2, i32 %q32_hf2)
-  call void @qt_rdoq_opt_eob_8x8(ptr %c32_hr2_p, ptr %q32_hr2, i32 32, i32 8, i32 %q32_hf3, i32 %q32_hf3)
-  call void @qt_rdoq_opt_eob_8x8(ptr %c32_vb2_p, ptr %q32_vb2, i32 32, i32 8, i32 %q32_hf3, i32 %q32_hf3)
-  call void @qt_rdoq_opt_eob_8x8(ptr %c32_mr2_p, ptr %q32_mr2, i32 32, i32 8, i32 %q32_hf3, i32 %q32_hf3)
-  call void @qt_rdoq_opt_eob_8x8(ptr %c32_mb2_p, ptr %q32_mb2, i32 32, i32 8, i32 %q32_hf3, i32 %q32_hf3)
+  call void @qt_rdoq_opt_eob_8x8(ptr %c32_hr_p,  ptr %q32_hr,  i32 32, i32 8, i32 %q32_hf2, i32 %q32_hf2, i32 %rmul)
+  call void @qt_rdoq_opt_eob_8x8_scan(ptr %c32_vb_p,  ptr %q32_vb,  i32 32, i32 8, i32 %q32_hf2, i32 %q32_hf2, ptr @qt_col_scan_8x8, i32 %rmul)
+  call void @qt_rdoq_opt_eob_8x8(ptr %c32_br_p,  ptr %q32_br,  i32 32, i32 8, i32 %q32_hf2, i32 %q32_hf2, i32 %rmul)
+  call void @qt_rdoq_opt_eob_8x8(ptr %c32_hr2_p, ptr %q32_hr2, i32 32, i32 8, i32 %q32_hf3, i32 %q32_hf3, i32 %rmul)
+  call void @qt_rdoq_opt_eob_8x8(ptr %c32_vb2_p, ptr %q32_vb2, i32 32, i32 8, i32 %q32_hf3, i32 %q32_hf3, i32 %rmul)
+  call void @qt_rdoq_opt_eob_8x8(ptr %c32_mr2_p, ptr %q32_mr2, i32 32, i32 8, i32 %q32_hf3, i32 %q32_hf3, i32 %rmul)
+  call void @qt_rdoq_opt_eob_8x8(ptr %c32_mb2_p, ptr %q32_mb2, i32 32, i32 8, i32 %q32_hf3, i32 %q32_hf3, i32 %rmul)
   br label %r32_hsync_y
 r32_hsync_y:
   %rh32j = phi i32 [ 0, %rdoq32_go ], [ %rh32jn, %r32_hsync_ye ]
@@ -3138,7 +3141,7 @@ tx16_rdo_next:
 tx16_rdo_done:
   %best_tx16 = phi i32 [ 0, %e16_tx ], [ %t16_bn, %tx16_rdo_next ]
   call void @av2_quantize16x16(ptr %c16, ptr %q16, i32 %dc16, i32 %q16_ac)
-  call void @qt_rdoq_opt_eob_8x8(ptr %c16, ptr %q16, i32 16, i32 16, i32 %dc16, i32 %q16_ac)
+  call void @qt_rdoq_opt_eob_8x8(ptr %c16, ptr %q16, i32 16, i32 16, i32 %dc16, i32 %q16_ac, i32 %rmul)
   ; Keep 8x8 top-left + HR(0..3,8..11) + VB(8..11,0..3) = 96 coeffs of 16x16 TX!
   br label %z16_l
 z16_l:
@@ -3255,8 +3258,8 @@ p16_hf2_ye:
 p16_rdoq_hf:
   %c16_hr_p = getelementptr inbounds [256 x i32], ptr %c16, i32 0, i32 8
   %c16_vb_p = getelementptr inbounds [256 x i32], ptr %c16, i32 0, i32 128
-  call void @qt_rdoq_opt_eob_8x8(ptr %c16_hr_p, ptr %q16_hr, i32 16, i32 8, i32 %q16_hf2, i32 %q16_hf2)
-  call void @qt_rdoq_opt_eob_8x8_scan(ptr %c16_vb_p, ptr %q16_vb, i32 16, i32 8, i32 %q16_hf2, i32 %q16_hf2, ptr @qt_col_scan_8x8)
+  call void @qt_rdoq_opt_eob_8x8(ptr %c16_hr_p, ptr %q16_hr, i32 16, i32 8, i32 %q16_hf2, i32 %q16_hf2, i32 %rmul)
+  call void @qt_rdoq_opt_eob_8x8_scan(ptr %c16_vb_p, ptr %q16_vb, i32 16, i32 8, i32 %q16_hf2, i32 %q16_hf2, ptr @qt_col_scan_8x8, i32 %rmul)
   br label %p16_hs_y
 p16_hs_y:
   %hs16j = phi i32 [ 0, %p16_rdoq_hf ], [ %hs16jn, %p16_hs_ye ]
@@ -3410,7 +3413,7 @@ e8_tx:
   %dc_qs = select i1 %dc_qs_lt, i32 8, i32 %dc_qs_0
   call void @av2_fdct8x8(ptr %r8, ptr %c8)
   call void @av2_quantize8x8(ptr %c8, ptr %q8, i32 %dc_qs, i32 %q8_ac)
-  call void @qt_rdoq_opt_eob_8x8(ptr %c8, ptr %q8, i32 8, i32 8, i32 %dc_qs, i32 %q8_ac)
+  call void @qt_rdoq_opt_eob_8x8(ptr %c8, ptr %q8, i32 8, i32 8, i32 %dc_qs, i32 %q8_ac, i32 %rmul)
   ; Keep all 64 coeffs of 8x8 DCT via unified context-adaptive 8x8 TXB!
   br label %z8_l
 z8_l:
@@ -3575,11 +3578,34 @@ do_tx:
   %dc_qs4 = select i1 %dc_qs4_lt, i32 4, i32 %qstep
   call void @av2_fdct4x4(ptr %res_blk, ptr %coeff)
   call void @av2_quantize4x4(ptr %coeff, ptr %qcoeff, i32 %dc_qs4, i32 %q4_ac)
+  %dz4_en = icmp sgt i32 %rmul, 22
+  br i1 %dz4_en, label %dz4_init, label %dz4_done
+dz4_init:
+  %dz4_thr0 = mul i32 %q4_ac, 3
+  %dz4_thr = lshr i32 %dz4_thr0, 2
+  br label %dz4_l
+dz4_l:
+  %dz4i = phi i32 [ 1, %dz4_init ], [ %dz4in, %dz4_l ]
+  %pdz4q = getelementptr inbounds [16 x i32], ptr %qcoeff, i32 0, i32 %dz4i
+  %vdz4q = load i32, ptr %pdz4q, align 4
+  %adz4q = call i32 @qt_abs(i32 %vdz4q)
+  %dz4_is1 = icmp eq i32 %adz4q, 1
+  %pdz4c = getelementptr inbounds [16 x i32], ptr %coeff, i32 0, i32 %dz4i
+  %vdz4c = load i32, ptr %pdz4c, align 4
+  %adz4c = call i32 @qt_abs(i32 %vdz4c)
+  %dz4_sm = icmp slt i32 %adz4c, %dz4_thr
+  %dz4_z = and i1 %dz4_is1, %dz4_sm
+  %vdz4_out = select i1 %dz4_z, i32 0, i32 %vdz4q
+  store i32 %vdz4_out, ptr %pdz4q, align 4
+  %dz4in = add i32 %dz4i, 1
+  %dz4c = icmp slt i32 %dz4in, 16
+  br i1 %dz4c, label %dz4_l, label %dz4_done
+dz4_done:
   %hr4_en = icmp ne ptr %p_hr_cdf, null
   br i1 %hr4_en, label %z4_l, label %do_tx_enc
 z4_l:
-  %z4i = phi i32 [ 0, %do_tx ], [ %z4in, %z4_l ]
-  %z4nz = phi i32 [ 0, %do_tx ], [ %z4nz_n, %z4_l ]
+  %z4i = phi i32 [ 0, %dz4_done ], [ %z4in, %z4_l ]
+  %z4nz = phi i32 [ 0, %dz4_done ], [ %z4nz_n, %z4_l ]
   %pq4 = getelementptr inbounds [16 x i32], ptr %qcoeff, i32 0, i32 %z4i
   %qv4 = load i32, ptr %pq4, align 4
   %z4nz_n = or i32 %z4nz, %qv4
@@ -10235,7 +10261,10 @@ me_before_split:
   %pmvx = load i32, ptr %pmvx_p, align 4
   %pmvy = load i32, ptr %pmvy_p, align 4
   %lam_mv0 = lshr i32 %qstep, 8
-  %lam_mv = call i32 @qt_clamp(i32 %lam_mv0, i32 1, i32 6)
+  %lam_mv_std = call i32 @qt_clamp(i32 %lam_mv0, i32 1, i32 6)
+  %lam_mv1 = lshr i32 %qstep, 7
+  %lam_mv_hi = call i32 @qt_clamp(i32 %lam_mv1, i32 1, i32 14)
+  %lam_mv = select i1 %sk_hi, i32 %lam_mv_hi, i32 %lam_mv_std
   %is_ch_me = icmp ne i32 %is_chroma, 0
   br i1 %is_ch_me, label %me_chroma, label %me_luma
 me_chroma:
@@ -10274,7 +10303,11 @@ me_done:
   %mc_cnt = select i1 %mc_cnt_ok, i32 %mc_cnt0, i32 1
   %sad_mc_avg = sdiv i32 %sad_mc, %mc_cnt
   %sk_ex_mc = lshr i32 %sk_ex, 1
-  %mc_sk_hi = add i32 %sk_ex_mc, 1
+  %mc_sk_hi0 = add i32 %sk_ex_mc, 1
+  %mc_is_b1 = icmp slt i32 %dt, 0
+  %mc_b1_add = select i1 %mc_is_b1, i32 2, i32 0
+  %mc_ch_add = select i1 %is_ch_me, i32 3, i32 %mc_b1_add
+  %mc_sk_hi = add i32 %mc_sk_hi0, %mc_ch_add
   %mc_sk_th = select i1 %sk_hi, i32 %mc_sk_hi, i32 1
   %mc_skip0 = icmp sle i32 %sad_mc_avg, %mc_sk_th
   %mc_skip_ch_ok = or i1 %sk_lu, %skip_guard
@@ -10351,14 +10384,16 @@ eval_rd_rect:
   %rr_vs = add i32 %rr_vs_l, %rr_vs_r
   %rr_h_better = icmp sle i32 %rr_hs, %rr_vs
   %rr_best = select i1 %rr_h_better, i32 %rr_hs, i32 %rr_vs
-  ; Require >= 2.0 SAD/px gain (2048 over 1024 subsampled pixels) to pay for 1 extra MV
-  %rr_best_p = add i32 %rr_best, 2048
+  ; Require >= 2.0 SAD/px gain (3.0 in low-bitrate mode) to pay for 1 extra MV
+  %rr_pen = select i1 %sk_hi, i32 3072, i32 2048
+  %rr_best_p = add i32 %rr_best, %rr_pen
   %rr_win = icmp slt i32 %rr_best_p, %sad_mc
   %rr_cur_best = select i1 %rr_win, i32 %rr_best_p, i32 %sad_mc
   ; Also evaluate 4x 32x32 SPLIT on high-error 64x64 blocks (sad_mc_avg >= 12)
   %rr_try4 = icmp sge i32 %sad_mc_avg, 12
   br i1 %rr_try4, label %eval_rd_sp4, label %rr_decide
 eval_rd_sp4:
+  %s4_pen = select i1 %sk_hi, i32 6912, i32 4608
   %q0x_p = alloca i32, align 4
   %q0y_p = alloca i32, align 4
   %q1x_p = alloca i32, align 4
@@ -10368,7 +10403,7 @@ eval_rd_sp4:
   %q3x_p = alloca i32, align 4
   %q3y_p = alloca i32, align 4
   %s4_0 = call i32 @qt_me_search(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0_off, i32 %x,      i32 %y,       i32 32, i32 32, i32 %pmvx, i32 %pmvy, i32 %lam_mv, ptr %q0x_p, ptr %q0y_p)
-  %s4_lb0 = add i32 %s4_0, 4608
+  %s4_lb0 = add i32 %s4_0, %s4_pen
   %s4_ok0 = icmp slt i32 %s4_lb0, %rr_cur_best
   br i1 %s4_ok0, label %eval_rd_sp4_1, label %rr_decide
 eval_rd_sp4_1:
@@ -10376,13 +10411,13 @@ eval_rd_sp4_1:
   %q0y = load i32, ptr %q0y_p, align 4
   %s4_1 = call i32 @qt_me_search(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0_off, i32 %rr_xrt, i32 %y,       i32 32, i32 32, i32 %q0x,  i32 %q0y,  i32 %lam_mv, ptr %q1x_p, ptr %q1y_p)
   %s4_01 = add i32 %s4_0, %s4_1
-  %s4_lb1 = add i32 %s4_01, 4608
+  %s4_lb1 = add i32 %s4_01, %s4_pen
   %s4_ok1 = icmp slt i32 %s4_lb1, %rr_cur_best
   br i1 %s4_ok1, label %eval_rd_sp4_2, label %rr_decide
 eval_rd_sp4_2:
   %s4_2 = call i32 @qt_me_search(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0_off, i32 %x,      i32 %rr_ybot, i32 32, i32 32, i32 %q0x,  i32 %q0y,  i32 %lam_mv, ptr %q2x_p, ptr %q2y_p)
   %s4_012 = add i32 %s4_01, %s4_2
-  %s4_lb2 = add i32 %s4_012, 4608
+  %s4_lb2 = add i32 %s4_012, %s4_pen
   %s4_ok2 = icmp slt i32 %s4_lb2, %rr_cur_best
   br i1 %s4_ok2, label %eval_rd_sp4_3, label %rr_decide
 eval_rd_sp4_3:
@@ -10390,8 +10425,8 @@ eval_rd_sp4_3:
   %q2y = load i32, ptr %q2y_p, align 4
   %s4_3 = call i32 @qt_me_search(ptr %src, ptr %prev, i32 %w, i32 %rh, i32 %y0_off, i32 %rr_xrt, i32 %rr_ybot, i32 32, i32 32, i32 %q2x,  i32 %q2y,  i32 %lam_mv, ptr %q3x_p, ptr %q3y_p)
   %s4_tot = add i32 %s4_012, %s4_3
-  ; Require >= 4.5 SAD/px gain (4608 over 1024 subsampled pixels) to pay for 3 extra MVs
-  %s4_p = add i32 %s4_tot, 4608
+  ; Require >= 4.5 SAD/px gain (6.75 in low-bitrate mode) to pay for 3 extra MVs
+  %s4_p = add i32 %s4_tot, %s4_pen
   %sp4_win = icmp slt i32 %s4_p, %rr_cur_best
   br i1 %sp4_win, label %emit_split, label %rr_decide
 rr_decide:
@@ -12250,6 +12285,16 @@ entry:
   %is128 = icmp eq i32 %root_sz, 128
   %d0 = select i1 %is128, i32 1, i32 0
   %is_p = icmp ne i32 %is_inter, 0
+  ; Set per-tile thread-private RDOQ lambda multiplier in %bank field 38
+  %pl_lbr = icmp sgt i32 %skip_th, 15
+  %pl_ch  = icmp ne i32 %is_chroma, 0
+  %pl_b1  = icmp slt i32 %dt, 0
+  %pl_rm_p = select i1 %pl_b1, i32 44, i32 28
+  %pl_rm_l = select i1 %is_p, i32 %pl_rm_p, i32 24
+  %pl_rm_h = select i1 %pl_ch, i32 56, i32 %pl_rm_l
+  %pl_rm   = select i1 %pl_lbr, i32 %pl_rm_h, i32 22
+  %p_pl_rm = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 38
+  store i32 %pl_rm, ptr %p_pl_rm, align 4
   %has_ext = icmp ne ptr %prev_ext, null
   br i1 %is_p, label %alloc_mv, label %yl_init
 

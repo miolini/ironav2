@@ -15,7 +15,7 @@
 
 <br/>
 
-<img src="docs/benchmark_banner.svg" alt="IronAV2 1440p Codec Performance Comparison against dav1d, dav2d, and SVT-AV1" width="100%"/>
+<img src="docs/benchmark_banner.png" alt="IronAV2 1440p Codec Performance Comparison against dav1d, dav2d, and SVT-AV1" width="100%"/>
 
 </div>
 

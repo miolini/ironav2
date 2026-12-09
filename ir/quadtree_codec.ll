@@ -8764,26 +8764,30 @@ chk_6:
 ; ============================================================================
 ; In-Loop 4-Tap Edge-Adaptive Deblocking Filter (bit-exact in enc & dec)
 ; ============================================================================
-define internal void @qt_deblock_plane(ptr %buf, i32 %w, i32 %h, i32 %qstep) {
+define internal void @qt_deblock_plane(ptr %buf, i32 %w, i32 %h, i32 %qstep, i32 %lbr_flt) {
 entry:
+  %db_lbr = icmp ne i32 %lbr_flt, 0
+  %db_step = select i1 %db_lbr, i32 16, i32 32
+  %db_thmax = select i1 %db_lbr, i32 52, i32 36
+  %db_lmmax = select i1 %db_lbr, i32 22, i32 16
   %t0 = sdiv i32 %qstep, 3
-  %thresh = call i32 @qt_clamp(i32 %t0, i32 6, i32 36)
+  %thresh = call i32 @qt_clamp(i32 %t0, i32 6, i32 %db_thmax)
   %th2 = lshr i32 %thresh, 1
   %l0 = lshr i32 %qstep, 3
-  %lim = call i32 @qt_clamp(i32 %l0, i32 2, i32 16)
+  %lim = call i32 @qt_clamp(i32 %l0, i32 2, i32 %db_lmmax)
   %nlim = sub i32 0, %lim
   %w_m2 = sub i32 %w, 2
   %h_m2 = sub i32 %h, 2
-  %ok_v = icmp sgt i32 %w_m2, 32
+  %ok_v = icmp sgt i32 %w_m2, %db_step
   br i1 %ok_v, label %v_y, label %h_chk
 
-; Vertical edges at x = 32, 64, 96, ...
+; Vertical edges at x = step, 2*step, ... (32 standard, 16 low-bitrate)
 v_y:
   %vy = phi i32 [ 0, %entry ], [ %vyn, %v_ye ]
   %vrow = mul i32 %vy, %w
   br label %v_x
 v_x:
-  %vx = phi i32 [ 32, %v_y ], [ %vxn, %v_xe ]
+  %vx = phi i32 [ %db_step, %v_y ], [ %vxn, %v_xe ]
   %vi = add i32 %vrow, %vx
   %vm2 = sub i32 %vi, 2
   %vm1 = sub i32 %vi, 1
@@ -8839,7 +8843,7 @@ v_f:
   store i8 %q1b, ptr %pq1, align 1
   br label %v_xe
 v_xe:
-  %vxn = add i32 %vx, 32
+  %vxn = add i32 %vx, %db_step
   %vxc = icmp slt i32 %vxn, %w_m2
   br i1 %vxc, label %v_x, label %v_ye
 v_ye:
@@ -8847,9 +8851,9 @@ v_ye:
   %vyc = icmp slt i32 %vyn, %h
   br i1 %vyc, label %v_y, label %h_chk
 
-; Horizontal edges at y = 32, 64, 96, ... (<16 x i16> bit-exact SIMD + scalar tail)
+; Horizontal edges at y = step, 2*step, ... (<16 x i16> bit-exact SIMD + scalar tail)
 h_chk:
-  %ok_h = icmp sgt i32 %h_m2, 32
+  %ok_h = icmp sgt i32 %h_m2, %db_step
   br i1 %ok_h, label %h_prep, label %done
 h_prep:
   %th16 = trunc i32 %thresh to i16
@@ -8868,7 +8872,7 @@ h_prep:
   %has_hv = icmp sgt i32 %w_v, 0
   br label %h_y
 h_y:
-  %hy = phi i32 [ 32, %h_prep ], [ %hyn, %h_ye ]
+  %hy = phi i32 [ %db_step, %h_prep ], [ %hyn, %h_ye ]
   %hym2 = sub i32 %hy, 2
   %hym1 = sub i32 %hy, 1
   %hyp1 = add i32 %hy, 1
@@ -8994,7 +8998,7 @@ h_xe:
   %hxc = icmp slt i32 %hxn, %w
   br i1 %hxc, label %h_x, label %h_ye
 h_ye:
-  %hyn = add i32 %hy, 32
+  %hyn = add i32 %hy, %db_step
   %hyc = icmp slt i32 %hyn, %h_m2
   br i1 %hyc, label %h_y, label %done
 done:
@@ -12388,7 +12392,8 @@ free_prev:
   call void @free(ptr %prev)
   br label %do_dbf
 do_dbf:
-  call void @qt_deblock_plane(ptr %ref_io, i32 %w, i32 %h, i32 %qstep)
+  %e_dbf_lbr = zext i1 %pl_lbr to i32
+  call void @qt_deblock_plane(ptr %ref_io, i32 %w, i32 %h, i32 %qstep, i32 %e_dbf_lbr)
   %e_is_luma = icmp eq i32 %root_sz, 64
   %e_is_full = icmp eq i32 %h, %rh
   %e_do_cdef = and i1 %e_is_luma, %e_is_full
@@ -12483,7 +12488,9 @@ free_prev:
   call void @free(ptr %prev)
   br label %do_dbf
 do_dbf:
-  call void @qt_deblock_plane(ptr %ref_io, i32 %w, i32 %h, i32 %qstep)
+  %p_d_lbr = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 38
+  %d_dbf_lbr = load i32, ptr %p_d_lbr, align 4
+  call void @qt_deblock_plane(ptr %ref_io, i32 %w, i32 %h, i32 %qstep, i32 %d_dbf_lbr)
   %d_is_luma = icmp eq i32 %root_sz, 64
   %d_is_full = icmp eq i32 %h, %rh
   %d_do_cdef = and i1 %d_is_luma, %d_is_full
@@ -12576,8 +12583,10 @@ entry:
   %b0 = select i1 %is_p, i32 1, i32 0
   %b1 = select i1 %use_g, i32 2, i32 0
   %b23 = shl i32 %dt_code, 2
+  %b5  = select i1 %lbr_flag_b, i32 32, i32 0
   %fl32_0 = or i32 %b0, %b1
-  %fl32 = or i32 %fl32_0, %b23
+  %fl32_1 = or i32 %fl32_0, %b23
+  %fl32 = or i32 %fl32_1, %b5
   %fl8 = trunc i32 %fl32 to i8
   %q8 = trunc i32 %base_q to i8
   %p0 = getelementptr inbounds i8, ptr %out_buf, i64 0
@@ -12703,6 +12712,8 @@ run:
   %dt_is_neg = icmp eq i32 %dt_code, 7
   %dt_pos = add i32 %dt_code, 1
   %dt = select i1 %dt_is_neg, i32 -1, i32 %dt_pos
+  %lbr_bit_d = and i32 %fl32, 32
+  %lbr_flt_d = lshr i32 %lbr_bit_d, 5
   %base_q = zext i8 %q8 to i32
 
   %p_msac = getelementptr inbounds i8, ptr %in_buf, i64 2
@@ -12738,9 +12749,12 @@ d_alloc_mg:
   br label %d_run_planes
 d_run_planes:
   %dmg = phi ptr [ null, %run ], [ %dmg_buf, %d_alloc_mg ]
+  %p_dlbr_y = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 38
+  store i32 %lbr_flt_d, ptr %p_dlbr_y, align 4
   call void @qt_dec_plane(ptr %dec, ptr %bank, ptr %p_txb, ptr %ry_io, ptr %py_full, ptr %gy, i32 %w,  i32 %h,  i32 %full_h, i32 %y0,  i32 64, i32 %is_inter, i32 %qstep,   i32 %dt, ptr %dmg, i32 %dgw, i32 %dgh, i32 0)
   call void @qt_cdf_save_persist(ptr @qt_dec_y_cdf_cache, ptr @qt_dec_y_cdf_valid, ptr %bank, i32 %is_inter, i32 %dt, i32 %y0)
   call void @qt_cdf_load_persist(ptr @qt_dec_c_cdf_cache, ptr @qt_dec_c_cdf_valid, ptr %bank, i32 %is_inter, i32 %dt, i32 %y0)
+  store i32 %lbr_flt_d, ptr %p_dlbr_y, align 4
   call void @qt_dec_plane(ptr %dec, ptr %bank, ptr %p_txb, ptr %ru_io, ptr %pu_full, ptr %gu, i32 %cw, i32 %ch, i32 %cfh,    i32 %cy0, i32 32, i32 %is_inter, i32 %c_qstep, i32 %dt, ptr %dmg, i32 %dgw, i32 %dgh, i32 %is_inter)
   %di_v = shl i32 %is_inter, 1
   call void @qt_dec_plane(ptr %dec, ptr %bank, ptr %p_txb, ptr %rv_io, ptr %pv_full, ptr %gv, i32 %cw, i32 %ch, i32 %cfh,    i32 %cy0, i32 32, i32 %is_inter, i32 %c_qstep, i32 %dt, ptr %dmg, i32 %dgw, i32 %dgh, i32 %di_v)

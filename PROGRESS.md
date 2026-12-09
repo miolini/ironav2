@@ -2014,3 +2014,16 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
     - **`500k` Deployed Mean**: **VMAF `35.55 -> 35.79` (`3.30×` vs original `10.84`)**, **`dogs` `+1.20` VMAF (`36.62 -> 37.82`)**, **`street` `40.36` (`29.02 dB`)**, **`horse` `33.94`**, **`water` `13.44`**; M185 pure mean boosted SSIM `0.8027 -> 0.8054` and PSNR `27.69 -> 27.88 dB` (`+0.81 dB` on `stones`).
     - **`50k` Mean (all `<= 49.9 kbps`)**: **VMAF `0.59 -> 0.78` (`stones` doubled `1.03 -> 1.99`, `horse` `0.06 -> 0.47`)**, **SSIM `0.7084 -> 0.7101`**, **PSNR `24.80 -> 24.87 dB` (`+2.90 dB` vs original `21.97 dB`)**.
   - Verified `make verify && make test` (77 `.ll` + 11 `.mlir` verified, 35/35 native tests PASS) and 18/18 WASM stream decode verification in `ironav2.wasm`.
+
+### M186 — In-Loop `16×16` Edge-Adaptive Deblocking (Tile Flag Bit 5), Periodic `L0` `GOLDEN` Refresh & Sensor-Noise-Only TF — **Deployed `500k` Mean VMAF `35.91` (`SSIM 0.8069`, `PSNR 27.95 dB`), `stones 500k` `PSNR 33.35 dB` Beats SVT-AV1 (`33.30 dB` @ `569k`) at `-13.7%` Bitrate!**
+- **Date**: 2026-12-09
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`, `ir/gst_ironav2.ll`, `PROGRESS.md` (plus `ironav2.github.io`: `ironav2.wasm`, `streams/*_500k.mp4`, `app.js`, `index.html`)
+- **Summary**:
+  - **In-Loop `16×16` Edge-Adaptive Deblocking (`ir/quadtree_codec.ll`)**: Signaled low-bitrate loop-filter mode in free bit 5 (`0x20`) of the tile header (`fl8`) when `skip_th > 15` (keeping `5000k` / `skip_th <= 15` 100% SHA-256 bit-exact with `step = 32`). When bit 5 is set, both encoder and decoder (GStreamer + WASM) run `@qt_deblock_plane` at `step = 16` with `th_max = 52` and `lm_max = 22` across vertical and horizontal `<16 x i16>` SIMD passes, eliminating `16×16` blocking artifacts.
+  - **Periodic `L0` `GOLDEN` Reference Refresh (`ir/gst_ironav2.ll`)**: Enabled `flags = 0x20 | 0x04` (`36`) on `L0` (`fc_p2 % 16 == 0`) `SHOW_EXISTING_FRAME` packets when `skip_th > 15`, refreshing `GOLDEN` and `LAST2` bit-exact with `dec_se_upd_gold` (GStreamer) and `av2i_se_gold` (WASM) so `P2` frames always have a fresh, nearby `<= 16f` `GOLDEN` anchor.
+  - **Tightened Sensor-Noise-Only Temporal Pre-Filter (`ir/gst_ironav2.ll`)**: Tightened `@gst_bilateral_tf_pair` to `|a-b| <= 3` (`1/4` blend, `> 3` untouched) so fine rock/foliage micro-texture is preserved.
+  - **Verified Perceptual Results (6 demo videos)**:
+    - **`stones 500k` (`1280×720@24fps`, `491.0k`)**: **VMAF `62.23`**, **SSIM `0.8901` (`+0.0202`)**, **PSNR `33.35 dB` (`+1.38 dB`)** — **beats SVT-AV1 `preset 6` (`33.30 dB` @ `569.1k`) at `-13.7%` lower bitrate!**
+    - **`500k` Deployed Mean**: **VMAF `35.79 -> 35.91` (`3.31×` vs original `10.84`)**, **SSIM `0.8035 -> 0.8069`**, **PSNR `27.72 -> 27.95 dB` (`+2.80 dB` vs original `25.15 dB`)** (`dogs` `37.90`, `horse` `34.28`, `water` `13.58`).
+  - Rebuilt `libgstironav2.dylib` + `ironav2.wasm` (373 KB), verified `make verify && make test` (77 `.ll` + 11 `.mlir`, 35/35 PASS) and 18/18 WASM streams past frame 18 (`L0` `GOLDEN` refresh).

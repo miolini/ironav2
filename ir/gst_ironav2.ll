@@ -854,31 +854,18 @@ loop:
   %neg = icmp slt i32 %d, 0
   %nd = sub i32 0, %d
   %ad = select i1 %neg, i32 %nd, i32 %d
-  ; If |a-b| <= 3: weight 3/8 towards neighbor; if 4..6: weight 1/4; else 0 (moving/edge)
+  ; If |a-b| <= 3: gentle 1/4 sensor-noise blend; else 0 (preserves fine micro-texture & moving edges)
   %le3 = icmp sle i32 %ad, 3
-  %le6 = icmp sle i32 %ad, 6
-  %a3 = mul i32 %a, 5
-  %b3 = mul i32 %b, 3
-  %ab3 = add i32 %a3, %b3
-  %ab3r = add i32 %ab3, 4
-  %na_3 = lshr i32 %ab3r, 3
   %a1 = mul i32 %a, 3
   %ab1 = add i32 %a1, %b
   %ab1r = add i32 %ab1, 2
-  %na_6 = lshr i32 %ab1r, 2
-  %na_0 = select i1 %le6, i32 %na_6, i32 %a
-  %na   = select i1 %le3, i32 %na_3, i32 %na_0
-  %b3b = mul i32 %b, 5
-  %a3b = mul i32 %a, 3
-  %ba3 = add i32 %b3b, %a3b
-  %ba3r = add i32 %ba3, 4
-  %nb_3 = lshr i32 %ba3r, 3
+  %na_3 = lshr i32 %ab1r, 2
+  %na   = select i1 %le3, i32 %na_3, i32 %a
   %b1b = mul i32 %b, 3
   %ba1 = add i32 %b1b, %a
   %ba1r = add i32 %ba1, 2
-  %nb_6 = lshr i32 %ba1r, 2
-  %nb_0 = select i1 %le6, i32 %nb_6, i32 %b
-  %nb   = select i1 %le3, i32 %nb_3, i32 %nb_0
+  %nb_3 = lshr i32 %ba1r, 2
+  %nb   = select i1 %le3, i32 %nb_3, i32 %b
   %na8 = trunc i32 %na to i8
   %nb8 = trunc i32 %nb to i8
   store i8 %na8, ptr %pa, align 1
@@ -1075,7 +1062,8 @@ tf_done:
   %se_h = getelementptr inbounds i8, ptr %se_buf, i64 6
   store i16 %w16, ptr %se_w, align 1
   store i16 %h16, ptr %se_h, align 1
-  %se_fl_v = select i1 true, i8 32, i8 32 ; 0x20 (LAST2 already saved before B1!)
+  %do_g_ref = and i1 %sf_lbr, %is_l0
+  %se_fl_v = select i1 %do_g_ref, i8 36, i8 32 ; 0x20 | (0x04 GOLDEN refresh on L0 in low-bitrate mode)
   %se_fl = getelementptr inbounds i8, ptr %se_buf, i64 8
   %se_qp = getelementptr inbounds i8, ptr %se_buf, i64 9
   %se_sb = getelementptr inbounds i8, ptr %se_buf, i64 10
@@ -1085,10 +1073,18 @@ tf_done:
   store i8 %sb_i,    ptr %se_sb, align 1
   store i8 %bd8,     ptr %se_bd, align 1
 
-  ; 5. Swap FUTURE (slot 2) -> LAST (slot 0); LAST2 (slot 1) already holds previous LAST!
+  ; 5. Swap FUTURE (slot 2) -> LAST (slot 0); if L0 GOLDEN refresh, also update GOLDEN & LAST2 (bit-exact with dec_se_upd_gold!)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ref_y, ptr align 1 %fut_y, i64 %ny64, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ref_u, ptr align 1 %fut_u, i64 %nc64, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ref_v, ptr align 1 %fut_v, i64 %nc64, i1 false)
+  br i1 %do_g_ref, label %sf_upd_gold, label %sf_done
+sf_upd_gold:
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gold_y,  ptr align 1 %fut_y, i64 %ny64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gold_u,  ptr align 1 %fut_u, i64 %nc64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gold_v,  ptr align 1 %fut_v, i64 %nc64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %last2_y, ptr align 1 %fut_y, i64 %ny64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %last2_u, ptr align 1 %fut_u, i64 %nc64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %last2_v, ptr align 1 %fut_v, i64 %nc64, i1 false)
   br label %sf_done
 sf_done:
   %fc_next = add i64 %fc_b1, 2

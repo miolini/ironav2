@@ -2054,6 +2054,11 @@ pack_b:
   br label %pack_loop
 
 pack_done:
+  %skip_lr_sm = icmp sle i32 %w, 512
+  br i1 %skip_lr_sm, label %pack_ret_nolr, label %pack_do_lr
+pack_ret_nolr:
+  ret i64 %pos
+pack_do_lr:
   %lr_hdr_p = getelementptr inbounds i8, ptr %out_buf, i64 %pos
   %lr_pay_off = add i64 %pos, 2
   %lr_pay_p = getelementptr inbounds i8, ptr %out_buf, i64 %lr_pay_off

@@ -766,6 +766,20 @@ chk_mt:
   %is_mt = icmp eq i8 %m0, -2
   br i1 %is_mt, label %mt, label %single
 single:
+  %s_diff = icmp ne ptr %ry, %py
+  br i1 %s_diff, label %single_cp, label %single_go
+single_cp:
+  %scw = lshr i32 %w, 1
+  %sch = lshr i32 %h, 1
+  %sy_sz = mul i32 %w, %h
+  %sc_sz = mul i32 %scw, %sch
+  %sy_sz64 = zext i32 %sy_sz to i64
+  %sc_sz64 = zext i32 %sc_sz to i64
+  call void @llvm.memcpy.p0.p0.i64(ptr %ry, ptr %py, i64 %sy_sz64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr %ru, ptr %pu, i64 %sc_sz64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr %rv, ptr %pv, i64 %sc_sz64, i1 false)
+  br label %single_go
+single_go:
   %rc_s = call i32 @av2_qt_decode_yuv420_frame_ref(ptr %pay, i64 %psz64, ptr %ry, ptr %ru, ptr %rv, ptr %gy, ptr %gu, ptr %gv, i32 %w, i32 %h)
   ret i32 %rc_s
 mt:

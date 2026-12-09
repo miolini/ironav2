@@ -1962,3 +1962,16 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
     - **GStreamer Encode (`ironav2enc threads=8`)**: **`5.957s` (`10.07 fps`, `2.09×` vs M175)** — **FASTER THAN SVT-AV1 `--preset 4` (`6.417s`)!**
     - **GStreamer GPU Decode (`ironav2dec threads=8 gpu-accel=true`)**: **`138.8–144.3 fps` E2E (`1.46–1.52×` vs M175 `95.1 fps`, `~200 fps` net)**
     - **`make verify && make test && make targets`**: **77 `.ll` + 11 `.mlir` verified, 35/35 native tests PASS, 7/7 hardware targets PASS!**
+
+### M182 — Low-Bitrate Perceptual Encoding (`500k` & `50k`), Single-Tile Zero-Copy WASM Fix & Catmull-Rom GPU Upscaler — **`3.0×` Higher `500k` VMAF (`10.84 -> 32.50`), `+2.37 dB` `50k` PSNR**
+- **Date**: 2026-12-09
+- **Status**: Complete
+- **Files**: `ir/quadtree_codec.ll`, `ir/avm_v15_mt.ll`, `ir/wasm_webcodec.ll`, `PROGRESS.md` (plus `ironav2.github.io`: `ironav2.wasm`, `ironav2-gpu-renderer.js`, `app.js`, `index.html`, `streams/*_{500k,50k}.mp4`)
+- **Summary**:
+  - **Motion-Safe Low-Bitrate Skip Policy (`ir/quadtree_codec.ll`)**: In `@qt_enc_p_node` (`skip_th > 15`, leaving standard `<= 15` / `5000k` streams 100% bit-exact), capped static `emit_skip` threshold at `min(2 + (sk_ex >> 4), 5)` with `max_x < 32` (luma) / `< 20` (chroma) guard so moving objects never freeze into trailing ghost blocks, while shifting bit savings into smooth zero-residual MC (`emit_mc_pure`, `mc_sk_th = 1 + (sk_ex >> 1)`) and gentle partition-split suppression (`p_eff_th + (sk_ex >> 1)`).
+  - **Low-Res Header Overhead Elimination (`ir/avm_v15_mt.ll`)**: Skipped Wiener LR header/payload when `w <= 512` (`pack_done`), saving ~10–25 B/frame on `50k` streams with zero decoder changes.
+  - **Single-Tile Zero-Copy WASM Fix (`ir/wasm_webcodec.ll`)**: Fixed `@wasm_av2_dec_payload_prev` `single:` path to copy `py/pu/pv -> ry/ru/rv` when `ry != py` before invoking `@av2_qt_decode_yuv420_frame_ref`, enabling artifact-free single-tile (`threads=1`) decode in WebAssembly.
+  - **Convex-Hull `(resolution, fps)` Re-Encoding & Catmull-Rom GPU Upscaling (`ironav2.github.io`)**: Re-encoded all 12 `500k` and `50k` demo streams across 6 videos (`street`, `dogs`, `stones`, `water`, `horse`, `night_city`) and upgraded both WebGPU (WGSL) and WebGL2 (GLSL ES 3.00) shaders in `ironav2-gpu-renderer.js` to 5-tap Catmull-Rom bicubic luma upscaling with crisp GPU viewport scaling:
+    - **`500k` Mean (6 videos)**: **VMAF `10.84 -> 32.50` (`+21.66`, `3.0×`)**, **SSIM `0.7326 -> 0.7970` (`+0.0644`)**, **PSNR `25.15 -> 27.45 dB` (`+2.30 dB`)**
+    - **`50k` Mean (6 videos, all `<= 49.9 kbps`)**: **SSIM `0.6760 -> 0.7007` (`+0.0247`)**, **PSNR `21.97 -> 24.34 dB` (`+2.37 dB`)**
+  - Verified `make verify && make test` (77 `.ll` + 11 `.mlir` verified, 35/35 native tests PASS) and 18/18 WASM stream decode verification in `ironav2.wasm`.

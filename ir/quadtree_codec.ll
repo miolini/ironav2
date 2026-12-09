@@ -10142,8 +10142,9 @@ decide_skip:
   %sk_hi = icmp sgt i32 %skip_th, 15
   %sk_hi_not = xor i1 %sk_hi, true
   %sk_ex = sub i32 %skip_th, 15
-  %sk_ex_h = lshr i32 %sk_ex, 1
-  %sk_hi_v = add i32 %sk_ex_h, 2
+  %sk_ex_16 = lshr i32 %sk_ex, 4
+  %sk_hi_v0 = add i32 %sk_ex_16, 2
+  %sk_hi_v = call i32 @qt_min(i32 %sk_hi_v0, i32 5)
   %sk_0_lo = call i32 @qt_min(i32 %skip_th, i32 2)
   %am_d = call i32 @qt_abs(i32 %mean_d)
   %sk_p2 = icmp sge i32 %dt, 0
@@ -10156,11 +10157,13 @@ decide_skip:
   %sk_0_std = select i1 %sk_drift, i32 1, i32 %sk_0_lo
   %sk_0 = select i1 %sk_hi, i32 %sk_hi_v, i32 %sk_0_std
   %do_skip_sad = icmp sle i32 %sad_avg, %sk_0
-  ; Prevent emit_skip from freezing isolated bright chroma dots or dark streaks
-  %mx_lim = select i1 %sk_lu, i32 24, i32 16
+  ; Prevent emit_skip from freezing moving objects / isolated chroma dots (even at low bitrates)
+  %mx_lim_std = select i1 %sk_lu, i32 24, i32 16
+  %mx_lim_hi  = select i1 %sk_lu, i32 32, i32 20
+  %mx_lim = select i1 %sk_hi, i32 %mx_lim_hi, i32 %mx_lim_std
   %mx_ok = icmp slt i32 %max_x, %mx_lim
   %skip_guard = or i1 %sk_hi, %mx_ok
-  %do_skip = and i1 %do_skip_sad, %skip_guard
+  %do_skip = and i1 %do_skip_sad, %mx_ok
   br i1 %do_skip, label %emit_skip, label %chk_split
 
 emit_skip:
@@ -10259,7 +10262,8 @@ me_done:
   %mc_cnt_ok = icmp sgt i32 %mc_cnt0, 0
   %mc_cnt = select i1 %mc_cnt_ok, i32 %mc_cnt0, i32 1
   %sad_mc_avg = sdiv i32 %sad_mc, %mc_cnt
-  %mc_sk_hi = add i32 %sk_ex, 1
+  %sk_ex_mc = lshr i32 %sk_ex, 1
+  %mc_sk_hi = add i32 %sk_ex_mc, 1
   %mc_sk_th = select i1 %sk_hi, i32 %mc_sk_hi, i32 1
   %mc_skip0 = icmp sle i32 %sad_mc_avg, %mc_sk_th
   %mc_skip_ch_ok = or i1 %sk_lu, %skip_guard
@@ -10282,12 +10286,15 @@ chk_mc_sp:
   %p_th_0 = select i1 %p_is64, i32 %p_th32, i32 %p_th32
   %p_th_a = select i1 %p_is16, i32 %p_th16, i32 %p_th_0
   %p_eff_th0 = select i1 %p_is8, i32 %p_th8, i32 %p_th_a
-  ; Chroma has ~4x narrower dynamic range than luma: tighten chroma split threshold when skip_th <= 11
+  ; In low-bitrate mode (skip_th > 15), bias toward larger motion blocks to save partition/MV bits
+  %p_eff_hi = add i32 %p_eff_th0, %sk_ex_mc
+  %p_eff_th1 = select i1 %sk_hi, i32 %p_eff_hi, i32 %p_eff_th0
+  ; Chroma has ~4x narrower dynamic range than luma: tighten chroma split threshold when skip_th <= 15
   %p_ch_th0 = lshr i32 %p_eff_th0, 2
   %p_ch_lt3 = icmp slt i32 %p_ch_th0, 3
   %p_ch_th = select i1 %p_ch_lt3, i32 3, i32 %p_ch_th0
   %use_ch_th = and i1 %is_ch_me, %sk_hi_not
-  %p_eff_th = select i1 %use_ch_th, i32 %p_ch_th, i32 %p_eff_th0
+  %p_eff_th = select i1 %use_ch_th, i32 %p_ch_th, i32 %p_eff_th1
   %do_sp_mc0 = icmp sgt i32 %sad_mc_avg, %p_eff_th
   ; Also split 32x32/16x16 chroma blocks that have a localized high-contrast chroma edge (max_x >= 16)
   %ch_big_mx = icmp sge i32 %max_x, 16

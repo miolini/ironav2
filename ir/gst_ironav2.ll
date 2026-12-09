@@ -836,6 +836,60 @@ err:
   ret i64 -1
 }
 
+; Edge-preserving bilateral temporal noise filter on adjacent (P2, B1) luma frames.
+; Smooths temporal camera noise/micro-flicker (|a - b| <= 6) while leaving moving edges 100% untouched.
+define internal void @gst_bilateral_tf_pair(ptr %p2, ptr %b1, i64 %n) {
+entry:
+  %ok = icmp ugt i64 %n, 0
+  br i1 %ok, label %loop, label %done
+loop:
+  %i = phi i64 [ 0, %entry ], [ %in, %loop ]
+  %pa = getelementptr inbounds i8, ptr %p2, i64 %i
+  %pb = getelementptr inbounds i8, ptr %b1, i64 %i
+  %a8 = load i8, ptr %pa, align 1
+  %b8 = load i8, ptr %pb, align 1
+  %a  = zext i8 %a8 to i32
+  %b  = zext i8 %b8 to i32
+  %d  = sub i32 %b, %a
+  %neg = icmp slt i32 %d, 0
+  %nd = sub i32 0, %d
+  %ad = select i1 %neg, i32 %nd, i32 %d
+  ; If |a-b| <= 3: weight 3/8 towards neighbor; if 4..6: weight 1/4; else 0 (moving/edge)
+  %le3 = icmp sle i32 %ad, 3
+  %le6 = icmp sle i32 %ad, 6
+  %a3 = mul i32 %a, 5
+  %b3 = mul i32 %b, 3
+  %ab3 = add i32 %a3, %b3
+  %ab3r = add i32 %ab3, 4
+  %na_3 = lshr i32 %ab3r, 3
+  %a1 = mul i32 %a, 3
+  %ab1 = add i32 %a1, %b
+  %ab1r = add i32 %ab1, 2
+  %na_6 = lshr i32 %ab1r, 2
+  %na_0 = select i1 %le6, i32 %na_6, i32 %a
+  %na   = select i1 %le3, i32 %na_3, i32 %na_0
+  %b3b = mul i32 %b, 5
+  %a3b = mul i32 %a, 3
+  %ba3 = add i32 %b3b, %a3b
+  %ba3r = add i32 %ba3, 4
+  %nb_3 = lshr i32 %ba3r, 3
+  %b1b = mul i32 %b, 3
+  %ba1 = add i32 %b1b, %a
+  %ba1r = add i32 %ba1, 2
+  %nb_6 = lshr i32 %ba1r, 2
+  %nb_0 = select i1 %le6, i32 %nb_6, i32 %b
+  %nb   = select i1 %le3, i32 %nb_3, i32 %nb_0
+  %na8 = trunc i32 %na to i8
+  %nb8 = trunc i32 %nb to i8
+  store i8 %na8, ptr %pa, align 1
+  store i8 %nb8, ptr %pb, align 1
+  %in = add i64 %i, 1
+  %cont = icmp ult i64 %in, %n
+  br i1 %cont, label %loop, label %done
+done:
+  ret void
+}
+
 ; Encode a 2-frame Bidirectional B-Pyramid pair: P2 (at fc+1) + B1 (buffered in b_src at fc).
 ; Writes SUPERFRAME [12B AV2I | u32 p2_len | P2 | B1] into sf_buf (returns total bytes)
 ; and 12-byte SHOW_EXISTING_FRAME into se_buf.
@@ -893,20 +947,23 @@ entry:
   %fc_b1  = load i64, ptr %p_fc,   align 8
   %fc_p2  = add i64 %fc_b1, 1
 
-  ; P2 hierarchical QP: standard qp-28; low-bitrate (skip_th>15) qp-14 so P2 can scale above q227
+  ; P2 hierarchical QP: standard qp-28; low-bitrate (skip_th>15) 16-frame pyramid:
+  ;   L0 (fc_p2%16==0): qp-32, L1 (fc_p2%8==0): qp-20, P2 (other): qp-10
   %sf_lbr = icmp sgt i32 %skp_th, 15
-  %p2_off = select i1 %sf_lbr, i32 14, i32 28
   %m16 = and i64 %fc_p2, 15
   %is_l0 = icmp eq i64 %m16, 0
   %m8  = and i64 %fc_p2, 7
   %is_l1 = icmp eq i64 %m8, 0
   %m4  = and i64 %fc_p2, 3
   %is_l2 = icmp eq i64 %m4, 0
-  %q_l0_0 = sub i32 %qp, %p2_off
+  %p2_off_l0 = select i1 %sf_lbr, i32 32, i32 28
+  %p2_off_l1 = select i1 %sf_lbr, i32 20, i32 28
+  %p2_off_p2 = select i1 %sf_lbr, i32 10, i32 28
+  %q_l0_0 = sub i32 %qp, %p2_off_l0
   %q_l0 = select i1 %is_l0, i32 %q_l0_0, i32 0
-  %q_l1_0 = sub i32 %qp, %p2_off
-  %q_l2_0 = sub i32 %qp, %p2_off
-  %q_p2_0 = sub i32 %qp, %p2_off
+  %q_l1_0 = sub i32 %qp, %p2_off_l1
+  %q_l2_0 = sub i32 %qp, %p2_off_p2
+  %q_p2_0 = sub i32 %qp, %p2_off_p2
   %qp_t1 = select i1 %is_l2, i32 %q_l2_0, i32 %q_p2_0
   %qp_t2 = select i1 %is_l1, i32 %q_l1_0, i32 %qp_t1
   %qp_p2_raw = select i1 %is_l0, i32 %q_l0_0, i32 %qp_t2
@@ -924,6 +981,13 @@ entry:
   %sp_b1_q2 = mul i32 %qp_b1, %qp_b1
   %sp_b1_d = lshr i32 %sp_b1_q2, 11
   %sp_b1 = add i32 %sp_b1_d, 4
+
+  ; Low-bitrate (skip_th>15) edge-preserving bilateral temporal pre-filter on P2/B1 luma
+  br i1 %sf_lbr, label %tf_go, label %tf_done
+tf_go:
+  call void @gst_bilateral_tf_pair(ptr %src_y, ptr %bsrc_y, i64 %ny64)
+  br label %tf_done
+tf_done:
 
   ; 1. Copy LAST (slot 0) -> FUTURE (slot 2), encode P2 in-place into FUTURE (slot 2)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %fut_y, ptr align 1 %ref_y, i64 %ny64, i1 false)

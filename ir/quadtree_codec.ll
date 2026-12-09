@@ -10187,13 +10187,20 @@ decide_skip:
   %sk_p2 = icmp sge i32 %dt, 0
   %sk_64 = icmp eq i32 %sz, 64
   %sk_lu = icmp eq i32 %is_chroma, 0
+  %is_ch_sk = icmp ne i32 %is_chroma, 0
   %sk_dc = icmp sge i32 %am_d, 2
   %sk_d1 = and i1 %sk_p2, %sk_64
   %sk_d2 = and i1 %sk_lu, %sk_dc
   %sk_drift = and i1 %sk_d1, %sk_d2
   %sk_0_std = select i1 %sk_drift, i32 1, i32 %sk_0_lo
-  %sk_0 = select i1 %sk_hi, i32 %sk_hi_v, i32 %sk_0_std
-  %do_skip_sad = icmp sle i32 %sad_avg, %sk_0
+  ; Prevent cumulative chroma drift on P2 reference frames in low-bitrate mode
+  %sk_ch_ref = and i1 %sk_p2, %is_ch_sk
+  %sk_hi_eff = select i1 %sk_ch_ref, i32 1, i32 %sk_hi_v
+  %sk_0 = select i1 %sk_hi, i32 %sk_hi_eff, i32 %sk_0_std
+  %do_skip_sad0 = icmp sle i32 %sad_avg, %sk_0
+  %ch_ref_dc_ok = icmp eq i32 %am_d, 0
+  %ch_ref_guard = select i1 %sk_ch_ref, i1 %ch_ref_dc_ok, i1 true
+  %do_skip_sad = and i1 %do_skip_sad0, %ch_ref_guard
   ; Prevent emit_skip from freezing moving objects / isolated chroma dots (even at low bitrates)
   %mx_lim_std = select i1 %sk_lu, i32 24, i32 16
   %mx_lim_hi  = select i1 %sk_lu, i32 32, i32 20
@@ -10305,9 +10312,13 @@ me_done:
   %sk_ex_mc = lshr i32 %sk_ex, 1
   %mc_sk_hi0 = add i32 %sk_ex_mc, 1
   %mc_is_b1 = icmp slt i32 %dt, 0
+  %mc_ch_b1 = and i1 %is_ch_me, %mc_is_b1
   %mc_b1_add = select i1 %mc_is_b1, i32 2, i32 0
-  %mc_ch_add = select i1 %is_ch_me, i32 3, i32 %mc_b1_add
-  %mc_sk_hi = add i32 %mc_sk_hi0, %mc_ch_add
+  %mc_ch_add = select i1 %mc_ch_b1, i32 3, i32 %mc_b1_add
+  %mc_sk_hi_raw = add i32 %mc_sk_hi0, %mc_ch_add
+  ; On P2 reference chroma, keep mc_sk_th <= 1 to prevent cumulative color drift
+  %mc_ch_ref = and i1 %is_ch_me, %sk_p2
+  %mc_sk_hi = select i1 %mc_ch_ref, i32 1, i32 %mc_sk_hi_raw
   %mc_sk_th = select i1 %sk_hi, i32 %mc_sk_hi, i32 1
   %mc_skip0 = icmp sle i32 %sad_mc_avg, %mc_sk_th
   %mc_skip_ch_ok = or i1 %sk_lu, %skip_guard
@@ -12291,7 +12302,8 @@ entry:
   %pl_b1  = icmp slt i32 %dt, 0
   %pl_rm_p = select i1 %pl_b1, i32 44, i32 28
   %pl_rm_l = select i1 %is_p, i32 %pl_rm_p, i32 24
-  %pl_rm_h = select i1 %pl_ch, i32 56, i32 %pl_rm_l
+  %pl_rm_c = select i1 %pl_b1, i32 56, i32 32
+  %pl_rm_h = select i1 %pl_ch, i32 %pl_rm_c, i32 %pl_rm_l
   %pl_rm   = select i1 %pl_lbr, i32 %pl_rm_h, i32 22
   %p_pl_rm = getelementptr inbounds %QtCdfBank, ptr %bank, i32 0, i32 38
   store i32 %pl_rm, ptr %p_pl_rm, align 4

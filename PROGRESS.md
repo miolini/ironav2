@@ -2001,3 +2001,16 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
     - **`500k` Mean**: **VMAF `33.98 -> 35.55` (`+1.57`, `3.28×` vs original `10.84`)**, **SSIM `0.8009 -> 0.8027` (`+0.0019`)** (`stones` `62.04` at `1080p24`, `street` `40.31`, `dogs` `36.62`, `horse` `33.85`, `night_city` `27.14` at `1080p30`, `water` `13.35`).
     - **`50k` Mean (all `<= 49.9 kbps`)**: **VMAF `0.39 -> 0.54` (`+0.15`)**, **SSIM `0.7081 -> 0.7089`**, **PSNR `24.81 -> 24.82 dB`**.
   - Verified `make verify && make test` (77 `.ll` + 11 `.mlir` verified, 35/35 native tests PASS) and 18/18 WASM stream decode verification in `ironav2.wasm`.
+
+### M185 — 16-Frame Hierarchical `L0/L1/P2/B1` QP Pyramid, `P2` Chroma Drift Fix & Bilateral Temporal Pre-Filter — **Deployed `500k` Mean VMAF `35.79` (`3.30×` vs `10.84`), `50k` Mean VMAF `0.78` / `SSIM 0.7101` / `PSNR 24.87 dB`**
+- **Date**: 2026-12-09
+- **Status**: Complete
+- **Files**: `ir/gst_ironav2.ll`, `ir/quadtree_codec.ll`, `PROGRESS.md` (plus `ironav2.github.io`: `streams/*_{500k,50k}.mp4`, `app.js`, `index.html`)
+- **Summary**:
+  - **16-Frame Hierarchical Mini-GOP QP Pyramid (`ir/gst_ironav2.ll`)**: When `skip_th > 15` (leaving standard `<= 15` / `5000k` streams 100% bit-exact), enabled periodic temporal anchor QP refreshes (`L0` every 16f: `qp - 32`, `L1` every 8f: `qp - 20`, intermediate `P2`: `qp - 10`, non-reference `B1`: `qp`), stopping progressive temporal drift across 60–120f GOPs.
+  - **Edge-Preserving Bilateral Temporal Noise Filter (`@gst_bilateral_tf_pair` in `ir/gst_ironav2.ll`)**: Added pure LLVM 23 IR bilateral pre-filtering across adjacent `(P2, B1)` luma frames (`|a-b| <= 3` -> `3/8` blend, `4..6` -> `1/4` blend, `> 6` -> untouched) to suppress camera sensor noise and micro-flicker without motion blur.
+  - **Reference Chroma Drift Fix (`ir/quadtree_codec.ll`)**: Per-frame SSIM diagnostics revealed `P2` reference chroma was drifting over 120f (`U: 0.87 -> 0.69`); capped `P2` reference chroma `emit_skip` (`sk_0 <= 1` with `am_d == 0`), kept `P2` chroma `mc_sk_th <= 1`, and applied moderate `rdoq_mul = 32` on `P2`/`I0` chroma (reserving aggressive `mc_sk_th + 3` and `rdoq_mul = 56` strictly for non-reference `B1` chroma).
+  - **Verified Perceptual Results (6 demo videos)**:
+    - **`500k` Deployed Mean**: **VMAF `35.55 -> 35.79` (`3.30×` vs original `10.84`)**, **`dogs` `+1.20` VMAF (`36.62 -> 37.82`)**, **`street` `40.36` (`29.02 dB`)**, **`horse` `33.94`**, **`water` `13.44`**; M185 pure mean boosted SSIM `0.8027 -> 0.8054` and PSNR `27.69 -> 27.88 dB` (`+0.81 dB` on `stones`).
+    - **`50k` Mean (all `<= 49.9 kbps`)**: **VMAF `0.59 -> 0.78` (`stones` doubled `1.03 -> 1.99`, `horse` `0.06 -> 0.47`)**, **SSIM `0.7084 -> 0.7101`**, **PSNR `24.80 -> 24.87 dB` (`+2.90 dB` vs original `21.97 dB`)**.
+  - Verified `make verify && make test` (77 `.ll` + 11 `.mlir` verified, 35/35 native tests PASS) and 18/18 WASM stream decode verification in `ironav2.wasm`.

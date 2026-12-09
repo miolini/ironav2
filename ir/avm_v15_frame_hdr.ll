@@ -384,7 +384,8 @@ r_mvtraj:
   %_cwp = call i32 @av2_br_read_bit(ptr %br) ; cwp
   %_imb = call i32 @av2_br_read_bit(ptr %br) ; imp_msk_bld
   %lfs = call i32 @av2_br_read_bit(ptr %br) ; lf_sub_pu
-  %opfl = call i32 @av2_br_read_bit(ptr %br) ; opfl_refine (1 bit when disabled)
+  %opfl64 = call i64 @av2_br_read_bits(ptr %br, i32 2) ; opfl_refine (2 bits)
+  %opfl = trunc i64 %opfl64 to i32
   %rmv = call i32 @av2_br_read_bit(ptr %br) ; refinemv
   %_bru = call i32 @av2_br_read_bit(ptr %br) ; bru
   %_amvd = call i32 @av2_br_read_bit(ptr %br) ; adaptive_mvd
@@ -630,8 +631,6 @@ r_fg_ext:
   store i32 %seq_oh_nb, ptr %p32, align 4
   %p33 = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 33
   store i32 %seq_rf, ptr %p33, align 4
-  %p14_ns = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 14
-  store i32 %seq_nsrc, ptr %p14_ns, align 4
   store i32 %db, ptr %p34, align 4
   ret i32 0
 }

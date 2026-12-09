@@ -10,6 +10,17 @@
 
 %BitReader = type { ptr, i64, i64 }
 %AvmMsac = type { ptr, ptr, i64, i32, i32 }
+%AvmCoreCtx = type {
+  [768 x i16], [96 x i16], [8 x i16], [36 x i16], [30 x i16], [24 x i16],
+  [600 x i16], [72 x i16], [27 x i16], [30 x i16], [33 x i16], [36 x i16],
+  [36 x i16], [36 x i16], [36 x i16], [6 x i16], [72 x i16], [3300 x i16],
+  [180 x i16], [1600 x i16], [140 x i16], [112 x i16], [56 x i16], [120 x i16],
+  [36 x i16], [96 x i16], [28 x i16], [32 x i16],
+  [1024 x i8], [64 x i8], [1024 x i8], [64 x i8], [3072 x i8], [192 x i8],
+  i32, i32, i32, i32, i32, i32, i32, i32, i32,
+  ptr, ptr, ptr,
+  [6 x i16], i32, [4096 x i8], i32
+}
 
 ; %AvmInterCtx layout (~10 KB, caller-allocated or static in WASM):
 ;  0: [24 x i16]  intra_inter_cdf (4 x 6)
@@ -80,6 +91,23 @@
 @avm_cdf_switchable_interp = external constant [112 x i16]
 @avm_cdf_nmvc = external constant [362 x i16]
 @avm_cdf_inter_ext_tx_dct_idtx = external constant [72 x i16]
+@avm_cdf_part_dir = external constant [264 x i16]
+
+@avm_inter_bt_split_grp = private constant [25 x i8] [
+  i8 0,  i8 0,  i8 10, i8 0,  i8 0,
+  i8 0,  i8 0,  i8 1,  i8 12, i8 0,
+  i8 11, i8 1,  i8 1,  i8 2,  i8 0,
+  i8 0,  i8 14, i8 2,  i8 2,  i8 3,
+  i8 0,  i8 0,  i8 15, i8 3,  i8 3
+], align 1
+
+@avm_inter_bt_dir_grp = private constant [25 x i8] [
+  i8 0, i8 0, i8 0, i8 0, i8 0,
+  i8 0, i8 0, i8 1, i8 9, i8 0,
+  i8 0, i8 2, i8 0, i8 1, i8 0,
+  i8 0, i8 9, i8 2, i8 3, i8 4,
+  i8 0, i8 0, i8 10, i8 5, i8 6
+], align 1
 
 ; AV2 temporal distance score lookup (pred_common.c:132)
 @avm_temp_dist_score = private constant [7 x i32] [ i32 0, i32 64, i32 96, i32 112, i32 120, i32 124, i32 126 ], align 4
@@ -115,6 +143,7 @@ declare i32 @avm_v15_msac_read_literal(ptr, i32)
 
 declare void @avm_v15_core_ctx_init(ptr, i32, i32, i32, i32, ptr, ptr, ptr)
 declare void @avm_v15_decode_block_intra(ptr, ptr, i32, i32, i32)
+declare void @avm_v15_decode_bt_partition(ptr, ptr, ptr, i32, i32, i32, i32)
 declare i32 @avm_v15_decode_txb_ex(ptr, ptr, i32, i32, i32, i32, ptr, i32, ptr)
 declare void @avm_v15_clear_txb_ent(ptr, i32, i32, i32, i32)
 declare void @avm_v15_idct2d_add_8bit(ptr, ptr, i32, i32)
@@ -375,7 +404,7 @@ done:
 }
 
 ; Reset all inter CDFs to AVM v15.0.0 defaults
-define internal void @avm_inter_reset_cdfs(ptr %ictx) {
+define void @avm_inter_reset_cdfs(ptr %ictx) {
 entry:
   %f0 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 0
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %f0, ptr align 2 @avm_cdf_intra_inter, i64 48, i1 false)
@@ -802,7 +831,7 @@ exit:
 ; ============================================================================
 
 ; Return pointer to mi_grid[r * mic + c] (8 bytes: {i32 flags_dim, i16 mv_row, i16 mv_col})
-define internal ptr @avm_mi_ptr(ptr %ictx, i32 %r, i32 %c) {
+define ptr @avm_mi_ptr(ptr %ictx, i32 %r, i32 %c) {
 entry:
   %p_mic = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 25
   %mic = load i32, ptr %p_mic, align 4
@@ -816,7 +845,7 @@ entry:
 }
 
 ; Fill 8-byte mi_grid for block [mi_row..mi_row+bh_mi-1, mi_col..mi_col+bw_mi-1]
-define internal void @avm_mi_fill_rect(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi,
+define void @avm_mi_fill_rect(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi,
                                        i32 %flags, i32 %mvr, i32 %mvc) {
 entry:
   %p_mir = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 24
@@ -1363,7 +1392,7 @@ exit:
 }
 
 ; Build spatial MV reference stack for single-ref block (mi_row, mi_col, bw_mi, bh_mi)
-define internal void @avm_setup_ref_mv_list(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi,
+define void @avm_setup_ref_mv_list(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi,
                                             i32 %ref_frame, ptr %stk_r, ptr %stk_c) {
 entry:
   %dstk_r = alloca [8 x i32], align 4
@@ -2583,6 +2612,139 @@ exit:
   ret void
 }
 
+; Exact AVM v15.0.0 Binary-Tree Partition Decoder for INTER frames (64x64..4x4, dav2d bit-exact!)
+define void @avm_v15_decode_bt_partition_inter(ptr %ictx, ptr %pdir_cdf, ptr %m,
+                                               i32 %mi_row, i32 %mi_col, i32 %bw_l, i32 %bh_l) {
+entry:
+  %p_mir = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 24
+  %p_mic = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 25
+  %mir = load i32, ptr %p_mir, align 4
+  %mic = load i32, ptr %p_mic, align 4
+  %oob_r = icmp sge i32 %mi_row, %mir
+  %oob_c = icmp sge i32 %mi_col, %mic
+  %oob = or i1 %oob_r, %oob_c
+  br i1 %oob, label %exit, label %in_b
+
+exit:
+  ret void
+
+in_b:
+  %p_core = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 30
+  %core = load ptr, ptr %p_core, align 8
+  %f39 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 39
+  %upd = load i32, ptr %f39, align 4
+  %is_w0 = icmp eq i32 %bw_l, 0
+  %is_h0 = icmp eq i32 %bh_l, 0
+  %is_4x4 = and i1 %is_w0, %is_h0
+  br i1 %is_4x4, label %do_leaf, label %rd_split
+
+rd_split:
+  %bw_mi = shl i32 1, %bw_l
+  %bh_mi = shl i32 1, %bh_l
+  %hw_mi = lshr i32 %bw_mi, 1
+  %hh_mi = lshr i32 %bh_mi, 1
+  %end_c = add i32 %mi_col, %hw_mi
+  %end_r = add i32 %mi_row, %hh_mi
+  %have_v = icmp slt i32 %end_c, %mic
+  %have_h = icmp slt i32 %end_r, %mir
+
+  %sha0 = sub i32 %bw_l, 1
+  %sha_n = icmp slt i32 %sha0, 0
+  %sha = select i1 %sha_n, i32 0, i32 %sha0
+  %shl0 = sub i32 %bh_l, 1
+  %shl_n = icmp slt i32 %shl0, 0
+  %shl = select i1 %shl_n, i32 0, i32 %shl0
+  %mc64 = sext i32 %mi_col to i64
+  %pa = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 28, i64 %mc64
+  %av8 = load i8, ptr %pa, align 1
+  %av = zext i8 %av8 to i32
+  %ab = lshr i32 %av, %sha
+  %a1 = and i32 %ab, 1
+  %lr = and i32 %mi_row, 63
+  %lr64 = sext i32 %lr to i64
+  %pl = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 29, i64 %lr64
+  %lv8 = load i8, ptr %pl, align 1
+  %lv = zext i8 %lv8 to i32
+  %lb = lshr i32 %lv, %shl
+  %l1 = and i32 %lb, 1
+  %l2 = shl i32 %l1, 1
+  %ctx1 = or i32 %l2, %a1
+
+  %tidx0 = mul i32 %bw_l, 5
+  %tidx  = add i32 %tidx0, %bh_l
+  %tidx64 = zext i32 %tidx to i64
+
+  %both_in = and i1 %have_h, %have_v
+  br i1 %both_in, label %msac_split, label %forced_split
+
+msac_split:
+  %psg = getelementptr inbounds [25 x i8], ptr @avm_inter_bt_split_grp, i64 0, i64 %tidx64
+  %sg8 = load i8, ptr %psg, align 1
+  %sg  = zext i8 %sg8 to i32
+  %sbase = shl i32 %sg, 2
+  %sctx  = add i32 %sbase, %ctx1
+  %soff  = mul i32 %sctx, 6
+  %soff64 = sext i32 %soff to i64
+  %scdf = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 0, i64 %soff64
+  %is_sp = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %scdf, i32 2, i32 %upd)
+  %sp_b = icmp ne i32 %is_sp, 0
+  br i1 %sp_b, label %rd_dir, label %do_leaf
+
+forced_split:
+  br label %rd_dir
+
+rd_dir:
+  %no_v = xor i1 %have_v, true
+  %no_h = xor i1 %have_h, true
+  %only_h = or i1 %no_v, %is_w0
+  br i1 %only_h, label %do_horz, label %chk_only_v
+
+chk_only_v:
+  %only_v = or i1 %no_h, %is_h0
+  br i1 %only_v, label %do_vert, label %msac_dir
+
+msac_dir:
+  %pdg = getelementptr inbounds [25 x i8], ptr @avm_inter_bt_dir_grp, i64 0, i64 %tidx64
+  %dg8 = load i8, ptr %pdg, align 1
+  %dg  = zext i8 %dg8 to i32
+  %dbase = shl i32 %dg, 2
+  %dctx  = add i32 %dbase, %ctx1
+  %doff  = mul i32 %dctx, 6
+  %doff64 = sext i32 %doff to i64
+  %dcdf = getelementptr inbounds i16, ptr %pdir_cdf, i64 %doff64
+  %dir = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %dcdf, i32 2, i32 %upd)
+  %is_v = icmp ne i32 %dir, 0
+  br i1 %is_v, label %do_vert, label %do_horz
+
+do_horz:
+  %bh_sub = sub i32 %bh_l, 1
+  %r_next = add i32 %mi_row, %hh_mi
+  call void @avm_v15_decode_bt_partition_inter(ptr %ictx, ptr %pdir_cdf, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bw_l, i32 %bh_sub)
+  call void @avm_v15_decode_bt_partition_inter(ptr %ictx, ptr %pdir_cdf, ptr %m, i32 %r_next, i32 %mi_col, i32 %bw_l, i32 %bh_sub)
+  ret void
+
+do_vert:
+  %bw_sub = sub i32 %bw_l, 1
+  %c_next = add i32 %mi_col, %hw_mi
+  call void @avm_v15_decode_bt_partition_inter(ptr %ictx, ptr %pdir_cdf, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bw_sub, i32 %bh_l)
+  call void @avm_v15_decode_bt_partition_inter(ptr %ictx, ptr %pdir_cdf, ptr %m, i32 %mi_row, i32 %c_next, i32 %bw_sub, i32 %bh_l)
+  ret void
+
+do_leaf:
+  %bw_n = shl i32 1, %bw_l
+  %bh_n = shl i32 1, %bh_l
+  call void @avm_v15_set_part_ctx_rect(ptr %core, i32 %mi_row, i32 %mi_col, i32 %bw_n, i32 %bh_n)
+  %is_wide = icmp sgt i32 %bw_l, %bh_l
+  %is_tall = icmp slt i32 %bw_l, %bh_l
+  %rc0 = select i1 %is_wide, i32 1, i32 0
+  %rc  = select i1 %is_tall, i32 2, i32 %rc0
+  %bsl_max = select i1 %is_tall, i32 %bh_l, i32 %bw_l
+  %rc_sh = shl i32 %rc, 8
+  %bsl_pk = or i32 %bsl_max, %rc_sh
+  call void @avm_v15_decode_block_inter(ptr %ictx, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bsl_pk)
+  ret void
+}
+
 ; ============================================================================
 ; 5. Top-Level Streaming Frame Decoder (@avm_v15_dec_frame)
 ;    Handles BOTH KEY frames (ot=4/2/3) AND INTER frames (ot=7)!
@@ -2600,6 +2762,8 @@ entry:
   %tl_p = alloca i32, align 4
   %fh   = alloca [40 x i32], align 4
   %msac = alloca %AvmMsac, align 8
+  %pdir_cdf = alloca [264 x i16], align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %pdir_cdf, ptr align 2 @avm_cdf_part_dir, i64 528, i1 false)
   %p_seq = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 35, i64 0
   %p_sv  = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 36
   call void @av2_br_init(ptr %br_o, ptr %tu, i64 %tu_len)
@@ -2879,13 +3043,26 @@ sb_c_loop:
 
 sb_body:
   call void @avm_v15_reset_sb_coded(ptr %core)
+  %p_s_asp = getelementptr inbounds i32, ptr %p_seq, i64 14
+  %s_asp = load i32, ptr %p_s_asp, align 4
+  %use_bt = icmp sge i32 %s_asp, 2
   br i1 %is_inter_f, label %sb_inter, label %sb_intra
 
 sb_intra:
+  br i1 %use_bt, label %sb_intra_bt, label %sb_intra_sq
+sb_intra_bt:
+  call void @avm_v15_decode_bt_partition(ptr %core, ptr %pdir_cdf, ptr %msac, i32 %sb_r, i32 %sb_c, i32 %sb_bsl_f, i32 %sb_bsl_f)
+  br label %sb_cn
+sb_intra_sq:
   call void @avm_v15_decode_partition_key_grid(ptr %ictx, ptr %msac, i32 %sb_r, i32 %sb_c, i32 %sb_bsl_f)
   br label %sb_cn
 
 sb_inter:
+  br i1 %use_bt, label %sb_inter_bt, label %sb_inter_sq
+sb_inter_bt:
+  call void @avm_v15_decode_bt_partition_inter(ptr %ictx, ptr %pdir_cdf, ptr %msac, i32 %sb_r, i32 %sb_c, i32 %sb_bsl_f, i32 %sb_bsl_f)
+  br label %sb_cn
+sb_inter_sq:
   call void @avm_v15_decode_partition_inter(ptr %ictx, ptr %msac, i32 %sb_r, i32 %sb_c, i32 %sb_bsl_f)
   br label %sb_cn
 

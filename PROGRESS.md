@@ -2027,3 +2027,16 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
     - **`stones 500k` (`1280×720@24fps`, `491.0k`)**: **VMAF `62.23`**, **SSIM `0.8901` (`+0.0202`)**, **PSNR `33.35 dB` (`+1.38 dB`)** — **beats SVT-AV1 `preset 6` (`33.30 dB` @ `569.1k`) at `-13.7%` lower bitrate!**
     - **`500k` Deployed Mean**: **VMAF `35.79 -> 35.91` (`3.31×` vs original `10.84`)**, **SSIM `0.8035 -> 0.8069`**, **PSNR `27.72 -> 27.95 dB` (`+2.80 dB` vs original `25.15 dB`)** (`dogs` `37.90`, `horse` `34.28`, `water` `13.58`).
   - Rebuilt `libgstironav2.dylib` + `ironav2.wasm` (373 KB), verified `make verify && make test` (77 `.ll` + 11 `.mlir`, 35/35 PASS) and 18/18 WASM streams past frame 18 (`L0` `GOLDEN` refresh).
+
+### M187 — Spec-Compliant AVM v15.0.0 AV2 Keyframe & Inter P-Frame GOP Encoder/Decoder (`ir/avm_v15_enc.ll`, `ir/avm_v15_enc_inter.ll`) — **Triple Bit-Exact MD5 Match with Official VideoLAN `dav2d --strict 1`**
+- **Date**: 2026-12-09
+- **Status**: Complete
+- **Files**: `ir/avm_v15_enc.ll`, `ir/avm_v15_enc_inter.ll`, `ir/avm_v15_cdf_core.ll`, `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`, `ir/test_avm_v15_enc.ll`, `ir/test_avm_v15_gop.ll`, `PROGRESS.md`
+- **Summary**:
+  - **100% Pure LLVM 23 IR + MLIR AVM v15.0.0 Keyframe Encoder (`ir/avm_v15_enc.ll`)**: Implemented exact AV2 15-bit MSAC encoder (`@avm_v15_msac_enc_*` with exact `v = r >> 1` bypass, `0`-terminated-by-`1` unary bypass, and odd-multiple-of-16384 trailing marker for `dav2d --strict 1`), Section-5 OBU framing (`OBU_TEMPORAL_DELIMITER`, `OBU_SEQUENCE_HEADER`, `OBU_CLOSED_LOOP_KF` with `reduced_txtp_set = 2`), AV2 Binary-Tree partitioning (`@avm_cdf_part_dir`), causal intra reference builder (`@calc_px_top_right`/`@calc_px_bottom_left`), Level-Map TXB encoder, MLIR forward DCT, and closed-loop `@avm_v15_idct2d_add_8bit` reconstruction.
+  - **100% Pure LLVM 23 IR + MLIR AVM v15.0.0 Inter P-Frame & GOP Encoder (`ir/avm_v15_enc_inter.ll`)**: Implemented `OBU_REGULAR_FRAME` (`obu_type = 7`, `is_inter = 1`, `EIGHTTAP_REGULAR`, `SINGLE_REF`, qpel MV precision), exact AV2 shell-MVD encoder (`@avm_v15_write_shell_mvd` + `@avm_msac_enc_quniform`), multi-scale diamond + half-pel + qpel ME (`@enc_me_search_16x16`), `GLOBALMV`/`NEARMV`/`NEWMV` + `skip_txfm` + `EXT_TX_SET_DCT_IDTX` inter leaf coding.
+  - **Decoder BT Partitioning & Seq Header Fixes**: Fixed 2-bit `opfl_refine` and removed accidental `seq[14]` overwrite in `ir/avm_v15_frame_hdr.ll`; wired `@avm_v15_decode_bt_partition` and `@avm_v15_decode_bt_partition_inter` into `@avm_v15_dec_frame` (`ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`).
+  - **Official `dav2d cf399e2 --strict 1` Triple Bit-Exact Verification**:
+    - Gate 1 (`128×128` Keyframe, `test_avm_v15_enc`): `315 bytes`, `Y_MSE=0.39` (~52.2 dB), `ReconDiff=0`, `dav2d_exit=0`, Triple MD5 = `35e1680602dea7b425e221cbd6e7510e`.
+    - Gate 2 (4-frame `128×128` `I+P+P+P` GOP, `test_avm_v15_gop`): `I=486 B`, `P1=140 B`, `P2=293 B`, `P3=387 B`, `DecDiff=0` on all 4 frames, `dav2d_exit=0`, Triple MD5 = `5b8f8121a84089871810e6e40dd0883e`.
+  - Verified `make verify && make test` (81 `.ll` + 11 `.mlir` verified, 37/37 native tests PASS).

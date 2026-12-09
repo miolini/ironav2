@@ -10712,6 +10712,12 @@ emit_split:
 
 emit_leaf:
   call void @av2_msac_encode_symbol_adapt(ptr %enc, i32 1, ptr %p_pm, i32 %nsyms)
+  %el_diff = icmp ne ptr %prev, %ref_io
+  br i1 %el_diff, label %el_cp, label %el_go
+el_cp:
+  call void @qt_mc_copy(ptr %prev, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 0, i32 0)
+  br label %el_go
+el_go:
   %ge4w = icmp sge i32 %bw, 4
   %ge4h = icmp sge i32 %bh, 4
   %use_tx = and i1 %ge4w, %ge4h
@@ -10879,6 +10885,12 @@ do_leaf:
   br i1 %use_tx, label %leaf_mc_dct, label %leaf_dc
 
 leaf_dc:
+  %ldc_diff = icmp ne ptr %prev, %ref_io
+  br i1 %ldc_diff, label %ldc_cp, label %ldc_go
+ldc_cp:
+  call void @qt_mc_copy(ptr %prev, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 0, i32 0)
+  br label %ldc_go
+ldc_go:
   %dc_q = call i32 @qt_dc_qstep(i32 %qstep)
   %qval = call i32 @qt_dec_sint(ptr %dec, ptr %bank)
   %dq = mul i32 %qval, %dc_q
@@ -10893,7 +10905,14 @@ leaf_mc_dct:
   %mc_s = and i1 %ge8, %le32
   %mc_b = and i1 %ge8_bw, %ge8_bh
   %do_mc = and i1 %mc_s, %mc_b
-  br i1 %do_mc, label %run_mc, label %run_dct
+  br i1 %do_mc, label %run_mc, label %run_dct_pre
+
+run_dct_pre:
+  %rdp_diff = icmp ne ptr %prev, %ref_io
+  br i1 %rdp_diff, label %rdp_cp, label %run_dct
+rdp_cp:
+  call void @qt_mc_copy(ptr %prev, ptr %ref_io, i32 %w, i32 %rh, i32 %y0_off, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 0, i32 0)
+  br label %run_dct
 
 run_mc:
   %dch_mc = icmp ne i32 %is_chroma, 0
@@ -10988,7 +11007,7 @@ dec_hr_go:
   br i1 %has_r, label %run_dct, label %ret_now
 
 run_dct:
-  %known_nz = phi i32 [ 0, %leaf_mc_dct ], [ 1, %dec_hr_go ]
+  %known_nz = phi i32 [ 0, %run_dct_pre ], [ 0, %rdp_cp ], [ 1, %dec_hr_go ]
   call void @qt_dec_leaf_dct(ptr %dec, ptr %bank, ptr %txb_cdf, ptr %ref_io, i32 %w, i32 %x, i32 %y, i32 %bw, i32 %bh, i32 %qstep, i32 %known_nz)
   ret void
 }

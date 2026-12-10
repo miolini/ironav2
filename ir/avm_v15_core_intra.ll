@@ -81,10 +81,16 @@
   i32,           ; 47: allow_sct
   [4096 x i8],   ; 48: is_mi_coded (64x64 per SB for exact has_top_right/has_bottom_left)
   i32,           ; 49: sb_mi_mask (15 for 64x64, 31 for 128x128, 63 for 256x256)
-  i32            ; 50: tile_mi_row_start (0 for single tile, tr_start_sb*16 for horizontal tile)
+  i32,           ; 50: tile_mi_row_start (0 for single tile, tr_start_sb*16 for horizontal tile)
+  i32,           ; 51: dq_present (0/1)
+  i32,           ; 52: dq_res_log2 (0..3)
+  i32,           ; 53: last_qidx (1..255)
+  i32,           ; 54: base_qidx (frame-level quant.yac; encoder also uses as per-SB target_q)
+  [12 x i16]     ; 55: delta_q_cdf (8-ary)
 }
 
 ; External constant tables from ir/avm_v15_cdf_core.ll
+@avm_cdf_delta_q        = external constant [12 x i16]
 @avm_cdf_do_split       = external constant [768 x i16]
 @avm_cdf_do_sq_split    = external constant [96 x i16]
 @avm_cdf_part_dir       = external constant [264 x i16]
@@ -1143,6 +1149,110 @@ entry:
   store i32 15, ptr %f49, align 4
   %f50 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 50
   store i32 0, ptr %f50, align 4
+  %f51 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 51
+  %f52 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 52
+  %f53 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 53
+  %f54 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 54
+  %f55 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 55
+  store i32 0,           ptr %f51, align 4
+  store i32 0,           ptr %f52, align 4
+  store i32 %base_qindex, ptr %f53, align 4
+  store i32 %base_qindex, ptr %f54, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %f55, ptr align 2 @avm_cdf_delta_q, i64 24, i1 false)
+  ret void
+}
+
+define i32 @avm_v15_get_qstep_8bit(i32 %q) {
+entry:
+  %q0 = call i32 @llvm.smax.i32(i32 %q, i32 0)
+  %q1 = call i32 @llvm.smin.i32(i32 %q0, i32 255)
+  %q64 = zext i32 %q1 to i64
+  %pq = getelementptr inbounds [256 x i32], ptr @avm_v15_qstep_8bit, i64 0, i64 %q64
+  %qs = load i32, ptr %pq, align 4
+  ret i32 %qs
+}
+
+define void @avm_v15_set_delta_q(ptr %ctx, i32 %dq_packed, i32 %base_q) {
+entry:
+  %pres = and i32 %dq_packed, 1
+  %res  = lshr i32 %dq_packed, 1
+  %f51  = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 51
+  %f52  = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 52
+  %f53  = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 53
+  %f54  = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 54
+  store i32 %pres,   ptr %f51, align 4
+  store i32 %res,    ptr %f52, align 4
+  store i32 %base_q, ptr %f53, align 4
+  store i32 %base_q, ptr %f54, align 4
+  ret void
+}
+
+define void @avm_v15_reset_tile_q(ptr %ctx) {
+entry:
+  %f53 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 53
+  %f54 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 54
+  %f38 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 38
+  %bq  = load i32, ptr %f54, align 4
+  store i32 %bq, ptr %f53, align 4
+  %qs  = call i32 @avm_v15_get_qstep_8bit(i32 %bq)
+  store i32 %qs, ptr %f38, align 4
+  ret void
+}
+
+; Spec-exact AV2 per-SB delta_q decoder (dav2d/src/decode.c:2093-2117)
+define void @avm_v15_decode_delta_q(ptr %ctx, ptr %m, i32 %mi_row, i32 %mi_col, i32 %is_root_skip) {
+entry:
+  %f51 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 51
+  %pres = load i32, ptr %f51, align 4
+  %has_p = icmp ne i32 %pres, 0
+  br i1 %has_p, label %chk_sb, label %ret_now
+chk_sb:
+  %f49 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 49
+  %msk = load i32, ptr %f49, align 4
+  %rc_or = or i32 %mi_row, %mi_col
+  %rc_m  = and i32 %rc_or, %msk
+  %at_sb = icmp eq i32 %rc_m, 0
+  %not_rs = icmp eq i32 %is_root_skip, 0
+  %do_dq = and i1 %at_sb, %not_rs
+  br i1 %do_dq, label %rd_sym, label %ret_now
+rd_sym:
+  %f39 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 39
+  %upd = load i32, ptr %f39, align 4
+  %f55 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 55, i64 0
+  %sym = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %f55, i32 8, i32 %upd)
+  %is_esc = icmp eq i32 %sym, 7
+  br i1 %is_esc, label %rd_esc, label %chk_nz
+rd_esc:
+  %nb0 = call i32 @avm_v15_msac_read_literal(ptr %m, i32 3)
+  %nb  = add i32 %nb0, 1
+  %rem = call i32 @avm_v15_msac_read_literal(ptr %m, i32 %nb)
+  %sh1 = shl i32 1, %nb
+  %e0  = add i32 %rem, 5
+  %ev  = add i32 %e0, %sh1
+  br label %chk_nz
+chk_nz:
+  %abs_dq = phi i32 [ %sym, %rd_sym ], [ %ev, %rd_esc ]
+  %is_nz = icmp ne i32 %abs_dq, 0
+  br i1 %is_nz, label %rd_sign, label %ret_now
+rd_sign:
+  %sgn = call i32 @avm_v15_msac_read_bit(ptr %m)
+  %neg_v = sub i32 0, %abs_dq
+  %is_neg = icmp ne i32 %sgn, 0
+  %sdq = select i1 %is_neg, i32 %neg_v, i32 %abs_dq
+  %f52 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 52
+  %res = load i32, ptr %f52, align 4
+  %dq  = shl i32 %sdq, %res
+  %f53 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 53
+  %lq0 = load i32, ptr %f53, align 4
+  %lq1 = add i32 %lq0, %dq
+  %lq2 = call i32 @llvm.smax.i32(i32 %lq1, i32 1)
+  %lq3 = call i32 @llvm.smin.i32(i32 %lq2, i32 255)
+  store i32 %lq3, ptr %f53, align 4
+  %qs_n = call i32 @avm_v15_get_qstep_8bit(i32 %lq3)
+  %f38  = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 38
+  store i32 %qs_n, ptr %f38, align 4
+  ret void
+ret_now:
   ret void
 }
 
@@ -3169,6 +3279,7 @@ entry:
   %left  = alloca [144 x i8], align 16
   %tmpb  = alloca [4096 x i8], align 16
 
+  call void @avm_v15_decode_delta_q(ptr %ctx, ptr %m, i32 %mi_row, i32 %mi_col, i32 0)
   %modes = call i32 @avm_v15_read_intra_modes(ptr %ctx, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bsl)
   %y_mode  = and i32 %modes, 255
   %uvm0    = lshr i32 %modes, 8
@@ -3476,6 +3587,7 @@ done:
 define void @avm_v15_decode_block_intra_mt(ptr %ctx, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bsl, ptr %pool) {
 entry:
   %dq = alloca [4096 x i32], align 16
+  call void @avm_v15_decode_delta_q(ptr %ctx, ptr %m, i32 %mi_row, i32 %mi_col, i32 0)
   %modes = call i32 @avm_v15_read_intra_modes(ptr %ctx, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bsl)
   %y_mode  = and i32 %modes, 255
   %uvm0    = lshr i32 %modes, 8
@@ -3853,6 +3965,8 @@ entry:
   call void @avm_v15_reset_cdf_arr(ptr %f27, i32 4, i32 4)
   %f46 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 46, i64 0
   call void @avm_v15_reset_cdf_arr(ptr %f46, i32 1, i32 2)
+  %f55 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 55, i64 0
+  call void @avm_v15_reset_cdf_arr(ptr %f55, i32 1, i32 8)
   ret void
 }
 

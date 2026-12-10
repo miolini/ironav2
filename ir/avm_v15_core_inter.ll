@@ -19,7 +19,8 @@
   [1024 x i8], [64 x i8], [1024 x i8], [64 x i8], [3072 x i8], [192 x i8],
   i32, i32, i32, i32, i32, i32, i32, i32, i32,
   ptr, ptr, ptr,
-  [6 x i16], i32, [4096 x i8], i32, i32
+  [6 x i16], i32, [4096 x i8], i32, i32,
+  i32, i32, i32, i32, [12 x i16]
 }
 
 ; %AvmInterCtx layout (~10 KB, caller-allocated or static in WASM):
@@ -181,6 +182,9 @@ declare void @avm_v15_reset_cdf_arr(ptr, i32, i32)
 declare void @avm_v15_reset_core_cdf_counts(ptr)
 declare void @avm_v15_set_sct(ptr, i32)
 declare void @avm_v15_set_sb_mask(ptr, i32)
+declare void @avm_v15_set_delta_q(ptr, i32, i32)
+declare void @avm_v15_reset_tile_q(ptr)
+declare void @avm_v15_decode_delta_q(ptr, ptr, i32, i32, i32)
 declare ptr @avm_v15_get_pal_cdf(ptr)
 declare void @avm_v15_reset_sb_row(ptr)
 declare void @avm_v15_reset_sb_coded(ptr)
@@ -4045,6 +4049,17 @@ do_skip_mode:
   %sm_sk_64  = zext i32 %sm_sk_o to i64
   %p_sm_skc  = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 1, i64 %sm_sk_64
   %sm_skip_tx = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_sm_skc, i32 2, i32 %upd)
+  ; Spec (dav2d/src/decode.c:2093-2117): decode delta_q right after skip_txfm on SB top-left
+  %p_sm_msk = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 49
+  %sm_msk   = load i32, ptr %p_sm_msk, align 4
+  %sm_sbmi  = add i32 %sm_msk, 1
+  %sm_isrw  = icmp eq i32 %bw_mi, %sm_sbmi
+  %sm_isrh  = icmp eq i32 %bh_mi, %sm_sbmi
+  %sm_isr0  = and i1 %sm_isrw, %sm_isrh
+  %sm_sknz  = icmp ne i32 %sm_skip_tx, 0
+  %sm_rsk0  = and i1 %sm_isr0, %sm_sknz
+  %sm_rsk   = zext i1 %sm_rsk0 to i32
+  call void @avm_v15_decode_delta_q(ptr %core, ptr %m, i32 %mi_row, i32 %mi_col, i32 %sm_rsk)
   ; Decode skip_mode_drl_idx (0..max_drl_bits) using skip_mode_drl_cdf[ctx]
   %p_mdrl_sm = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 21
   %mdrl_sm   = load i32, ptr %p_mdrl_sm, align 4
@@ -4136,6 +4151,18 @@ do_inter:
   %sk_64 = zext i32 %sk_o to i64
   %p_skc = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 1, i64 %sk_64
   %skip_txfm = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_skc, i32 2, i32 %upd)
+
+  ; 1a. Spec (dav2d/src/decode.c:2093-2117): decode delta_q right after skip_txfm on SB top-left
+  %p_di_msk = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 49
+  %di_msk   = load i32, ptr %p_di_msk, align 4
+  %di_sbmi  = add i32 %di_msk, 1
+  %di_isrw  = icmp eq i32 %bw_mi, %di_sbmi
+  %di_isrh  = icmp eq i32 %bh_mi, %di_sbmi
+  %di_isr0  = and i1 %di_isrw, %di_isrh
+  %di_sknz  = icmp ne i32 %skip_txfm, 0
+  %di_rsk0  = and i1 %di_isr0, %di_sknz
+  %di_rsk   = zext i1 %di_rsk0 to i32
+  call void @avm_v15_decode_delta_q(ptr %core, ptr %m, i32 %mi_row, i32 %mi_col, i32 %di_rsk)
 
   ; 1b. Read is_comp when reference_mode == 1 && bw4 * bh4 >= 4 (bsl_u >= 1)
   %p_rm_i = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 55
@@ -5351,6 +5378,7 @@ entry:
   store i32 %r1_mi,  ptr %f37, align 4
   store i32 %r0_mi,  ptr %f50, align 4
   store i32 %r1_mi,  ptr %fi24, align 4
+  call void @avm_v15_reset_tile_q(ptr %core)
 
   %is_inter_b = icmp ne i32 %is_inter, 0
   %use_bt_b   = icmp ne i32 %use_bt, 0
@@ -5715,6 +5743,9 @@ setup_frame:
   %sb_mi_f = shl i32 16, %sb_idx_f
   %sb_msk_f = sub i32 %sb_mi_f, 1
   call void @avm_v15_set_sb_mask(ptr %core, i32 %sb_msk_f)
+  %p_f15_dq = getelementptr inbounds i32, ptr %fh, i64 15
+  %f15_dq_v = load i32, ptr %p_f15_dq, align 4
+  call void @avm_v15_set_delta_q(ptr %core, i32 %f15_dq_v, i32 %base_q)
   call void @avm_inter_reset_cdfs(ptr %ictx)
   %p_cpd = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 50, i64 0
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_cpd, ptr align 2 @avm_cdf_part_dir, i64 528, i1 false)
@@ -5941,6 +5972,9 @@ seq_t_rst:
   call void @avm_v15_core_ctx_init(ptr %core, i32 %base_q, i32 %allow_upd, i32 %fw, i32 %fh_v, ptr %y_out, ptr %u_out, ptr %v_out)
   call void @avm_v15_set_sct(ptr %core, i32 %fh_sct)
   call void @avm_v15_set_sb_mask(ptr %core, i32 %sb_msk_f)
+  %p_f15_dq2 = getelementptr inbounds i32, ptr %fh, i64 15
+  %f15_dq_v2 = load i32, ptr %p_f15_dq2, align 4
+  call void @avm_v15_set_delta_q(ptr %core, i32 %f15_dq_v2, i32 %base_q)
   call void @avm_inter_reset_cdfs(ptr %ictx)
   %p_cpd2 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 50, i64 0
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_cpd2, ptr align 2 @avm_cdf_part_dir, i64 528, i1 false)

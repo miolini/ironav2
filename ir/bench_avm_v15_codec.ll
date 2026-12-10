@@ -29,6 +29,7 @@ declare void @avm_v15_dec_set_mt_pool(ptr, ptr)
 declare void @avm_v15_dec_set_tmv_buf(ptr, ptr, i64)
 declare void @avm_v15_enc_set_tmv_buf(ptr, i64)
 declare void @avm_v15_enc_mfmv_kf(i32, i32, i32)
+declare void @avm_v15_mctf_filter_frame(ptr, i32, i32, i32, i32, ptr, ptr)
 declare ptr @avm_mt_pool_create(i32)
 declare void @avm_mt_pool_destroy(ptr)
 declare i32 @avm_v15_dec_frame(ptr, ptr, i64, ptr, ptr, ptr, i32, i32, ptr, ptr)
@@ -92,8 +93,8 @@ done:
   ret i64 %dn
 }
 
-define internal void @emit_inter_frame(
-    ptr %in_buf, ptr %rec_all, i32 %fidx, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
+define internal void @emit_inter_frame_src(
+    ptr %sy, ptr %rec_all, i32 %fidx, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
     ptr %r0_buf, ptr %r1_buf, i32 %gld_flags, ptr %dpb_dst,
     i32 %q, i32 %rff, i32 %show_f, i32 %rd0, i32 %rd1,
     ptr %obu_all, i64 %obu_cap, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt,
@@ -101,7 +102,6 @@ define internal void @emit_inter_frame(
 entry:
   %fi64 = zext i32 %fidx to i64
   %foff = mul i64 %fi64, %f_sz
-  %sy = getelementptr inbounds i8, ptr %in_buf, i64 %foff
   %su = getelementptr inbounds i8, ptr %sy, i64 %y_sz
   %sv = getelementptr inbounds i8, ptr %su, i64 %uv_sz
   %ry = getelementptr inbounds i8, ptr %rec_all, i64 %foff
@@ -157,6 +157,24 @@ cp_dpb:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %dpb_dst, ptr align 1 %ry, i64 %f_sz, i1 false)
   br label %done
 done:
+  ret void
+}
+
+define internal void @emit_inter_frame(
+    ptr %in_buf, ptr %rec_all, i32 %fidx, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
+    ptr %r0_buf, ptr %r1_buf, i32 %gld_flags, ptr %dpb_dst,
+    i32 %q, i32 %rff, i32 %show_f, i32 %rd0, i32 %rd1,
+    ptr %obu_all, i64 %obu_cap, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt,
+    ptr %epool, ptr %cdf_in, ptr %cdf_out, i32 %upc, ptr %cdf_tmp) {
+entry:
+  %fi64 = zext i32 %fidx to i64
+  %foff = mul i64 %fi64, %f_sz
+  %sy = getelementptr inbounds i8, ptr %in_buf, i64 %foff
+  call void @emit_inter_frame_src(ptr %sy, ptr %rec_all, i32 %fidx, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
+      ptr %r0_buf, ptr %r1_buf, i32 %gld_flags, ptr %dpb_dst,
+      i32 %q, i32 %rff, i32 %show_f, i32 %rd0, i32 %rd1,
+      ptr %obu_all, i64 %obu_cap, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt,
+      ptr %epool, ptr %cdf_in, ptr %cdf_out, i32 %upc, ptr %cdf_tmp)
   ret void
 }
 
@@ -232,6 +250,7 @@ parse_args:
   %s2_buf  = call ptr @malloc(i64 %f_sz) ; slot 2: L1 ping-pong B
   %s3_buf  = call ptr @malloc(i64 %f_sz) ; slot 3: L2 mid-B-ref
   %s4_buf  = call ptr @malloc(i64 %f_sz) ; slot 4: L3 sub-B-ref
+  %tf_buf  = call ptr @malloc(i64 %f_sz) ; MCTF temporal-filtered anchor source buffer
 
   %obu_cap_f   = add i64 %f_sz, 131072
   %obu_cap_tot = mul i64 %obu_cap_f, %nf64
@@ -251,7 +270,7 @@ parse_args:
   %cdf_s4   = call ptr @malloc(i64 18432)
   %cdf_tmp  = call ptr @malloc(i64 18432)
 
-  ; 16-frame Hierarchical B-Pyramid QP schedule: KF(-64), L1(-58), L2(-44), L3(-30), L4(-16), L5(-2)
+  ; Balanced 16-frame Hierarchical B-Pyramid QP schedule: KF(-64), L1(-58), L2(-44), L3(-30), L4(-16), L5(-2)
   %q_kf0 = sub i32 %qp, 64
   %q_kf  = call i32 @clamp_q(i32 %q_kf0)
   %q_l10 = sub i32 %qp, 58
@@ -270,12 +289,13 @@ parse_args:
   call void @avm_v15_enc_set_tmv_buf(ptr %etmv_b, i64 524288)
   %t_enc0 = call double @now_sec()
 
-  ; Encode Keyframe F0 -> slot 0 (s0_buf)
-  %su0 = getelementptr inbounds i8, ptr %in_buf, i64 %y_sz
+  ; Encode Keyframe F0 -> slot 0 (s0_buf) with encoder-side MCTF temporal denoising
+  call void @avm_v15_mctf_filter_frame(ptr %in_buf, i32 0, i32 %nf, i32 %w, i32 %h, ptr %tf_buf, ptr %epool)
+  %su0 = getelementptr inbounds i8, ptr %tf_buf, i64 %y_sz
   %sv0 = getelementptr inbounds i8, ptr %su0, i64 %uv_sz
   %ru0 = getelementptr inbounds i8, ptr %rec_all, i64 %y_sz
   %rv0 = getelementptr inbounds i8, ptr %ru0, i64 %uv_sz
-  %nk0 = call i64 @avm_v15_encode_keyframe_obu(ptr %in_buf, ptr %su0, ptr %sv0, ptr %rec_all, ptr %ru0, ptr %rv0, i32 %w, i32 %h, i32 %q_kf, ptr %obu_all, i64 %obu_cap_tot)
+  %nk0 = call i64 @avm_v15_encode_keyframe_obu(ptr %tf_buf, ptr %su0, ptr %sv0, ptr %rec_all, ptr %ru0, ptr %rv0, i32 %w, i32 %h, i32 %q_kf, ptr %obu_all, i64 %obu_cap_tot)
   %kf_ohq = shl i32 %q_kf, 16
   call void @avm_v15_enc_mfmv_kf(i32 %kf_ohq, i32 %w, i32 %h)
   store i64 0,    ptr %obu_offs, align 8
@@ -304,11 +324,12 @@ chunk_body:
   %slot_b = select i1 %c_odd, i32 0, i32 1
   %rff_l1 = select i1 %c_odd, i32 253, i32 254
 
-  ; Step 1: L1 anchor F[s+16] (show=0, SINGLE_REF, n_refs = 1 on c=0 else 5)
+  ; Step 1: L1 anchor F[s+16] (show=0, SINGLE_REF, n_refs = 1 on c=0 else 5) with MCTF
   %l1_nr     = select i1 %is_c0, i32 256, i32 1280
   %l1_upc    = select i1 %is_c0, i32 0, i32 2
   %l1_cin    = select i1 %is_c0, ptr null, ptr %cp_cdf
-  call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %f16, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
+  call void @avm_v15_mctf_filter_frame(ptr %in_buf, i32 %f16, i32 %nf, i32 %w, i32 %h, ptr %tf_buf, ptr %epool)
+  call void @emit_inter_frame_src(ptr %tf_buf, ptr %rec_all, i32 %f16, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
       ptr %p_buf, ptr null, i32 %l1_nr, ptr %f_buf,
       i32 %q_l1, i32 %rff_l1, i32 0, i32 16, i32 0,
       ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,

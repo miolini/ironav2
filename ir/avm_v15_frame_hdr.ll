@@ -888,11 +888,14 @@ r_dq:
   br i1 %has_dq, label %r_dqres, label %dq_done
 
 r_dqres:
-  %_dqr = call i64 @av2_br_read_bits(ptr %br, i32 2)
+  %dqr64 = call i64 @av2_br_read_bits(ptr %br, i32 2)
+  %dqr32 = trunc i64 %dqr64 to i32
+  %dqr_sh = shl i32 %dqr32, 1
+  %dq_pk1 = or i32 1, %dqr_sh
   br label %dq_done
 
 dq_done:
-  %dq_present = phi i32 [ 0, %t_done ], [ 0, %r_dq ], [ 1, %r_dqres ]
+  %dq_present = phi i32 [ 0, %t_done ], [ 0, %r_dq ], [ %dq_pk1, %r_dqres ]
 
   ; 7. deblock (for !all_lossless): level_y[0..1], level_u/v, delta_q_y[0..1], u, v -> off=30
   %dby0 = call i32 @av2_br_read_bit(ptr %br)

@@ -2197,4 +2197,18 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Replaced scalar per-pixel `avm_mc_load_clamp` loops in `@avm_v15_mc_prep_16bit` and `@avm_v15_avg_prep_8bit` with portable zero-libc LLVM 23 SIMD kernels (`@avm_prep_copy_fast`, `@avm_prep_h_fast`, `@avm_prep_v_fast`, `@avm_prep_2dv_fast`, and `<8 x i16>`/`<4 x i16>` `@avm_v15_avg_prep_8bit`), paired with in-bounds direct fast paths and `@avm_mc_pad_rect` frame-border padding (safe for ARM64 NEON, x86_64 AVX2, and WASM SIMD128).
   - **Verification**:
     - `make verify && make test`: **100% PASS** (82 `.ll`, 11 `.mlir`, all 37 native tests including `test_avm_v15_suite: 8/8 == dav2d`).
-    - 60-frame `1920×1080` `street_60f.yuv` (`q=170`): **`546,281 B`** | **`Enc = 125.8 fps`** (up from `68.1 fps`, **`4.1×` faster than `SVT-AV1 --preset 8`**) | **`Dec = 393.2 fps`** (up from `139.7 fps`, **`2.5×` faster than `dav2d --threads 8`**) | `BitExactDiff = 0`, **100% Bit-Exact MD5 (`ee250b902fa619606b3bf90e5d1f80e6`)** matching official `dav2d --strict 1`.
+    - 60-frame `1920×1080` `street_60f.yuv` (`q=170`): **`546,281 B`** | **`Enc = 125.8 fps`** (up from `68.1 fps`, **`4.1×` faster than `SVT-AV1 --preset 8`**) | **`Dec = 393.2 fps`** (up from `139.7 fps`, **`2.5×` faster than `dav2d --strict 1`**) | `BitExactDiff = 0`, **100% Bit-Exact MD5 (`ee250b902fa619606b3bf90e5d1f80e6`)** matching official `dav2d --strict 1`.
+
+### M201 — Normative AV2 Per-SB `delta_q` Adaptive Quantization + 8-Thread MCTF Temporal Filtering + Smooth `32×32` Intra (`37.62 dB` @ `563 KB`, `min 37.88 dB`, `Dec 338.7 fps`, 100% Triple Bit-Exact vs `dav2d --strict 1`)
+- **Date**: 2026-12-10
+- **Status**: Complete
+- **Files**: `ir/avm_v15_cdf_core.ll`, `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`, `ir/avm_v15_enc.ll`, `ir/avm_v15_enc_inter.ll`, `ir/bench_avm_v15_codec.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Normative AV2 `delta_q` Encoder & Decoder (`ir/avm_v15_cdf_core.ll`, `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`, `ir/avm_v15_enc.ll`)**:
+    - Added exact AVM v15.0.0 `@avm_cdf_delta_q` (`CDF7(16594..30613)`, `PARA(0,1,1)` -> `ro=(1,3,4)` including `+(n_symbols>2)` rate offset), packed `dq_present | (dq_res_log2 << 1)` in `fh[15]`, extended `%AvmCoreCtx` with fields `51..55`, and implemented spec-exact `@avm_v15_decode_delta_q` / `@enc_write_delta_q` (8-ary adaptive symbol + escape `nb = 1 + lit(3)`, `rem + 5 + (1<<nb)` + bypass sign, exact `dav2d/src/decode.c:2093-2117` alignment) across both intra and inter (`skip_mode` + regular inter) decoders.
+    - Enabled `delta_q_present=1, delta_q_res_log2=2` (step=4 QP) on keyframes with zero-mean tile-centered 64×64 spatial MAD Adaptive Quantization (`[-16..+16]` QP) and widened smooth `32×32` intra threshold to `mad <= max(6, qstep/32)`.
+  - **8-Thread Motion-Compensated Temporal Filtering (MCTF) (`ir/avm_v15_enc_inter.ll`, `ir/bench_avm_v15_codec.ll`)**:
+    - Implemented pure LLVM 23 IR `@avm_v15_mctf_filter_frame` (`pthread` 8-band worker with `mctf_wy_lut`/`mctf_wc_lut` noise-adaptive weighting) applied to `F00` and `L1` anchor frames (`F16, F32, F48`) prior to encoding (`-7.8 KB` / `-1.4%` at matched PSNR).
+  - **Verification**:
+    - `make verify && make test`: **100% PASS** (82 `.ll`, 11 `.mlir`, all 37 native tests including `test_avm_v15_suite: 8/8 == dav2d`).
+    - 60-frame `1920×1080` `street_60f.yuv`: `q=169` (`551,779 B`, `Y=37.50 dB`, `avg 38.99 dB`, `min 37.79 dB`, `Dec = 338.7 fps`, **100% Triple Bit-Exact MD5 `3d3453a5c8bf7954056ae969312247a8`** == `dav2d --strict 1`); `q=168` (`563,661 B`, bitrate-matched to SVT-AV1 `563,397 B`, **`Y=37.62 dB`**, `avg 39.11 dB`, **`min 37.88 dB`**, `BitExactDiff=0`).

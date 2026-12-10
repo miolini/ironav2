@@ -137,6 +137,8 @@ declare void @av2_fdct8x8(ptr, ptr)
 declare void @av2_fdct16x16(ptr, ptr)
 declare void @av2_fdct32x32(ptr, ptr)
 declare void @av2_fdct32x32_24(ptr, ptr)
+declare i32 @avm_v15_calc_cdef_lvl(i32)
+declare void @avm_v15_cdef_frame_8bit(ptr, i32, ptr, ptr, i32, i32, i32, ptr, i32, i32, i32, i32, i32, ptr, ptr, ptr)
 
 define internal i32 @enc_min(i32 %a, i32 %b) alwaysinline {
 entry:
@@ -581,9 +583,9 @@ entry:
   ; quantflags: sepuv=0(1b), aceqdc=1(1b), base_uvac_dq=23(5b -> 0), uvacdq=0(1b) -> 0b01101110 = 110 (8 bits)
   call void @av2_bw_write_bits(ptr %bw, i64 110, i32 8)
 
-  ; inloopfilters: dlf_tiles=0(1b), cdef=0(1b), gdf=0(1b), rst=0(1b), ccso=0(1b),
-  ;                cdef_on_skiptx: csk0=1(1b), df_par_bits-2=1(2b -> 3) -> 0b00000101 = 5 (8 bits)
-  call void @av2_bw_write_bits(ptr %bw, i64 5, i32 8)
+  ; inloopfilters: dlf_tiles=0(1b), cdef=1(1b), gdf=0(1b), rst=0(1b), ccso=0(1b),
+  ;                cdef_on_skiptx: csk0=1(1b), df_par_bits-2=1(2b -> 3) -> 0b01000101 = 69 (8 bits)
+  call void @av2_bw_write_bits(ptr %bw, i64 69, i32 8)
 
   ; seq_tile_info=0(1b), film_grain=0(1b), extension=0(1b)
   call void @av2_bw_write_bits(ptr %bw, i64 0, i32 3)
@@ -663,11 +665,31 @@ w_dq0:
   br label %w_dbf
 
 w_dbf:
-  ; deblock: dby0=0, dby1=0 (2 bits); cdef=0 in seq; rst=0 in seq
+  ; deblock: dby0=0, dby1=0 (2 bits)
   call void @av2_bw_write_bits(ptr %bw, i64 0, i32 2)
+  ; cdef: enabled=1(1b), damping-3=2(2b -> 5), n_strengths-1=0(3b -> 1), y_short=0(1b)+y_lvl(6b), uv_short=0(1b)+uv_lvl(6b)
+  %cd_pk  = call i32 @avm_v15_calc_cdef_lvl(i32 %base_q)
+  %cd_yl  = and i32 %cd_pk, 63
+  %cd_ul0 = lshr i32 %cd_pk, 8
+  %cd_ul  = and i32 %cd_ul0, 63
+  %cd_yl64 = zext i32 %cd_yl to i64
+  %cd_ul64 = zext i32 %cd_ul to i64
+  call void @av2_bw_write_bit(ptr %bw, i32 1)
+  call void @av2_bw_write_bits(ptr %bw, i64 2, i32 2)
+  call void @av2_bw_write_bits(ptr %bw, i64 0, i32 3)
+  call void @av2_bw_write_bit(ptr %bw, i32 0)
+  call void @av2_bw_write_bits(ptr %bw, i64 %cd_yl64, i32 6)
+  call void @av2_bw_write_bit(ptr %bw, i32 0)
+  call void @av2_bw_write_bits(ptr %bw, i64 %cd_ul64, i32 6)
   ; tx_mode=0 (LARGEST, 1 bit), reduced_txtp_set=2 (DCT_DCT on intra, 2 bits -> 0b010 = 2)
   call void @av2_bw_write_bits(ptr %bw, i64 2, i32 3)
-
+  ; AV2 parse_tile_hdr (dav2d obu.c:2528): if n_tiles > 1 (sbr >= 8), write 1-bit have_tile_pos=0 before byte_align!
+  %kf_mt_th = icmp sge i32 %sbr, 8
+  br i1 %kf_mt_th, label %kf_wr_thp, label %kf_align
+kf_wr_thp:
+  call void @av2_bw_write_bit(ptr %bw, i32 0)
+  br label %kf_align
+kf_align:
   call void @av2_bw_byte_align(ptr %bw)
   %hlen = call i64 @av2_bw_bytes_written(ptr %bw)
   ret i64 %hlen
@@ -2888,6 +2910,24 @@ concat_next:
   br i1 %more_c, label %concat_l, label %fin
 
 fin:
+  ; Apply AV2 In-Loop CDEF to keyframe reconstruction (matches decoder bit-exact!)
+  %kf_cd_pk  = call i32 @avm_v15_calc_cdef_lvl(i32 %base_q)
+  %kf_cd_yl  = and i32 %kf_cd_pk, 63
+  %kf_cd_ul0 = lshr i32 %kf_cd_pk, 8
+  %kf_cd_ul  = and i32 %kf_cd_ul0, 63
+  %kf_w64    = zext i32 %w to i64
+  %kf_h64    = zext i32 %h to i64
+  %kf_y_sz   = mul i64 %kf_w64, %kf_h64
+  %kf_uv_sz  = lshr i64 %kf_y_sz, 2
+  %kf_uv_2   = shl i64 %kf_uv_sz, 1
+  %kf_sc_sz  = add i64 %kf_y_sz, %kf_uv_2
+  %kf_sc     = call ptr @malloc(i64 %kf_sc_sz)
+  %kf_su     = getelementptr inbounds i8, ptr %kf_sc, i64 %kf_y_sz
+  %kf_sv     = getelementptr inbounds i8, ptr %kf_su, i64 %kf_uv_sz
+  %kf_uvs    = lshr i32 %w, 1
+  %kf_mic    = lshr i32 %w, 2
+  call void @avm_v15_cdef_frame_8bit(ptr %y_rec, i32 %w, ptr %u_rec, ptr %v_rec, i32 %kf_uvs, i32 %w, i32 %h, ptr null, i32 %kf_mic, i32 1, i32 5, i32 %kf_cd_yl, i32 %kf_cd_ul, ptr %kf_sc, ptr %kf_su, ptr %kf_sv)
+  call void @free(ptr %kf_sc)
   %p_kf = getelementptr inbounds i8, ptr %out_buf, i64 %off_kf
   %n_kf = call i64 @avm_v15_wrap_obu(ptr %p_kf, i64 %kf_cap, i32 4, ptr %kf_tmp, i64 %pos_n)
   call void @free(ptr %kf_tmp)

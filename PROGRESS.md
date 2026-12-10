@@ -2076,3 +2076,16 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - **Verification**:
     - `make verify`: 100% PASS across all `.ll` and `.mlir` modules.
     - 60-frame `1920×1080` `street_60f.yuv` (`q=172`, `1×8` tiles): `560,955 B` | **`Enc = 125.4 fps`** (`4.1×` faster than `SVT-AV1 --preset 8` at `30.5 fps`!) | **`Dec = 302.3 fps`** | **`Y-PSNR = 35.79 dB` (`37.34 dB` avg, `max 42.21 dB`), `SSIM = 0.9672`** | `BitExactDiff = 0`, official `dav2d --strict 1` `exit 0` with **100% Triple Bit-Exact MD5 (`a70e5fbf73e07d6ef7f749119adf846b`)**.
+
+### M192 — Spec-Exact AV2 In-Loop CDEF (NEON SIMD Direction & `8×8`/`4×4` Filters + 8-Thread Persistent Pool, `SSIM 0.9695`, 100% Triple Bit-Exact vs `dav2d --strict 1`)
+- **Date**: 2026-12-10
+- **Status**: Complete
+- **Files**: `ir/avm_v15_recon_txfm.ll`, `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_core_inter.ll`, `ir/avm_v15_enc.ll`, `ir/avm_v15_enc_inter.ll`, `ir/avm_v15_mt.ll`, `PROGRESS.md`
+- **Summary**:
+  - **AV2 Spec-Exact In-Loop CDEF (`ir/avm_v15_recon_txfm.ll`)**: Implemented exact AV2 Constrained Directional Enhancement Filter (`@avm_v15_cdef_find_dir`, `@avm_v15_cdef_filter_block_8bit`, `@avm_v15_cdef_band_8bit`, `@avm_v15_cdef_frame_8bit`, `@avm_v15_calc_cdef_lvl`) matching `dav2d/src/cdef_tmpl.c` & `cdef_apply_tmpl.c` bit-for-bit (including chroma `damping - 1`, `cdef_on_skiptx == 1`, zero-malloc WASM-safe scratch interface).
+  - **Full NEON SIMD Vectorization (`ir/avm_v15_recon_txfm.ll`)**: Vectorized `@avm_v15_cdef_find_dir` in pure `<8 x i16>`/`<16 x i32>` NEON registers (zero stack arrays, zero load-store forwarding stalls), added `<8 x i16>` `@avm_v15_cdef_filter_8x8_simd` + `@avm_v15_cdef_filter_8x8_sec_simd` (flat luma `pri == 0`), and `<4 x i16>` `@avm_v15_cdef_filter_4x4_simd` (chroma U/V both `pri > 0` and `pri == 0`).
+  - **8-Thread Persistent Pool CDEF (`ir/avm_v15_mt.ll`, `ir/avm_v15_core_inter.ll`, `ir/avm_v15_enc_inter.ll`)**: Added `@avm_mt_cdef` (vtable slot 10, job kind 5, persistent pool-owned scratch buffer at slot 11 eliminating per-frame `3.1 MB` `mmap`/`munmap` page-faults) and wired it into both encoder and decoder (`ir/avm_v15_core_inter.ll` calls via vtable slot 10 to preserve WASM zero-libc independence).
+  - **AV2 `parse_tile_hdr` & `cdef_on_skiptx` Conformance Fixes (`ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_enc.ll`, `ir/avm_v15_enc_inter.ll`)**: Fixed 1-bit `have_tile_pos=0` emission/parsing before `byte_align` when `n_tiles > 1` (`dav2d/src/obu.c:2528`) and exact `cdef_on_skiptx` parsing + `y_lvl`/`uv_lvl` packing in `fh[25]`.
+  - **Verification**:
+    - `make verify`: 100% PASS across all `.ll` and `.mlir` modules.
+    - 60-frame `1920×1080` `street_60f.yuv` (`q=172`, `1×8` tiles): `573,465 B` | **`Enc = 79.8 fps`** (`2.6×` faster than `SVT-AV1 --preset 8`) | **`Dec = 155.8 fps`** | **`Y-PSNR = 35.85 dB` (`37.42 dB` avg, `max 42.54 dB`), `SSIM = 0.9695` (`+0.0023`)** | `BitExactDiff = 0`, official `dav2d --strict 1` `exit 0` with **100% Triple Bit-Exact MD5 (`c4897f559501cc6a24bf23b17a678870`)**.

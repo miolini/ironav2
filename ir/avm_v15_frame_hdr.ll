@@ -534,9 +534,11 @@ r_cdef_sk:
   %csk_is0 = icmp eq i32 %csk0, 0
   br i1 %csk_is0, label %r_cdef_sk2, label %r_df_bits
 r_cdef_sk2:
-  %_csk1 = call i32 @av2_br_read_bit(ptr %br)
+  %csk1 = call i32 @av2_br_read_bit(ptr %br)
+  %csk1_v = shl i32 %csk1, 1
   br label %r_df_bits
 r_df_bits:
+  %cdef_sk_f = phi i32 [ 2, %r_cdef_sk_chk ], [ 1, %r_cdef_sk ], [ %csk1_v, %r_cdef_sk2 ]
   %df_b64 = call i64 @av2_br_read_bits(ptr %br, i32 2)
   %df_b32 = trunc i64 %df_b64 to i32
   %df_bits = add i32 2, %df_b32
@@ -620,7 +622,7 @@ r_fg_ext:
   store i32 %uvdcdq, ptr %p22, align 4
   store i32 %uvacdq, ptr %p23, align 4
   store i32 %cdef, ptr %p24, align 4
-  store i32 2, ptr %p25, align 4 ; cdef_on_skiptx = ADAPTIVE (2)
+  store i32 %cdef_sk_f, ptr %p25, align 4
   store i32 %gdf, ptr %p26, align 4
   store i32 %rst, ptr %p27, align 4
   store i32 %rst_my, ptr %p28, align 4
@@ -990,20 +992,28 @@ cdef_loop_pre:
 
 cdef_loop:
   %ci = phi i32 [ 0, %cdef_loop_pre ], [ %cin, %cdef_next ]
+  %y_s0_acc = phi i32 [ 0, %cdef_loop_pre ], [ %y_s0_n, %cdef_next ]
+  %u_s0_acc = phi i32 [ 0, %cdef_loop_pre ], [ %u_s0_n, %cdef_next ]
   %y_short = call i32 @av2_br_read_bit(ptr %br)
   %y_s4 = shl i32 %y_short, 2
   %y_bits = sub i32 6, %y_s4
-  %_ys = call i64 @av2_br_read_bits(ptr %br, i32 %y_bits)
+  %ys_64 = call i64 @av2_br_read_bits(ptr %br, i32 %y_bits)
+  %ys_32 = trunc i64 %ys_64 to i32
+  %ci_z = icmp eq i32 %ci, 0
+  %y_s0_n = select i1 %ci_z, i32 %ys_32, i32 %y_s0_acc
   br i1 %not_mono, label %cdef_uv, label %cdef_next
 
 cdef_uv:
   %uv_short = call i32 @av2_br_read_bit(ptr %br)
   %uv_s4 = shl i32 %uv_short, 2
   %uv_bits = sub i32 6, %uv_s4
-  %_uvs = call i64 @av2_br_read_bits(ptr %br, i32 %uv_bits)
+  %uvs_64 = call i64 @av2_br_read_bits(ptr %br, i32 %uv_bits)
+  %uvs_32 = trunc i64 %uvs_64 to i32
+  %u_s0_c = select i1 %ci_z, i32 %uvs_32, i32 %u_s0_acc
   br label %cdef_next
 
 cdef_next:
+  %u_s0_n = phi i32 [ %u_s0_acc, %cdef_loop ], [ %u_s0_c, %cdef_uv ]
   %cin = add i32 %ci, 1
   %c_cont = icmp slt i32 %cin, %cdef_nstr
   br i1 %c_cont, label %cdef_loop, label %rst_sec
@@ -1011,7 +1021,13 @@ cdef_next:
 rst_sec:
   %cdef_en_f = phi i32 [ 0, %cdef_sec ], [ 0, %cdef_bit ], [ 1, %cdef_next ]
   %cdef_damp_f = phi i32 [ 0, %cdef_sec ], [ 0, %cdef_bit ], [ %cdef_damp, %cdef_next ]
-  %cdef_nstr_f = phi i32 [ 0, %cdef_sec ], [ 0, %cdef_bit ], [ %cdef_nstr, %cdef_next ]
+  %cdef_nstr_0 = phi i32 [ 0, %cdef_sec ], [ 0, %cdef_bit ], [ %cdef_nstr, %cdef_next ]
+  %cdef_ys0_f  = phi i32 [ 0, %cdef_sec ], [ 0, %cdef_bit ], [ %y_s0_n, %cdef_next ]
+  %cdef_us0_f  = phi i32 [ 0, %cdef_sec ], [ 0, %cdef_bit ], [ %u_s0_n, %cdef_next ]
+  %cdef_ys_sh  = shl i32 %cdef_ys0_f, 8
+  %cdef_us_sh  = shl i32 %cdef_us0_f, 16
+  %cdef_pk0    = or i32 %cdef_nstr_0, %cdef_ys_sh
+  %cdef_nstr_f = or i32 %cdef_pk0, %cdef_us_sh
 
   ; 9. Loop Restoration (for y, u, v planes) -> off=46
   %has_rst_seq = icmp ne i32 %srst, 0
@@ -1077,6 +1093,14 @@ r_rtx_bits:
   %rtx64 = call i64 @av2_br_read_bits(ptr %br, i32 2)
   %rtx = trunc i64 %rtx64 to i32
 
+  ; AV2 parse_tile_hdr (dav2d obu.c:2528): if n_tiles > 1, read 1-bit have_tile_pos before byte_align!
+  %l2_or = or i32 %l2c_fin, %l2r_fin
+  %has_mt_th = icmp ne i32 %l2_or, 0
+  br i1 %has_mt_th, label %rd_th_pos, label %post_th_pos
+rd_th_pos:
+  %_thp = call i32 @av2_br_read_bit(ptr %br)
+  br label %post_th_pos
+post_th_pos:
   %b1 = load i64, ptr %p_pos, align 8
   %db64 = sub i64 %b1, %b0
   %hdr_bits = trunc i64 %db64 to i32

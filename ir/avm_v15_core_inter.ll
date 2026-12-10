@@ -165,6 +165,7 @@ declare void @avm_v15_avg_prep_8bit(ptr, i32, ptr, ptr, i32, i32)
 declare i32 @avm_v15_lpf_q_thresh(i32)
 declare i32 @avm_v15_lpf_side_thresh(i32)
 declare void @avm_v15_deblock_plane_8bit(ptr, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, ptr, i32, i32)
+declare void @avm_v15_cdef_frame_8bit(ptr, i32, ptr, ptr, i32, i32, i32, ptr, i32, i32, i32, i32, i32, ptr, ptr, ptr)
 declare void @avm_v15_reset_cdf_arr(ptr, i32, i32)
 declare void @avm_v15_reset_core_cdf_counts(ptr)
 declare void @avm_v15_set_sct(ptr, i32)
@@ -4486,7 +4487,7 @@ do_deblock:
   %mt_db0 = load ptr, ptr %p_mt_db0, align 8
   %has_mt0 = icmp ne ptr %mt_db0, null
   %enter_db = or i1 %do_db, %has_mt0
-  br i1 %enter_db, label %run_deblock, label %update_dpb
+  br i1 %enter_db, label %run_deblock, label %chk_cdef
 
 run_deblock:
   %dqy0 = load i32, ptr %p_dq0, align 4
@@ -4524,11 +4525,51 @@ run_db_mt:
   %p_dbfn = getelementptr inbounds ptr, ptr %mt_db, i64 2
   %dbfn = load ptr, ptr %p_dbfn, align 8
   call void %dbfn(ptr %mt_db, ptr %y_out, ptr %u_out, ptr %v_out, i32 %y_stride, i32 %uv_stride, i32 %fw, i32 %fh_v, i32 %uvw_db, i32 %uvh_db, i32 %dby0, i32 %dby1, i32 %dbu, i32 %dbv, i32 %qy0_t, i32 %sy0_t, i32 %qy1_t, i32 %sy1_t, i32 %qu_t, i32 %su_t, i32 %qv_t, i32 %sv_t, ptr %mig_db, i32 %mic, i32 %mir)
-  br label %update_dpb
+  br label %chk_cdef
 run_db_st:
   call void @avm_v15_deblock_plane_8bit(ptr %y_out, i32 %y_stride, i32 %fw, i32 %fh_v, i32 0, i32 %dby0, i32 %dby1, i32 %qy0_t, i32 %sy0_t, i32 %qy1_t, i32 %sy1_t, ptr %mig_db, i32 %mic, i32 %mir)
   call void @avm_v15_deblock_plane_8bit(ptr %u_out, i32 %uv_stride, i32 %uvw_db, i32 %uvh_db, i32 1, i32 %dbu, i32 %dbu, i32 %qu_t, i32 %su_t, i32 %qu_t, i32 %su_t, ptr %mig_db, i32 %mic, i32 %mir)
   call void @avm_v15_deblock_plane_8bit(ptr %v_out, i32 %uv_stride, i32 %uvw_db, i32 %uvh_db, i32 2, i32 %dbv, i32 %dbv, i32 %qv_t, i32 %sv_t, i32 %qv_t, i32 %sv_t, ptr %mig_db, i32 %mic, i32 %mir)
+  br label %chk_cdef
+
+chk_cdef:
+  %p_cdef_en = getelementptr inbounds i32, ptr %fh, i64 23
+  %cdef_en   = load i32, ptr %p_cdef_en, align 4
+  %do_cdef   = icmp ne i32 %cdef_en, 0
+  br i1 %do_cdef, label %run_cdef, label %update_dpb
+run_cdef:
+  call void @avm_mt_try_flush(ptr %ictx)
+  %p_cdef_dp = getelementptr inbounds i32, ptr %fh, i64 24
+  %p_cdef_pk = getelementptr inbounds i32, ptr %fh, i64 25
+  %cdef_dp   = load i32, ptr %p_cdef_dp, align 4
+  %cdef_pk   = load i32, ptr %p_cdef_pk, align 4
+  %cdef_yl0  = lshr i32 %cdef_pk, 8
+  %cdef_yl   = and i32 %cdef_yl0, 63
+  %cdef_ul0  = lshr i32 %cdef_pk, 16
+  %cdef_ul   = and i32 %cdef_ul0, 63
+  %cfb       = call i32 @avm_dpb_find_free_buf(ptr %ictx, i32 0)
+  %cfb64     = zext i32 %cfb to i64
+  %p_csy     = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 45, i64 %cfb64
+  %p_csu     = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 46, i64 %cfb64
+  %p_csv     = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 47, i64 %cfb64
+  %csy       = load ptr, ptr %p_csy, align 8
+  %csu       = load ptr, ptr %p_csu, align 8
+  %csv       = load ptr, ptr %p_csv, align 8
+  %p_mig_cd  = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 31
+  %mig_cd    = load ptr, ptr %p_mig_cd, align 8
+  %is_kf_cd0 = icmp eq i32 %ftype, 0
+  %is_kf_cd  = zext i1 %is_kf_cd0 to i32
+  %p_mt_cd   = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 44
+  %mt_cd     = load ptr, ptr %p_mt_cd, align 8
+  %has_mt_cd = icmp ne ptr %mt_cd, null
+  br i1 %has_mt_cd, label %run_cdef_mt, label %run_cdef_st
+run_cdef_mt:
+  %p_cfn = getelementptr inbounds ptr, ptr %mt_cd, i64 10
+  %cfn   = load ptr, ptr %p_cfn, align 8
+  call void %cfn(ptr %mt_cd, ptr %y_out, i32 %y_stride, ptr %u_out, ptr %v_out, i32 %uv_stride, i32 %fw, i32 %fh_v, i32 %cdef_dp, i32 %cdef_yl, i32 %cdef_ul, ptr %csy, ptr %csu, ptr %csv)
+  br label %update_dpb
+run_cdef_st:
+  call void @avm_v15_cdef_frame_8bit(ptr %y_out, i32 %y_stride, ptr %u_out, ptr %v_out, i32 %uv_stride, i32 %fw, i32 %fh_v, ptr %mig_cd, i32 %mic, i32 %is_kf_cd, i32 %cdef_dp, i32 %cdef_yl, i32 %cdef_ul, ptr %csy, ptr %csu, ptr %csv)
   br label %update_dpb
 
   ; Reset CDF symbol counters & copy decoded frame ONCE into a free DPB pool buffer, sharing pointers across all rff slots

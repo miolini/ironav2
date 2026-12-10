@@ -33,6 +33,7 @@ declare void @avm_v15_idtx2d_add_8bit(ptr, ptr, i32, i32)
 declare void @avm_v15_idct2d_rect_add_8bit(ptr, ptr, i32, i32)
 declare void @avm_v15_deblock_vert_band(ptr, i32, i32, i32, i32, i32, i32, i32, i32, ptr, i32, i32)
 declare void @avm_v15_deblock_horz_band(ptr, i32, i32, i32, i32, i32, i32, i32, i32, ptr, i32, i32)
+declare void @avm_v15_cdef_band_8bit(ptr, i32, ptr, ptr, i32, i32, i32, i32, i32, i32, ptr, ptr, ptr, i32, i32)
 declare void @avm_v15_intra_recon_blk(ptr, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, ptr, i32)
 declare void @avm_v15_dec_tile_range(ptr, ptr, ptr, i64, i32, i32, i32, i32, i32, i32)
 declare void @avm_v15_clone_tile_ctx(ptr, ptr, ptr, ptr)
@@ -221,7 +222,46 @@ chk_dbv:
 
 chk_tile_job:
   %is_tj = icmp eq i32 %kind, 4
-  br i1 %is_tj, label %do_tile_job, label %chk_dbv_real
+  br i1 %is_tj, label %do_tile_job, label %chk_cdef_job
+
+chk_cdef_job:
+  %is_cj = icmp eq i32 %kind, 5
+  br i1 %is_cj, label %do_cdef_job, label %chk_dbv_real
+
+do_cdef_job:
+  %pc_ys  = getelementptr inbounds %AvmMtJob, ptr %j, i32 0, i32 1
+  %pc_uvs = getelementptr inbounds %AvmMtJob, ptr %j, i32 0, i32 2
+  %pc_fw  = getelementptr inbounds %AvmMtJob, ptr %j, i32 0, i32 3
+  %pc_fh  = getelementptr inbounds %AvmMtJob, ptr %j, i32 0, i32 4
+  %pc_dp  = getelementptr inbounds %AvmMtJob, ptr %j, i32 0, i32 5
+  %pc_yl  = getelementptr inbounds %AvmMtJob, ptr %j, i32 0, i32 6
+  %pc_ul  = getelementptr inbounds %AvmMtJob, ptr %j, i32 0, i32 7
+  %pc_y0  = getelementptr inbounds %AvmMtJob, ptr %j, i32 0, i32 8
+  %pc_y1  = getelementptr inbounds %AvmMtJob, ptr %j, i32 0, i32 9
+  %pc_yb  = getelementptr inbounds %AvmMtJob, ptr %j, i32 0, i32 16
+  %pc_ub  = getelementptr inbounds %AvmMtJob, ptr %j, i32 0, i32 17
+  %pc_vb  = getelementptr inbounds %AvmMtJob, ptr %j, i32 0, i32 18
+  %pc_sy  = getelementptr inbounds %AvmMtJob, ptr %j, i32 0, i32 19
+  %pc_ex  = getelementptr inbounds %AvmMtJob, ptr %j, i32 0, i32 20
+  %pc_su  = getelementptr inbounds ptr, ptr %pc_ex, i64 0
+  %pc_sv  = getelementptr inbounds ptr, ptr %pc_ex, i64 1
+  %cj_ys  = load i32, ptr %pc_ys, align 4
+  %cj_uvs = load i32, ptr %pc_uvs, align 4
+  %cj_fw  = load i32, ptr %pc_fw, align 4
+  %cj_fh  = load i32, ptr %pc_fh, align 4
+  %cj_dp  = load i32, ptr %pc_dp, align 4
+  %cj_yl  = load i32, ptr %pc_yl, align 4
+  %cj_ul  = load i32, ptr %pc_ul, align 4
+  %cj_y0  = load i32, ptr %pc_y0, align 4
+  %cj_y1  = load i32, ptr %pc_y1, align 4
+  %cj_yb  = load ptr, ptr %pc_yb, align 8
+  %cj_ub  = load ptr, ptr %pc_ub, align 8
+  %cj_vb  = load ptr, ptr %pc_vb, align 8
+  %cj_sy  = load ptr, ptr %pc_sy, align 8
+  %cj_su  = load ptr, ptr %pc_su, align 8
+  %cj_sv  = load ptr, ptr %pc_sv, align 8
+  call void @avm_v15_cdef_band_8bit(ptr %cj_yb, i32 %cj_ys, ptr %cj_ub, ptr %cj_vb, i32 %cj_uvs, i32 %cj_fw, i32 %cj_fh, i32 %cj_dp, i32 %cj_yl, i32 %cj_ul, ptr %cj_sy, ptr %cj_su, ptr %cj_sv, i32 %cj_y0, i32 %cj_y1)
+  ret void
 
 do_tile_job:
   %pt_ii  = getelementptr inbounds %AvmMtJob, ptr %j, i32 0, i32 1
@@ -1219,6 +1259,143 @@ run_t0:
   ret void
 }
 
+; Parallel 8-band AV2 In-Loop CDEF dispatcher on persistent %AvmMtPool (vtable slot 10)
+define void @avm_mt_cdef(
+    ptr %pool, ptr %y_buf, i32 %ys, ptr %u_buf, ptr %v_buf, i32 %uvs,
+    i32 %fw, i32 %fh, i32 %damping, i32 %y_lvl, i32 %uv_lvl,
+    ptr %src_y_in, ptr %src_u_in, ptr %src_v_in) {
+entry:
+  %no_y = icmp eq i32 %y_lvl, 0
+  %no_uv = icmp eq i32 %uv_lvl, 0
+  %no_any = and i1 %no_y, %no_uv
+  br i1 %no_any, label %ret_now, label %setup
+ret_now:
+  ret void
+setup:
+  %uv_h = lshr i32 %fh, 1
+  %ys64 = zext i32 %ys to i64
+  %fh64 = zext i32 %fh to i64
+  %uvs64 = zext i32 %uvs to i64
+  %uvh64 = zext i32 %uv_h to i64
+  %yb = mul i64 %ys64, %fh64
+  %uvb = mul i64 %uvs64, %uvh64
+  %uvb2 = shl i64 %uvb, 1
+  %need_sz = add i64 %yb, %uvb2
+  %has_ext = icmp ne ptr %src_y_in, null
+  br i1 %has_ext, label %use_ext, label %use_pool_sc
+use_pool_sc:
+  %p11 = getelementptr inbounds ptr, ptr %pool, i64 11
+  %p12 = getelementptr inbounds i64, ptr %pool, i64 12
+  %sc0 = load ptr, ptr %p11, align 8
+  %sz0 = load i64, ptr %p12, align 8
+  %ok_sz = icmp uge i64 %sz0, %need_sz
+  %ok_sc = icmp ne ptr %sc0, null
+  %ok_both = and i1 %ok_sc, %ok_sz
+  br i1 %ok_both, label %pool_sc_ok, label %alloc_sc
+alloc_sc:
+  call void @free(ptr %sc0)
+  %sc_new = call ptr @malloc(i64 %need_sz)
+  store ptr %sc_new, ptr %p11, align 8
+  store i64 %need_sz, ptr %p12, align 8
+  br label %pool_sc_ok
+pool_sc_ok:
+  %sc_base = phi ptr [ %sc0, %use_pool_sc ], [ %sc_new, %alloc_sc ]
+  %pu_p = getelementptr inbounds i8, ptr %sc_base, i64 %yb
+  %pv_p = getelementptr inbounds i8, ptr %pu_p, i64 %uvb
+  br label %do_copy
+use_ext:
+  br label %do_copy
+do_copy:
+  %sy = phi ptr [ %src_y_in, %use_ext ], [ %sc_base, %pool_sc_ok ]
+  %su = phi ptr [ %src_u_in, %use_ext ], [ %pu_p, %pool_sc_ok ]
+  %sv = phi ptr [ %src_v_in, %use_ext ], [ %pv_p, %pool_sc_ok ]
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %sy, ptr align 1 %y_buf, i64 %yb, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %su, ptr align 1 %u_buf, i64 %uvb, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %sv, ptr align 1 %v_buf, i64 %uvb, i1 false)
+
+  %p_nw = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 3
+  %nw = load i32, ptr %p_nw, align 4
+  %nt0 = add i32 %nw, 1
+  %nt = call i32 @llvm.smin.i32(i32 %nt0, i32 8)
+  %use_mt0 = icmp sgt i32 %nt, 1
+  %use_mt1 = icmp sge i32 %fh, 128
+  %use_mt = and i1 %use_mt0, %use_mt1
+  br i1 %use_mt, label %mt_go, label %st_go
+st_go:
+  call void @avm_v15_cdef_band_8bit(ptr %y_buf, i32 %ys, ptr %u_buf, ptr %v_buf, i32 %uvs, i32 %fw, i32 %fh, i32 %damping, i32 %y_lvl, i32 %uv_lvl, ptr %sy, ptr %su, ptr %sv, i32 0, i32 %fh)
+  ret void
+mt_go:
+  %n_blk = lshr i32 %fh, 3
+  %b_num = add i32 %n_blk, %nt
+  %b_num1 = sub i32 %b_num, 1
+  %b_per = sdiv i32 %b_num1, %nt
+  %rows_p = shl i32 %b_per, 3
+  %p_jobs = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 14
+  %jobs = load ptr, ptr %p_jobs, align 8
+  %p_tail = getelementptr inbounds %AvmMtPool, ptr %pool, i32 0, i32 9
+  br label %enq_l
+enq_l:
+  %ti = phi i32 [ 1, %mt_go ], [ %tin, %enq_next ]
+  %y0 = mul i32 %ti, %rows_p
+  %y1_0 = add i32 %y0, %rows_p
+  %y1 = call i32 @llvm.smin.i32(i32 %y1_0, i32 %fh)
+  %valid = icmp slt i32 %y0, %y1
+  br i1 %valid, label %enq_one, label %enq_next
+enq_one:
+  %t_cur = load atomic i32, ptr %p_tail monotonic, align 4
+  %slot = and i32 %t_cur, 32767
+  %slot64 = zext i32 %slot to i64
+  %j = getelementptr inbounds %AvmMtJob, ptr %jobs, i64 %slot64
+  store i32 5, ptr %j, align 4
+  %j1  = getelementptr inbounds %AvmMtJob, ptr %j, i32 0, i32 1
+  %j2  = getelementptr inbounds %AvmMtJob, ptr %j, i32 0, i32 2
+  %j3  = getelementptr inbounds %AvmMtJob, ptr %j, i32 0, i32 3
+  %j4  = getelementptr inbounds %AvmMtJob, ptr %j, i32 0, i32 4
+  %j5  = getelementptr inbounds %AvmMtJob, ptr %j, i32 0, i32 5
+  %j6  = getelementptr inbounds %AvmMtJob, ptr %j, i32 0, i32 6
+  %j7  = getelementptr inbounds %AvmMtJob, ptr %j, i32 0, i32 7
+  %j8  = getelementptr inbounds %AvmMtJob, ptr %j, i32 0, i32 8
+  %j9  = getelementptr inbounds %AvmMtJob, ptr %j, i32 0, i32 9
+  %j16 = getelementptr inbounds %AvmMtJob, ptr %j, i32 0, i32 16
+  %j17 = getelementptr inbounds %AvmMtJob, ptr %j, i32 0, i32 17
+  %j18 = getelementptr inbounds %AvmMtJob, ptr %j, i32 0, i32 18
+  %j19 = getelementptr inbounds %AvmMtJob, ptr %j, i32 0, i32 19
+  %jex = getelementptr inbounds %AvmMtJob, ptr %j, i32 0, i32 20
+  %j20 = getelementptr inbounds ptr, ptr %jex, i64 0
+  %j21 = getelementptr inbounds ptr, ptr %jex, i64 1
+  store i32 %ys,      ptr %j1, align 4
+  store i32 %uvs,     ptr %j2, align 4
+  store i32 %fw,      ptr %j3, align 4
+  store i32 %fh,      ptr %j4, align 4
+  store i32 %damping, ptr %j5, align 4
+  store i32 %y_lvl,   ptr %j6, align 4
+  store i32 %uv_lvl,  ptr %j7, align 4
+  store i32 %y0,      ptr %j8, align 4
+  store i32 %y1,      ptr %j9, align 4
+  store ptr %y_buf,   ptr %j16, align 8
+  store ptr %u_buf,   ptr %j17, align 8
+  store ptr %v_buf,   ptr %j18, align 8
+  store ptr %sy,      ptr %j19, align 8
+  store ptr %su,      ptr %j20, align 8
+  store ptr %sv,      ptr %j21, align 8
+  %t_n = add i32 %t_cur, 1
+  store atomic i32 %t_n, ptr %p_tail release, align 4
+  %is_t1 = icmp eq i32 %ti, 1
+  br i1 %is_t1, label %wake_now, label %enq_next
+wake_now:
+  call void @avm_mt_wake(ptr %pool)
+  br label %enq_next
+enq_next:
+  %tin = add i32 %ti, 1
+  %more = icmp slt i32 %tin, %nt
+  br i1 %more, label %enq_l, label %run_b0
+run_b0:
+  %y1_b0 = call i32 @llvm.smin.i32(i32 %rows_p, i32 %fh)
+  call void @avm_v15_cdef_band_8bit(ptr %y_buf, i32 %ys, ptr %u_buf, ptr %v_buf, i32 %uvs, i32 %fw, i32 %fh, i32 %damping, i32 %y_lvl, i32 %uv_lvl, ptr %sy, ptr %su, ptr %sv, i32 0, i32 %y1_b0)
+  call void @avm_mt_pool_flush(ptr %pool)
+  ret void
+}
+
 ; Create a persistent worker pool with (nthreads - 1) background threads
 define ptr @avm_mt_pool_create(i32 %nthreads) {
 entry:
@@ -1239,6 +1416,12 @@ entry:
   store ptr @avm_mt_dec_tiles, ptr %p8_td, align 8
   %p9_ts = getelementptr inbounds ptr, ptr %pool, i64 9
   store ptr null, ptr %p9_ts, align 8
+  %p10_cd = getelementptr inbounds ptr, ptr %pool, i64 10
+  store ptr @avm_mt_cdef, ptr %p10_cd, align 8
+  %p11_cs = getelementptr inbounds ptr, ptr %pool, i64 11
+  store ptr null, ptr %p11_cs, align 8
+  %p12_cz = getelementptr inbounds i64, ptr %pool, i64 12
+  store i64 0, ptr %p12_cz, align 8
 
   %jobs = call ptr @malloc(i64 4194304)
   %slab = call ptr @malloc(i64 67108864)
@@ -1318,6 +1501,9 @@ cleanup:
   %p9_fr = getelementptr inbounds ptr, ptr %pool, i64 9
   %tslab = load ptr, ptr %p9_fr, align 8
   call void @free(ptr %tslab)
+  %p11_fr = getelementptr inbounds ptr, ptr %pool, i64 11
+  %csc = load ptr, ptr %p11_fr, align 8
+  call void @free(ptr %csc)
   call void @free(ptr %barr)
   call void @free(ptr %jobs)
   call void @free(ptr %slab)

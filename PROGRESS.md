@@ -2138,3 +2138,20 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - **Verification**:
     - `make verify`: 100% PASS across all `.ll` and `.mlir` modules.
     - 60-frame `1920×1080` `street_60f.yuv` (`q=171`, `1×8` tiles): **`542,756 B`** (`-23.3 KB` smaller than M195!) | **`Y-PSNR = 36.59 dB` (`+0.37 dB` at `-23.3 KB` = `+0.70 dB` BD-PSNR!, `min 35.92 dB`, `+0.68 dB` worst-frame jump)** | `BitExactDiff = 0`, official `dav2d --strict 1` `exit 0` with **100% Triple Bit-Exact MD5 (`f849f5b7fef72ec921aaecfa83e45a25`)**.
+
+### M197 — Spec-Exact AV2 `SKIP_MODE` (`skip_mode_enabled=1`, `drl_idx=0/1`, `SHARP` filter, coded & skipped residuals: `-36.0 KB` + `+0.47 dB` BD-PSNR, `Enc 88.7 fps`, `Dec 166.8 fps`, 100% Triple Bit-Exact vs `dav2d --strict 1`)
+- **Date**: 2026-12-10
+- **Status**: Complete
+- **Files**: `ir/avm_v15_cdf_core.ll`, `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_core_inter.ll`, `ir/avm_v15_enc_inter.ll`, `ir/bench_avm_v15_codec.ll`, `PROGRESS.md`
+- **Summary**:
+  - **AV2-Exact `SKIP_MODE` CDFs & Header Signaling (`ir/avm_v15_cdf_core.ll`, `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_enc_inter.ll`)**:
+    - Added exact `dav2d/src/cdf.c` Q15 CDFs `@avm_cdf_skip_mode` and `@avm_cdf_skip_mode_drl` with exact `CDF1(x) = 32768 - x` and `PARA(a, b+1, c+2)` adaptation parameters.
+    - Fixed `def_max_drl_bits = uniform(5) + 1` sequence header parsing in `ir/avm_v15_frame_hdr.ll` (packed into `seq[16]` bits `12..14`) and unpacked into `%AvmInterCtx` field 21 (`max_drl_bits`) in `ir/avm_v15_core_inter.ll` (replacing hardcoded `3`), plus packed `skip_mode_enabled` into `fh[29]` bit 9.
+    - Enabled `skip_mode_enabled = ref_mode` on bi-predictive B-frames in `@avm_v15_write_inter_hdr`.
+  - **Spec-Exact AV2 `SKIP_MODE` Decoder & Encoder (`ir/avm_v15_core_inter.ll`, `ir/avm_v15_enc_inter.ll`, `ir/bench_avm_v15_codec.ll`)**:
+    - Extended `%AvmInterCtx` with fields `67..70` (`skip_mode_enabled`, `skip_mode_cdf[18]`, `skip_mode_drl_cdf[18]`, `dpb_cdf_skm[8][72]`) and `cdf_snap` to `17,864` bytes (including MT worker cloning and cross-frame DPB CDF persistence).
+    - Wired full AV2 `SKIP_MODE` syntax (`dav2d/src/decode.c:1843-1934, 2663-2693, 3494`): 1-bit `skip_mode` (neighbor `mi_grid` bit 13 `8192` ctx `0..2`), followed by `skip_txfm` using `ctx = sk_ctx + 3` (`3..5`), `skip_mode_drl_idx` (`0..1`), joint compound MFMV/spatial MV stack lookup (`@avm_setup_comp_ref_mv_list`), and forced `DAV2D_FILTER_8TAP_SHARP` (`ifilt = 2`) compound MC.
+    - Upgraded `eval_reg_comp` to call `@avm_setup_comp_ref_mv_list` once and directly evaluate `SKIP_MODE drl=0` (`cm=5`) and `SKIP_MODE drl=1` (`cm=6`) alongside `GLOBALMV_GLOBALMV` / `NEARMV_NEARMV` / `NEARMV_NEWMV` / `NEWMV_NEARMV` / `NEWMV_NEWMV`, unlocking both skipped (`skip_txfm=1`) and coded-residual (`skip_txfm=0`) `SKIP_MODE` blocks across `8×8..64×64`.
+  - **Verification**:
+    - `make verify && make test`: **100% PASS** across all 82 `.ll` modules, 11 `.mlir` modules, and all **37 native tests** (including `test_avm_v15_suite: 8/8 official AVM v15.0.0 vectors verified == dav2d!`).
+    - 60-frame `1920×1080` `street_60f.yuv` (`q=171`, `1×8` tiles): **`506,747 B`** (`-36.0 KB` / `-6.6%` smaller than M196!) | **`Y-PSNR = 36.74 dB` (`+0.15 dB` at `-6.6%` bitrate = `+0.47 dB` BD-PSNR; `q=167` -> `566,385 B`, `Y-PSNR = 37.27 dB`, `avg 38.77 dB`, `SSIM = 0.9739`, `Enc = 92.2 fps`, `Dec = 169.8 fps`)** | **`Enc = 88.7 fps`** (`2.9×` faster than `SVT-AV1 --preset 8`), **`Dec = 166.8 fps`** (faster than `dav2d --threads 8` at `158.2 fps`!) | `BitExactDiff = 0`, official `dav2d --strict 1` `exit 0` with **100% Triple Bit-Exact MD5 (`f13adccaf104d7ea7c1800702869d833`)**.

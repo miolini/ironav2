@@ -352,14 +352,18 @@ r_lt:
   %rf_full = phi i32 [ 8, %r_exp_ref ], [ %dpb_exp, %r_dpb4 ]
   %lt64 = call i64 @av2_br_read_bits(ptr %br, i32 3) ; number_of_bits_for_lt_frame_id
   %lt_nb = trunc i64 %lt64 to i32
-  ; def_max_drl_bits (quniform(7): m=1, 2 or 3 bits) + allow_frame_max_drl_bits(1)
+  ; def_max_drl_bits = uniform(5) + 1 (m=3: 2 bits if v<3, else 3 bits -> 4 + bit) + allow_frame_max_drl_bits(1)
   %q1 = call i64 @av2_br_read_bits(ptr %br, i32 2)
-  %q1_ge1 = icmp uge i64 %q1, 1
-  br i1 %q1_ge1, label %r_q1x, label %r_drl_f
+  %q1_32 = trunc i64 %q1 to i32
+  %q1_p1 = add i32 %q1_32, 1
+  %q1_ge3 = icmp uge i64 %q1, 3
+  br i1 %q1_ge3, label %r_q1x, label %r_drl_f
 r_q1x:
   %_q1x = call i32 @av2_br_read_bit(ptr %br)
+  %mdrl_x = add i32 4, %_q1x
   br label %r_drl_f
 r_drl_f:
+  %mdrl_full = phi i32 [ %q1_p1, %r_lt ], [ %mdrl_x, %r_q1x ]
   %_afmd = call i32 @av2_br_read_bit(ptr %br)
   ; def_max_bvp_drl_bits (quniform(3): 1 or 2 bits) + allow_frame_max_bvp_drl_bits(1)
   %q2 = call i32 @av2_br_read_bit(ptr %br)
@@ -424,6 +428,7 @@ r_tx_grp:
   %seq_rrfmv = phi i32 [ 0, %r_bawp_r ], [ %rrfmv_v, %r_imv_chk ], [ %rrfmv_v, %r_imv ], [ %rrfmv_v, %r_imv_f ]
   %seq_rf  = phi i32 [ 2, %r_bawp_r ], [ %rf_full, %r_imv_chk ], [ %rf_full, %r_imv ], [ %rf_full, %r_imv_f ]
   %seq_nsrc = phi i32 [ 0, %r_bawp_r ], [ %nsrc32, %r_imv_chk ], [ %nsrc32, %r_imv ], [ %nsrc32, %r_imv_f ]
+  %seq_mdrl = phi i32 [ 3, %r_bawp_r ], [ %mdrl_full, %r_imv_chk ], [ %mdrl_full, %r_imv ], [ %mdrl_full, %r_imv_f ]
   ; Exact read_sequence_transform_quant_entropy_group_tool_flags (decodeframe.c:6297)
   %fsc = call i32 @av2_br_read_bit(ptr %br)
   %no_fsc = icmp eq i32 %fsc, 0
@@ -617,8 +622,10 @@ r_fg_ext:
   %p16 = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 16
   %rfmv_sh  = shl i32 %seq_rfmv, 8
   %rrfmv_sh = shl i32 %seq_rrfmv, 9
+  %mdrl_sh  = shl i32 %seq_mdrl, 12
   %imv_pk0  = or i32 %seq_imv, %rfmv_sh
-  %imv_pk   = or i32 %imv_pk0, %rrfmv_sh
+  %imv_pk1  = or i32 %imv_pk0, %rrfmv_sh
+  %imv_pk   = or i32 %imv_pk1, %mdrl_sh
   store i32 %imv_pk, ptr %p16, align 4
   store i32 %tcq, ptr %p17, align 4
   %p18 = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 18
@@ -1105,6 +1112,7 @@ r_inter_refmode:
 
 r_rtx_bits:
   %ref_mode_fin = phi i32 [ 0, %mode_sec ], [ %ref_mode_b, %r_inter_refmode ]
+  %skm_fin      = phi i32 [ 0, %mode_sec ], [ %_skm_f, %r_inter_refmode ]
   %rtx64 = call i64 @av2_br_read_bits(ptr %br, i32 2)
   %rtx = trunc i64 %rtx64 to i32
 
@@ -1222,7 +1230,9 @@ post_th_pos:
   store i32 %rst_tu_f, ptr %f27, align 4
   store i32 %rst_tv_f, ptr %f28, align 4
   %rm_sh = shl i32 %ref_mode_fin, 8
-  %tx_rm_pk = or i32 %tx_mode, %rm_sh
+  %skm_sh = shl i32 %skm_fin, 9
+  %tx_rm0 = or i32 %tx_mode, %rm_sh
+  %tx_rm_pk = or i32 %tx_rm0, %skm_sh
   store i32 %tx_rm_pk, ptr %f29, align 4
   store i32 %rtx, ptr %f30, align 4
   store i32 %hdr_bits, ptr %f31, align 4

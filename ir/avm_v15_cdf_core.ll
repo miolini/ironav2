@@ -2367,6 +2367,18 @@
   i16 25734, i16 0, i16 0, i16 2, i16 3, i16 4
 ], align 2
 
+@avm_cdf_skip_mode = constant [18 x i16] [
+  i16 1804,  i16 0, i16 0, i16 3, i16 4, i16 5,
+  i16 10999, i16 0, i16 0, i16 2, i16 3, i16 4,
+  i16 20284, i16 0, i16 0, i16 2, i16 4, i16 4
+], align 2
+
+@avm_cdf_skip_mode_drl = constant [18 x i16] [
+  i16 11134, i16 0, i16 0, i16 2, i16 3, i16 4,
+  i16 15392, i16 0, i16 0, i16 2, i16 3, i16 4,
+  i16 14336, i16 0, i16 0, i16 3, i16 3, i16 4
+], align 2
+
 @avm_cdf_comp_mode_joint = constant [12 x i16] [
   i16 8048, i16 0, i16 0, i16 2, i16 3, i16 4,
   i16 4,    i16 0, i16 0, i16 2, i16 3, i16 4

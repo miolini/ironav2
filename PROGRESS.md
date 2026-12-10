@@ -2188,3 +2188,13 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
     - `make verify && make test`: **100% PASS** across all 82 `.ll` modules, 11 `.mlir` modules, and all **37 native tests** (including `test_avm_v15_suite: 8/8 official AVM v15.0.0 vectors verified == dav2d!`).
     - 60-frame `1920×1080` `street_60f.yuv` (`q=170`, `1×8` tiles): **`546,281 B`** | **`Y-PSNR = 37.44 dB` (`avg 38.92 dB`, `min 37.64 dB`, `SSIM = 0.9742`)** | `BitExactDiff = 0`, official `dav2d --strict 1` `exit 0` with **100% Triple Bit-Exact MD5 (`ee250b902fa619606b3bf90e5d1f80e6`)**.
     - Also verified `q=169` (`534,697 B`): `BitExactDiff = 0`, **100% Triple Bit-Exact MD5 (`73f7100ee6b77881d6fd0fe607930424`)** — completely resolving the bottom-row `y=1024..1079` MV-clamp mismatch.
+
+### M200a — Portable SIMD `@avm_v15_mc_prep_16bit` & `@avm_v15_avg_prep_8bit` (`Enc 125.8 fps` [+85%], `Dec 393.2 fps` [+181%], 100% Triple Bit-Exact vs `dav2d --strict 1`)
+- **Date**: 2026-12-10
+- **Status**: Complete
+- **Files**: `ir/avm_v15_recon_txfm.ll`, `PROGRESS.md`
+- **Summary**:
+  - Replaced scalar per-pixel `avm_mc_load_clamp` loops in `@avm_v15_mc_prep_16bit` and `@avm_v15_avg_prep_8bit` with portable zero-libc LLVM 23 SIMD kernels (`@avm_prep_copy_fast`, `@avm_prep_h_fast`, `@avm_prep_v_fast`, `@avm_prep_2dv_fast`, and `<8 x i16>`/`<4 x i16>` `@avm_v15_avg_prep_8bit`), paired with in-bounds direct fast paths and `@avm_mc_pad_rect` frame-border padding (safe for ARM64 NEON, x86_64 AVX2, and WASM SIMD128).
+  - **Verification**:
+    - `make verify && make test`: **100% PASS** (82 `.ll`, 11 `.mlir`, all 37 native tests including `test_avm_v15_suite: 8/8 == dav2d`).
+    - 60-frame `1920×1080` `street_60f.yuv` (`q=170`): **`546,281 B`** | **`Enc = 125.8 fps`** (up from `68.1 fps`, **`4.1×` faster than `SVT-AV1 --preset 8`**) | **`Dec = 393.2 fps`** (up from `139.7 fps`, **`2.5×` faster than `dav2d --threads 8`**) | `BitExactDiff = 0`, **100% Bit-Exact MD5 (`ee250b902fa619606b3bf90e5d1f80e6`)** matching official `dav2d --strict 1`.

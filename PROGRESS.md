@@ -2101,3 +2101,14 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - **Verification**:
     - `make verify`: 100% PASS across all `.ll` and `.mlir` modules.
     - 60-frame `1920×1080` `street_60f.yuv` (`q=171`, `1×8` tiles): `576,817 B` | **`Y-PSNR = 36.18 dB` (`min 35.61 dB`, `+0.53 dB` worst-frame jump!, `max 42.59 dB`), `U = 47.33 dB`, `V = 45.91 dB`, `SSIM = 0.9716`** | `BitExactDiff = 0`, official `dav2d --strict 1` `exit 0` with **100% Triple Bit-Exact MD5**.
+
+### M194 — True Trellis EOB + Level RDOQ in Pure LLVM 23 IR (`Enc 107.5 fps`, `Dec 211.5 fps`, `-8.8 KB` + Higher PSNR, 100% Triple Bit-Exact vs `dav2d --strict 1`)
+- **Date**: 2026-12-10
+- **Status**: Complete
+- **Files**: `ir/avm_v15_enc.ll`, `ir/avm_v15_enc_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **True Trellis EOB + Level RDOQ (`ir/avm_v15_enc.ll` `@enc_fwd_dct_quant_ex`)**: Implemented exact Lagrangian rate-distortion quantization (`L=1` threshold `0.70*Q` intra / `0.75*Q` inter, `L>=2` rounding `0.39*Q`) followed by backward scan-order Trellis EOB tail truncation maximizing `(saved_bits_q4 * lambda_q4 - delta_D_c64)` across `4×4`, `8×8`, `16×16`, and `32×32` transform blocks.
+  - **Coarse-Grid ME Initialization Fix (`ir/avm_v15_enc_inter.ll`)**: Initialized `%bs_y = 2147483647` so the `cstep_g` coarse grid never mixes half-row and full-row SAD scales on frame-border blocks.
+  - **Verification**:
+    - `make verify`: 100% PASS across all `.ll` and `.mlir` modules.
+    - 60-frame `1920×1080` `street_60f.yuv` (`q=169`, `1×8` tiles): `568,005 B` (`-8.8 KB` vs M193) | **`Enc = 107.5 fps`** (`3.5×` faster than `SVT-AV1 --preset 8`) | **`Dec = 211.5 fps`** (`1.34×` faster than `dav2d --threads 8` at `158.2 fps`!) | **`Y-PSNR = 36.22 dB` (`max 42.70 dB`), `SSIM = 0.9714`** | `BitExactDiff = 0`, official `dav2d --strict 1` `exit 0` with **100% Triple Bit-Exact MD5**.

@@ -1095,7 +1095,7 @@ grid_y:
   %gy   = phi i32 [ -16, %step_loop ], [ %gy_n, %grid_ye ]
   %br_y = phi i32 [ %ir0, %step_loop ], [ %br_x_e, %grid_ye ]
   %bc_y = phi i32 [ %ic0, %step_loop ], [ %bc_x_e, %grid_ye ]
-  %bs_y = phi i32 [ %bs0, %step_loop ], [ %bs_x_e, %grid_ye ]
+  %bs_y = phi i32 [ 2147483647, %step_loop ], [ %bs_x_e, %grid_ye ]
   %gr0  = add i32 %ir0, %gy
   %gr_o0 = icmp slt i32 %gr0, %min_dy_g
   %gr_o1 = icmp sgt i32 %gr0, %max_dy_g

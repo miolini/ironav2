@@ -1794,18 +1794,15 @@ q_loop_init:
   %is_t16 = icmp eq i32 %tx_idx, 2
   %is_t32 = icmp eq i32 %tx_idx, 3
   %is_int_b = icmp ne i32 %is_inter, 0
-  %dz_intra = sdiv i32 %qstep, 3     ; 0.333x rounding for intra & low-QP inter anchors
-  %dz_inter_hi = sdiv i32 %qstep, 4  ; 0.250x deadzone for high-QP inter
-  %is_lowq_i = icmp slt i32 %qstep, 400
-  %dz_inter = select i1 %is_lowq_i, i32 %dz_intra, i32 %dz_inter_hi
-  %dz = select i1 %is_int_b, i32 %dz_inter, i32 %dz_intra
-  %q_hf_add = lshr i32 %qstep, 3
-  %q_hf_th  = add i32 %qstep, %q_hf_add
-  %do_hf0   = and i1 %is_int_b, %is_t16
-  %is_hiq_i = icmp sge i32 %qstep, 400
-  %do_hf    = and i1 %do_hf0, %is_hiq_i
-  %n_m1     = sub i32 %n, 1
-  %bwl_q    = add i32 %tx_idx, 2
+  ; Stage 1: Initial level quantization with RDO-optimal level thresholds:
+  ;   L=1 needs |c| >= 0.71*Q (intra) / 0.75*Q (inter), L>=2 needs |c| >= (L - 0.39)*Q
+  ;   Store scaled |c64| in abs_c[0..1023] for Stage 2 Trellis EOB optimization!
+  %abs_c = alloca [1024 x i32], align 16
+  %dz_l2 = mul i32 %qstep, 39
+  %dz_hi = sdiv i32 %dz_l2, 100
+  %th1_m = select i1 %is_int_b, i32 75, i32 70
+  %th1_0 = mul i32 %qstep, %th1_m
+  %th1   = sdiv i32 %th1_0, 100
   br label %ql
 ql:
   %qi = phi i32 [ 0, %q_loop_init ], [ %qin, %ql ]
@@ -1818,25 +1815,141 @@ ql:
   %acv_32 = shl i32 %acv, 1
   %c64_0 = select i1 %is_t16, i32 %acv_16, i32 %acv
   %c64 = select i1 %is_t32, i32 %acv_32, i32 %c64_0
-  %num = add i32 %c64, %dz
+  %pac = getelementptr inbounds [1024 x i32], ptr %abs_c, i64 0, i64 %qi64
+  store i32 %c64, ptr %pac, align 4
+  %num = add i32 %c64, %dz_hi
   %mag0 = sdiv i32 %num, %qstep
-  %qr = lshr i32 %qi, %bwl_q
-  %qc_v = and i32 %qi, %n_m1
-  %qdiag = add i32 %qr, %qc_v
-  %is_hf = icmp sge i32 %qdiag, 8
+  %is_dc = icmp eq i32 %qi, 0
   %is_m1 = icmp eq i32 %mag0, 1
-  %is_lo = icmp slt i32 %c64, %q_hf_th
-  %pr0   = and i1 %do_hf, %is_hf
-  %pr1   = and i1 %is_m1, %is_lo
-  %prune = and i1 %pr0, %pr1
-  %mag   = select i1 %prune, i32 0, i32 %mag0
+  %lt_t1 = icmp slt i32 %c64, %th1
+  %drop1_0 = and i1 %is_m1, %lt_t1
+  %not_dc  = xor i1 %is_dc, true
+  %drop1   = and i1 %drop1_0, %not_dc
+  %mag = select i1 %drop1, i32 0, i32 %mag0
   %nmag = sub i32 0, %mag
   %qv = select i1 %neg, i32 %nmag, i32 %mag
   %pq = getelementptr inbounds i32, ptr %qcoeff, i64 %qi64
   store i32 %qv, ptr %pq, align 4
   %qin = add i32 %qi, 1
   %qc = icmp slt i32 %qin, %n2
-  br i1 %qc, label %ql, label %done
+  br i1 %qc, label %ql, label %rdoq_eob_init
+
+rdoq_eob_init:
+  ; Stage 2: Exact Trellis EOB Tail Pruning in scan order!
+  ; Pick scan table for tx_idx (0:4x4, 1:8x8, 2:16x16, 3:32x32)
+  %is_t0 = icmp eq i32 %tx_idx, 0
+  %is_t1 = icmp eq i32 %tx_idx, 1
+  %sc_01 = select i1 %is_t0, ptr @avm_v15_scan_4x4, ptr @avm_v15_scan_8x8
+  %sc_23 = select i1 %is_t16, ptr @avm_v15_scan_16x16, ptr @avm_v15_scan_32x32
+  %use01 = or i1 %is_t0, %is_t1
+  %scan_p = select i1 %use01, ptr %sc_01, ptr %sc_23
+  ; Find initial eob (last non-zero in scan order, 0..n2)
+  %sc_lim = select i1 %is_t32, i32 576, i32 %n2
+  br label %find_eob
+find_eob:
+  %si = phi i32 [ %sc_lim, %rdoq_eob_init ], [ %si_m1, %find_eob_chk ]
+  %si_gt0 = icmp sgt i32 %si, 0
+  br i1 %si_gt0, label %find_eob_chk, label %done
+find_eob_chk:
+  %si_m1 = sub i32 %si, 1
+  %si64 = zext i32 %si_m1 to i64
+  %psp = getelementptr inbounds i16, ptr %scan_p, i64 %si64
+  %pos16 = load i16, ptr %psp, align 2
+  %pos64 = zext i16 %pos16 to i64
+  %pq_e = getelementptr inbounds i32, ptr %qcoeff, i64 %pos64
+  %qv_e = load i32, ptr %pq_e, align 4
+  %nz_e = icmp ne i32 %qv_e, 0
+  br i1 %nz_e, label %eob_found, label %find_eob
+
+eob_found:
+  ; si is the current EOB (1..sc_lim). Walk backward from si-1 down to 1 (or 0 for inter!)
+  ; Cost metric in Q8-scaled units:
+  ;   zeroing coef with level L, mag c: dD = L * Q * (2*c - L*Q)  (in c64^2 units)
+  ;   rate saved (in Q4 bits):
+  ;     if L == 0 (trailing zero gap): +5 (0.31 bits/zero)
+  ;     if L == 1: +56 (3.5 bits)
+  ;     if L >= 2: +56 + 24*(L-1)
+  ;   lambda_q4 = (Q * Q * 14) / 1600  (since lambda_c64 = 0.14 * Q^2 per bit, /16 for Q4 bits!)
+  ;   Net RD gain of truncating at new_eob = (rate_saved_q4 * lambda_q4) - dD_acc
+  %q64 = zext i32 %qstep to i64
+  %q2_64 = mul i64 %q64, %q64
+  ; Slightly stronger lambda for inter (15/1600) vs intra (12/1600)
+  %lm_num = select i1 %is_int_b, i64 15, i64 12
+  %lm0 = mul i64 %q2_64, %lm_num
+  %lam_q4 = sdiv i64 %lm0, 1600
+  %min_s = select i1 %is_int_b, i32 0, i32 1
+  %can_tr = icmp sgt i32 %si, %min_s
+  br i1 %can_tr, label %trellis_l, label %done
+
+trellis_l:
+  %ts      = phi i32 [ %si, %eob_found ], [ %ts_m1, %trellis_n ]
+  %dd_acc  = phi i64 [ 0, %eob_found ], [ %dd_acc_n, %trellis_n ]
+  %rb_acc  = phi i64 [ 0, %eob_found ], [ %rb_acc_n, %trellis_n ]
+  %best_g  = phi i64 [ 0, %eob_found ], [ %best_gn, %trellis_n ]
+  %best_eo = phi i32 [ %si, %eob_found ], [ %best_eon, %trellis_n ]
+  %ts_m1   = sub i32 %ts, 1
+  %ts64    = zext i32 %ts_m1 to i64
+  %pt_sp   = getelementptr inbounds i16, ptr %scan_p, i64 %ts64
+  %tp16    = load i16, ptr %pt_sp, align 2
+  %tp64    = zext i16 %tp16 to i64
+  %pt_q    = getelementptr inbounds i32, ptr %qcoeff, i64 %tp64
+  %tv_q    = load i32, ptr %pt_q, align 4
+  %ta_q    = call i32 @enc_abs(i32 %tv_q)
+  %t_is0   = icmp eq i32 %ta_q, 0
+  br i1 %t_is0, label %tr_zero, label %tr_nz
+
+tr_zero:
+  ; Passing over a zero gap saves ~0.31 bits (5 in Q4) per zero
+  %rb_z = add i64 %rb_acc, 5
+  br label %trellis_n
+
+tr_nz:
+  %pt_c  = getelementptr inbounds [1024 x i32], ptr %abs_c, i64 0, i64 %tp64
+  %tc_v  = load i32, ptr %pt_c, align 4
+  %tc64  = zext i32 %tc_v to i64
+  %tl64  = zext i32 %ta_q to i64
+  %lq    = mul i64 %tl64, %q64
+  %c2    = shl i64 %tc64, 1
+  %c2_lq = sub i64 %c2, %lq
+  %dd_1  = mul i64 %lq, %c2_lq
+  %dd_nz = add i64 %dd_acc, %dd_1
+  ; Rate saved for dropping level L: 56 + 24*(L-1) + eob bonus 24 if ts==si
+  %lm1   = sub i64 %tl64, 1
+  %r_ex  = mul i64 %lm1, 24
+  %r_c0  = add i64 56, %r_ex
+  %is_top = icmp eq i32 %ts, %si
+  %r_eob = select i1 %is_top, i64 24, i64 0
+  %r_c1  = add i64 %r_c0, %r_eob
+  %rb_nz = add i64 %rb_acc, %r_c1
+  br label %trellis_n
+
+trellis_n:
+  %dd_acc_n = phi i64 [ %dd_acc, %tr_zero ], [ %dd_nz, %tr_nz ]
+  %rb_acc_n = phi i64 [ %rb_z,   %tr_zero ], [ %rb_nz, %tr_nz ]
+  %rd_sav   = mul i64 %rb_acc_n, %lam_q4
+  %net_g    = sub i64 %rd_sav, %dd_acc_n
+  %is_bet   = icmp sgt i64 %net_g, %best_g
+  %best_gn  = select i1 %is_bet, i64 %net_g, i64 %best_g
+  %best_eon = select i1 %is_bet, i32 %ts_m1, i32 %best_eo
+  %tr_more  = icmp sgt i32 %ts_m1, %min_s
+  br i1 %tr_more, label %trellis_l, label %trellis_apply
+
+trellis_apply:
+  %do_cut = icmp slt i32 %best_eon, %si
+  br i1 %do_cut, label %cut_loop, label %done
+
+cut_loop:
+  %ci = phi i32 [ %best_eon, %trellis_apply ], [ %cin, %cut_loop ]
+  %ci64 = zext i32 %ci to i64
+  %pc_sp = getelementptr inbounds i16, ptr %scan_p, i64 %ci64
+  %cp16 = load i16, ptr %pc_sp, align 2
+  %cp64 = zext i16 %cp16 to i64
+  %pc_q = getelementptr inbounds i32, ptr %qcoeff, i64 %cp64
+  store i32 0, ptr %pc_q, align 4
+  %cin = add i32 %ci, 1
+  %cc = icmp slt i32 %cin, %si
+  br i1 %cc, label %cut_loop, label %done
+
 done:
   ret void
 }

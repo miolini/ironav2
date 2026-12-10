@@ -8231,7 +8231,7 @@ fexit:
 ; Returns 0 on high-QP leaf B-frames (base_q >= 160) to avoid multi-generation blur on static copied blocks!
 define i32 @avm_v15_calc_cdef_lvl(i32 %base_q) {
 entry:
-  %is_leaf = icmp sge i32 %base_q, 160
+  %is_leaf = icmp sge i32 %base_q, 145
   br i1 %is_leaf, label %ret_off, label %calc_on
 ret_off:
   ret i32 0

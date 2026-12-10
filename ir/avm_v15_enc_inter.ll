@@ -1106,7 +1106,8 @@ entry:
   %is_32 = icmp sge i32 %bw, 32
   %sstep = select i1 %is_32, i32 2, i32 1
   %area  = mul i32 %bw, %bw
-  %early_th = shl i32 %area, 1 ; avg SAD <= 2 -> instant early-out!
+  %sh_et = select i1 %is_32, i32 1, i32 0
+  %early_th = lshr i32 %area, %sh_et ; avg SAD <= 1.0 per sampled pixel -> instant early-out!
 
   %s0 = call i32 @enc_sad_sq_raw(ptr %src, i32 %st, ptr %ref, i32 %st, i32 %w, i32 %h, i32 %bx, i32 %by, i32 0, i32 0, i32 %bw, i32 %sstep)
   %pr_i = ashr i32 %pmv_r, 3
@@ -2656,14 +2657,8 @@ eval_64:
   br i1 %in64, label %eval_64_sad, label %want_split_sq
 
 eval_64_sad:
-  %p64_r = alloca [8 x i32], align 4
-  %p64_c = alloca [8 x i32], align 4
-  call void @avm_setup_ref_mv_list(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 16, i32 16, i32 0, ptr %p64_r, ptr %p64_c)
-  %pm64_r = load i32, ptr %p64_r, align 4
-  %pm64_c = load i32, ptr %p64_c, align 4
-  %pm64_ri = ashr i32 %pm64_r, 3
-  %pm64_ci = ashr i32 %pm64_c, 3
-  ; Check MAX of four 32x32 quadrants so a moving object in ONE quadrant never gets 64x64 skipped!
+  ; Check MAX of four 32x32 quadrants at (0,0) (since fast_64_skip emits GLOBALMV=(0,0)!)
+  ; Note: enc_sad_sq_raw(..., 32, 2) sums 512 pixels per quadrant!
   %bx64_r = add i32 %bx64, 32
   %by64_b = add i32 %by64, 32
   %q00_0 = call i32 @enc_sad_sq_raw(ptr %y_src, i32 %ys, ptr %ref_y, i32 %ys, i32 %fw, i32 %fh, i32 %bx64,   i32 %by64,   i32 0, i32 0, i32 32, i32 2)
@@ -2672,15 +2667,7 @@ eval_64_sad:
   %q11_0 = call i32 @enc_sad_sq_raw(ptr %y_src, i32 %ys, ptr %ref_y, i32 %ys, i32 %fw, i32 %fh, i32 %bx64_r, i32 %by64_b, i32 0, i32 0, i32 32, i32 2)
   %m0a = call i32 @llvm.smax.i32(i32 %q00_0, i32 %q01_0)
   %m0b = call i32 @llvm.smax.i32(i32 %q10_0, i32 %q11_0)
-  %maxq_0 = call i32 @llvm.smax.i32(i32 %m0a, i32 %m0b)
-  %q00_r = call i32 @enc_sad_sq_raw(ptr %y_src, i32 %ys, ptr %ref_y, i32 %ys, i32 %fw, i32 %fh, i32 %bx64,   i32 %by64,   i32 %pm64_ci, i32 %pm64_ri, i32 32, i32 2)
-  %q01_r = call i32 @enc_sad_sq_raw(ptr %y_src, i32 %ys, ptr %ref_y, i32 %ys, i32 %fw, i32 %fh, i32 %bx64_r, i32 %by64,   i32 %pm64_ci, i32 %pm64_ri, i32 32, i32 2)
-  %q10_r = call i32 @enc_sad_sq_raw(ptr %y_src, i32 %ys, ptr %ref_y, i32 %ys, i32 %fw, i32 %fh, i32 %bx64,   i32 %by64_b, i32 %pm64_ci, i32 %pm64_ri, i32 32, i32 2)
-  %q11_r = call i32 @enc_sad_sq_raw(ptr %y_src, i32 %ys, ptr %ref_y, i32 %ys, i32 %fw, i32 %fh, i32 %bx64_r, i32 %by64_b, i32 %pm64_ci, i32 %pm64_ri, i32 32, i32 2)
-  %mra = call i32 @llvm.smax.i32(i32 %q00_r, i32 %q01_r)
-  %mrb = call i32 @llvm.smax.i32(i32 %q10_r, i32 %q11_r)
-  %maxq_r = call i32 @llvm.smax.i32(i32 %mra, i32 %mrb)
-  %sad64_l = call i32 @llvm.smin.i32(i32 %maxq_0, i32 %maxq_r)
+  %sad64_l = call i32 @llvm.smax.i32(i32 %m0a, i32 %m0b)
   %has_g64 = icmp ne ptr %gld_y, null
   br i1 %has_g64, label %eval_64_gld, label %eval_64_dec
 
@@ -2697,29 +2684,9 @@ eval_64_gld:
 
 eval_64_dec:
   %sad64_0r = phi i32 [ %sad64_l, %eval_64_sad ], [ %sad64_g, %eval_64_gld ]
-  ; Stay 64x64 SKIP (zero residual) when all 4 quadrants <= 1280 (avg SAD <= 1.25)
-  %stay64_0 = icmp sle i32 %sad64_0r, 1280
-  br i1 %stay64_0, label %want_leaf, label %eval_64_me
-
-eval_64_me:
-  ; Run fast 64x64 integer ME (4-subsampled) to capture panning cameras / large objects!
-  %m64_r = alloca i32, align 4
-  %m64_c = alloca i32, align 4
-  %sad64_m = call i32 @enc_me_search_sq(ptr %y_src, ptr %ref_y, i32 %ys, i32 %fw, i32 %fh, i32 %bx64, i32 %by64, i32 %pm64_r, i32 %pm64_c, i32 64, ptr %m64_r, ptr %m64_c)
-  %m64_rv = load i32, ptr %m64_r, align 4
-  %m64_cv = load i32, ptr %m64_c, align 4
-  %m64_ri = ashr i32 %m64_rv, 3
-  %m64_ci = ashr i32 %m64_cv, 3
-  ; Verify ALL four 32x32 quadrants at (m64_ci, m64_ri) <= 768 (avg 0.75) before 64x64 SKIP
-  %q00_m = call i32 @enc_sad_sq_raw(ptr %y_src, i32 %ys, ptr %ref_y, i32 %ys, i32 %fw, i32 %fh, i32 %bx64,   i32 %by64,   i32 %m64_ci, i32 %m64_ri, i32 32, i32 2)
-  %q01_m = call i32 @enc_sad_sq_raw(ptr %y_src, i32 %ys, ptr %ref_y, i32 %ys, i32 %fw, i32 %fh, i32 %bx64_r, i32 %by64,   i32 %m64_ci, i32 %m64_ri, i32 32, i32 2)
-  %q10_m = call i32 @enc_sad_sq_raw(ptr %y_src, i32 %ys, ptr %ref_y, i32 %ys, i32 %fw, i32 %fh, i32 %bx64,   i32 %by64_b, i32 %m64_ci, i32 %m64_ri, i32 32, i32 2)
-  %q11_m = call i32 @enc_sad_sq_raw(ptr %y_src, i32 %ys, ptr %ref_y, i32 %ys, i32 %fw, i32 %fh, i32 %bx64_r, i32 %by64_b, i32 %m64_ci, i32 %m64_ri, i32 32, i32 2)
-  %mma = call i32 @llvm.smax.i32(i32 %q00_m, i32 %q01_m)
-  %mmb = call i32 @llvm.smax.i32(i32 %q10_m, i32 %q11_m)
-  %maxq_m = call i32 @llvm.smax.i32(i32 %mma, i32 %mmb)
-  %stay64_m = icmp sle i32 %maxq_m, 1280
-  br i1 %stay64_m, label %want_leaf, label %want_split_sq
+  ; Stay 64x64 SKIP (GLOBALMV 0,0) ONLY when all 4 quadrants <= 768 (avg SAD <= 1.50 on 512 sampled px)
+  %stay64_0 = icmp sle i32 %sad64_0r, 768
+  br i1 %stay64_0, label %want_leaf, label %want_split_sq
 
 chk_32:
   %is32 = icmp eq i32 %bw_l, 3
@@ -2727,7 +2694,7 @@ chk_32:
 
 chk_16:
   %is16 = icmp eq i32 %bw_l, 2
-  %low_q16 = icmp sle i32 %qstep, 900
+  %low_q16 = icmp sle i32 %qstep, 1400
   %try_16 = and i1 %is16, %low_q16
   br i1 %try_16, label %eval_16, label %want_leaf
 
@@ -2754,7 +2721,8 @@ eval_16_sad:
   %s16_0 = call i32 @enc_sad_sq_raw(ptr %y_src, i32 %ys, ptr %ref_y, i32 %ys, i32 %fw, i32 %fh, i32 %bx16, i32 %by16, i32 0, i32 0, i32 16, i32 1)
   %s16_n = call i32 @enc_sad_sq_raw(ptr %y_src, i32 %ys, ptr %ref_y, i32 %ys, i32 %fw, i32 %fh, i32 %bx16, i32 %by16, i32 %pm16_ci, i32 %pm16_ri, i32 16, i32 1)
   %s16_b0 = call i32 @llvm.smin.i32(i32 %s16_0, i32 %s16_n)
-  %s16_fast = icmp sle i32 %s16_b0, 1280
+  ; Skip ME on 16x16 when avg SAD <= 2.0 (512 / 256 px)
+  %s16_fast = icmp sle i32 %s16_b0, 512
   br i1 %s16_fast, label %e16_fast_hit, label %e16_run_me
 
 e16_fast_hit:
@@ -2797,7 +2765,8 @@ eval_32_sad:
   %s32_0 = call i32 @enc_sad_sq_raw(ptr %y_src, i32 %ys, ptr %ref_y, i32 %ys, i32 %fw, i32 %fh, i32 %bx32, i32 %by32, i32 0, i32 0, i32 32, i32 2)
   %s32_n = call i32 @enc_sad_sq_raw(ptr %y_src, i32 %ys, ptr %ref_y, i32 %ys, i32 %fw, i32 %fh, i32 %bx32, i32 %by32, i32 %pm32_ci, i32 %pm32_ri, i32 32, i32 2)
   %s32_b0 = call i32 @llvm.smin.i32(i32 %s32_0, i32 %s32_n)
-  %s32_fast = icmp sle i32 %s32_b0, 1280
+  ; Note: enc_sad_sq_raw(..., 32, 2) sums 512 pixels! Skip ME only when avg SAD <= 1.25 (640 / 512 px)
+  %s32_fast = icmp sle i32 %s32_b0, 640
   br i1 %s32_fast, label %e32_fast_hit, label %e32_run_me
 
 e32_fast_hit:
@@ -2810,10 +2779,9 @@ e32_run_me:
   %sad32 = call i32 @enc_me_search_sq(ptr %y_src, ptr %ref_y, i32 %ys, i32 %fw, i32 %fh, i32 %bx32, i32 %by32, i32 %pm32_r, i32 %pm32_c, i32 32, ptr %m32_r, ptr %m32_c)
   %m32_rv = load i32, ptr %m32_r, align 4
   %m32_cv = load i32, ptr %m32_c, align 4
-  ; qstep-adaptive 32x32 -> 16x16 split capped at 3840 (avg SAD 3.75) so moving boundaries always split even on high-QP leaves!
-  %th32_0 = shl i32 %qstep, 1
-  %th32_1 = call i32 @llvm.smax.i32(i32 %th32_0, i32 2048)
-  %th32   = call i32 @llvm.smin.i32(i32 %th32_1, i32 3840)
+  ; qstep-adaptive 32x32 -> 16x16 split (512 sampled px): avg SAD 2.5..4.0 -> 1280..2048!
+  %th32_0 = call i32 @llvm.smax.i32(i32 %qstep, i32 1280)
+  %th32   = call i32 @llvm.smin.i32(i32 %th32_0, i32 2048)
   %stay32 = icmp sle i32 %sad32, %th32
   br i1 %stay32, label %want_leaf, label %want_split_sq
 
@@ -2821,10 +2789,10 @@ want_split_sq:
   br label %emit_split_sym
 
 want_leaf:
-  %wl_hp  = phi i32 [ 0, %eval_64_dec ], [ 1, %eval_64_me ], [ 0, %chk_16 ], [ 0, %eval_16 ], [ 1, %e16_fast_hit ], [ 1, %e16_run_me ], [ 1, %e32_fast_hit ], [ 1, %e32_run_me ]
-  %wl_pr  = phi i32 [ 0, %eval_64_dec ], [ %m64_rv, %eval_64_me ], [ 0, %chk_16 ], [ 0, %eval_16 ], [ %e16_fr, %e16_fast_hit ], [ %m16_rv, %e16_run_me ], [ %e32_fr, %e32_fast_hit ], [ %m32_rv, %e32_run_me ]
-  %wl_pc  = phi i32 [ 0, %eval_64_dec ], [ %m64_cv, %eval_64_me ], [ 0, %chk_16 ], [ 0, %eval_16 ], [ %e16_fc, %e16_fast_hit ], [ %m16_cv, %e16_run_me ], [ %e32_fc, %e32_fast_hit ], [ %m32_cv, %e32_run_me ]
-  %wl_ps  = phi i32 [ 0, %eval_64_dec ], [ %sad64_m, %eval_64_me ], [ 0, %chk_16 ], [ 0, %eval_16 ], [ %s16_b0, %e16_fast_hit ], [ %sad16, %e16_run_me ], [ %s32_b0, %e32_fast_hit ], [ %sad32, %e32_run_me ]
+  %wl_hp  = phi i32 [ 0, %eval_64_dec ], [ 0, %chk_16 ], [ 0, %eval_16 ], [ 1, %e16_fast_hit ], [ 1, %e16_run_me ], [ 1, %e32_fast_hit ], [ 1, %e32_run_me ]
+  %wl_pr  = phi i32 [ 0, %eval_64_dec ], [ 0, %chk_16 ], [ 0, %eval_16 ], [ %e16_fr, %e16_fast_hit ], [ %m16_rv, %e16_run_me ], [ %e32_fr, %e32_fast_hit ], [ %m32_rv, %e32_run_me ]
+  %wl_pc  = phi i32 [ 0, %eval_64_dec ], [ 0, %chk_16 ], [ 0, %eval_16 ], [ %e16_fc, %e16_fast_hit ], [ %m16_cv, %e16_run_me ], [ %e32_fc, %e32_fast_hit ], [ %m32_cv, %e32_run_me ]
+  %wl_ps  = phi i32 [ 0, %eval_64_dec ], [ 0, %chk_16 ], [ 0, %eval_16 ], [ %s16_b0, %e16_fast_hit ], [ %sad16, %e16_run_me ], [ %s32_b0, %e32_fast_hit ], [ %sad32, %e32_run_me ]
   br label %emit_split_sym
 
 emit_split_sym:

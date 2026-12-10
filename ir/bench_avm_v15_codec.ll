@@ -251,18 +251,18 @@ parse_args:
   %cdf_s4   = call ptr @malloc(i64 18432)
   %cdf_tmp  = call ptr @malloc(i64 18432)
 
-  ; 16-frame Hierarchical B-Pyramid QP schedule: KF(-72), L1(-64), L2(-40), L3(-20), L4(-4), L5(+18)
-  %q_kf0 = sub i32 %qp, 72
+  ; 16-frame Hierarchical B-Pyramid QP schedule: KF(-64), L1(-58), L2(-44), L3(-30), L4(-16), L5(-2)
+  %q_kf0 = sub i32 %qp, 64
   %q_kf  = call i32 @clamp_q(i32 %q_kf0)
-  %q_l10 = sub i32 %qp, 64
+  %q_l10 = sub i32 %qp, 58
   %q_l1  = call i32 @clamp_q(i32 %q_l10)
-  %q_l20 = sub i32 %qp, 40
+  %q_l20 = sub i32 %qp, 44
   %q_l2  = call i32 @clamp_q(i32 %q_l20)
-  %q_l30 = sub i32 %qp, 20
+  %q_l30 = sub i32 %qp, 30
   %q_l3  = call i32 @clamp_q(i32 %q_l30)
-  %q_l40 = sub i32 %qp, 4
+  %q_l40 = sub i32 %qp, 16
   %q_l4  = call i32 @clamp_q(i32 %q_l40)
-  %q_l50 = add i32 %qp, 18
+  %q_l50 = sub i32 %qp, 2
   %q_l5  = call i32 @clamp_q(i32 %q_l50)
 
   ; 1. ENCODE PASS (timed)

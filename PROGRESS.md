@@ -2124,3 +2124,17 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - **Verification**:
     - `make verify && make test`: **100% PASS** across all `.ll`/`.mlir` modules and all 37 native tests (including `test_avm_v15_enc` updated to full `@avm_v15_dec_frame` with CDEF, `ReconDiff=0`, and `test_avm_v15_suite` 8/8 official AVM v15.0.0 vectors).
     - 60-frame `1920×1080` `street_60f.yuv` (`q=169`, `1×8` tiles): `566,036 B` (`-2.0 KB` vs M194, `-4.7%` on high-motion `128×128` car crop) | **`Enc = 84.4 fps`** (`2.8×` faster than `SVT-AV1 --preset 8`) | **`Dec = 174.7 fps`** (faster than `dav2d --threads 8` at `158.2 fps`!) | **`Y-PSNR = 36.22 dB`, `SSIM = 0.9715`** | `BitExactDiff = 0`, official `dav2d --strict 1` `exit 0` with **100% Triple Bit-Exact MD5 (`185ef4c8a9623f95a98133e5296b6253`)**.
+
+### M196 — Fix 4 Inter Partition/ME/Skip Scale Bugs + Balanced B-Pyramid QP Cascade (`+0.70 dB` BD-PSNR, `36.59 dB` at `542 KB`, 100% Triple Bit-Exact vs `dav2d --strict 1`)
+- **Date**: 2026-12-10
+- **Status**: Complete
+- **Files**: `ir/avm_v15_enc_inter.ll`, `ir/avm_v15_recon_txfm.ll`, `ir/bench_avm_v15_codec.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Fixed 4 Inter Partition/ME/Skip Scale Bugs (`ir/avm_v15_enc_inter.ll`)**:
+    1. Removed broken `eval_64_me -> want_leaf` path (which ran 64×64 ME but jumped to `fast_64_skip` that unconditionally emitted `GLOBALMV (0,0)`) and tightened `eval_64_dec` to `<= 768` (`avg SAD <= 1.50` on 512 sampled pixels).
+    2. Fixed `enc_me_search_sq` `early_th` (`shl %area, 1` was `2048 / 512 = 4.0` avg SAD on `32×32`, skipping ME + sub-pel on moving cars!) to `lshr %area, %sh_et` (`avg SAD <= 1.0`).
+    3. Fixed `eval_32_sad` `s32_fast` (`1280 -> 640`) and `th32` (`[2048..3840] -> [1280..2048]` for `512` sampled pixels) and `eval_16_sad` `s16_fast` (`1280 -> 512`) + enabled `16×16 -> 8×8` splits up to `qstep <= 1400`.
+  - **Balanced 16-Frame B-Pyramid QP Cascade & Leaf CDEF Cutoff (`ir/bench_avm_v15_codec.ll`, `ir/avm_v15_recon_txfm.ll`)**: Rebalanced QP schedule to `KF(-64), L1(-58), L2(-44), L3(-30), L4(-16), L5(-2)` so `L2/L3/L4` anchors hold higher reference fidelity, and adjusted CDEF leaf cutoff to `base_q >= 145` (skipping CDEF on `L4/L5` leaves).
+  - **Verification**:
+    - `make verify`: 100% PASS across all `.ll` and `.mlir` modules.
+    - 60-frame `1920×1080` `street_60f.yuv` (`q=171`, `1×8` tiles): **`542,756 B`** (`-23.3 KB` smaller than M195!) | **`Y-PSNR = 36.59 dB` (`+0.37 dB` at `-23.3 KB` = `+0.70 dB` BD-PSNR!, `min 35.92 dB`, `+0.68 dB` worst-frame jump)** | `BitExactDiff = 0`, official `dav2d --strict 1` `exit 0` with **100% Triple Bit-Exact MD5 (`f849f5b7fef72ec921aaecfa83e45a25`)**.

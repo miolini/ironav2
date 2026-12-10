@@ -98,10 +98,12 @@
   i32,           ; 64: reduced_txtp_set (0=full7, 1=reduced2, 2=dct_only)
   [18 x i16],    ; 65: txtp_ext_reduced_cdf (3 x 6)
   [33 x i16],    ; 66: txtp_ext_cdf (3 x 11)
-  i32            ; 67: last_tx_hv ((tx_ver<<4)|tx_hor) / encoder tx_sym
+  i32,           ; 67: last_tx_hv ((tx_ver<<4)|tx_hor) / encoder tx_sym
+  [6 x i16]      ; 68: rst_ns_wiener_cdf (2-ary)
 }
 
 ; External constant tables from ir/avm_v15_cdf_core.ll
+@avm_cdf_rst_ns_wiener    = external constant [6 x i16]
 @avm_cdf_delta_q          = external constant [12 x i16]
 @avm_cdf_cfl              = external constant [18 x i16]
 @avm_cdf_cfl_type         = external constant [6 x i16]
@@ -1203,6 +1205,8 @@ entry:
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %f65, ptr align 2 @avm_cdf_txtp_ext_reduced, i64 36, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %f66, ptr align 2 @avm_cdf_txtp_ext,         i64 66, i1 false)
   store i32 0, ptr %f67, align 4
+  %f68 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 68
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %f68, ptr align 2 @avm_cdf_rst_ns_wiener, i64 12, i1 false)
   ret void
 }
 
@@ -4299,6 +4303,8 @@ entry:
   call void @avm_v15_reset_cdf_arr(ptr %f65, i32 3, i32 2)
   %f66 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 66, i64 0
   call void @avm_v15_reset_cdf_arr(ptr %f66, i32 3, i32 7)
+  %f68 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 68, i64 0
+  call void @avm_v15_reset_cdf_arr(ptr %f68, i32 1, i32 2)
   ret void
 }
 

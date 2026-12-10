@@ -78,7 +78,8 @@
   i32,           ; 64: reduced_txtp_set (0=full7, 1=reduced2, 2=dct_only)
   [18 x i16],    ; 65: txtp_ext_reduced_cdf [3][6]
   [33 x i16],    ; 66: txtp_ext_cdf [3][11]
-  i32            ; 67: last_tx_hv / chosen intra txtp sym
+  i32,           ; 67: last_tx_hv / chosen intra txtp sym
+  [6 x i16]      ; 68: rst_ns_wiener_cdf [6]
 }
 
 declare i32 @pthread_create(ptr, ptr, ptr, ptr)
@@ -91,8 +92,11 @@ declare void @avm_v15_cfl_pred_8bit(ptr, i32, ptr, ptr, i32, ptr, ptr, i32, i32,
 declare i32 @avm_v15_cfl_solve_alpha_8bit(ptr, i32, ptr, ptr, i32, ptr, ptr, i32, i32, i32, i32, i32, i32)
 declare void @avm_v15_itx2d_add_8bit(ptr, ptr, i32, i32, i32, i32)
 declare void @avm_v15_ftx2d_c64(ptr, ptr, i32, i32, i32)
+declare i32 @avm_v15_ns_wiener_solve_y_8bit(ptr, ptr, i32, i32, i32, ptr)
+declare void @avm_v15_ns_wiener_frame_y_8bit(ptr, ptr, ptr, i32, i32, i32, ptr, ptr, i32, ptr, i32)
 
 ; External tables from ir/avm_v15_cdf_core.ll
+@avm_ns_wiener_range_y = external constant [32 x i8]
 @avm_v15_qstep_8bit = external constant [256 x i32]
 @avm_v15_scan_4x4   = external constant [16 x i16]
 @avm_v15_scan_8x8   = external constant [64 x i16]
@@ -609,9 +613,9 @@ entry:
   ; quantflags: sepuv=0(1b), aceqdc=1(1b), base_uvac_dq=23(5b -> 0), uvacdq=0(1b) -> 0b01101110 = 110 (8 bits)
   call void @av2_bw_write_bits(ptr %bw, i64 110, i32 8)
 
-  ; inloopfilters: dlf_tiles=0(1b), cdef=1(1b), gdf=0(1b), rst=0(1b), ccso=0(1b),
-  ;                cdef_on_skiptx=00(2b -> DAV2D_ADAPTIVE), df_par_bits-2=1(2b -> 3) -> 0b010000001 = 129 (9 bits)
-  call void @av2_bw_write_bits(ptr %bw, i64 129, i32 9)
+  ; inloopfilters: dlf_tiles=0(1b), cdef=1(1b), gdf=0(1b), rst=1(1b) + [no_pc=1, no_nsy=0, uv_ovr=1, no_nsuv=1](4b),
+  ;                ccso=0(1b), cdef_on_skiptx=00(2b -> ADAPTIVE), df_par_bits-2=1(2b -> 3) -> 0b0101101100001 = 2913 (13 bits)
+  call void @av2_bw_write_bits(ptr %bw, i64 2913, i32 13)
 
   ; seq_tile_info=0(1b), film_grain=0(1b), extension=0(1b)
   call void @av2_bw_write_bits(ptr %bw, i64 0, i32 3)
@@ -624,9 +628,312 @@ entry:
   ret i64 %res
 }
 
-; Write exact AVM v15.0.0 OBU_CLOSED_LOOP_KF frame header (1x1 uniform tile, base_q, deblock=0, tx=LARGEST)
-; Returns header byte length (byte-aligned to Tile 0 MSAC start).
+; Pure LLVM IR DPB LR ref-count tracker (matches dav2d get_ref_frames distinct order_hint count)
+@enc_lr_dpb_oh = internal global [8 x i32] zeroinitializer, align 4
+@enc_lr_dpb_v  = internal global [8 x i32] zeroinitializer, align 4
+
+define void @avm_enc_lr_dpb_kf() {
+entry:
+  br label %lp
+lp:
+  %i = phi i32 [ 0, %entry ], [ %in, %lp ]
+  %i64 = zext i32 %i to i64
+  %po = getelementptr inbounds [8 x i32], ptr @enc_lr_dpb_oh, i64 0, i64 %i64
+  %pv = getelementptr inbounds [8 x i32], ptr @enc_lr_dpb_v,  i64 0, i64 %i64
+  store i32 0, ptr %po, align 4
+  store i32 1, ptr %pv, align 4
+  %in = add nuw nsw i32 %i, 1
+  %c  = icmp slt i32 %in, 8
+  br i1 %c, label %lp, label %done
+done:
+  ret void
+}
+
+define i32 @avm_enc_lr_dpb_count() {
+entry:
+  %seen = alloca [8 x i32], align 4
+  br label %lp
+lp:
+  %s = phi i32 [ 0, %entry ], [ %sn, %nxt ]
+  %cnt = phi i32 [ 0, %entry ], [ %cnt_n, %nxt ]
+  %d = icmp sge i32 %s, 8
+  br i1 %d, label %done, label %chk
+chk:
+  %s64 = zext i32 %s to i64
+  %pv = getelementptr inbounds [8 x i32], ptr @enc_lr_dpb_v, i64 0, i64 %s64
+  %v  = load i32, ptr %pv, align 4
+  %vnz = icmp ne i32 %v, 0
+  br i1 %vnz, label %dup, label %nxt
+dup:
+  %po = getelementptr inbounds [8 x i32], ptr @enc_lr_dpb_oh, i64 0, i64 %s64
+  %oh = load i32, ptr %po, align 4
+  br label %dl
+dl:
+  %di = phi i32 [ 0, %dup ], [ %din, %dn ]
+  %dd = icmp sge i32 %di, %cnt
+  br i1 %dd, label %add, label %dc
+dc:
+  %di64 = zext i32 %di to i64
+  %ps = getelementptr inbounds [8 x i32], ptr %seen, i64 0, i64 %di64
+  %sv = load i32, ptr %ps, align 4
+  %eq = icmp eq i32 %sv, %oh
+  br i1 %eq, label %nxt, label %dn
+dn:
+  %din = add nuw nsw i32 %di, 1
+  br label %dl
+add:
+  %c64 = zext i32 %cnt to i64
+  %pa  = getelementptr inbounds [8 x i32], ptr %seen, i64 0, i64 %c64
+  store i32 %oh, ptr %pa, align 4
+  %cp1 = add nuw nsw i32 %cnt, 1
+  br label %nxt
+nxt:
+  %cnt_n = phi i32 [ %cnt, %chk ], [ %cnt, %dc ], [ %cp1, %add ]
+  %sn = add nuw nsw i32 %s, 1
+  br label %lp
+done:
+  %gt7 = icmp sgt i32 %cnt, 7
+  %res = select i1 %gt7, i32 7, i32 %cnt
+  ret i32 %res
+}
+
+define void @avm_enc_lr_dpb_update(i32 %rff, i32 %oh) {
+entry:
+  br label %lp
+lp:
+  %s = phi i32 [ 0, %entry ], [ %sn, %nxt ]
+  %sh = lshr i32 %rff, %s
+  %b  = and i32 %sh, 1
+  %hit = icmp ne i32 %b, 0
+  br i1 %hit, label %st, label %nxt
+st:
+  %s64 = zext i32 %s to i64
+  %po = getelementptr inbounds [8 x i32], ptr @enc_lr_dpb_oh, i64 0, i64 %s64
+  %pv = getelementptr inbounds [8 x i32], ptr @enc_lr_dpb_v,  i64 0, i64 %s64
+  store i32 %oh, ptr %po, align 4
+  store i32 1,   ptr %pv, align 4
+  br label %nxt
+nxt:
+  %sn = add nuw nsw i32 %s, 1
+  %c  = icmp slt i32 %sn, 8
+  br i1 %c, label %lp, label %done
+done:
+  ret void
+}
+
+; Exact BitWriter uniform(v, n) matching dav2d_get_uniform
+define internal void @avm_bw_write_uniform(ptr %bw, i32 %v, i32 %n) {
+entry:
+  %le1 = icmp ule i32 %n, 1
+  br i1 %le1, label %done, label %enc
+enc:
+  %lz  = call i32 @llvm.ctlz.i32(i32 %n, i1 true)
+  %l   = sub i32 32, %lz
+  %lm1 = sub i32 %l, 1
+  %shl = shl i32 1, %l
+  %m   = sub i32 %shl, %n
+  %ltm = icmp ult i32 %v, %m
+  br i1 %ltm, label %w_short, label %w_long
+w_short:
+  %v64 = zext i32 %v to i64
+  call void @av2_bw_write_bits(ptr %bw, i64 %v64, i32 %lm1)
+  ret void
+w_long:
+  %vp = add i32 %v, %m
+  %hi = lshr i32 %vp, 1
+  %lo = and i32 %vp, 1
+  %hi64 = zext i32 %hi to i64
+  call void @av2_bw_write_bits(ptr %bw, i64 %hi64, i32 %lm1)
+  call void @av2_bw_write_bit(ptr %bw, i32 %lo)
+  ret void
+done:
+  ret void
+}
+
+define internal i32 @avm_recenter(i32 %r, i32 %x) {
+entry:
+  %r2  = shl i32 %r, 1
+  %gt  = icmp ugt i32 %x, %r2
+  br i1 %gt, label %ret_x, label %chk_ge
+ret_x:
+  ret i32 %x
+chk_ge:
+  %ge = icmp uge i32 %x, %r
+  br i1 %ge, label %ret_ev, label %ret_od
+ret_ev:
+  %d0 = sub i32 %x, %r
+  %e0 = shl i32 %d0, 1
+  ret i32 %e0
+ret_od:
+  %d1 = sub i32 %r, %x
+  %o0 = shl i32 %d1, 1
+  %o1 = sub i32 %o0, 1
+  ret i32 %o1
+}
+
+; Exact BitWriter subexp_u(val, ref, n, k) inverse of dav2d_get_bits_subexp_u
+define internal void @avm_bw_write_subexp_u(ptr %bw, i32 %val, i32 %ref, i32 %n, i32 %k) {
+entry:
+  %r2 = shl i32 %ref, 1
+  %lo = icmp ule i32 %r2, %n
+  br i1 %lo, label %rc_lo, label %rc_hi
+rc_lo:
+  %vl = call i32 @avm_recenter(i32 %ref, i32 %val)
+  br label %enc_go
+rc_hi:
+  %nm1 = sub i32 %n, 1
+  %mr  = sub i32 %nm1, %ref
+  %mx  = sub i32 %nm1, %val
+  %vh  = call i32 @avm_recenter(i32 %mr, i32 %mx)
+  br label %enc_go
+enc_go:
+  %v = phi i32 [ %vl, %rc_lo ], [ %vh, %rc_hi ]
+  br label %lp
+lp:
+  %i = phi i32 [ 0, %enc_go ], [ %in, %lp_c ]
+  %a = phi i32 [ 0, %enc_go ], [ %an, %lp_c ]
+  %iz = icmp eq i32 %i, 0
+  %ki = add i32 %k, %i
+  %kim1 = sub i32 %ki, 1
+  %b = select i1 %iz, i32 %k, i32 %kim1
+  %st = shl i32 1, %b
+  %st3 = mul i32 %st, 3
+  %ast3 = add i32 %a, %st3
+  %do_u = icmp ule i32 %n, %ast3
+  br i1 %do_u, label %wr_u, label %chk_v
+wr_u:
+  %vu = sub i32 %v, %a
+  %nu = sub i32 %n, %a
+  call void @avm_bw_write_uniform(ptr %bw, i32 %vu, i32 %nu)
+  ret void
+chk_v:
+  %ast = add i32 %a, %st
+  %in_b = icmp ult i32 %v, %ast
+  br i1 %in_b, label %wr_lit, label %lp_c
+wr_lit:
+  call void @av2_bw_write_bit(ptr %bw, i32 0)
+  %dv = sub i32 %v, %a
+  %dv64 = zext i32 %dv to i64
+  call void @av2_bw_write_bits(ptr %bw, i64 %dv64, i32 %b)
+  ret void
+lp_c:
+  call void @av2_bw_write_bit(ptr %bw, i32 1)
+  %an = add i32 %a, %st
+  %in = add nuw nsw i32 %i, 1
+  br label %lp
+}
+
+; Write AV2 NS_WIENER Y Frame Header section (seq: rst=1, no_pc=1, no_nsy=0, no_nsuv=1)
+define void @avm_v15_write_lr_hdr_y(ptr %bw, i32 %base_q, i32 %is_inter, i32 %ref_lr_cnt, ptr %filter16, i32 %has_flt) {
+entry:
+  %qnz = icmp ne i32 %base_q, 0
+  br i1 %qnz, label %go, label %done
+go:
+  ; rst_type=NS_WIENER(1b: 1), frame_filters_on=1(1b: 1)
+  call void @av2_bw_write_bits(ptr %bw, i64 3, i32 2)
+  %is_i = icmp ne i32 %is_inter, 0
+  br i1 %is_i, label %wr_tmp, label %wr_cls
+wr_tmp:
+  call void @av2_bw_write_bit(ptr %bw, i32 0) ; temporal=0
+  br label %wr_cls
+wr_cls:
+  ; num_classes_idx=0 (3b: 000 -> 1 class), unit_size[0]=9 (512x512 -> 2b: 01)
+  call void @av2_bw_write_bits(ptr %bw, i64 1, i32 5)
+  ; Reference group: select group=0 (zero ref filter)
+  %gc1_nz = icmp sgt i32 %ref_lr_cnt, 0
+  %need_gb = and i1 %is_i, %gc1_nz
+  br i1 %need_gb, label %wr_gb, label %wr_em
+wr_gb:
+  %ge2 = icmp sge i32 %ref_lr_cnt, 2
+  %gb  = zext i1 %ge2 to i32
+  call void @av2_bw_write_bit(ptr %bw, i32 %gb)
+  br label %wr_em
+wr_em:
+  %use_f = icmp ne i32 %has_flt, 0
+  %has_p = icmp ne ptr %filter16, null
+  %do_t  = and i1 %use_f, %has_p
+  br i1 %do_t, label %wr_taps, label %wr_em1
+wr_em1:
+  call void @av2_bw_write_bit(ptr %bw, i32 1) ; exact_match=1 (zero filter)
+  ret void
+wr_taps:
+  ; exact_match=0 (1b: 0), subset s=0 (6 taps, 1b: 0)
+  call void @av2_bw_write_bits(ptr %bw, i64 0, i32 2)
+  br label %tl
+tl:
+  %ti = phi i32 [ 0, %wr_taps ], [ %tin, %tl ]
+  %ti64 = zext i32 %ti to i64
+  %pf = getelementptr inbounds i8, ptr %filter16, i64 %ti64
+  %fv8 = load i8, ptr %pf, align 1
+  %fv  = sext i8 %fv8 to i32
+  %ri0 = shl i32 %ti, 1
+  %ri64 = zext i32 %ri0 to i64
+  %ri1  = add nuw nsw i64 %ri64, 1
+  %pnb = getelementptr inbounds [32 x i8], ptr @avm_ns_wiener_range_y, i64 0, i64 %ri64
+  %pmn = getelementptr inbounds [32 x i8], ptr @avm_ns_wiener_range_y, i64 0, i64 %ri1
+  %nb8 = load i8, ptr %pnb, align 1
+  %mn8 = load i8, ptr %pmn, align 1
+  %nb  = zext i8 %nb8 to i32
+  %mn  = sext i8 %mn8 to i32
+  %val = sub i32 %fv, %mn
+  %ref = sub i32 0, %mn
+  %n_u = shl i32 1, %nb
+  %k_u = sub i32 %nb, 3
+  call void @avm_bw_write_subexp_u(ptr %bw, i32 %val, i32 %ref, i32 %n_u, i32 %k_u)
+  %tin = add nuw nsw i32 %ti, 1
+  %tc  = icmp slt i32 %tin, 6
+  br i1 %tc, label %tl, label %done
+done:
+  ret void
+}
+
+; Encode AV2 per-SB NS_WIENER Y unit flag (sym=1) for unit_size=512 (unit_sz_log2=9)
+define void @avm_enc_sb_restoration(ptr %core, ptr %msac, i32 %base_q,
+                                    i32 %sb_r, i32 %sb_c, i32 %r0_mi, i32 %r1_mi, i32 %mic) {
+entry:
+  %qnz = icmp ne i32 %base_q, 0
+  br i1 %qnz, label %chk_pos, label %done
+chk_pos:
+  %tx    = shl i32 %sb_c, 2
+  %dy_mi = sub i32 %sb_r, %r0_mi
+  %ty    = shl i32 %dy_mi, 2
+  %txy   = or i32 %tx, %ty
+  %rem   = and i32 %txy, 511
+  %alg   = icmp eq i32 %rem, 0
+  br i1 %alg, label %chk_bnd, label %done
+chk_bnd:
+  %fx    = shl i32 %sb_c, 2
+  %fy    = shl i32 %sb_r, 2
+  %tw    = shl i32 %mic, 2
+  %th    = shl i32 %r1_mi, 2
+  %ty_nz = icmp ne i32 %ty, 0
+  %fy_h  = add i32 %fy, 256
+  %fy_ov = icmp sgt i32 %fy_h, %th
+  %sk_y  = and i1 %ty_nz, %fy_ov
+  %tx_nz = icmp ne i32 %tx, 0
+  %fx_h  = add i32 %fx, 256
+  %fx_ov = icmp sgt i32 %fx_h, %tw
+  %sk_x  = and i1 %tx_nz, %fx_ov
+  %skip  = or i1 %sk_y, %sk_x
+  br i1 %skip, label %done, label %wr_sym
+wr_sym:
+  %f39 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 39
+  %upd = load i32, ptr %f39, align 4
+  %cdf = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 68, i64 0
+  call void @avm_v15_msac_enc_symbol(ptr %msac, i32 1, ptr %cdf, i32 2, i32 %upd)
+  br label %done
+done:
+  ret void
+}
+
+; Write exact AVM v15.0.0 OBU_CLOSED_LOOP_KF frame header (with optional NS_WIENER Y taps)
 define i64 @avm_v15_write_kf_hdr(ptr %out, i64 %cap, i32 %w, i32 %h, i32 %base_q) {
+entry:
+  %r = call i64 @avm_v15_write_kf_hdr_lr(ptr %out, i64 %cap, i32 %w, i32 %h, i32 %base_q, ptr null, i32 0)
+  ret i64 %r
+}
+
+define i64 @avm_v15_write_kf_hdr_lr(ptr %out, i64 %cap, i32 %w, i32 %h, i32 %base_q, ptr %lr_flt16, i32 %has_lr) {
 entry:
   %bw = alloca %BitWriter, align 8
   call void @av2_bw_init(ptr %bw, ptr %out, i64 %cap)
@@ -717,6 +1024,8 @@ w_cdef:
   call void @av2_bw_write_bits(ptr %bw, i64 %cd_yl64, i32 6)
   call void @av2_bw_write_bit(ptr %bw, i32 0)
   call void @av2_bw_write_bits(ptr %bw, i64 %cd_ul64, i32 6)
+  ; Loop Restoration (NS_WIENER Y)
+  call void @avm_v15_write_lr_hdr_y(ptr %bw, i32 %base_q, i32 0, i32 0, ptr %lr_flt16, i32 %has_lr)
   ; tx_mode=0 (LARGEST, 1 bit), reduced_txtp_set=0 (full intra ADST/FlipADST, 2 bits -> 0b000 = 0)
   call void @av2_bw_write_bits(ptr %bw, i64 0, i32 3)
   ; AV2 parse_tile_hdr (dav2d obu.c:2528): if n_tiles > 1 (sbr >= 8), write 1-bit have_tile_pos=0 before byte_align!
@@ -3698,6 +4007,7 @@ sbc_l:
 sbc_b:
   %pic = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 48
   call void @llvm.memset.p0.i64(ptr align 1 %pic, i8 0, i64 4096, i1 false)
+  call void @avm_enc_sb_restoration(ptr %ctx, ptr %msac, i32 %base_q, i32 %sbr, i32 %sbc, i32 %r0_mi, i32 %r1_mi, i32 %mic)
   ; Zero-mean Spatial Variance AQ (AV2 delta_q): lower QP on smooth SBs, higher QP on busy texture
   %sb_px = shl i32 %sbc, 2
   %sb_py = shl i32 %sbr, 2
@@ -3777,9 +4087,11 @@ entry:
   %off_kf = add i64 %n_td, %n_sh
 
   ; 2. Allocate temporary buffer for OBU_CLOSED_LOOP_KF payload (hdr + tiles)
+  call void @avm_enc_lr_dpb_kf()
   %kf_cap = sub i64 %out_cap, %off_kf
   %kf_tmp = call ptr @malloc(i64 %kf_cap)
-  %hdr_len = call i64 @avm_v15_write_kf_hdr(ptr %kf_tmp, i64 %kf_cap, i32 %w, i32 %h, i32 %base_q)
+  %lr_flt16 = alloca [16 x i8], align 16
+  call void @llvm.memset.p0.i64(ptr align 16 %lr_flt16, i8 0, i64 16, i1 false)
 
   %h63 = add i32 %h, 63
   %sb_rows = lshr i32 %h63, 6
@@ -3882,12 +4194,57 @@ join_l:
   br i1 %more_j, label %join_l, label %concat_init
 
 concat_init:
+  ; 1. Apply AV2 In-Loop Deblocking Filter (with per-SB delta_q!) BEFORE CDEF!
+  %kf_uvs = lshr i32 %w, 1
+  %kf_uvh = lshr i32 %h, 1
+  %kf_db_on = icmp ne i32 %base_q, 0
+  br i1 %kf_db_on, label %kf_do_db, label %kf_do_cdef
+kf_do_db:
+  call void @avm_v15_deblock_plane_8bit(ptr %y_rec, i32 %w,      i32 %w,      i32 %h,      i32 0, i32 1, i32 1, i32 -1000, i32 1, i32 -1000, i32 1, ptr %mig_k, i32 %mic_k, i32 %mir)
+  call void @avm_v15_deblock_plane_8bit(ptr %u_rec, i32 %kf_uvs, i32 %kf_uvs, i32 %kf_uvh, i32 1, i32 1, i32 1, i32 -1000, i32 1, i32 -1000, i32 1, ptr %mig_k, i32 %mic_k, i32 %mir)
+  call void @avm_v15_deblock_plane_8bit(ptr %v_rec, i32 %kf_uvs, i32 %kf_uvs, i32 %kf_uvh, i32 2, i32 1, i32 1, i32 -1000, i32 1, i32 -1000, i32 1, ptr %mig_k, i32 %mic_k, i32 %mir)
+  br label %kf_do_cdef
+kf_do_cdef:
+  call void @free(ptr %mig_k)
+  ; Save post-deblock pre-CDEF Y for exact NS_WIENER stripe boundaries, then run CDEF + NS_WIENER solver!
+  %kf_cd_pk  = call i32 @avm_v15_calc_cdef_lvl(i32 %base_q)
+  %kf_cd_yl  = and i32 %kf_cd_pk, 63
+  %kf_cd_ul0 = lshr i32 %kf_cd_pk, 8
+  %kf_cd_ul  = and i32 %kf_cd_ul0, 63
+  %kf_w64    = zext i32 %w to i64
+  %kf_h64    = zext i32 %h to i64
+  %kf_y_sz   = mul i64 %kf_w64, %kf_h64
+  %kf_uv_sz  = lshr i64 %kf_y_sz, 2
+  %kf_uv_2   = shl i64 %kf_uv_sz, 1
+  %kf_sc_sz  = add i64 %kf_y_sz, %kf_uv_2
+  %kf_sc     = call ptr @malloc(i64 %kf_sc_sz)
+  %kf_su     = getelementptr inbounds i8, ptr %kf_sc, i64 %kf_y_sz
+  %kf_sv     = getelementptr inbounds i8, ptr %kf_su, i64 %kf_uv_sz
+  %kf_lpf_y  = call ptr @malloc(i64 %kf_y_sz)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %kf_lpf_y, ptr align 1 %y_rec, i64 %kf_y_sz, i1 false)
+  call void @avm_v15_cdef_frame_8bit(ptr %y_rec, i32 %w, ptr %u_rec, ptr %v_rec, i32 %kf_uvs, i32 %w, i32 %h, ptr null, i32 %mic_k, i32 1, i32 5, i32 %kf_cd_yl, i32 %kf_cd_ul, ptr %kf_sc, ptr %kf_su, ptr %kf_sv)
+  br i1 %kf_db_on, label %kf_do_lr, label %kf_lr_done
+kf_do_lr:
+  %kf_has_lr = call i32 @avm_v15_ns_wiener_solve_y_8bit(ptr %y_src, ptr %y_rec, i32 %w, i32 %w, i32 %h, ptr %lr_flt16)
+  %kf_lr_nz  = icmp ne i32 %kf_has_lr, 0
+  br i1 %kf_lr_nz, label %kf_apply_lr, label %kf_lr_done
+kf_apply_lr:
+  %kf_has_tr = icmp sgt i32 %n_tiles, 1
+  %kf_tr_ptr = select i1 %kf_has_tr, ptr %starts_sb, ptr null
+  call void @avm_v15_ns_wiener_frame_y_8bit(ptr %y_rec, ptr %kf_lpf_y, ptr %kf_sc, i32 %w, i32 %w, i32 %h, ptr %lr_flt16, ptr null, i32 9, ptr %kf_tr_ptr, i32 %n_tiles)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %y_rec, ptr align 1 %kf_sc, i64 %kf_y_sz, i1 false)
+  br label %kf_lr_done
+kf_lr_done:
+  %kf_lr_f = phi i32 [ 0, %kf_do_cdef ], [ 0, %kf_do_lr ], [ 1, %kf_apply_lr ]
+  call void @free(ptr %kf_lpf_y)
+  call void @free(ptr %kf_sc)
+  %hdr_len = call i64 @avm_v15_write_kf_hdr_lr(ptr %kf_tmp, i64 %kf_cap, i32 %w, i32 %h, i32 %base_q, ptr %lr_flt16, i32 %kf_lr_f)
   %nt_m1 = sub i32 %n_tiles, 1
   br label %concat_l
 
 concat_l:
-  %ci = phi i32 [ 0, %concat_init ], [ %cin, %concat_next ]
-  %pos = phi i64 [ %hdr_len, %concat_init ], [ %pos_n, %concat_next ]
+  %ci = phi i32 [ 0, %kf_lr_done ], [ %cin, %concat_next ]
+  %pos = phi i64 [ %hdr_len, %kf_lr_done ], [ %pos_n, %concat_next ]
   %ci64 = zext i32 %ci to i64
   %ctk = getelementptr inbounds [8 x %KfTileTask], ptr %tasks, i64 0, i64 %ci64
   %cp_b = getelementptr inbounds %KfTileTask, ptr %ctk, i32 0, i32 11
@@ -3935,34 +4292,6 @@ concat_next:
   br i1 %more_c, label %concat_l, label %fin
 
 fin:
-  %kf_uvs = lshr i32 %w, 1
-  %kf_uvh = lshr i32 %h, 1
-  ; 1. Apply AV2 In-Loop Deblocking Filter (with per-SB delta_q!) BEFORE CDEF!
-  %kf_db_on = icmp ne i32 %base_q, 0
-  br i1 %kf_db_on, label %kf_do_db, label %kf_do_cdef
-kf_do_db:
-  call void @avm_v15_deblock_plane_8bit(ptr %y_rec, i32 %w,      i32 %w,      i32 %h,      i32 0, i32 1, i32 1, i32 -1000, i32 1, i32 -1000, i32 1, ptr %mig_k, i32 %mic_k, i32 %mir)
-  call void @avm_v15_deblock_plane_8bit(ptr %u_rec, i32 %kf_uvs, i32 %kf_uvs, i32 %kf_uvh, i32 1, i32 1, i32 1, i32 -1000, i32 1, i32 -1000, i32 1, ptr %mig_k, i32 %mic_k, i32 %mir)
-  call void @avm_v15_deblock_plane_8bit(ptr %v_rec, i32 %kf_uvs, i32 %kf_uvs, i32 %kf_uvh, i32 2, i32 1, i32 1, i32 -1000, i32 1, i32 -1000, i32 1, ptr %mig_k, i32 %mic_k, i32 %mir)
-  br label %kf_do_cdef
-kf_do_cdef:
-  call void @free(ptr %mig_k)
-  ; 2. Apply AV2 In-Loop CDEF to keyframe reconstruction (matches decoder bit-exact!)
-  %kf_cd_pk  = call i32 @avm_v15_calc_cdef_lvl(i32 %base_q)
-  %kf_cd_yl  = and i32 %kf_cd_pk, 63
-  %kf_cd_ul0 = lshr i32 %kf_cd_pk, 8
-  %kf_cd_ul  = and i32 %kf_cd_ul0, 63
-  %kf_w64    = zext i32 %w to i64
-  %kf_h64    = zext i32 %h to i64
-  %kf_y_sz   = mul i64 %kf_w64, %kf_h64
-  %kf_uv_sz  = lshr i64 %kf_y_sz, 2
-  %kf_uv_2   = shl i64 %kf_uv_sz, 1
-  %kf_sc_sz  = add i64 %kf_y_sz, %kf_uv_2
-  %kf_sc     = call ptr @malloc(i64 %kf_sc_sz)
-  %kf_su     = getelementptr inbounds i8, ptr %kf_sc, i64 %kf_y_sz
-  %kf_sv     = getelementptr inbounds i8, ptr %kf_su, i64 %kf_uv_sz
-  call void @avm_v15_cdef_frame_8bit(ptr %y_rec, i32 %w, ptr %u_rec, ptr %v_rec, i32 %kf_uvs, i32 %w, i32 %h, ptr null, i32 %mic_k, i32 1, i32 5, i32 %kf_cd_yl, i32 %kf_cd_ul, ptr %kf_sc, ptr %kf_su, ptr %kf_sv)
-  call void @free(ptr %kf_sc)
   %p_kf = getelementptr inbounds i8, ptr %out_buf, i64 %off_kf
   %n_kf = call i64 @avm_v15_wrap_obu(ptr %p_kf, i64 %kf_cap, i32 4, ptr %kf_tmp, i64 %pos_n)
   call void @free(ptr %kf_tmp)

@@ -2532,3 +2532,34 @@
   i32 17, i32 -48, i32 73, i32 -87, i32 88, i32 -77, i32 55, i32 -25, i32 -8, i32 41, i32 -67, i32 84, i32 -89, i32 81, i32 -62, i32 33,
   i32 8, i32 -25, i32 41, i32 -55, i32 67, i32 -77, i32 84, i32 -88, i32 89, i32 -87, i32 81, i32 -73, i32 62, i32 -48, i32 33, i32 -17
 ], align 4
+
+; Exact AVM v15.0.0 Loop Restoration NS_WIENER binary CDF (dav2d/src/cdf.c:80-81)
+; CDF1(9051) = 32768-9051 = 23717, PARA(1,1,0) -> (1+0, 1+1, 0+2) = (1, 2, 2)
+@avm_cdf_rst_ns_wiener = constant [6 x i16] [
+  i16 23717, i16 0, i16 0, i16 1, i16 2, i16 2
+], align 2
+
+; Exact AV2 NS_WIENER Y 16-tap symmetric {dy, dx} offsets (dav2d/src/looprestoration_tmpl.c:51-56)
+@avm_ns_wiener_cfg_y = constant [32 x i8] [
+  i8 1, i8 0,   i8 0, i8 1,   i8 2, i8 0,   i8 0, i8 2,
+  i8 1, i8 1,   i8 -1, i8 1,  i8 2, i8 1,   i8 2, i8 -1,
+  i8 1, i8 2,   i8 1, i8 -2,  i8 3, i8 0,   i8 0, i8 3,
+  i8 4, i8 0,   i8 0, i8 4,   i8 3, i8 3,   i8 3, i8 -3
+], align 1
+
+; Exact AV2 NS_WIENER Y coefficient {nbits, min} ranges (dav2d/src/tables.c:731-740)
+@avm_ns_wiener_range_y = constant [32 x i8] [
+  i8 6, i8 -24,  i8 6, i8 -24,
+  i8 5, i8 -14,  i8 5, i8 -14,
+  i8 5, i8 -16,  i8 5, i8 -16,
+  i8 4, i8 -8,   i8 4, i8 -8,
+  i8 4, i8 -8,   i8 4, i8 -8,
+  i8 4, i8 -8,   i8 4, i8 -8,
+  i8 4, i8 -8,   i8 4, i8 -8,
+  i8 4, i8 -8,   i8 4, i8 -8
+], align 1
+
+; Exact AV2 NS_WIENER Y subset masks (dav2d/src/tables.c:397)
+@avm_ns_wiener_masks_y = constant [4 x i32] [
+  i32 63, i32 4035, i32 4095, i32 65535
+], align 4

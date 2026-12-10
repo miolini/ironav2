@@ -14,6 +14,16 @@
    - Every `.mlir` file MUST pass `mlir-opt --verify-diagnostics` / lowering to LLVM IR and target codegen.
    - Native execution tests MUST run on the host CPU and exit with status `0` with deterministic bit-exact or bounded-error assertions.
 
+### Strict AV2 Specification & Bitstream Conformance Rules
+1. **100% Spec-Compliant AV2 (AVM v15.0.0) Bitstream ONLY**:
+   - IronAV2's encoder, decoder, GStreamer plugin, WebAssembly decoder, and benchmarks MUST emit and consume **strictly valid AV2 (AVM v15.0.0) OBU bitstreams** with **zero spec violations**.
+   - **Never** invent custom bitstreams, non-standard headers, or spec-incompatible shortcuts (the deprecated `AV2I` prototype is forbidden in all live pipelines, benchmarks, demos, and claims).
+2. **Mandatory `dav2d --strict 1` Triple Bit-Exact Verification**:
+   - Every encoded `.obu` / `av02` bitstream MUST decode cleanly (`exit 0`, zero warnings/errors) in official VideoLAN `dav2d --strict 1` AND produce **100% identical YUV MD5** across: (a) IronAV2 encoder reconstruction, (b) IronAV2 decoder output, and (c) official `dav2d --strict 1` output.
+   - Any speed, quality (PSNR/SSIM/VMAF), or bitrate benchmark MUST be measured on `dav2d --strict 1`-verified AV2 bitstreams, comparing like-for-like against reference encoders (`SVT-AV1`) and decoders (`dav2d`, `avmdec`) on the exact same streams.
+3. **Honest Documentation & Feature Accounting**:
+   - Always distinguish between tools **wired end-to-end into the live `dav2d --strict 1`-verified bitstream** versus **standalone unit-tested MLIR/IR kernels**. Never claim a tool is active in the live codec until it is wired and bit-exact verified against `dav2d --strict 1`.
+
 ---
 
 ## 2. Target Hardware Matrix (7 Required Backends)

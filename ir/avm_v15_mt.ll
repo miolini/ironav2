@@ -1421,7 +1421,7 @@ entry:
   %mic_g = add i64 %w64, 3
   %mic_g2 = lshr i64 %mic_g, 2
   %mig_n = mul i64 %mir_g2, %mic_g2
-  %mig_sz = shl i64 %mig_n, 3
+  %mig_sz = shl i64 %mig_n, 4
   %p_pre0 = getelementptr inbounds %GopTask, ptr %arg, i32 0, i32 10
   %pre_p0 = load ptr, ptr %p_pre0, align 8
   %p_hlp0 = getelementptr inbounds %GopTask, ptr %arg, i32 0, i32 11

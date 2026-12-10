@@ -126,6 +126,8 @@ declare void @avm_v15_mark_coded_and_dc(ptr, i32, i32, i32, i32)
 declare i32 @calc_px_top_right(ptr, i32, i32, i32, i32, i32, i32, i32)
 declare i32 @calc_px_bottom_left(ptr, i32, i32, i32, i32, i32, i32, i32)
 declare void @avm_v15_intra_pred_8bit(ptr, i32, ptr, ptr, i32, i32, i32, i32, i32)
+declare void @avm_v15_get_y_mode_list(i32, i32, i32, ptr)
+declare i32 @avm_v15_joint_to_packed(i32)
 declare void @avm_v15_idct2d_add_8bit(ptr, ptr, i32, i32)
 declare void @avm_v15_idct2d_dc_add_8bit(i32, ptr, i32, i32)
 
@@ -554,8 +556,8 @@ entry:
   ; sbsz=64x64 (00), sdp=0, extpart=0, max_pb_aspect=0, ext_seg=0, seg_info=0
   call void @av2_bw_write_bits(ptr %bw, i64 0, i32 7)
 
-  ; intra_tools (8 bits): dip=0, edgefilter=1, mrl=0, cfl=0, cfl_ds=00, mhccp=0, ibp=0 -> 0x40
-  call void @av2_bw_write_bits(ptr %bw, i64 64, i32 8)
+  ; intra_tools (8 bits): dip=0, edgefilter=0, mrl=0, cfl=0, cfl_ds=00, mhccp=0, ibp=0 -> 0x00
+  call void @av2_bw_write_bits(ptr %bw, i64 0, i32 8)
 
   ; inter_tools (!red):
   ; mm0..3=0(4b), masked_comp=0(1b), ref_frame_mvs=0(1b), oh_bits-1=7(4b -> 8b)
@@ -1819,6 +1821,81 @@ entry:
   ret void
 }
 
+; Pick best Y intra mode from ylist[0..12] (5 non-dir + 8 directional modes!) by RD-biased SAD
+define internal i32 @enc_pick_y_mode(ptr %src, i32 %src_stride, ptr %above, ptr %left,
+                                     i32 %bw, i32 %bh, i32 %have_top, i32 %have_left,
+                                     ptr %ylist, ptr %best_pred) {
+entry:
+  %tmp = alloca [1024 x i8], align 16
+  %st64 = sext i32 %src_stride to i64
+  %tl8 = load i8, ptr %above, align 1
+  %tl  = zext i8 %tl8 to i32
+  %ab1 = getelementptr inbounds i8, ptr %above, i64 1
+  %lf1 = getelementptr inbounds i8, ptr %left, i64 1
+  br label %mloop
+mloop:
+  %mi = phi i32 [ 0, %entry ], [ %min, %mnext ]
+  %best_i = phi i32 [ 0, %entry ], [ %best_in, %mnext ]
+  %best_s = phi i32 [ 2147483647, %entry ], [ %best_sn, %mnext ]
+  %mi64 = zext i32 %mi to i64
+  %pyj = getelementptr inbounds i8, ptr %ylist, i64 %mi64
+  %jy8 = load i8, ptr %pyj, align 1
+  %jy  = zext i8 %jy8 to i32
+  %mode_p = call i32 @avm_v15_joint_to_packed(i32 %jy)
+  call void @avm_v15_intra_pred_8bit(ptr %tmp, i32 %bw, ptr %ab1, ptr %lf1, i32 %tl, i32 %bw, i32 %mode_p, i32 %have_top, i32 %have_left)
+  br label %sy
+sy:
+  %j = phi i32 [ 0, %mloop ], [ %jn, %sye ]
+  %sad_y = phi i32 [ 0, %mloop ], [ %sad_x, %sye ]
+  %j64 = zext i32 %j to i64
+  %rs = mul i64 %j64, %st64
+  %rb = mul i32 %j, %bw
+  br label %sx
+sx:
+  %i = phi i32 [ 0, %sy ], [ %in, %sx ]
+  %sad_c = phi i32 [ %sad_y, %sy ], [ %sad_x, %sx ]
+  %i64 = zext i32 %i to i64
+  %is = add i64 %rs, %i64
+  %ps = getelementptr inbounds i8, ptr %src, i64 %is
+  %bi = add i32 %rb, %i
+  %bi64 = zext i32 %bi to i64
+  %pt = getelementptr inbounds [1024 x i8], ptr %tmp, i64 0, i64 %bi64
+  %vs8 = load i8, ptr %ps, align 1
+  %vt8 = load i8, ptr %pt, align 1
+  %vs = zext i8 %vs8 to i32
+  %vt = zext i8 %vt8 to i32
+  %df = sub i32 %vs, %vt
+  %ad = call i32 @enc_abs(i32 %df)
+  %sad_x = add i32 %sad_c, %ad
+  %in = add i32 %i, 1
+  %xc = icmp slt i32 %in, %bw
+  br i1 %xc, label %sx, label %sye
+sye:
+  %jn = add i32 %j, 1
+  %yc = icmp slt i32 %jn, %bh
+  br i1 %yc, label %sy, label %mcmp
+mcmp:
+  ; Small RD bias for escape indices (mi >= 7 costs 2 symbols instead of 1)
+  %is_esc_m = icmp sge i32 %mi, 7
+  %esc_pen = select i1 %is_esc_m, i32 %bw, i32 0
+  %cost_m = add i32 %sad_x, %esc_pen
+  %better = icmp slt i32 %cost_m, %best_s
+  br i1 %better, label %mcopy, label %mnext
+mcopy:
+  %sz = mul i32 %bw, %bh
+  %sz64 = zext i32 %sz to i64
+  call void @llvm.memcpy.p0.p0.i64(ptr align 16 %best_pred, ptr align 16 %tmp, i64 %sz64, i1 false)
+  br label %mnext
+mnext:
+  %best_in = phi i32 [ %best_i, %mcmp ], [ %mi, %mcopy ]
+  %best_sn = phi i32 [ %best_s, %mcmp ], [ %cost_m, %mcopy ]
+  %min = add i32 %mi, 1
+  %mc = icmp slt i32 %min, 13
+  br i1 %mc, label %mloop, label %mdone
+mdone:
+  ret i32 %best_in
+}
+
 ; Pick best non-directional intra mode (0..4 -> DC/SMOOTH/SMOOTH_V/SMOOTH_H/PAETH) by SAD
 define internal i32 @enc_pick_nd_mode(ptr %src, i32 %src_stride, ptr %above, ptr %left,
                                       i32 %bw, i32 %bh, i32 %have_top, i32 %have_left, ptr %best_pred) {
@@ -1980,21 +2057,38 @@ entry:
   %y_hl_b = icmp sgt i32 %x, 0
   %y_ht = zext i1 %y_ht_b to i32
   %y_hl = zext i1 %y_hl_b to i32
-  %y_idx = call i32 @enc_pick_nd_mode(ptr %py_src, i32 %y_st, ptr %above, ptr %left, i32 %bw, i32 %bw, i32 %y_ht, i32 %y_hl, ptr %pred)
+  %ylist  = alloca [61 x i8], align 16
+  call void @avm_v15_get_y_mode_list(i32 %bsl, i32 %aj, i32 %lj, ptr %ylist)
+  %y_idx = call i32 @enc_pick_y_mode(ptr %py_src, i32 %y_st, ptr %above, ptr %left, i32 %bw, i32 %bw, i32 %y_ht, i32 %y_hl, ptr %ylist, ptr %pred)
 
-  ; Encode y_mode_set=0, y_mode_idx=y_idx
+  ; Encode y_mode_set=0, y_mode_idx (0..6 direct, or 7 + offset 0..5)
   %p_set = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 2, i64 0
   call void @avm_v15_msac_enc_symbol(ptr %e, i32 0, ptr %p_set, i32 4, i32 %upd)
   %yc_off = mul i32 %y_ctx, 12
   %yc_off64 = sext i32 %yc_off to i64
   %p_yidx = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 3, i64 %yc_off64
-  call void @avm_v15_msac_enc_symbol(ptr %e, i32 %y_idx, ptr %p_yidx, i32 8, i32 %upd)
-
-  ; Update above_ymode / left_ymode with y_idx (joint_y_mode for non-dir 0..4 is y_idx itself!)
-  %y_idx8 = trunc i32 %y_idx to i8
+  %y_is_esc = icmp sge i32 %y_idx, 7
+  %y_sym0   = select i1 %y_is_esc, i32 7, i32 %y_idx
+  call void @avm_v15_msac_enc_symbol(ptr %e, i32 %y_sym0, ptr %p_yidx, i32 8, i32 %upd)
+  br i1 %y_is_esc, label %wr_yoff, label %ym_done
+wr_yoff:
+  %yo_off = mul i32 %y_ctx, 10
+  %yo_off64 = sext i32 %yo_off to i64
+  %p_yoff = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 4, i64 %yo_off64
+  %y_off_v = sub i32 %y_idx, 7
+  call void @avm_v15_msac_enc_symbol(ptr %e, i32 %y_off_v, ptr %p_yoff, i32 6, i32 %upd)
+  br label %ym_done
+ym_done:
+  ; Store joint_y_mode = ylist[y_idx] into above_ymode / left_ymode!
+  %yidx64 = zext i32 %y_idx to i64
+  %pjy_sel = getelementptr inbounds [61 x i8], ptr %ylist, i64 0, i64 %yidx64
+  %y_idx8 = load i8, ptr %pjy_sel, align 1
+  %y_jy32 = zext i8 %y_idx8 to i32
+  %y_is_dir_b = icmp sge i32 %y_jy32, 5
+  %y_is_dir   = zext i1 %y_is_dir_b to i32
   br label %upd_ym
 upd_ym:
-  %ui = phi i32 [ 0, %entry ], [ %uin, %upd_ym ]
+  %ui = phi i32 [ 0, %ym_done ], [ %uin, %upd_ym ]
   %uc = add i32 %mi_col, %ui
   %uc64 = zext i32 %uc to i64
   %pau = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 30, i64 %uc64
@@ -2042,8 +2136,11 @@ do_uv_mode:
   %c_ht = zext i1 %c_ht_b to i32
   %c_hl = zext i1 %c_hl_b to i32
   %uv_idx = call i32 @enc_pick_nd_mode(ptr %pu_src, i32 %uv_st, ptr %above, ptr %left, i32 %cbw, i32 %cbw, i32 %c_ht, i32 %c_hl, ptr %pred_u)
-  %p_uvc = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 5, i64 0
-  call void @avm_v15_msac_enc_symbol(ptr %e, i32 %uv_idx, ptr %p_uvc, i32 8, i32 %upd)
+  %uv_cdf_off = mul i32 %y_is_dir, 12
+  %uv_cdf_off64 = zext i32 %uv_cdf_off to i64
+  %p_uvc = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 5, i64 %uv_cdf_off64
+  %uv_sym = add i32 %uv_idx, %y_is_dir
+  call void @avm_v15_msac_enc_symbol(ptr %e, i32 %uv_sym, ptr %p_uvc, i32 8, i32 %upd)
 
   ; Copy Y prediction into y_buf, forward DCT + quant + encode TXB + exact IDCT add!
   br label %cpy_y

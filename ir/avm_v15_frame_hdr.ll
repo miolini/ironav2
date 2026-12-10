@@ -1068,11 +1068,12 @@ mode_sec:
   br i1 %is_inter_fin, label %r_inter_refmode, label %r_rtx_bits
 
 r_inter_refmode:
-  %_ref_mode = call i32 @av2_br_read_bit(ptr %br) ; SINGLE_REFERENCE(0) vs REFERENCE_MODE_SELECT(1)
+  %ref_mode_b = call i32 @av2_br_read_bit(ptr %br) ; SINGLE_REFERENCE(0) vs REFERENCE_MODE_SELECT(1)
   %_skm_f = call i32 @av2_br_read_bit(ptr %br)    ; skip_mode_flag (always present on INTER frames)
   br label %r_rtx_bits
 
 r_rtx_bits:
+  %ref_mode_fin = phi i32 [ 0, %mode_sec ], [ %ref_mode_b, %r_inter_refmode ]
   %rtx64 = call i64 @av2_br_read_bits(ptr %br, i32 2)
   %rtx = trunc i64 %rtx64 to i32
 
@@ -1179,7 +1180,9 @@ r_rtx_bits:
   store i32 %rst_ty_f, ptr %f26, align 4
   store i32 %rst_tu_f, ptr %f27, align 4
   store i32 %rst_tv_f, ptr %f28, align 4
-  store i32 %tx_mode, ptr %f29, align 4
+  %rm_sh = shl i32 %ref_mode_fin, 8
+  %tx_rm_pk = or i32 %tx_mode, %rm_sh
+  store i32 %tx_rm_pk, ptr %f29, align 4
   store i32 %rtx, ptr %f30, align 4
   store i32 %hdr_bits, ptr %f31, align 4
   store i32 %t_off, ptr %f32, align 4

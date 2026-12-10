@@ -1160,6 +1160,195 @@ define private i32 @avm_is_dir_mode(i32 %m) {
 
 ; Read Y and UV intra modes for a square block of width (4 << bsl) at (mi_row, mi_col)
 ; Returns packed (uv_mode << 8) | y_mode
+; Exported helper for encoder: build exact AV2 61-entry y_intra_mode_list (first 13 = mode_set 0)
+define void @avm_v15_get_y_mode_list(i32 %bsl, i32 %aj, i32 %lj, ptr %ylist) {
+entry:
+  %ysel = alloca [61 x i8], align 1
+  call void @llvm.memset.p0.i64(ptr align 1 %ysel, i8 0, i64 61, i1 false)
+  %a_dir = icmp sge i32 %aj, 5
+  %l_dir = icmp sge i32 %lj, 5
+  %a_di = zext i1 %a_dir to i32
+  %l_di = zext i1 %l_dir to i32
+  br label %init_nd
+
+init_nd:
+  %ni = phi i32 [ 0, %entry ], [ %ni_n, %init_nd ]
+  %ni64 = sext i32 %ni to i64
+  %ni8 = trunc i32 %ni to i8
+  %pyl = getelementptr inbounds i8, ptr %ylist, i64 %ni64
+  %pys = getelementptr inbounds [61 x i8], ptr %ysel, i64 0, i64 %ni64
+  store i8 %ni8, ptr %pyl, align 1
+  store i8 1, ptr %pys, align 1
+  %ni_n = add i32 %ni, 1
+  %nd_done = icmp eq i32 %ni_n, 5
+  br i1 %nd_done, label %chk_small, label %init_nd
+
+chk_small:
+  %is_small = icmp eq i32 %bsl, 0
+  br i1 %is_small, label %fill_def_init, label %add_nb
+
+add_nb:
+  %nb0 = select i1 %l_dir, i32 %lj, i32 %aj
+  %both_dir = and i1 %a_dir, %l_dir
+  %same_nb  = icmp eq i32 %lj, %aj
+  %cnt2 = and i1 %both_dir, %same_nb
+  %raw_cnt = add i32 %a_di, %l_di
+  %dcnt = select i1 %cnt2, i32 1, i32 %raw_cnt
+  %has_d1 = icmp sge i32 %dcnt, 1
+  br i1 %has_d1, label %ins_nb0, label %fill_def_init
+
+ins_nb0:
+  %nb0_64 = sext i32 %nb0 to i64
+  %nb0_8  = trunc i32 %nb0 to i8
+  %pyl5 = getelementptr inbounds i8, ptr %ylist, i64 5
+  %pys0 = getelementptr inbounds [61 x i8], ptr %ysel, i64 0, i64 %nb0_64
+  store i8 %nb0_8, ptr %pyl5, align 1
+  store i8 1, ptr %pys0, align 1
+  %has_d2 = icmp eq i32 %dcnt, 2
+  br i1 %has_d2, label %ins_nb1, label %chk_large
+
+ins_nb1:
+  %aj_64 = sext i32 %aj to i64
+  %aj_8  = trunc i32 %aj to i8
+  %pyl6 = getelementptr inbounds i8, ptr %ylist, i64 6
+  %pys1 = getelementptr inbounds [61 x i8], ptr %ysel, i64 0, i64 %aj_64
+  store i8 %aj_8, ptr %pyl6, align 1
+  store i8 1, ptr %pys1, align 1
+  br label %chk_large
+
+chk_large:
+  %cnt_nb = phi i32 [ 6, %ins_nb0 ], [ 7, %ins_nb1 ]
+  %is_large = icmp sge i32 %bsl, 2
+  br i1 %is_large, label %drv_loop, label %fill_def_init
+
+drv_loop:
+  %di = phi i32 [ 0, %chk_large ], [ %di_n, %drv_il ]
+  %mc_d = phi i32 [ %cnt_nb, %chk_large ], [ %mc_d2, %drv_il ]
+  %di_done = icmp sge i32 %di, 4
+  br i1 %di_done, label %fill_def_init, label %drv_j
+
+drv_j:
+  %dj = phi i32 [ 0, %drv_loop ], [ %dj_n, %drv_jl ]
+  %mc_j = phi i32 [ %mc_d, %drv_loop ], [ %mc_r, %drv_jl ]
+  %dj_done = icmp sge i32 %dj, %dcnt
+  br i1 %dj_done, label %drv_il, label %drv_jb
+
+drv_jb:
+  %d_is0 = icmp eq i32 %dj, 0
+  %cur_m = select i1 %d_is0, i32 %nb0, i32 %aj
+  %cm5   = sub i32 %cur_m, 5
+  %step  = add i32 %di, 1
+  %lm0   = sub i32 %cm5, %step
+  %lm1   = add i32 %lm0, 56
+  %lm2   = srem i32 %lm1, 56
+  %lm    = add i32 %lm2, 5
+  %lm64  = sext i32 %lm to i64
+  %plms  = getelementptr inbounds [61 x i8], ptr %ysel, i64 0, i64 %lm64
+  %lms   = load i8, ptr %plms, align 1
+  %lm_new = icmp eq i8 %lms, 0
+  br i1 %lm_new, label %add_lm, label %chk_rm
+
+add_lm:
+  %mc_j64 = sext i32 %mc_j to i64
+  %plml = getelementptr inbounds i8, ptr %ylist, i64 %mc_j64
+  %lm8 = trunc i32 %lm to i8
+  store i8 %lm8, ptr %plml, align 1
+  store i8 1, ptr %plms, align 1
+  %mc_l1 = add i32 %mc_j, 1
+  br label %chk_rm
+
+chk_rm:
+  %mc_l = phi i32 [ %mc_j, %drv_jb ], [ %mc_l1, %add_lm ]
+  %rm0 = add i32 %cm5, %step
+  %rm2 = srem i32 %rm0, 56
+  %rm  = add i32 %rm2, 5
+  %rm64 = sext i32 %rm to i64
+  %prms = getelementptr inbounds [61 x i8], ptr %ysel, i64 0, i64 %rm64
+  %rms = load i8, ptr %prms, align 1
+  %rm_new = icmp eq i8 %rms, 0
+  br i1 %rm_new, label %add_rm, label %drv_jl
+
+add_rm:
+  %mc_l64 = sext i32 %mc_l to i64
+  %prml = getelementptr inbounds i8, ptr %ylist, i64 %mc_l64
+  %rm8 = trunc i32 %rm to i8
+  store i8 %rm8, ptr %prml, align 1
+  store i8 1, ptr %prms, align 1
+  %mc_r1 = add i32 %mc_l, 1
+  br label %drv_jl
+
+drv_jl:
+  %mc_r = phi i32 [ %mc_l, %chk_rm ], [ %mc_r1, %add_rm ]
+  %dj_n = add i32 %dj, 1
+  br label %drv_j
+
+drv_il:
+  %mc_d2 = phi i32 [ %mc_j, %drv_j ]
+  %di_n = add i32 %di, 1
+  br label %drv_loop
+
+fill_def_init:
+  %mc0 = phi i32 [ 5, %chk_small ], [ 5, %add_nb ], [ %cnt_nb, %chk_large ], [ %mc_d, %drv_loop ]
+  br label %fill_def
+
+fill_def:
+  %fi = phi i32 [ 0, %fill_def_init ], [ %fi_n, %fill_fl ]
+  %mc_f = phi i32 [ %mc0, %fill_def_init ], [ %mc_f2, %fill_fl ]
+  %fdone = icmp sge i32 %fi, 56
+  br i1 %fdone, label %done, label %fill_fb
+
+fill_fb:
+  %fi64 = sext i32 %fi to i64
+  %pdf = getelementptr inbounds [56 x i8], ptr @avm_default_mode_list_y, i64 0, i64 %fi64
+  %df8 = load i8, ptr %pdf, align 1
+  %df32 = zext i8 %df8 to i32
+  %dm = add i32 %df32, 5
+  %dm64 = sext i32 %dm to i64
+  %pdms = getelementptr inbounds [61 x i8], ptr %ysel, i64 0, i64 %dm64
+  %dms = load i8, ptr %pdms, align 1
+  %dm_new = icmp eq i8 %dms, 0
+  br i1 %dm_new, label %add_dm, label %fill_fl
+
+add_dm:
+  %mc_f64 = sext i32 %mc_f to i64
+  %pdml = getelementptr inbounds i8, ptr %ylist, i64 %mc_f64
+  %dm8 = trunc i32 %dm to i8
+  store i8 %dm8, ptr %pdml, align 1
+  store i8 1, ptr %pdms, align 1
+  %mc_f1 = add i32 %mc_f, 1
+  br label %fill_fl
+
+fill_fl:
+  %mc_f2 = phi i32 [ %mc_f, %fill_fb ], [ %mc_f1, %add_dm ]
+  %fi_n = add i32 %fi, 1
+  br label %fill_def
+
+done:
+  ret void
+}
+
+; Convert joint_y_mode (0..60) -> packed luma mode: y_mode | ((y_ad + 4) << 8) | 65536
+define i32 @avm_v15_joint_to_packed(i32 %jy) {
+entry:
+  %is_nd = icmp slt i32 %jy, 5
+  %jm5 = sub i32 %jy, 5
+  %jm_div = sdiv i32 %jm5, 7
+  %jm_rem = srem i32 %jm5, 7
+  %ad_d   = sub i32 %jm_rem, 3
+  %y_ad   = select i1 %is_nd, i32 0, i32 %ad_d
+  %jm_idx = add i32 %jm_div, 5
+  %raw_ym = select i1 %is_nd, i32 %jy, i32 %jm_idx
+  %raw_ym64 = sext i32 %raw_ym to i64
+  %prym = getelementptr inbounds [13 x i8], ptr @avm_reordered_y_mode, i64 0, i64 %raw_ym64
+  %ym8 = load i8, ptr %prym, align 1
+  %y_mode = zext i8 %ym8 to i32
+  %ad4 = add i32 %y_ad, 4
+  %ad_sh = shl i32 %ad4, 8
+  %p0 = or i32 %y_mode, %ad_sh
+  %p1 = or i32 %p0, 65536
+  ret i32 %p1
+}
+
 define i32 @avm_v15_read_intra_modes(ptr %ctx, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bsl) {
 entry:
   %f39 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 39
@@ -2803,7 +2992,7 @@ exit:
 define private void @avm_v15_intra_recon_64(ptr %ctx, ptr %m, i32 %u_row, i32 %u_col,
                                            i32 %y_mode_p, i32 %uv_mode_p, i32 %do_uv, i32 %v_sub_tx, i32 %uv_rect) {
 entry:
-  %dq    = alloca [1024 x i32], align 16
+  %dq    = alloca [4096 x i32], align 16
   %above = alloca [144 x i8], align 16
   %left  = alloca [144 x i8], align 16
   %tmpb  = alloca [4096 x i8], align 16
@@ -2975,7 +3164,7 @@ exit:
 
 define void @avm_v15_decode_block_intra(ptr %ctx, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bsl) {
 entry:
-  %dq    = alloca [1024 x i32], align 16
+  %dq    = alloca [4096 x i32], align 16
   %above = alloca [144 x i8], align 16
   %left  = alloca [144 x i8], align 16
   %tmpb  = alloca [4096 x i8], align 16
@@ -3286,7 +3475,7 @@ done:
 ; Async MT intra block decoder for intra blocks inside inter frames (zero pipeline flush!)
 define void @avm_v15_decode_block_intra_mt(ptr %ctx, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bsl, ptr %pool) {
 entry:
-  %dq = alloca [1024 x i32], align 16
+  %dq = alloca [4096 x i32], align 16
   %modes = call i32 @avm_v15_read_intra_modes(ptr %ctx, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bsl)
   %y_mode  = and i32 %modes, 255
   %uvm0    = lshr i32 %modes, 8

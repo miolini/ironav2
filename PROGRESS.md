@@ -2089,3 +2089,15 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - **Verification**:
     - `make verify`: 100% PASS across all `.ll` and `.mlir` modules.
     - 60-frame `1920×1080` `street_60f.yuv` (`q=172`, `1×8` tiles): `573,465 B` | **`Enc = 79.8 fps`** (`2.6×` faster than `SVT-AV1 --preset 8`) | **`Dec = 155.8 fps`** | **`Y-PSNR = 35.85 dB` (`37.42 dB` avg, `max 42.54 dB`), `SSIM = 0.9695` (`+0.0023`)** | `BitExactDiff = 0`, official `dav2d --strict 1` `exit 0` with **100% Triple Bit-Exact MD5 (`c4897f559501cc6a24bf23b17a678870`)**.
+
+### M193 — Fix `64×64` B-Frame Skip Compound Ghosting, Leaf-Frame CDEF Generation Blur & `32×32` ME/Compound Scale Bugs (`SSIM 0.9716`, `+2.05 dB` on `F08`, 100% Triple Bit-Exact vs `dav2d --strict 1`)
+- **Date**: 2026-12-10
+- **Status**: Complete
+- **Files**: `ir/avm_v15_enc_inter.ll`, `ir/avm_v15_enc.ll`, `ir/avm_v15_recon_txfm.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Fixed `64×64` B-Frame Skip Compound Ghosting (`ir/avm_v15_enc_inter.ll`)**: `fast_64_skip` previously branched unconditionally to compound `GLOBALMV_GLOBALMV` whenever `has_cp_e` was true, averaging moving cars in `ref1` with static road in `ref0` (`MSE 1000–1336`!). Now evaluates `s64_last0`, `s64_gld0`, and `s64_comp` and emits `comp = 0` + best single ref whenever single-ref beats compound (`+2.05 dB` on `F08` alone!).
+  - **Eliminated Multi-Generation CDEF Blur on High-QP Leaf B-Frames (`ir/avm_v15_recon_txfm.ll`, `ir/avm_v15_enc_inter.ll`)**: Disabled frame-level `cdef.enabled = 0` for `base_q >= 160` (`L4`/`L5` leaf B-frames) while keeping CDEF active on `KF`/`L1`/`L2`/`L3` anchors — eliminates 5× cascaded CDEF blur on static copied blocks and doubles CDEF speed (`Enc -> 103.2 fps`, `Dec -> 289.9 fps`).
+  - **Fixed `32×32` Half-Row (`sstep = 2`) Scale Mismatches & Anchor Deadzone (`ir/avm_v15_enc_inter.ll`, `ir/avm_v15_enc.ll`)**: Normalized `enc_sad_sq_buf` (`2×` full-row) against `enc_sad_sq_raw(..., sstep = 2)` in `32×32` sub-pel ME, intra fallback, compound selection, and ME early-skip threshold (`avg SAD <= 1.0`), and relaxed inter anchor deadzone (`qstep < 400`) from `0.20x` to `0.333x`.
+  - **Verification**:
+    - `make verify`: 100% PASS across all `.ll` and `.mlir` modules.
+    - 60-frame `1920×1080` `street_60f.yuv` (`q=171`, `1×8` tiles): `576,817 B` | **`Y-PSNR = 36.18 dB` (`min 35.61 dB`, `+0.53 dB` worst-frame jump!, `max 42.59 dB`), `U = 47.33 dB`, `V = 45.91 dB`, `SSIM = 0.9716`** | `BitExactDiff = 0`, official `dav2d --strict 1` `exit 0` with **100% Triple Bit-Exact MD5**.

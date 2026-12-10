@@ -1794,12 +1794,16 @@ q_loop_init:
   %is_t16 = icmp eq i32 %tx_idx, 2
   %is_t32 = icmp eq i32 %tx_idx, 3
   %is_int_b = icmp ne i32 %is_inter, 0
-  %dz_intra = sdiv i32 %qstep, 3     ; 0.333x rounding for intra
-  %dz_inter = sdiv i32 %qstep, 5     ; 0.200x deadzone for inter
+  %dz_intra = sdiv i32 %qstep, 3     ; 0.333x rounding for intra & low-QP inter anchors
+  %dz_inter_hi = sdiv i32 %qstep, 4  ; 0.250x deadzone for high-QP inter
+  %is_lowq_i = icmp slt i32 %qstep, 400
+  %dz_inter = select i1 %is_lowq_i, i32 %dz_intra, i32 %dz_inter_hi
   %dz = select i1 %is_int_b, i32 %dz_inter, i32 %dz_intra
   %q_hf_add = lshr i32 %qstep, 3
   %q_hf_th  = add i32 %qstep, %q_hf_add
-  %do_hf    = and i1 %is_int_b, %is_t16
+  %do_hf0   = and i1 %is_int_b, %is_t16
+  %is_hiq_i = icmp sge i32 %qstep, 400
+  %do_hf    = and i1 %do_hf0, %is_hiq_i
   %n_m1     = sub i32 %n, 1
   %bwl_q    = add i32 %tx_idx, 2
   br label %ql

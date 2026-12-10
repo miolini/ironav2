@@ -8228,16 +8228,19 @@ fexit:
 }
 
 ; Shared Q-adaptive CDEF strength selector: returns y_lvl | (uv_lvl << 8)
+; Returns 0 on high-QP leaf B-frames (base_q >= 160) to avoid multi-generation blur on static copied blocks!
 define i32 @avm_v15_calc_cdef_lvl(i32 %base_q) {
 entry:
-  %lt100 = icmp slt i32 %base_q, 100
-  %lt135 = icmp slt i32 %base_q, 135
-  %lt165 = icmp slt i32 %base_q, 165
-  %y0 = select i1 %lt165, i32 13, i32 17
-  %y1 = select i1 %lt135, i32 9,  i32 %y0
-  %yl = select i1 %lt100, i32 5,  i32 %y1
-  %u0 = select i1 %lt165, i32 5,  i32 9
-  %ul = select i1 %lt100, i32 1,  i32 %u0
+  %is_leaf = icmp sge i32 %base_q, 160
+  br i1 %is_leaf, label %ret_off, label %calc_on
+ret_off:
+  ret i32 0
+calc_on:
+  %lt115 = icmp slt i32 %base_q, 115
+  %lt140 = icmp slt i32 %base_q, 140
+  %y0 = select i1 %lt140, i32 9, i32 13
+  %yl = select i1 %lt115, i32 5, i32 %y0
+  %ul = select i1 %lt115, i32 1, i32 5
   %us = shl i32 %ul, 8
   %pk = or i32 %yl, %us
   ret i32 %pk

@@ -8247,10 +8247,12 @@ calc_on:
 }
 
 ; Band-parallel AV2 In-Loop CDEF worker (filters SB rows [sby_start, sby_end) from pre-copied src_y/u/v)
+; When %mi_grid != null (cdef_on_skiptx == 0), skips 8x8 blocks where all 4x4 sub-blocks have skip_txfm=1 (flags & 2).
 define void @avm_v15_cdef_band_8bit(
     ptr %y_buf, i32 %ys, ptr %u_buf, ptr %v_buf, i32 %uvs,
     i32 %fw, i32 %fh, i32 %damping, i32 %y_lvl, i32 %uv_lvl,
-    ptr %src_y, ptr %src_u, ptr %src_v, i32 %sby_start, i32 %sby_end) {
+    ptr %src_y, ptr %src_u, ptr %src_v, i32 %sby_start, i32 %sby_end,
+    ptr %mi_grid, i32 %mic) {
 entry:
   %uv_w = lshr i32 %fw, 1
   %uv_h = lshr i32 %fh, 1
@@ -8270,6 +8272,11 @@ entry:
   %need_dir  = or i1 %has_dir_0, %has_dir_1
   %p_var = alloca i32, align 4
   %lim_y = call i32 @llvm.smin.i32(i32 %sby_end, i32 %fh)
+  %chk_skip = icmp ne ptr %mi_grid, null
+  %fh3 = add i32 %fh, 3
+  %mir = lshr i32 %fh3, 2
+  %mir_m1 = sub i32 %mir, 1
+  %mic_m1 = sub i32 %mic, 1
   br label %by_l
 by_l:
   %by = phi i32 [ %sby_start, %entry ], [ %byn, %by_e ]
@@ -8278,7 +8285,44 @@ by_l:
 bx_l:
   %bx = phi i32 [ 0, %by_l ], [ %bxn, %bx_e ]
   %bx_c = icmp slt i32 %bx, %fw
-  br i1 %bx_c, label %blk_do, label %by_e
+  br i1 %bx_c, label %blk_chk_sk, label %by_e
+blk_chk_sk:
+  br i1 %chk_skip, label %blk_test_sk, label %blk_do
+blk_test_sk:
+  %mr0 = lshr i32 %by, 2
+  %mc0 = lshr i32 %bx, 2
+  %mr1_0 = add i32 %mr0, 1
+  %mc1_0 = add i32 %mc0, 1
+  %mr1 = call i32 @llvm.smin.i32(i32 %mr1_0, i32 %mir_m1)
+  %mc1 = call i32 @llvm.smin.i32(i32 %mc1_0, i32 %mic_m1)
+  %r0o = mul i32 %mr0, %mic
+  %r1o = mul i32 %mr1, %mic
+  %i00 = add i32 %r0o, %mc0
+  %i01 = add i32 %r0o, %mc1
+  %i10 = add i32 %r1o, %mc0
+  %i11 = add i32 %r1o, %mc1
+  %b00 = shl i32 %i00, 3
+  %b01 = shl i32 %i01, 3
+  %b10 = shl i32 %i10, 3
+  %b11 = shl i32 %i11, 3
+  %b00_64 = zext i32 %b00 to i64
+  %b01_64 = zext i32 %b01 to i64
+  %b10_64 = zext i32 %b10 to i64
+  %b11_64 = zext i32 %b11 to i64
+  %pm00 = getelementptr inbounds i8, ptr %mi_grid, i64 %b00_64
+  %pm01 = getelementptr inbounds i8, ptr %mi_grid, i64 %b01_64
+  %pm10 = getelementptr inbounds i8, ptr %mi_grid, i64 %b10_64
+  %pm11 = getelementptr inbounds i8, ptr %mi_grid, i64 %b11_64
+  %f00 = load i32, ptr %pm00, align 4
+  %f01 = load i32, ptr %pm01, align 4
+  %f10 = load i32, ptr %pm10, align 4
+  %f11 = load i32, ptr %pm11, align 4
+  %fa0 = and i32 %f00, %f01
+  %fa1 = and i32 %f10, %f11
+  %fa  = and i32 %fa0, %fa1
+  %sk_b = and i32 %fa, 2
+  %all_sk = icmp ne i32 %sk_b, 0
+  br i1 %all_sk, label %bx_e, label %blk_do
 blk_do:
   br i1 %need_dir, label %calc_dir, label %dir_ready
 calc_dir:
@@ -8353,6 +8397,8 @@ setup:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %src_y, ptr align 1 %y_buf, i64 %y_bytes, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %src_u, ptr align 1 %u_buf, i64 %uv_bytes, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %src_v, ptr align 1 %v_buf, i64 %uv_bytes, i1 false)
-  call void @avm_v15_cdef_band_8bit(ptr %y_buf, i32 %ys, ptr %u_buf, ptr %v_buf, i32 %uvs, i32 %fw, i32 %fh, i32 %damping, i32 %y_lvl, i32 %uv_lvl, ptr %src_y, ptr %src_u, ptr %src_v, i32 0, i32 %fh)
+  %onsk_b = icmp ne i32 %is_kf, 0
+  %mig_use = select i1 %onsk_b, ptr null, ptr %mi_grid
+  call void @avm_v15_cdef_band_8bit(ptr %y_buf, i32 %ys, ptr %u_buf, ptr %v_buf, i32 %uvs, i32 %fw, i32 %fh, i32 %damping, i32 %y_lvl, i32 %uv_lvl, ptr %src_y, ptr %src_u, ptr %src_v, i32 0, i32 %fh, ptr %mig_use, i32 %mic)
   ret void
 }

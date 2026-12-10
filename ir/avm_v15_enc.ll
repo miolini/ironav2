@@ -584,8 +584,8 @@ entry:
   call void @av2_bw_write_bits(ptr %bw, i64 110, i32 8)
 
   ; inloopfilters: dlf_tiles=0(1b), cdef=1(1b), gdf=0(1b), rst=0(1b), ccso=0(1b),
-  ;                cdef_on_skiptx: csk0=1(1b), df_par_bits-2=1(2b -> 3) -> 0b01000101 = 69 (8 bits)
-  call void @av2_bw_write_bits(ptr %bw, i64 69, i32 8)
+  ;                cdef_on_skiptx=00(2b -> DAV2D_ADAPTIVE), df_par_bits-2=1(2b -> 3) -> 0b010000001 = 129 (9 bits)
+  call void @av2_bw_write_bits(ptr %bw, i64 129, i32 9)
 
   ; seq_tile_info=0(1b), film_grain=0(1b), extension=0(1b)
   call void @av2_bw_write_bits(ptr %bw, i64 0, i32 3)
@@ -677,6 +677,8 @@ w_dbf:
   call void @av2_bw_write_bit(ptr %bw, i32 1)
   call void @av2_bw_write_bits(ptr %bw, i64 2, i32 2)
   call void @av2_bw_write_bits(ptr %bw, i64 0, i32 3)
+  ; cdef.on_skiptx=1 (1b, adaptive per frame: KF filters all blocks)
+  call void @av2_bw_write_bit(ptr %bw, i32 1)
   call void @av2_bw_write_bit(ptr %bw, i32 0)
   call void @av2_bw_write_bits(ptr %bw, i64 %cd_yl64, i32 6)
   call void @av2_bw_write_bit(ptr %bw, i32 0)

@@ -2155,3 +2155,18 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - **Verification**:
     - `make verify && make test`: **100% PASS** across all 82 `.ll` modules, 11 `.mlir` modules, and all **37 native tests** (including `test_avm_v15_suite: 8/8 official AVM v15.0.0 vectors verified == dav2d!`).
     - 60-frame `1920×1080` `street_60f.yuv` (`q=171`, `1×8` tiles): **`506,747 B`** (`-36.0 KB` / `-6.6%` smaller than M196!) | **`Y-PSNR = 36.74 dB` (`+0.15 dB` at `-6.6%` bitrate = `+0.47 dB` BD-PSNR; `q=167` -> `566,385 B`, `Y-PSNR = 37.27 dB`, `avg 38.77 dB`, `SSIM = 0.9739`, `Enc = 92.2 fps`, `Dec = 169.8 fps`)** | **`Enc = 88.7 fps`** (`2.9×` faster than `SVT-AV1 --preset 8`), **`Dec = 166.8 fps`** (faster than `dav2d --threads 8` at `158.2 fps`!) | `BitExactDiff = 0`, official `dav2d --strict 1` `exit 0` with **100% Triple Bit-Exact MD5 (`f13adccaf104d7ea7c1800702869d833`)**.
+
+### M198 — Spec-Exact Adaptive `cdef_on_skiptx = 0` on Inter Frames (`+0.18 dB` Y-PSNR, `+0.86 dB` min-PSNR, `+13.3 fps` Dec -> `180.1 fps`, 100% Triple Bit-Exact vs `dav2d --strict 1`)
+- **Date**: 2026-12-10
+- **Status**: Complete
+- **Files**: `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_recon_txfm.ll`, `ir/avm_v15_mt.ll`, `ir/avm_v15_core_inter.ll`, `ir/avm_v15_enc.ll`, `ir/avm_v15_enc_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **AV2 Sequence & Frame Header Signaling (`ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_enc.ll`, `ir/avm_v15_enc_inter.ll`)**:
+    - Fixed inverted `cdef_on_skiptx` sequence-header bit decoding in `ir/avm_v15_frame_hdr.ll` (`01 -> 0`, `00 -> DAV2D_ADAPTIVE=2`, matching `dav2d/src/obu.c:664-666`) and packed resolved per-frame `cdef.on_skiptx` into `fh[25]` bit 23.
+    - Switched `OBU_SEQUENCE_HEADER` to `cdef_on_skiptx = DAV2D_ADAPTIVE` (`00`, 2 bits), emitting `cdef.on_skiptx = 1` on keyframes and `cdef.on_skiptx = 0` on inter frames so CDEF never re-blurs skipped static blocks across B-pyramid generations.
+  - **Spec-Exact `noskip_mask` CDEF Filtering (`ir/avm_v15_recon_txfm.ll`, `ir/avm_v15_mt.ll`, `ir/avm_v15_core_inter.ll`, `ir/avm_v15_enc_inter.ll`)**:
+    - Extended `@avm_v15_cdef_band_8bit`, `@avm_mt_cdef`, and `@avm_v15_cdef_frame_mt` to accept `(ptr %mi_grid, i32 %mic)`. When `cdef.on_skiptx == 0`, each 8×8 CDEF block checks all 4 constituent 4×4 `mi_grid` entries for `skip_txfm` (bit 1) and skips both Y and UV CDEF when all 4 are skipped (100% bit-exact with `dav2d/src/cdef_apply_tmpl.c:233-266`).
+  - **Verification**:
+    - `make verify && make test`: **100% PASS** across all 82 `.ll` modules, 11 `.mlir` modules, and all **37 native tests** (including `test_avm_v15_suite: 8/8 official AVM v15.0.0 vectors verified == dav2d!`).
+    - 60-frame `1920×1080` `street_60f.yuv` (`q=171`): **`505,017 B`** (`-1.7 KB` vs M197) | **`Y-PSNR = 36.92 dB` (`+0.18 dB`, `min 36.99 dB` [+0.86 dB!], `SSIM = 0.9719`)** | **`Enc = 92.3 fps` (+3.6 fps)** | **`Dec = 180.1 fps` (+13.3 fps!)** | `BitExactDiff = 0`, 100% Triple Bit-Exact vs `dav2d --strict 1`.
+    - `q=167`: **`564,061 B`** (`-2.3 KB`) | **`Y-PSNR = 37.42 dB` (`avg 38.91 dB`, `min 37.47 dB`, `SSIM = 0.9745`)** | `BitExactDiff = 0`, **100% Triple Bit-Exact MD5 (`bcc0e5f293e684dd587b93440c49ef87`)**.

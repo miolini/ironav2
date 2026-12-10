@@ -5886,6 +5886,8 @@ run_cdef:
   %cdef_yl   = and i32 %cdef_yl0, 63
   %cdef_ul0  = lshr i32 %cdef_pk, 16
   %cdef_ul   = and i32 %cdef_ul0, 63
+  %cdef_os0  = lshr i32 %cdef_pk, 23
+  %cdef_os   = and i32 %cdef_os0, 1
   %cfb       = call i32 @avm_dpb_find_free_buf(ptr %ictx, i32 0)
   %cfb64     = zext i32 %cfb to i64
   %p_csy     = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 45, i64 %cfb64
@@ -5896,8 +5898,8 @@ run_cdef:
   %csv       = load ptr, ptr %p_csv, align 8
   %p_mig_cd  = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 31
   %mig_cd    = load ptr, ptr %p_mig_cd, align 8
-  %is_kf_cd0 = icmp eq i32 %ftype, 0
-  %is_kf_cd  = zext i1 %is_kf_cd0 to i32
+  %os_nz     = icmp ne i32 %cdef_os, 0
+  %cd_mig_u  = select i1 %os_nz, ptr null, ptr %mig_cd
   %p_mt_cd   = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 44
   %mt_cd     = load ptr, ptr %p_mt_cd, align 8
   %has_mt_cd = icmp ne ptr %mt_cd, null
@@ -5905,10 +5907,10 @@ run_cdef:
 run_cdef_mt:
   %p_cfn = getelementptr inbounds ptr, ptr %mt_cd, i64 10
   %cfn   = load ptr, ptr %p_cfn, align 8
-  call void %cfn(ptr %mt_cd, ptr %y_out, i32 %y_stride, ptr %u_out, ptr %v_out, i32 %uv_stride, i32 %fw, i32 %fh_v, i32 %cdef_dp, i32 %cdef_yl, i32 %cdef_ul, ptr %csy, ptr %csu, ptr %csv)
+  call void %cfn(ptr %mt_cd, ptr %y_out, i32 %y_stride, ptr %u_out, ptr %v_out, i32 %uv_stride, i32 %fw, i32 %fh_v, i32 %cdef_dp, i32 %cdef_yl, i32 %cdef_ul, ptr %csy, ptr %csu, ptr %csv, ptr %cd_mig_u, i32 %mic)
   br label %update_dpb
 run_cdef_st:
-  call void @avm_v15_cdef_frame_8bit(ptr %y_out, i32 %y_stride, ptr %u_out, ptr %v_out, i32 %uv_stride, i32 %fw, i32 %fh_v, ptr %mig_cd, i32 %mic, i32 %is_kf_cd, i32 %cdef_dp, i32 %cdef_yl, i32 %cdef_ul, ptr %csy, ptr %csu, ptr %csv)
+  call void @avm_v15_cdef_frame_8bit(ptr %y_out, i32 %y_stride, ptr %u_out, ptr %v_out, i32 %uv_stride, i32 %fw, i32 %fh_v, ptr %mig_cd, i32 %mic, i32 %cdef_os, i32 %cdef_dp, i32 %cdef_yl, i32 %cdef_ul, ptr %csy, ptr %csu, ptr %csv)
   br label %update_dpb
 
   ; Reset CDF symbol counters & copy decoded frame ONCE into a free DPB pool buffer, sharing pointers across all rff slots

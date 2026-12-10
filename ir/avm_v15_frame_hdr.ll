@@ -543,7 +543,8 @@ r_cdef_sk:
   br i1 %csk_is0, label %r_cdef_sk2, label %r_df_bits
 r_cdef_sk2:
   %csk1 = call i32 @av2_br_read_bit(ptr %br)
-  %csk1_v = shl i32 %csk1, 1
+  %csk1_is0 = icmp eq i32 %csk1, 0
+  %csk1_v = select i1 %csk1_is0, i32 2, i32 0
   br label %r_df_bits
 r_df_bits:
   %cdef_sk_f = phi i32 [ 2, %r_cdef_sk_chk ], [ 1, %r_cdef_sk ], [ %csk1_v, %r_cdef_sk2 ]
@@ -1010,6 +1011,7 @@ cdef_skp_b:
   br label %cdef_loop_pre
 
 cdef_loop_pre:
+  %cdef_onsk = phi i32 [ %cskp, %cdef_read ], [ %_csb, %cdef_skp_b ]
   br label %cdef_loop
 
 cdef_loop:
@@ -1046,10 +1048,13 @@ rst_sec:
   %cdef_nstr_0 = phi i32 [ 0, %cdef_sec ], [ 0, %cdef_bit ], [ %cdef_nstr, %cdef_next ]
   %cdef_ys0_f  = phi i32 [ 0, %cdef_sec ], [ 0, %cdef_bit ], [ %y_s0_n, %cdef_next ]
   %cdef_us0_f  = phi i32 [ 0, %cdef_sec ], [ 0, %cdef_bit ], [ %u_s0_n, %cdef_next ]
+  %cdef_onsk_f = phi i32 [ 0, %cdef_sec ], [ 0, %cdef_bit ], [ %cdef_onsk, %cdef_next ]
   %cdef_ys_sh  = shl i32 %cdef_ys0_f, 8
   %cdef_us_sh  = shl i32 %cdef_us0_f, 16
+  %cdef_os_sh  = shl i32 %cdef_onsk_f, 23
   %cdef_pk0    = or i32 %cdef_nstr_0, %cdef_ys_sh
-  %cdef_nstr_f = or i32 %cdef_pk0, %cdef_us_sh
+  %cdef_pk1    = or i32 %cdef_pk0, %cdef_us_sh
+  %cdef_nstr_f = or i32 %cdef_pk1, %cdef_os_sh
 
   ; 9. Loop Restoration (for y, u, v planes) -> off=46
   %has_rst_seq = icmp ne i32 %srst, 0

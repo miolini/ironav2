@@ -166,11 +166,11 @@ declare i32 @avm_v15_lpf_side_thresh(i32)
 declare void @avm_v15_deblock_plane_8bit(ptr, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, ptr, i32, i32)
 declare i32 @avm_v15_calc_cdef_lvl(i32)
 declare void @avm_v15_cdef_frame_8bit(ptr, i32, ptr, ptr, i32, i32, i32, ptr, i32, i32, i32, i32, i32, ptr, ptr, ptr)
-declare void @avm_v15_cdef_band_8bit(ptr, i32, ptr, ptr, i32, i32, i32, i32, i32, i32, ptr, ptr, ptr, i32, i32)
+declare void @avm_v15_cdef_band_8bit(ptr, i32, ptr, ptr, i32, i32, i32, i32, i32, i32, ptr, ptr, ptr, i32, i32, ptr, i32)
 
 %CdefBandTask = type {
-  ptr, ptr, ptr, ptr, ptr, ptr,
-  i32, i32, i32, i32, i32, i32, i32, i32, i32
+  ptr, ptr, ptr, ptr, ptr, ptr, ptr,
+  i32, i32, i32, i32, i32, i32, i32, i32, i32, i32
 }
 
 define internal ptr @cdef_band_worker(ptr %arg) {
@@ -190,29 +190,33 @@ entry:
   %p12 = getelementptr inbounds %CdefBandTask, ptr %arg, i32 0, i32 12
   %p13 = getelementptr inbounds %CdefBandTask, ptr %arg, i32 0, i32 13
   %p14 = getelementptr inbounds %CdefBandTask, ptr %arg, i32 0, i32 14
+  %p15 = getelementptr inbounds %CdefBandTask, ptr %arg, i32 0, i32 15
+  %p16 = getelementptr inbounds %CdefBandTask, ptr %arg, i32 0, i32 16
   %y = load ptr, ptr %p0, align 8
   %u = load ptr, ptr %p1, align 8
   %v = load ptr, ptr %p2, align 8
   %sy = load ptr, ptr %p3, align 8
   %su = load ptr, ptr %p4, align 8
   %sv = load ptr, ptr %p5, align 8
-  %ys = load i32, ptr %p6, align 4
-  %uvs = load i32, ptr %p7, align 4
-  %fw = load i32, ptr %p8, align 4
-  %fh = load i32, ptr %p9, align 4
-  %dp = load i32, ptr %p10, align 4
-  %yl = load i32, ptr %p11, align 4
-  %ul = load i32, ptr %p12, align 4
-  %y0 = load i32, ptr %p13, align 4
-  %y1 = load i32, ptr %p14, align 4
-  call void @avm_v15_cdef_band_8bit(ptr %y, i32 %ys, ptr %u, ptr %v, i32 %uvs, i32 %fw, i32 %fh, i32 %dp, i32 %yl, i32 %ul, ptr %sy, ptr %su, ptr %sv, i32 %y0, i32 %y1)
+  %mig = load ptr, ptr %p6, align 8
+  %ys = load i32, ptr %p7, align 4
+  %uvs = load i32, ptr %p8, align 4
+  %fw = load i32, ptr %p9, align 4
+  %fh = load i32, ptr %p10, align 4
+  %dp = load i32, ptr %p11, align 4
+  %yl = load i32, ptr %p12, align 4
+  %ul = load i32, ptr %p13, align 4
+  %y0 = load i32, ptr %p14, align 4
+  %y1 = load i32, ptr %p15, align 4
+  %mic = load i32, ptr %p16, align 4
+  call void @avm_v15_cdef_band_8bit(ptr %y, i32 %ys, ptr %u, ptr %v, i32 %uvs, i32 %fw, i32 %fh, i32 %dp, i32 %yl, i32 %ul, ptr %sy, ptr %su, ptr %sv, i32 %y0, i32 %y1, ptr %mig, i32 %mic)
   ret ptr null
 }
 
 define void @avm_v15_cdef_frame_mt(
     ptr %y_buf, i32 %ys, ptr %u_buf, ptr %v_buf, i32 %uvs,
     i32 %fw, i32 %fh, i32 %damping, i32 %y_lvl, i32 %uv_lvl,
-    ptr %src_y, ptr %src_u, ptr %src_v) {
+    ptr %src_y, ptr %src_u, ptr %src_v, ptr %mi_grid, i32 %mic) {
 entry:
   %uv_h = lshr i32 %fh, 1
   %ys64 = zext i32 %ys to i64
@@ -227,7 +231,7 @@ entry:
   %use_mt = icmp sge i32 %fh, 256
   br i1 %use_mt, label %mt_go, label %st_go
 st_go:
-  call void @avm_v15_cdef_band_8bit(ptr %y_buf, i32 %ys, ptr %u_buf, ptr %v_buf, i32 %uvs, i32 %fw, i32 %fh, i32 %damping, i32 %y_lvl, i32 %uv_lvl, ptr %src_y, ptr %src_u, ptr %src_v, i32 0, i32 %fh)
+  call void @avm_v15_cdef_band_8bit(ptr %y_buf, i32 %ys, ptr %u_buf, ptr %v_buf, i32 %uvs, i32 %fw, i32 %fh, i32 %damping, i32 %y_lvl, i32 %uv_lvl, ptr %src_y, ptr %src_u, ptr %src_v, i32 0, i32 %fh, ptr %mi_grid, i32 %mic)
   ret void
 mt_go:
   %tasks = alloca [8 x %CdefBandTask], align 8
@@ -259,21 +263,25 @@ sp_l:
   %f12 = getelementptr inbounds %CdefBandTask, ptr %tk, i32 0, i32 12
   %f13 = getelementptr inbounds %CdefBandTask, ptr %tk, i32 0, i32 13
   %f14 = getelementptr inbounds %CdefBandTask, ptr %tk, i32 0, i32 14
+  %f15 = getelementptr inbounds %CdefBandTask, ptr %tk, i32 0, i32 15
+  %f16 = getelementptr inbounds %CdefBandTask, ptr %tk, i32 0, i32 16
   store ptr %y_buf, ptr %f0, align 8
   store ptr %u_buf, ptr %f1, align 8
   store ptr %v_buf, ptr %f2, align 8
   store ptr %src_y, ptr %f3, align 8
   store ptr %src_u, ptr %f4, align 8
   store ptr %src_v, ptr %f5, align 8
-  store i32 %ys, ptr %f6, align 4
-  store i32 %uvs, ptr %f7, align 4
-  store i32 %fw, ptr %f8, align 4
-  store i32 %fh, ptr %f9, align 4
-  store i32 %damping, ptr %f10, align 4
-  store i32 %y_lvl, ptr %f11, align 4
-  store i32 %uv_lvl, ptr %f12, align 4
-  store i32 %y0, ptr %f13, align 4
-  store i32 %y1, ptr %f14, align 4
+  store ptr %mi_grid, ptr %f6, align 8
+  store i32 %ys, ptr %f7, align 4
+  store i32 %uvs, ptr %f8, align 4
+  store i32 %fw, ptr %f9, align 4
+  store i32 %fh, ptr %f10, align 4
+  store i32 %damping, ptr %f11, align 4
+  store i32 %y_lvl, ptr %f12, align 4
+  store i32 %uv_lvl, ptr %f13, align 4
+  store i32 %y0, ptr %f14, align 4
+  store i32 %y1, ptr %f15, align 4
+  store i32 %mic, ptr %f16, align 4
   %is_w = icmp sgt i32 %ti, 0
   br i1 %is_w, label %do_sp, label %sp_n
 do_sp:
@@ -318,7 +326,7 @@ declare void @avm_v15_reset_cdf_arr(ptr, i32, i32)
 declare void @avm_inter_reset_cdf_counts(ptr)
 declare ptr @avm_v15_get_pal_cdf(ptr)
 declare void @avm_mt_deblock(ptr, ptr, ptr, ptr, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, ptr, i32, i32)
-declare void @avm_mt_cdef(ptr, ptr, i32, ptr, ptr, i32, i32, i32, i32, i32, i32, ptr, ptr, ptr)
+declare void @avm_mt_cdef(ptr, ptr, i32, ptr, ptr, i32, i32, i32, i32, i32, i32, ptr, ptr, ptr, ptr, i32)
 
 define internal void @enc_write_single_ref(ptr %ictx, ptr %e, i32 %upd, i1 %has_n0, i32 %n0_fl, i1 %has_n1, i32 %n1_fl, i32 %ref_frame) {
 entry:
@@ -623,6 +631,8 @@ w_cdef_on:
   call void @av2_bw_write_bit(ptr %bw, i32 1)
   call void @av2_bw_write_bits(ptr %bw, i64 2, i32 2)
   call void @av2_bw_write_bits(ptr %bw, i64 0, i32 3)
+  ; cdef.on_skiptx=0 (1b, adaptive per frame: INTER never blurs skipped static blocks!)
+  call void @av2_bw_write_bit(ptr %bw, i32 0)
   call void @av2_bw_write_bit(ptr %bw, i32 0)
   call void @av2_bw_write_bits(ptr %bw, i64 %cd_yl64, i32 6)
   call void @av2_bw_write_bit(ptr %bw, i32 0)
@@ -3578,7 +3588,7 @@ db_done:
   %pf_cd_ul  = and i32 %pf_cd_ul0, 63
   br i1 %has_mtp, label %cd_par, label %cd_seq
 cd_par:
-  call void @avm_mt_cdef(ptr %mt_pool, ptr %y_rec, i32 %w, ptr %u_rec, ptr %v_rec, i32 %uvs, i32 %w, i32 %h, i32 5, i32 %pf_cd_yl, i32 %pf_cd_ul, ptr null, ptr null, ptr null)
+  call void @avm_mt_cdef(ptr %mt_pool, ptr %y_rec, i32 %w, ptr %u_rec, ptr %v_rec, i32 %uvs, i32 %w, i32 %h, i32 5, i32 %pf_cd_yl, i32 %pf_cd_ul, ptr null, ptr null, ptr null, ptr %mig, i32 %mic)
   br label %cd_done
 cd_seq:
   %pf_w64    = zext i32 %w to i64
@@ -3590,7 +3600,7 @@ cd_seq:
   %pf_sc     = call ptr @malloc(i64 %pf_sc_sz)
   %pf_su     = getelementptr inbounds i8, ptr %pf_sc, i64 %pf_y_sz
   %pf_sv     = getelementptr inbounds i8, ptr %pf_su, i64 %pf_uv_sz
-  call void @avm_v15_cdef_frame_mt(ptr %y_rec, i32 %w, ptr %u_rec, ptr %v_rec, i32 %uvs, i32 %w, i32 %h, i32 5, i32 %pf_cd_yl, i32 %pf_cd_ul, ptr %pf_sc, ptr %pf_su, ptr %pf_sv)
+  call void @avm_v15_cdef_frame_mt(ptr %y_rec, i32 %w, ptr %u_rec, ptr %v_rec, i32 %uvs, i32 %w, i32 %h, i32 5, i32 %pf_cd_yl, i32 %pf_cd_ul, ptr %pf_sc, ptr %pf_su, ptr %pf_sv, ptr %mig, i32 %mic)
   call void @free(ptr %pf_sc)
   br label %cd_done
 cd_done:

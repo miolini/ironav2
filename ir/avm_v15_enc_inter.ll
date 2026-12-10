@@ -97,18 +97,22 @@ go:
   store i32 8, ptr %p29, align 4
   store i32 %iw8, ptr %p65, align 4
   store i32 %ih8, ptr %p66, align 4
+  %oh_v = and i32 %kf_oh, 65535
+  %qk_v = lshr i32 %kf_oh, 16
   br label %lp
 lp:
   %i = phi i32 [ 0, %go ], [ %in, %lp ]
   %i64 = zext i32 %i to i64
   %po = getelementptr inbounds %AvmInterCtx, ptr %ctx, i32 0, i32 10, i64 %i64
+  %pq = getelementptr inbounds %AvmInterCtx, ptr %ctx, i32 0, i32 11, i64 %i64
   %pv = getelementptr inbounds %AvmInterCtx, ptr %ctx, i32 0, i32 12, i64 %i64
   %pf = getelementptr inbounds %AvmInterCtx, ptr %ctx, i32 0, i32 38, i64 %i64
   %pr = getelementptr inbounds %AvmInterCtx, ptr %ctx, i32 0, i32 62, i64 %i64
-  store i32 %kf_oh, ptr %po, align 4
-  store i32 1,      ptr %pv, align 4
-  store i32 0,      ptr %pf, align 4
-  store i32 0,      ptr %pr, align 4
+  store i32 %oh_v, ptr %po, align 4
+  store i32 %qk_v, ptr %pq, align 4
+  store i32 1,     ptr %pv, align 4
+  store i32 0,     ptr %pf, align 4
+  store i32 0,     ptr %pr, align 4
   %in = add i32 %i, 1
   %c  = icmp slt i32 %in, 8
   br i1 %c, label %lp, label %ret_now
@@ -1330,9 +1334,7 @@ sp_dir:
   %scr16 = shl i32 %scr, 1
   %scc16 = shl i32 %scc, 1
   call void @avm_v15_mc_8bit(ptr %ref, i32 %st, i32 %w, i32 %h, ptr %tmp, i32 %bw, i32 %bw, i32 %bw, i32 %bx, i32 %by, i32 %scr16, i32 %scc16, i32 0)
-  %scs_raw = call i32 @enc_sad_sq_buf(ptr %src, i32 %st, i32 %bx, i32 %by, ptr %tmp, i32 %bw)
-  %sp_sh32 = select i1 %is_32, i32 1, i32 0
-  %scs     = lshr i32 %scs_raw, %sp_sh32
+  %scs   = call i32 @enc_sad_sq_buf(ptr %src, i32 %st, i32 %bx, i32 %by, ptr %tmp, i32 %bw)
   %scs_b = add i32 %scs, 16
   %sc_bet = icmp slt i32 %scs_b, %ss_d
   %sr_dn = select i1 %sc_bet, i32 %scr, i32 %sr_d
@@ -1685,9 +1687,8 @@ f64_test_comp:
   call void @avm_v15_mc_8bit(ptr %gld_y, i32 %ys, i32 %fw, i32 %fh, ptr %cp64_t1, i32 64, i32 64, i32 64, i32 %bx, i32 %by, i32 %s64_r1_16, i32 %s64_c1_16, i32 0)
   call void @avm_v15_avg_pred_8bit(ptr %cp64_t0, i32 64, ptr %cp64_t1, i32 64, i32 64, i32 64)
   %s64_cp_full = call i32 @enc_sad_sq_buf(ptr %y_src, i32 %ys, i32 %bx, i32 %by, ptr %cp64_t0, i32 64)
-  %s64_cp_half = lshr i32 %s64_cp_full, 1
-  %s64_best_b  = add i32 %s64_best_s, 128
-  %pick_cp64   = icmp sle i32 %s64_cp_half, %s64_best_b
+  %s64_best_b  = add i32 %s64_best_s, 384
+  %pick_cp64   = icmp sle i32 %s64_cp_full, %s64_best_b
   br i1 %pick_cp64, label %f64_comp_gm, label %f64_emit_comp0
 
 f64_emit_comp0:
@@ -2126,11 +2127,8 @@ iv_ye:
   %ivyc = icmp slt i32 %ivyn, %bw
   br i1 %ivyc, label %iv_y, label %iv_cmp
 iv_cmp:
-  %intra_sad0 = shl i32 %ivad_x, 2
-  %intra_sh32 = select i1 %is32_l, i32 1, i32 0
-  %intra_sad  = lshr i32 %intra_sad0, %intra_sh32
-  %intra_pen0 = shl i32 %bw2_if, 1
-  %intra_pen  = lshr i32 %intra_pen0, %intra_sh32
+  %intra_sad  = shl i32 %ivad_x, 2
+  %intra_pen  = shl i32 %bw2_if, 1
   %intra_cost = add i32 %intra_sad, %intra_pen
   %pick_intra = icmp slt i32 %intra_cost, %best_i_cost
   br i1 %pick_intra, label %do_intra_fb, label %emit_is_inter1
@@ -2166,7 +2164,7 @@ emit_is_inter1:
   br i1 %has_cp_e, label %eval_reg_comp, label %run_single_mc
 
 eval_reg_comp:
-  %cp_sh32 = select i1 %is32_l, i32 1, i32 0
+  %cp_sh32 = add i32 0, 0
   ; Setup joint compound MV list ONCE for SKIP_MODE (drl=0/1) AND joint compound modes (cm=2,4)
   call void @avm_setup_comp_ref_mv_list(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bw_mi, ptr %jstk0_r, ptr %jstk0_c, ptr %jstk1_r, ptr %jstk1_c)
   %jrm0_r = load i32, ptr %jstk0_r, align 4
@@ -3627,9 +3625,11 @@ em_dpb_l:
 em_dpb_st:
   %esi64 = zext i32 %esi to i64
   %epo = getelementptr inbounds %AvmInterCtx, ptr %em_ctx1, i32 0, i32 10, i64 %esi64
+  %epq = getelementptr inbounds %AvmInterCtx, ptr %em_ctx1, i32 0, i32 11, i64 %esi64
   %epv = getelementptr inbounds %AvmInterCtx, ptr %em_ctx1, i32 0, i32 12, i64 %esi64
   %epf = getelementptr inbounds %AvmInterCtx, ptr %em_ctx1, i32 0, i32 38, i64 %esi64
   store i32 %order_hint, ptr %epo, align 4
+  store i32 %base_q,     ptr %epq, align 4
   store i32 1,           ptr %epv, align 4
   store i32 1,           ptr %epf, align 4
   br label %em_dpb_n

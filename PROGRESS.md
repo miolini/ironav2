@@ -2170,3 +2170,21 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
     - `make verify && make test`: **100% PASS** across all 82 `.ll` modules, 11 `.mlir` modules, and all **37 native tests** (including `test_avm_v15_suite: 8/8 official AVM v15.0.0 vectors verified == dav2d!`).
     - 60-frame `1920×1080` `street_60f.yuv` (`q=171`): **`505,017 B`** (`-1.7 KB` vs M197) | **`Y-PSNR = 36.92 dB` (`+0.18 dB`, `min 36.99 dB` [+0.86 dB!], `SSIM = 0.9719`)** | **`Enc = 92.3 fps` (+3.6 fps)** | **`Dec = 180.1 fps` (+13.3 fps!)** | `BitExactDiff = 0`, 100% Triple Bit-Exact vs `dav2d --strict 1`.
     - `q=167`: **`564,061 B`** (`-2.3 KB`) | **`Y-PSNR = 37.42 dB` (`avg 38.91 dB`, `min 37.47 dB`, `SSIM = 0.9745`)** | `BitExactDiff = 0`, **100% Triple Bit-Exact MD5 (`bcc0e5f293e684dd587b93440c49ef87`)**.
+
+### M199 — Hierarchical GOP8 Tail, Exact `dpb_qindex` Ref Ranking, 4× 2×-SAD Bugfixes & Spec-Exact MV Stack Clamping (`37.44 dB` at `546 KB`, `min 37.64 dB`, 100% Triple Bit-Exact vs `dav2d --strict 1`)
+- **Date**: 2026-12-10
+- **Status**: Complete
+- **Files**: `ir/avm_v15_core_inter.ll`, `ir/avm_v15_enc_inter.ll`, `ir/bench_avm_v15_codec.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Spec-Exact `dav2d_refmvs_find` Conformance Fixes (`ir/avm_v15_core_inter.ll`)**:
+    - Added normative AV2 `mvstack[0..cnt-1]` clamping to `[miny, maxy]` / `[minx, maxx]` (`minx = -(bx4 + bw4 + 4)*32`, `miny = -(by4 + bh4 + 4)*32`, `maxx = (iw4 - bx4 + 4)*32`, `maxy = (ih4 - by4 + 4)*32` using full frame dimensions `iw4`/`ih4`, NOT tile `r1`) before `GLOBALMV` insertion in both `@avm_setup_ref_mv_list` and `@avm_setup_comp_ref_mv_list` (matching `dav2d/src/refmvs.c:665-668, 990-998`).
+    - Added exact `ext_bml` / `ext_tml` block-size check (`bw_ext < 3 || bs_ext != bs_nb`) on non-adjacent `-3` left neighbors (`dav2d/src/refmvs.c:868-906`), plus `64×64` compound `ext_mvp` composite MV pairs (`dav2d/src/refmvs.c:1029-1055`).
+  - **Hierarchical B-Pyramid GOP8 Tail & Exact `dpb_qindex` Tracking (`ir/bench_avm_v15_codec.ll`, `ir/avm_v15_enc_inter.ll`)**:
+    - Replaced the trailing P-frame run (`F49..F59`, previously `72.2 KB`) with an 8-frame Hierarchical B-Pyramid (`gop8_body`) for remaining `>= 8` frames, saving `~30 KB` and boosting worst-frame `min PSNR` by `+0.65..+1.0 dB`.
+    - Packed `q_kf << 16` into `@avm_v15_enc_mfmv_kf` and stored per-frame `%base_q` into `%AvmInterCtx` `dpb_qindex` (field 11) in `em_dpb_st`, ensuring encoder and decoder `@avm_rank_ref_frames` distance tie-breaks match official `dav2d/src/obu.c:842-844` 100%.
+  - **4× `2×` SAD Scaling Bugfixes (`ir/avm_v15_enc_inter.ll`)**:
+    - Removed erroneous `lshr 1` scaling on `32×32`/`64×64` `enc_sad_sq_buf` comparisons (`sp_sh32`, `s64_cp_half`, `intra_sh32`, `cp_sh32`), since `enc_sad_sq_raw` already returns full-area scaled SAD; dramatically reduced moving-object MSE on inter B-frames (`3.3×–8.8×` MSE drop on moving cars in `F02`).
+  - **Verification**:
+    - `make verify && make test`: **100% PASS** across all 82 `.ll` modules, 11 `.mlir` modules, and all **37 native tests** (including `test_avm_v15_suite: 8/8 official AVM v15.0.0 vectors verified == dav2d!`).
+    - 60-frame `1920×1080` `street_60f.yuv` (`q=170`, `1×8` tiles): **`546,281 B`** | **`Y-PSNR = 37.44 dB` (`avg 38.92 dB`, `min 37.64 dB`, `SSIM = 0.9742`)** | `BitExactDiff = 0`, official `dav2d --strict 1` `exit 0` with **100% Triple Bit-Exact MD5 (`ee250b902fa619606b3bf90e5d1f80e6`)**.
+    - Also verified `q=169` (`534,697 B`): `BitExactDiff = 0`, **100% Triple Bit-Exact MD5 (`73f7100ee6b77881d6fd0fe607930424`)** — completely resolving the bottom-row `y=1024..1079` MV-clamp mismatch.

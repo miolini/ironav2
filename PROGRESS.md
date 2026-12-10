@@ -2040,3 +2040,16 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
     - Gate 1 (`128×128` Keyframe, `test_avm_v15_enc`): `315 bytes`, `Y_MSE=0.39` (~52.2 dB), `ReconDiff=0`, `dav2d_exit=0`, Triple MD5 = `35e1680602dea7b425e221cbd6e7510e`.
     - Gate 2 (4-frame `128×128` `I+P+P+P` GOP, `test_avm_v15_gop`): `I=486 B`, `P1=140 B`, `P2=293 B`, `P3=387 B`, `DecDiff=0` on all 4 frames, `dav2d_exit=0`, Triple MD5 = `5b8f8121a84089871810e6e40dd0883e`.
   - Verified `make verify && make test` (81 `.ll` + 11 `.mlir` verified, 37/37 native tests PASS).
+
+### M189 — Replace `AV2I` in GStreamer `ironav2enc` with Real `dav2d --strict 1`-Verified AVM v15.0.0 (`av02`) Encoder + B-Frame/SEF Primitives
+- **Date**: 2026-12-09
+- **Status**: Complete
+- **Files**: `ir/gst_ironav2.ll`, `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_core_inter.ll`, `ir/avm_v15_enc.ll`, `ir/avm_v15_enc_inter.ll`, `ir/bench_avm_v15_codec.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Eliminated `AV2I` from GStreamer `ironav2enc` (`ir/gst_ironav2.ll`)**: Replaced the experimental `AV2I` quadtree/superframe path in `@ironav2_gst_enc_encode_frame` and `@ironav2_gst_enc_handle_frame` with real AVM v15.0.0 (`av02`) OBU emission (`@avm_v15_encode_keyframe_obu` + `@avm_v15_encode_pframe_obu_2ref` with `1×8` uniform tiles, Cross-Frame CDF Inheritance, NEON SIMD SAD, adaptive `16×16 -> 8×8` intra splitting, RD-aware inter skip, and in-loop deblocking).
+  - **AV2 Spec Fixes & B-Frame/SEF Primitives (`ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_core_inter.ll`, `ir/avm_v15_enc_inter.ll`)**:
+    - Added `show_frame` (`immediate_output_picture`) packing in `fh[11]` bit 19, `@avm_v15_write_sef_obu` (`OBU_SEF=12` with AV2 trailing `1` bit), `tdist << 6` forward-ref ranking matching `dav2d/src/obu.c:842`, same-sign `ref_mv` derivation matching `dav2d/src/refmvs.c:302`, per-inter-frame `mi_grid` zeroing, and even QPEL MVD rounding.
+  - **Verification**:
+    - Live 1080p GStreamer `ironav2enc qp=150` -> `.obu` verified byte-for-byte with official VideoLAN `dav2d --strict 1` (`exit 0`, `9/9 frames`, zero `AV2I` magic; starts with `01 08 14 04` = `OBU_TD + OBU_SEQ_HDR + OBU_CLOSED_LOOP_KF`).
+    - GStreamer `ironav2dec` vs official `dav2d --strict 1` YUV MD5: **100% bit-exact identical (`8accaf829547211d5038e1c834be0f92`)**.
+    - `make gst` + `make test`: **100% PASS** (all native tests green).

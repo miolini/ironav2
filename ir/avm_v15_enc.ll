@@ -2386,7 +2386,40 @@ want_split_64:
 
 chk_32:
   %is32 = icmp eq i32 %bw_l, 3
-  br i1 %is32, label %eval_32, label %want_leaf
+  br i1 %is32, label %eval_32, label %chk_16
+
+chk_16:
+  %is16 = icmp eq i32 %bw_l, 2
+  br i1 %is16, label %eval_16, label %want_leaf
+
+eval_16:
+  %f34_16 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 34
+  %f35_16 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 35
+  %fw_16 = load i32, ptr %f34_16, align 4
+  %fh_16 = load i32, ptr %f35_16, align 4
+  %px16 = shl i32 %mi_col, 2
+  %py16 = shl i32 %mi_row, 2
+  %ex16 = add i32 %px16, 16
+  %ey16 = add i32 %py16, 16
+  %in16_x = icmp sle i32 %ex16, %fw_16
+  %in16_y = icmp sle i32 %ey16, %fh_16
+  %in16_ok = and i1 %in16_x, %in16_y
+  br i1 %in16_ok, label %eval_16_mad, label %want_split_32
+
+eval_16_mad:
+  %st64_16 = sext i32 %y_st to i64
+  %py64_16 = zext i32 %py16 to i64
+  %px64_16 = zext i32 %px16 to i64
+  %off0_16 = mul i64 %py64_16, %st64_16
+  %off_16  = add i64 %off0_16, %px64_16
+  %p16     = getelementptr inbounds i8, ptr %y_src, i64 %off_16
+  %mad16   = call i32 @enc_blk_mad(ptr %p16, i32 %y_st, i32 16)
+  ; Split high-detail 16x16 blocks into 8x8 when mad > max(22, qstep/48)
+  %th16_0 = sdiv i32 %qstep, 48
+  %th16_g = icmp sgt i32 %th16_0, 22
+  %th16   = select i1 %th16_g, i32 %th16_0, i32 22
+  %stay16 = icmp sle i32 %mad16, %th16
+  br i1 %stay16, label %want_leaf, label %want_split_32
 
 eval_32:
   %f34_k = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 34

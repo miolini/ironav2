@@ -728,6 +728,7 @@ r_rff:
 
 r_sct_chk:
   %is_inter_fin = phi i1 [ false, %entry ], [ %is_inter_fh, %r_inter_hdr_chk ], [ true, %r_rff ]
+  %imm_fin = phi i32 [ 1, %entry ], [ %_imm, %r_inter_hdr_chk ], [ %_imm, %r_rff ]
   %oh_fin  = phi i32 [ 0, %entry ], [ %fh_oh, %r_inter_hdr_chk ], [ %fh_oh, %r_rff ]
   %sig_prf_fin = phi i32 [ 0, %entry ], [ 0, %r_inter_hdr_chk ], [ %sig_prf, %r_rff ]
   %prf_fin = phi i32 [ 7, %entry ], [ 7, %r_inter_hdr_chk ], [ %prf_v, %r_rff ]
@@ -1125,20 +1126,22 @@ r_rtx_bits:
   store i32 %sh_id, ptr %f2, align 4
   %ft_val = zext i1 %is_inter_fin to i32
   store i32 %ft_val, ptr %f3, align 4 ; 0=KEY, 1=INTER
-  ; Pack inter metadata into fh[11]: rff(0..7) | prf(8..10) | cfc(11) | mvp(12..14) | sig_prf(15) | ifilt(16..18) | oh(20..31)
+  ; Pack inter metadata into fh[11]: rff(0..7) | prf(8..10) | cfc(11) | mvp(12..14) | sig_prf(15) | ifilt(16..18) | show_imm(19) | oh(20..31)
   %f11 = getelementptr inbounds %AvmV15FrameHdrExact, ptr %fh, i32 0, i32 11
   %pk_prf = shl i32 %prf_fin, 8
   %pk_cfc = shl i32 %cfc_fin, 11
   %pk_mvp = shl i32 %fr_mvp_fin, 12
   %pk_sp  = shl i32 %sig_prf_fin, 15
   %pk_if  = shl i32 %ifilt_fin, 16
+  %pk_imm = shl i32 %imm_fin, 19
   %pk_oh  = shl i32 %oh_fin, 20
   %pk1 = or i32 %rff_fin, %pk_prf
   %pk2 = or i32 %pk1, %pk_cfc
   %pk3 = or i32 %pk2, %pk_mvp
   %pk3b = or i32 %pk3, %pk_sp
   %pk4 = or i32 %pk3b, %pk_if
-  %pk5 = or i32 %pk4, %pk_oh
+  %pk4b = or i32 %pk4, %pk_imm
+  %pk5 = or i32 %pk4b, %pk_oh
   store i32 %pk5, ptr %f11, align 4
   store i32 %mw, ptr %f4, align 4
   store i32 %mh, ptr %f5, align 4

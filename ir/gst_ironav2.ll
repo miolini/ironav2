@@ -236,6 +236,12 @@ declare void @avm_v15_dec_set_mt_pool(ptr, ptr)
 declare ptr @avm_mt_pool_create(i32)
 declare void @avm_mt_pool_destroy(ptr)
 declare i32 @avm_v15_dec_frame(ptr, ptr, i64, ptr, ptr, ptr, i32, i32, ptr, ptr)
+declare i64 @avm_v15_encode_keyframe_obu(ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, i32, ptr, i64)
+declare i64 @avm_v15_encode_pframe_obu_2ref(ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, ptr, ptr, ptr, i32, i32, i32, i32, i32, ptr, i64, ptr, i32, ptr, i32, i32, i32)
+
+@g_gst_av2_cdf_snap = internal global [20480 x i8] zeroinitializer, align 8
+@g_gst_av2_has_cdf  = internal global i32 0, align 4
+@g_gst_av2_enc_pool = internal global ptr null, align 8
 
 ; ============================================================================
 ; 4. Static Plugin Metadata, Pad Templates & Property Strings
@@ -706,130 +712,88 @@ set_key:
 
 run_qt:
   %is_inter = phi i32 [ 0, %set_key ], [ %inter_m, %chk_mod ]
-  ; Write 12-byte AV2I header: "AV2I" | u16 w | u16 h | u8 flags | u8 qp | u8 sb_idx | u8 bd
-  %h0 = getelementptr inbounds i8, ptr %out_buf, i64 0
-  %h1 = getelementptr inbounds i8, ptr %out_buf, i64 1
-  %h2 = getelementptr inbounds i8, ptr %out_buf, i64 2
-  %h3 = getelementptr inbounds i8, ptr %out_buf, i64 3
-  store i8 65, ptr %h0, align 1 ; 'A'
-  store i8 86, ptr %h1, align 1 ; 'V'
-  store i8 50, ptr %h2, align 1 ; '2'
-  store i8 73, ptr %h3, align 1 ; 'I'
-  %w16 = trunc i32 %w to i16
-  %h16 = trunc i32 %h to i16
-  %pw16 = getelementptr inbounds i8, ptr %out_buf, i64 4
-  %ph16 = getelementptr inbounds i8, ptr %out_buf, i64 6
-  store i16 %w16, ptr %pw16, align 1
-  store i16 %h16, ptr %ph16, align 1
-  %is_key_g = icmp eq i32 %is_inter, 0
-  %fc_m4_g = and i64 %fc, 7
-  %is_l1_g = icmp eq i64 %fc_m4_g, 0
-  %do_ref_g = or i1 %is_key_g, %is_l1_g
-  %fl_b0 = select i1 %is_key_g, i32 0, i32 3
-  %fl_b2 = select i1 %do_ref_g, i32 4, i32 0
-  %fl_all = or i32 %fl_b0, %fl_b2
-  %fl8 = trunc i32 %fl_all to i8
-  %qp8 = trunc i32 %qp to i8
-  %sb_is256 = icmp eq i32 %sb_sz, 256
-  %sb_is128 = icmp eq i32 %sb_sz, 128
-  %sb_i0 = select i1 %sb_is128, i8 1, i8 0
-  %sb_i = select i1 %sb_is256, i8 2, i8 %sb_i0
-  %bd8 = trunc i32 %bd to i8
-  %p_h8  = getelementptr inbounds i8, ptr %out_buf, i64 8
-  %p_h9  = getelementptr inbounds i8, ptr %out_buf, i64 9
-  %p_h10 = getelementptr inbounds i8, ptr %out_buf, i64 10
-  %p_h11 = getelementptr inbounds i8, ptr %out_buf, i64 11
-  store i8 %fl8,  ptr %p_h8,  align 1
-  store i8 %qp8,  ptr %p_h9,  align 1
-  store i8 %sb_i, ptr %p_h10, align 1
-  store i8 %bd8,  ptr %p_h11, align 1
-
-  %pay = getelementptr inbounds i8, ptr %out_buf, i64 12
-  %pay_cap = sub i64 %out_cap, 12
-  %p_ethr = getelementptr inbounds %IronAv2GstEncCfg, ptr %st, i32 0, i32 0, i64 13
-  %e_thr = load i32, ptr %p_ethr, align 4
-  ; 4-Layer Hierarchical QP: Key (qp-57, or qp-26 in low-bitrate mode skip_th>15)
-  %is_key_q = icmp eq i32 %is_inter, 0
-  %k_lbr = icmp sgt i32 %skp_th, 15
-  %k_off = select i1 %k_lbr, i32 26, i32 57
-  %qp_m70 = sub i32 %qp, %k_off
-  %qp_lt16 = icmp slt i32 %qp_m70, 16
-  %qp_k = select i1 %qp_lt16, i32 16, i32 %qp_m70
-  %fc_m16 = and i64 %fc, 15
-  %is_l00 = icmp eq i64 %fc_m16, 0
-  %fc_m8 = and i64 %fc, 7
-  %is_l0 = icmp eq i64 %fc_m8, 0
-  %fc_m4 = and i64 %fc, 3
-  %is_l1 = icmp eq i64 %fc_m4, 0
-  %qp_l00_0 = sub i32 %qp, 40
-  %qp_l00_lt = icmp slt i32 %qp_l00_0, 16
-  %qp_l00 = select i1 %qp_l00_lt, i32 16, i32 %qp_l00_0
-  %qp_l0_0 = sub i32 %qp, 28
-  %qp_l0_lt = icmp slt i32 %qp_l0_0, 16
-  %qp_l0 = select i1 %qp_l0_lt, i32 16, i32 %qp_l0_0
-  %qp_l1_0 = sub i32 %qp, 18
-  %qp_l1_lt = icmp slt i32 %qp_l1_0, 16
-  %qp_l1 = select i1 %qp_l1_lt, i32 16, i32 %qp_l1_0
-  %qp_l2_0 = sub i32 %qp, 8
-  %qp_l2_lt = icmp slt i32 %qp_l2_0, 16
-  %qp_l2 = select i1 %qp_l2_lt, i32 16, i32 %qp_l2_0
-  %qp_p1 = select i1 %is_l1, i32 %qp_l1, i32 %qp_l2
-  %qp_p2 = select i1 %is_l0, i32 %qp_l0, i32 %qp_p1
-  %qp_p = select i1 %is_l00, i32 %qp_l00, i32 %qp_p2
-  %eff_qp = select i1 %is_key_q, i32 %qp_k, i32 %qp_p
-  ; Quadratic quadtree split threshold from eff_qp (4..36)
-  %sp_q2 = mul i32 %eff_qp, %eff_qp
-  %sp_d = lshr i32 %sp_q2, 11
-  %sp_th = add i32 %sp_d, 4
+  ; Emit 100% spec-compliant AVM v15.0.0 (AV2) OBU temporal unit (verified with official dav2d --strict 1!)
   %ny_enc = mul i32 %w, %h
   %nc_enc = mul i32 %cw, %ch
   %ny_enc64 = zext i32 %ny_enc to i64
   %nc_enc64 = zext i32 %nc_enc to i64
-  %gold_y_p = getelementptr inbounds i8, ptr %ref_y, i64 %ny_enc64
-  %gold_u_p = getelementptr inbounds i8, ptr %ref_u, i64 %nc_enc64
-  %gold_v_p = getelementptr inbounds i8, ptr %ref_v, i64 %nc_enc64
-  ; Skip redundant dual-ref on (fc & 7)==1 where LAST == GOLDEN; encode dt = min(((fc-1)&7)+1, 7) in bits 2..4
-  %is_dt1 = icmp eq i64 %fc_m8, 1
-  %no_gold = or i1 %is_key_q, %is_dt1
-  %i0_la_v = load i32, ptr @g_i0_has_la, align 4
-  %i0_la_on = icmp ne i32 %i0_la_v, 0
-  %use_i0_la = and i1 %is_key_q, %i0_la_on
-  %gy_arg0 = select i1 %no_gold, ptr null, ptr %gold_y_p
-  %gy_arg  = select i1 %use_i0_la, ptr %gold_y_p, ptr %gy_arg0
-  %gu_arg = select i1 %no_gold, ptr null, ptr %gold_u_p
-  %gv_arg = select i1 %no_gold, ptr null, ptr %gold_v_p
-  %fc_m1 = sub i64 %fc, 1
-  %dt_c64_0 = and i64 %fc_m1, 7
-  %dt_c64_gt = icmp ugt i64 %dt_c64_0, 6
-  %dt_c64 = select i1 %dt_c64_gt, i64 6, i64 %dt_c64_0
-  %dt_c32 = trunc i64 %dt_c64 to i32
-  %dt_sh = shl i32 %dt_c32, 2
-  %isi_p = or i32 1, %dt_sh
-  %isi_arg = select i1 %is_key_q, i32 0, i32 %isi_p
-  %n_pay = call i64 @av2_qt_encode_yuv420_frame_mt_ref(
+  %is_key_q = icmp eq i32 %is_inter, 0
+  br i1 %is_key_q, label %av2_enc_kf, label %av2_enc_pf
+
+av2_enc_kf:
+  %qp_hi_k = icmp sgt i32 %qp, 80
+  %qp_k0 = sub i32 %qp, 55
+  %qp_k1 = select i1 %qp_hi_k, i32 %qp_k0, i32 %qp
+  %qp_k_lo = icmp slt i32 %qp_k1, 16
+  %qp_k_hi = icmp sgt i32 %qp_k1, 250
+  %qp_k2 = select i1 %qp_k_lo, i32 16, i32 %qp_k1
+  %q_kf  = select i1 %qp_k_hi, i32 250, i32 %qp_k2
+  %n_kf = call i64 @avm_v15_encode_keyframe_obu(
     ptr %src_y, ptr %src_u, ptr %src_v,
     ptr %ref_y, ptr %ref_u, ptr %ref_v,
-    ptr %gy_arg, ptr %gu_arg, ptr %gv_arg,
-    i32 %w, i32 %h, i32 %isi_arg, i32 %eff_qp, i32 %sp_th, i32 %skp_th,
-    ptr %pay, i64 %pay_cap, i32 %e_thr)
-  br i1 %do_ref_g, label %enc_upd_gold, label %enc_done_gold
-enc_upd_gold:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gold_y_p, ptr align 1 %ref_y, i64 %ny_enc64, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gold_u_p, ptr align 1 %ref_u, i64 %nc_enc64, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %gold_v_p, ptr align 1 %ref_v, i64 %nc_enc64, i1 false)
-  %l2_off_y = mul i64 %ny_enc64, 3
-  %l2_off_c = mul i64 %nc_enc64, 3
-  %l2_y_i0 = getelementptr inbounds i8, ptr %ref_y, i64 %l2_off_y
-  %l2_u_i0 = getelementptr inbounds i8, ptr %ref_u, i64 %l2_off_c
-  %l2_v_i0 = getelementptr inbounds i8, ptr %ref_v, i64 %l2_off_c
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %l2_y_i0, ptr align 1 %ref_y, i64 %ny_enc64, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %l2_u_i0, ptr align 1 %ref_u, i64 %nc_enc64, i1 false)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %l2_v_i0, ptr align 1 %ref_v, i64 %nc_enc64, i1 false)
-  br label %enc_done_gold
-enc_done_gold:
+    i32 %w, i32 %h, i32 %q_kf, ptr %out_buf, i64 %out_cap)
+  store i32 0, ptr @g_gst_av2_has_cdf, align 4
+  br label %enc_done_av2
+
+av2_enc_pf:
+  %ep0 = load ptr, ptr @g_gst_av2_enc_pool, align 8
+  %need_ep = icmp eq ptr %ep0, null
+  br i1 %need_ep, label %mk_ep, label %ep_ok
+mk_ep:
+  %ep_new = call ptr @avm_mt_pool_create(i32 8)
+  store ptr %ep_new, ptr @g_gst_av2_enc_pool, align 8
+  br label %ep_ok
+ep_ok:
+  %ep = phi ptr [ %ep0, %av2_enc_pf ], [ %ep_new, %mk_ep ]
+  %kfm_nz = icmp sgt i32 %kf_max, 0
+  %kfm64_p = sext i32 %kf_max to i64
+  %rem_k64 = urem i64 %fc, %kfm64_p
+  %rem_k32 = trunc i64 %rem_k64 to i32
+  %fc32    = trunc i64 %fc to i32
+  %oh_raw  = select i1 %kfm_nz, i32 %rem_k32, i32 %fc32
+  %oh      = and i32 %oh_raw, 255
+  %m16     = and i32 %oh_raw, 15
+  %m4      = and i32 %oh_raw, 3
+  %is_f1   = icmp eq i32 %oh_raw, 1
+  %is_l0   = icmp eq i32 %m16, 0
+  %is_l2_0 = icmp ne i32 %m4, 0
+  %not_f1  = xor i1 %is_f1, true
+  %is_l2   = and i1 %is_l2_0, %not_f1
+  %qp_l0   = sub i32 %qp, 14
+  %qp_l1   = sub i32 %qp, 2
+  %qp_l2   = add i32 %qp, 8
+  %qp_p0   = select i1 %is_l2, i32 %qp_l2, i32 %qp_l1
+  %qp_p1   = select i1 %is_l0, i32 %qp_l0, i32 %qp_p0
+  %qp_lo   = icmp slt i32 %qp_p1, 16
+  %qp_hi   = icmp sgt i32 %qp_p1, 250
+  %qp_c0   = select i1 %qp_lo, i32 16, i32 %qp_p1
+  %qp_pf   = select i1 %qp_hi, i32 250, i32 %qp_c0
+  %rff_pf  = select i1 %is_l2, i32 0, i32 255
+  %rec_y_p = getelementptr inbounds i8, ptr %ref_y, i64 %ny_enc64
+  %rec_u_p = getelementptr inbounds i8, ptr %ref_u, i64 %nc_enc64
+  %rec_v_p = getelementptr inbounds i8, ptr %ref_v, i64 %nc_enc64
+  %has_cdf = load i32, ptr @g_gst_av2_has_cdf, align 4
+  %n_pf = call i64 @avm_v15_encode_pframe_obu_2ref(
+    ptr %src_y, ptr %src_u, ptr %src_v,
+    ptr %ref_y, ptr %ref_u, ptr %ref_v,
+    ptr null, ptr null, ptr null, i32 0,
+    ptr %rec_y_p, ptr %rec_u_p, ptr %rec_v_p,
+    i32 %w, i32 %h, i32 %qp_pf, i32 %oh, i32 %rff_pf,
+    ptr %out_buf, i64 %out_cap,
+    ptr @g_gst_av2_cdf_snap, i32 %has_cdf, ptr %ep, i32 1, i32 1, i32 0)
+  %do_cp_ref = xor i1 %is_l2, true
+  br i1 %do_cp_ref, label %av2_cp_ref, label %enc_done_av2
+av2_cp_ref:
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ref_y, ptr align 1 %rec_y_p, i64 %ny_enc64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ref_u, ptr align 1 %rec_u_p, i64 %nc_enc64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ref_v, ptr align 1 %rec_v_p, i64 %nc_enc64, i1 false)
+  store i32 1, ptr @g_gst_av2_has_cdf, align 4
+  br label %enc_done_av2
+
+enc_done_av2:
+  %tot = phi i64 [ %n_kf, %av2_enc_kf ], [ %n_pf, %ep_ok ], [ %n_pf, %av2_cp_ref ]
   %fc_n = add i64 %fc, 1
   store i64 %fc_n, ptr %p_fc, align 8
-  %tot = add i64 %n_pay, 12
   ret i64 %tot
 
 err:
@@ -1650,187 +1614,8 @@ alloc_out:
   %ysz32 = mul i32 %w, %h
   %ysz64 = zext i32 %ysz32 to i64
 
-  ; 2-Frame Bidirectional B-Pyramid scheduling:
-  ; Keyframe (fc == 0 or kf_max <= 0 or fc % kf_max == 0): encode immediately as I-frame
-  ; Odd inter frame (pending_frame == null): buffer raw YUV in b_src and hold frame
-  ; Even inter frame (pending_frame != null): encode SUPERFRAME (P2+B1) -> pending_frame, SHOW_EXISTING -> frame
-  %p_fc_h  = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 5
-  %p_kfm_h = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 0, i32 0, i64 8
-  %p_pf_h  = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 15
-  %fc_h    = load i64, ptr %p_fc_h, align 8
-  %kfm_h   = load i32, ptr %p_kfm_h, align 4
-  %pf_h    = load ptr, ptr %p_pf_h, align 8
-  %has_pf  = icmp ne ptr %pf_h, null
-  br i1 %has_pf, label %chk_pf_k, label %chk_key_h
-
-chk_pf_k:
-  %pf_is_f0 = icmp eq i64 %fc_h, 0
-  br i1 %pf_is_f0, label %do_i0_with_la, label %do_superframe
-
-chk_key_h:
-  %is_f0_h = icmp eq i64 %fc_h, 0
-  %kfm_z_h = icmp sle i32 %kfm_h, 0
-  %kfm_gt0 = icmp sgt i32 %kfm_h, 0
-  %hold_f0 = and i1 %is_f0_h, %kfm_gt0
-  br i1 %hold_f0, label %hold_b_frame, label %chk_key_h2
-
-chk_key_h2:
-  %force_k_h = or i1 %is_f0_h, %kfm_z_h
-  br i1 %force_k_h, label %single_enc, label %chk_kfm_h
-
-chk_kfm_h:
-  %kfm64_h = sext i32 %kfm_h to i64
-  %rem_h = urem i64 %fc_h, %kfm64_h
-  %is_k_h = icmp eq i64 %rem_h, 0
-  br i1 %is_k_h, label %single_enc, label %hold_b_frame
-
-hold_b_frame:
-  ; Ensure enc src/ref buffers exist (needed when holding f0 for I0 lookahead)
-  %q6_b = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 6
-  %q7_b = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 7
-  %q8_b = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 8
-  %sy_b0 = load ptr, ptr %q6_b, align 8
-  %need_ab = icmp eq ptr %sy_b0, null
-  br i1 %need_ab, label %hb_alloc, label %hb_copy
-hb_alloc:
-  %cw_ba = lshr i32 %w, 1
-  %ch_ba = lshr i32 %h, 1
-  %nc_ba = mul i32 %cw_ba, %ch_ba
-  %nc64_ba = zext i32 %nc_ba to i64
-  %by_y2_a = shl i64 %ysz64, 1
-  %by_c2_a = shl i64 %nc64_ba, 1
-  %by_y3_a = shl i64 %ysz64, 2
-  %by_c3_a = shl i64 %nc64_ba, 2
-  %sy_a = call ptr @calloc(i64 1, i64 %by_y2_a)
-  %su_a = call ptr @calloc(i64 1, i64 %by_c2_a)
-  %sv_a = call ptr @calloc(i64 1, i64 %by_c2_a)
-  %ry_a = call ptr @calloc(i64 1, i64 %by_y3_a)
-  %ru_a = call ptr @calloc(i64 1, i64 %by_c3_a)
-  %rv_a = call ptr @calloc(i64 1, i64 %by_c3_a)
-  %q9_a  = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 9
-  %q10_a = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 10
-  %q11_a = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 11
-  %paw_a = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 12
-  %pah_a = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 13
-  store ptr %sy_a, ptr %q6_b, align 8
-  store ptr %su_a, ptr %q7_b, align 8
-  store ptr %sv_a, ptr %q8_b, align 8
-  store ptr %ry_a, ptr %q9_a, align 8
-  store ptr %ru_a, ptr %q10_a, align 8
-  store ptr %rv_a, ptr %q11_a, align 8
-  store i32 %w, ptr %paw_a, align 4
-  store i32 %h, ptr %pah_a, align 4
-  br label %hb_copy
-hb_copy:
-  ; Copy frame raw YUV into b_src (slot 1 of src_y/u/v) and defer finish_frame
-  %sy_b = load ptr, ptr %q6_b, align 8
-  %su_b = load ptr, ptr %q7_b, align 8
-  %sv_b = load ptr, ptr %q8_b, align 8
-  %cw_b = lshr i32 %w, 1
-  %ch_b = lshr i32 %h, 1
-  %nc_b = mul i32 %cw_b, %ch_b
-  %nc64_b = zext i32 %nc_b to i64
-  %bsy = getelementptr inbounds i8, ptr %sy_b, i64 %ysz64
-  %bsu = getelementptr inbounds i8, ptr %su_b, i64 %nc64_b
-  %bsv = getelementptr inbounds i8, ptr %sv_b, i64 %nc64_b
-  call void @gst_copy_u8_plane(ptr %y_in, i32 %y_str, ptr %bsy, i32 %w, i32 %w, i32 %h)
-  call void @gst_copy_u8_plane(ptr %u_in, i32 %uv_str, ptr %bsu, i32 %cw_b, i32 %cw_b, i32 %ch_b)
-  call void @gst_copy_u8_plane(ptr %v_in, i32 %uv_str, ptr %bsv, i32 %cw_b, i32 %cw_b, i32 %ch_b)
-  store ptr %frame, ptr %p_pf_h, align 8
-  call void @gst_video_frame_unmap(ptr %vframe)
-  ret i32 0
-
-do_i0_with_la:
-  ; f0 is in b_src (pf_h) and f1 is in (y_in, u_in, v_in). Copy f1 Y into gold_y as lookahead, encode I0, then hold f1 in b_src!
-  %q6_la = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 6
-  %q7_la = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 7
-  %q8_la = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 8
-  %q9_la = getelementptr inbounds %IronAv2GstEncState, ptr %st, i32 0, i32 9
-  %sy_la = load ptr, ptr %q6_la, align 8
-  %su_la = load ptr, ptr %q7_la, align 8
-  %sv_la = load ptr, ptr %q8_la, align 8
-  %ry_la = load ptr, ptr %q9_la, align 8
-  %cw_la = lshr i32 %w, 1
-  %ch_la = lshr i32 %h, 1
-  %nc_la = mul i32 %cw_la, %ch_la
-  %nc64_la = zext i32 %nc_la to i64
-  %bsy_la = getelementptr inbounds i8, ptr %sy_la, i64 %ysz64
-  %bsu_la = getelementptr inbounds i8, ptr %su_la, i64 %nc64_la
-  %bsv_la = getelementptr inbounds i8, ptr %sv_la, i64 %nc64_la
-  %gy_la  = getelementptr inbounds i8, ptr %ry_la, i64 %ysz64
-  call void @gst_copy_u8_plane(ptr %y_in, i32 %y_str, ptr %gy_la, i32 %w, i32 %w, i32 %h)
-  %cap_la = add i64 %ysz64, 65536
-  %obuf_la = call ptr @gst_video_encoder_allocate_output_buffer(ptr %enc, i64 %cap_la)
-  %has_ola = icmp ne ptr %obuf_la, null
-  br i1 %has_ola, label %map_la, label %unmap_in
-map_la:
-  %mok_la = call i32 @gst_buffer_map(ptr %obuf_la, ptr %omap, i32 2)
-  %mok_lab = icmp ne i32 %mok_la, 0
-  br i1 %mok_lab, label %run_la, label %unmap_in
-run_la:
-  %pod_la = getelementptr inbounds %GstMapInfo, ptr %omap, i32 0, i32 3
-  %od_la = load ptr, ptr %pod_la, align 8
-  store i32 1, ptr @g_i0_has_la, align 4
-  %nb_la = call i64 @ironav2_gst_enc_encode_frame(ptr %st, ptr %bsy_la, ptr %bsu_la, ptr %bsv_la, i32 %w, i32 %cw_la, i32 %w, i32 %h, ptr %od_la, i64 %cap_la)
-  store i32 0, ptr @g_i0_has_la, align 4
-  call void @gst_buffer_unmap(ptr %obuf_la, ptr %omap)
-  %vnb_la = icmp sgt i64 %nb_la, 0
-  %sz_la = select i1 %vnb_la, i64 %nb_la, i64 0
-  call void @gst_buffer_set_size(ptr %obuf_la, i64 %sz_la)
-  %pob_f0 = getelementptr inbounds i8, ptr %pf_h, i64 64
-  store ptr %obuf_la, ptr %pob_f0, align 8
-  %_rf0 = call i32 @gst_video_encoder_finish_frame(ptr %enc, ptr %pf_h)
-  ; Now copy f1 into b_src and hold f1 in p_pf_h for P2+B1!
-  call void @gst_copy_u8_plane(ptr %y_in, i32 %y_str, ptr %bsy_la, i32 %w, i32 %w, i32 %h)
-  call void @gst_copy_u8_plane(ptr %u_in, i32 %uv_str, ptr %bsu_la, i32 %cw_la, i32 %cw_la, i32 %ch_la)
-  call void @gst_copy_u8_plane(ptr %v_in, i32 %uv_str, ptr %bsv_la, i32 %cw_la, i32 %cw_la, i32 %ch_la)
-  store ptr %frame, ptr %p_pf_h, align 8
-  call void @gst_video_frame_unmap(ptr %vframe)
-  ret i32 0
-
-do_superframe:
-  %omap_se = alloca %GstMapInfo, align 8
-  %cap_sf0 = shl i64 %ysz64, 1
-  %cap_sf = add i64 %cap_sf0, 131072
-  %obuf_sf = call ptr @gst_video_encoder_allocate_output_buffer(ptr %enc, i64 %cap_sf)
-  %obuf_se = call ptr @gst_video_encoder_allocate_output_buffer(ptr %enc, i64 12)
-  %ok_sf1 = icmp ne ptr %obuf_sf, null
-  %ok_sf2 = icmp ne ptr %obuf_se, null
-  %ok_sf = and i1 %ok_sf1, %ok_sf2
-  br i1 %ok_sf, label %map_sf, label %unmap_in
-
-map_sf:
-  %mok_sf = call i32 @gst_buffer_map(ptr %obuf_sf, ptr %omap, i32 2)
-  %mok_se = call i32 @gst_buffer_map(ptr %obuf_se, ptr %omap_se, i32 2)
-  %mok_sf_b = icmp ne i32 %mok_sf, 0
-  %mok_se_b = icmp ne i32 %mok_se, 0
-  %mok_both = and i1 %mok_sf_b, %mok_se_b
-  br i1 %mok_both, label %run_sf, label %unmap_in
-
-run_sf:
-  %p_sf_d = getelementptr inbounds %GstMapInfo, ptr %omap, i32 0, i32 3
-  %p_se_d = getelementptr inbounds %GstMapInfo, ptr %omap_se, i32 0, i32 3
-  %sf_d = load ptr, ptr %p_sf_d, align 8
-  %se_d = load ptr, ptr %p_se_d, align 8
-  %sf_bytes = call i64 @ironav2_gst_enc_encode_superframe(
-    ptr %st, ptr %y_in, ptr %u_in, ptr %v_in,
-    i32 %y_str, i32 %uv_str, i32 %w, i32 %h,
-    ptr %sf_d, i64 %cap_sf, ptr %se_d)
-  call void @gst_buffer_unmap(ptr %obuf_sf, ptr %omap)
-  call void @gst_buffer_unmap(ptr %obuf_se, ptr %omap_se)
-  %sf_v = icmp sgt i64 %sf_bytes, 0
-  %sf_sz = select i1 %sf_v, i64 %sf_bytes, i64 0
-  call void @gst_buffer_set_size(ptr %obuf_sf, i64 %sf_sz)
-  call void @gst_buffer_set_size(ptr %obuf_se, i64 12)
-  %p_ob_pf = getelementptr inbounds i8, ptr %pf_h, i64 64
-  store ptr %obuf_sf, ptr %p_ob_pf, align 8
-  store ptr null, ptr %p_pf_h, align 8
-  %p_ob_cur = getelementptr inbounds i8, ptr %frame, i64 64
-  store ptr %obuf_se, ptr %p_ob_cur, align 8
-  call void @gst_video_frame_unmap(ptr %vframe)
-  %_r1 = call i32 @gst_video_encoder_finish_frame(ptr %enc, ptr %pf_h)
-  %r2 = call i32 @gst_video_encoder_finish_frame(ptr %enc, ptr %frame)
-  ret i32 %r2
+  ; Emit 100% spec-compliant AVM v15.0.0 (AV2) OBU temporal units directly via single_enc (zero AV2I!)
+  br label %single_enc
 
 single_enc:
   %cap0 = add i64 %ysz64, 65536

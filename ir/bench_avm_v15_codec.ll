@@ -14,7 +14,7 @@ declare i32 @clock_gettime(i32, ptr)
 declare void @llvm.memcpy.p0.p0.i64(ptr noalias writeonly, ptr noalias readonly, i64, i1 immarg)
 
 declare i64 @avm_v15_encode_keyframe_obu(ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, i32, ptr, i64)
-declare i64 @avm_v15_encode_pframe_obu_2ref(ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, ptr, ptr, ptr, i32, i32, i32, i32, i32, ptr, i64, ptr, i32, ptr)
+declare i64 @avm_v15_encode_pframe_obu_2ref(ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, ptr, ptr, ptr, i32, i32, i32, i32, i32, ptr, i64, ptr, i32, ptr, i32, i32, i32)
 
 define internal i32 @av2_ref_score(i32 %tdist, i32 %qidx) {
 entry:
@@ -217,7 +217,7 @@ do_pf:
   %qp_c0 = select i1 %qp_lo, i32 16, i32 %qp_p1
   %qp_pf = select i1 %qp_hi, i32 250, i32 %qp_c0
   %rff_pf = select i1 %is_l2, i32 0, i32 255
-  %np = call i64 @avm_v15_encode_pframe_obu_2ref(ptr %sy, ptr %su, ptr %sv, ptr %ref_y, ptr %ref_u, ptr %ref_v, ptr null, ptr null, ptr null, i32 0, ptr %rec_y, ptr %rec_u, ptr %rec_v, i32 %w, i32 %h, i32 %qp_pf, i32 %oh, i32 %rff_pf, ptr %po, i64 %rem_cap, ptr %cdf_snap, i32 %has_pcdf, ptr %epool)
+  %np = call i64 @avm_v15_encode_pframe_obu_2ref(ptr %sy, ptr %su, ptr %sv, ptr %ref_y, ptr %ref_u, ptr %ref_v, ptr null, ptr null, ptr null, i32 0, ptr %rec_y, ptr %rec_u, ptr %rec_v, i32 %w, i32 %h, i32 %qp_pf, i32 %oh, i32 %rff_pf, ptr %po, i64 %rem_cap, ptr %cdf_snap, i32 %has_pcdf, ptr %epool, i32 1, i32 1, i32 0)
   %pcdf_after_p = select i1 %is_l2, i32 %has_pcdf, i32 1
   %gld_after_p  = select i1 %is_l2, i32 %has_gld,  i32 1
   %loh_after_p  = select i1 %is_l2, i32 %last_oh,  i32 %oh

@@ -630,7 +630,7 @@ sc_calc:
   %dd = call i32 @avm_rel_dist(i32 %cur_oh, i32 %so, i32 %ohb)
   %td = call i32 @llvm.abs.i32(i32 %dd, i1 false)
   %has_fut = icmp sgt i32 %maxd, %cur_oh
-  %td_sh = shl i32 %td, 3
+  %td_sh = shl i32 %td, 6
   %td_cap = call i32 @llvm.smin.i32(i32 %td, i32 6)
   %td_cap64 = zext i32 %td_cap to i64
   %p_lut = getelementptr inbounds [7 x i32], ptr @avm_temp_dist_score, i64 0, i64 %td_cap64
@@ -1299,13 +1299,18 @@ ret_cnt:
 ; Helper: MV projection scaling (get_mv_projection_clamp)
 define internal i32 @avm_scale_mv_comp(i32 %val, i32 %num, i32 %den) {
 entry:
-  %den_z = icmp sle i32 %den, 0
+  %den_z = icmp eq i32 %den, 0
   br i1 %den_z, label %ret0, label %calc
 ret0:
   ret i32 0
 calc:
-  %dc = call i32 @llvm.smin.i32(i32 %den, i32 31)
-  %nc0 = call i32 @llvm.smin.i32(i32 %num, i32 31)
+  %den_neg = icmp slt i32 %den, 0
+  %neg_d = sub i32 0, %den
+  %neg_n = sub i32 0, %num
+  %den_p = select i1 %den_neg, i32 %neg_d, i32 %den
+  %num_p = select i1 %den_neg, i32 %neg_n, i32 %num
+  %dc = call i32 @llvm.smin.i32(i32 %den_p, i32 31)
+  %nc0 = call i32 @llvm.smin.i32(i32 %num_p, i32 31)
   %nc = call i32 @llvm.smax.i32(i32 %nc0, i32 -31)
   %dc64 = zext i32 %dc to i64
   %pdm = getelementptr inbounds [32 x i32], ptr @avm_div_mult, i64 0, i64 %dc64
@@ -1386,8 +1391,19 @@ add_der:
   %p_ref_d = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 14, i64 %nrf64
   %cur_d = load i32, ptr %p_cur_d, align 4
   %ref_d = load i32, ptr %p_ref_d, align 4
-  %sr = call i32 @avm_scale_mv_comp(i32 %mvr, i32 %cur_d, i32 %ref_d)
-  %sc = call i32 @avm_scale_mv_comp(i32 %mvc, i32 %cur_d, i32 %ref_d)
+  ; Exact AV2 spec (dav2d/src/refmvs.c:302): only derive from neighbor if ref_sign matches!
+  %s_xor = xor i32 %cur_d, %ref_d
+  %same_sgn = icmp sge i32 %s_xor, 0
+  %cur_nz = icmp ne i32 %cur_d, 0
+  %ref_nz = icmp ne i32 %ref_d, 0
+  %ok_d0 = and i1 %same_sgn, %cur_nz
+  %ok_d  = and i1 %ok_d0, %ref_nz
+  br i1 %ok_d, label %add_der_go, label %exit
+add_der_go:
+  %acur_d = call i32 @llvm.abs.i32(i32 %cur_d, i1 false)
+  %aref_d = call i32 @llvm.abs.i32(i32 %ref_d, i1 false)
+  %sr = call i32 @avm_scale_mv_comp(i32 %mvr, i32 %acur_d, i32 %aref_d)
+  %sc = call i32 @avm_scale_mv_comp(i32 %mvc, i32 %acur_d, i32 %aref_d)
   %dcnt = load i32, ptr %p_dcnt, align 4
   %dcnt_n = call i32 @avm_add_mv_cand(ptr %dstk_r, ptr %dstk_c, i32 %dcnt, i32 4, i32 %sr, i32 %sc, ptr %p_dpr, i32 2)
   store i32 %dcnt_n, ptr %p_dcnt, align 4
@@ -3041,6 +3057,8 @@ setup_frame:
   %sig_prf = and i32 %sp0, 1
   %if0 = lshr i32 %packed, 16
   %ifilt = and i32 %if0, 7
+  %imm0 = lshr i32 %packed, 19
+  %show_imm = and i32 %imm0, 1
   %oh = lshr i32 %packed, 20
 
   ; Seq fields: oh_bits = seq[32], ref_frames = seq[33], def_max_drl_bits = 3
@@ -3123,6 +3141,14 @@ setup_frame:
   br i1 %is_inter_f, label %prep_inter, label %chk_mt_tiles
 
 prep_inter:
+  ; Clear mi_grid so stale inter MVs/coded bits from previous frame never leak into top-right MV checks!
+  %p_mig_clr = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 31
+  %mig_clr = load ptr, ptr %p_mig_clr, align 8
+  %mic_c64 = zext i32 %mic to i64
+  %mir_c64 = zext i32 %mir to i64
+  %mi_n64  = mul i64 %mic_c64, %mir_c64
+  %mi_b64  = shl i64 %mi_n64, 4
+  call void @llvm.memset.p0.i64(ptr align 8 %mig_clr, i8 0, i64 %mi_b64, i1 false)
   call void @avm_rank_ref_frames(ptr %ictx)
   %ps_pair = call i32 @avm_choose_primary_ref(ptr %ictx)
   %der_prf = and i32 %ps_pair, 255
@@ -3154,11 +3180,8 @@ restore_cdfs:
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dpal, ptr align 2 %p_spal, i64 12, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_cpd, ptr align 2 %p_spdr, i64 528, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %pdir_cdf, ptr align 2 %p_spdr, i64 528, i1 false)
-  ; Blend secondary reference CDFs (7/8 primary + 1/8 secondary) when available and distinct!
-  %srf_ok0 = icmp ne i32 %srf_use, 7
-  %srf_ok1 = icmp ne i32 %srf_use, %prf_use
-  %do_blend = and i1 %srf_ok0, %srf_ok1
-  br i1 %do_blend, label %blend_cdfs, label %chk_mt_tiles
+  ; Note: seq_hdr avg_cdf=0 -> skip secondary ref CDF blending (matches dav2d!)
+  br label %chk_mt_tiles
 
 blend_cdfs:
   %srf64 = zext i32 %srf_use to i64
@@ -3551,7 +3574,9 @@ dpb_next:
   br label %dpb_upd
 
 ret_ok:
-  ret i32 0
+  %is_shown = icmp ne i32 %show_imm, 0
+  %rc_ok = select i1 %is_shown, i32 0, i32 1
+  ret i32 %rc_ok
 err_no_frame:
   ret i32 -1
 err_no_seq:

@@ -197,7 +197,7 @@ entry:
 }
 
 define i64 @avm_v15_write_inter_hdr(ptr %out, i64 %cap, i32 %w, i32 %h,
-                                    i32 %base_q, i32 %order_hint, i32 %rff, i32 %use_prev_cdf) {
+                                    i32 %base_q, i32 %order_hint, i32 %rff, i32 %use_prev_cdf, i32 %show_frame) {
 entry:
   %bw = alloca %BitWriter, align 8
   call void @av2_bw_init(ptr %bw, ptr %out, i64 %cap)
@@ -207,9 +207,9 @@ entry:
   call void @av2_bw_write_uvlc(ptr %bw, i32 0)
   call void @av2_bw_write_uvlc(ptr %bw, i32 0)
 
-  ; OBU_REGULAR_FRAME: is_inter=1(1b), immediate_output=1(1b), frame_size_override=0(1b), order_hint(8b)
+  ; OBU_REGULAR_FRAME: is_inter=1(1b), immediate_output=show_frame(1b), frame_size_override=0(1b), order_hint(8b)
   call void @av2_bw_write_bit(ptr %bw, i32 1)
-  call void @av2_bw_write_bit(ptr %bw, i32 1)
+  call void @av2_bw_write_bit(ptr %bw, i32 %show_frame)
   call void @av2_bw_write_bit(ptr %bw, i32 0)
   %oh8 = and i32 %order_hint, 255
   %oh64 = zext i32 %oh8 to i64
@@ -920,6 +920,49 @@ me_done:
 ; 4. Exact AVM v15.0.0 Inter Block Encoder (16x16 leaf: SKIP / GLOBAL / NEAR / NEW)
 ; ============================================================================
 
+; RD-aware inter skip check: returns 1 if all-zero OR if coding 1-3 tiny lvl=1 coeffs costs more R than D
+define internal i32 @enc_rd_skip_y(ptr %q, i32 %n2, i32 %qstep) {
+entry:
+  br label %loop
+loop:
+  %i = phi i32 [ 0, %entry ], [ %in, %next ]
+  %nz = phi i32 [ 0, %entry ], [ %nzn, %next ]
+  %i64 = zext i32 %i to i64
+  %p = getelementptr inbounds i32, ptr %q, i64 %i64
+  %v = load i32, ptr %p, align 4
+  %is0 = icmp eq i32 %v, 0
+  br i1 %is0, label %next, label %chk_v
+chk_v:
+  %av = call i32 @llvm.abs.i32(i32 %v, i1 false)
+  %gt1 = icmp sgt i32 %av, 1
+  br i1 %gt1, label %ret0, label %inc_nz
+inc_nz:
+  %nz1 = add i32 %nz, 1
+  %gt3 = icmp sgt i32 %nz1, 3
+  br i1 %gt3, label %ret0, label %next
+next:
+  %nzn = phi i32 [ %nz, %loop ], [ %nz1, %inc_nz ]
+  %in = add i32 %i, 1
+  %c = icmp slt i32 %in, %n2
+  br i1 %c, label %loop, label %done
+done:
+  %is_z = icmp eq i32 %nzn, 0
+  br i1 %is_z, label %ret1, label %chk_rd
+chk_rd:
+  ; At qstep >= 1800 (q >= 134): skip if <= 2 single-level coeffs; at qstep >= 3200 (q >= 152): skip if <= 3
+  %lim0 = icmp sge i32 %qstep, 3200
+  %lim1 = icmp sge i32 %qstep, 1800
+  %max_sk0 = select i1 %lim1, i32 2, i32 0
+  %max_sk  = select i1 %lim0, i32 3, i32 %max_sk0
+  %do_sk = icmp sle i32 %nzn, %max_sk
+  %r_sk  = zext i1 %do_sk to i32
+  ret i32 %r_sk
+ret0:
+  ret i32 0
+ret1:
+  ret i32 1
+}
+
 define internal i32 @enc_is_all_zero(ptr %q, i32 %n2) {
 entry:
   br label %loop
@@ -1361,10 +1404,14 @@ me_picked:
   %cost_gm = add i32 %sad_gm, 0
   %cost_near0 = add i32 %sad_near, %pen_near
   %cost_near = select i1 %rmv_nz, i32 %cost_near0, i32 2147483647
-  %dr_new = sub i32 %me_r, %rmv_r
-  %dc_new = sub i32 %me_c, %rmv_c
-  %mr_z = icmp eq i32 %me_r, 0
-  %mc_z = icmp eq i32 %me_c, 0
+  %dr_new0 = sub i32 %me_r, %rmv_r
+  %dc_new0 = sub i32 %me_c, %rmv_c
+  %dr_new  = and i32 %dr_new0, -2
+  %dc_new  = and i32 %dc_new0, -2
+  %me_r_q  = add i32 %rmv_r, %dr_new
+  %me_c_q  = add i32 %rmv_c, %dc_new
+  %mr_z = icmp eq i32 %me_r_q, 0
+  %mc_z = icmp eq i32 %me_c_q, 0
   %is_zero_mv = and i1 %mr_z, %mc_z
   %dr_z = icmp eq i32 %dr_new, 0
   %dc_z = icmp eq i32 %dc_new, 0
@@ -1381,25 +1428,105 @@ me_picked:
   %new_beats = icmp slt i32 %cost_new, %best_c0
   %best_c1 = select i1 %new_beats, i32 %cost_new, i32 %best_c0
   %mode_l = select i1 %new_beats, i32 2, i32 %best_m0
-  %mv_r_l = select i1 %new_beats, i32 %me_r, i32 %best_r0
-  %mv_c_l = select i1 %new_beats, i32 %me_c, i32 %best_c0_mv
+  %mv_r_l = select i1 %new_beats, i32 %me_r_q, i32 %best_r0
+  %mv_c_l = select i1 %new_beats, i32 %me_c_q, i32 %best_c0_mv
 
-  ; Compare GOLDEN (0,0) against best LAST match (0 extra ME cost!)
+  ; Compare ALTREF/GOLDEN (with full 2-ref ME!) against best LAST match
   br i1 %has_gld, label %reg_chk_gld, label %reg_ref_done
 
 reg_chk_gld:
-  %sad_gld = call i32 @enc_sad_sq_raw(ptr %y_src, i32 %ys, ptr %gld_y, i32 %ys, i32 %fw, i32 %fh, i32 %bx, i32 %by, i32 0, i32 0, i32 %bw, i32 %sstep_l)
-  %gld_pen = shl i32 %bw, 1
-  %cost_gld = add i32 %sad_gld, %gld_pen
-  %pick_gld = icmp slt i32 %cost_gld, %best_c1
+  call void @avm_setup_ref_mv_list(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bw_mi, i32 %rf_gld, ptr %stk_r, ptr %stk_c)
+  %grmv_r = load i32, ptr %stk_r, align 4
+  %grmv_c = load i32, ptr %stk_c, align 4
+  %grmv_ri = ashr i32 %grmv_r, 3
+  %grmv_ci = ashr i32 %grmv_c, 3
+  %sad_g_gm = call i32 @enc_sad_sq_raw(ptr %y_src, i32 %ys, ptr %gld_y, i32 %ys, i32 %fw, i32 %fh, i32 %bx, i32 %by, i32 0, i32 0, i32 %bw, i32 %sstep_l)
+  %g_nz0 = icmp ne i32 %grmv_r, 0
+  %g_nz1 = icmp ne i32 %grmv_c, 0
+  %g_nz_raw = or i1 %g_nz0, %g_nz1
+  %g_rx0 = add i32 %bx, %grmv_ci
+  %g_ry0 = add i32 %by, %grmv_ri
+  %g_rx1 = add i32 %g_rx0, %bw
+  %g_ry1 = add i32 %g_ry0, %bw
+  %g_ib0 = icmp sge i32 %g_rx0, 0
+  %g_ib1 = icmp sge i32 %g_ry0, 0
+  %g_ib2 = icmp slt i32 %g_rx1, %fw
+  %g_ib3 = icmp slt i32 %g_ry1, %fh
+  %g_iba = and i1 %g_ib0, %g_ib1
+  %g_ibb = and i1 %g_ib2, %g_ib3
+  %g_ib  = and i1 %g_iba, %g_ibb
+  %g_nz  = and i1 %g_nz_raw, %g_ib
+  br i1 %g_nz, label %g_eval_nr, label %g_nr_z
+g_eval_nr:
+  %sad_g_nr0 = call i32 @enc_sad_sq_raw(ptr %y_src, i32 %ys, ptr %gld_y, i32 %ys, i32 %fw, i32 %fh, i32 %bx, i32 %by, i32 %grmv_ci, i32 %grmv_ri, i32 %bw, i32 %sstep_l)
+  br label %g_me_chk
+g_nr_z:
+  br label %g_me_chk
+g_me_chk:
+  %sad_g_nr = phi i32 [ %sad_g_nr0, %g_eval_nr ], [ %sad_g_gm, %g_nr_z ]
+  %sad_g_b0 = call i32 @llvm.smin.i32(i32 %sad_g_gm, i32 %sad_g_nr)
+  %g_bw2 = mul i32 %bw, %bw
+  %g_skt = shl i32 %g_bw2, 1
+  %g_skip_me = icmp sle i32 %sad_g_b0, %g_skt
+  br i1 %g_skip_me, label %g_me_early, label %g_me_full
+g_me_early:
+  %g_e_nr = icmp slt i32 %sad_g_nr, %sad_g_gm
+  %g_er_r = select i1 %g_e_nr, i32 %grmv_r, i32 0
+  %g_er_c = select i1 %g_e_nr, i32 %grmv_c, i32 0
+  br label %g_me_done
+g_me_full:
+  %sad_g_mef = call i32 @enc_me_search_sq(ptr %y_src, ptr %gld_y, i32 %ys, i32 %fw, i32 %fh, i32 %bx, i32 %by, i32 %grmv_r, i32 %grmv_c, i32 %bw, ptr %me_r_p, ptr %me_c_p)
+  %g_me_rf = load i32, ptr %me_r_p, align 4
+  %g_me_cf = load i32, ptr %me_c_p, align 4
+  br label %g_me_done
+g_me_done:
+  %g_me_r = phi i32 [ %g_er_r, %g_me_early ], [ %g_me_rf, %g_me_full ]
+  %g_me_c = phi i32 [ %g_er_c, %g_me_early ], [ %g_me_cf, %g_me_full ]
+  %sad_g_me = phi i32 [ %sad_g_b0, %g_me_early ], [ %sad_g_mef, %g_me_full ]
+  %cg_gm = add i32 %sad_g_gm, 0
+  %cg_nr0 = add i32 %sad_g_nr, %pen_near
+  %cg_nr = select i1 %g_nz, i32 %cg_nr0, i32 2147483647
+  %dr_g_new0 = sub i32 %g_me_r, %grmv_r
+  %dc_g_new0 = sub i32 %g_me_c, %grmv_c
+  %dr_g_new  = and i32 %dr_g_new0, -2
+  %dc_g_new  = and i32 %dc_g_new0, -2
+  %g_me_rq   = add i32 %grmv_r, %dr_g_new
+  %g_me_cq   = add i32 %grmv_c, %dc_g_new
+  %g_mrz = icmp eq i32 %g_me_rq, 0
+  %g_mcz = icmp eq i32 %g_me_cq, 0
+  %g_zmv = and i1 %g_mrz, %g_mcz
+  %g_drz = icmp eq i32 %dr_g_new, 0
+  %g_dcz = icmp eq i32 %dc_g_new, 0
+  %g_neq = and i1 %g_drz, %g_dcz
+  %g_nnw = or i1 %g_zmv, %g_neq
+  %cg_nw0 = add i32 %sad_g_me, %pen_new
+  %cg_nw = select i1 %g_nnw, i32 2147483647, i32 %cg_nw0
+  %g_nb_gm = icmp slt i32 %cg_nr, %cg_gm
+  %gb_c0 = select i1 %g_nb_gm, i32 %cg_nr, i32 %cg_gm
+  %gb_m0 = select i1 %g_nb_gm, i32 0, i32 1
+  %gb_r0 = select i1 %g_nb_gm, i32 %grmv_r, i32 0
+  %gb_c0m = select i1 %g_nb_gm, i32 %grmv_c, i32 0
+  %g_nw_b = icmp slt i32 %cg_nw, %gb_c0
+  %gb_c1 = select i1 %g_nw_b, i32 %cg_nw, i32 %gb_c0
+  %mode_g = select i1 %g_nw_b, i32 2, i32 %gb_m0
+  %mv_r_g = select i1 %g_nw_b, i32 %g_me_rq, i32 %gb_r0
+  %mv_c_g = select i1 %g_nw_b, i32 %g_me_cq, i32 %gb_c0m
+  %pick_gld = icmp slt i32 %gb_c1, %best_c1
   br label %reg_ref_done
 
 reg_ref_done:
-  %use_gld = phi i1 [ false, %me_picked ], [ %pick_gld, %reg_chk_gld ]
+  %use_gld = phi i1 [ false, %me_picked ], [ %pick_gld, %g_me_done ]
+  %mode_gf = phi i32 [ 1, %me_picked ], [ %mode_g, %g_me_done ]
+  %mvr_gf  = phi i32 [ 0, %me_picked ], [ %mv_r_g, %g_me_done ]
+  %mvc_gf  = phi i32 [ 0, %me_picked ], [ %mv_c_g, %g_me_done ]
+  %dr_gf   = phi i32 [ 0, %me_picked ], [ %dr_g_new, %g_me_done ]
+  %dc_gf   = phi i32 [ 0, %me_picked ], [ %dc_g_new, %g_me_done ]
   %ref_frame = select i1 %use_gld, i32 %rf_gld, i32 %rf_last
-  %mode = select i1 %use_gld, i32 1, i32 %mode_l
-  %mv_r = select i1 %use_gld, i32 0, i32 %mv_r_l
-  %mv_c = select i1 %use_gld, i32 0, i32 %mv_c_l
+  %mode = select i1 %use_gld, i32 %mode_gf, i32 %mode_l
+  %mv_r = select i1 %use_gld, i32 %mvr_gf, i32 %mv_r_l
+  %mv_c = select i1 %use_gld, i32 %mvc_gf, i32 %mv_c_l
+  %dr_use = select i1 %use_gld, i32 %dr_gf, i32 %dr_new
+  %dc_use = select i1 %use_gld, i32 %dc_gf, i32 %dc_new
   %use_ry = select i1 %use_gld, ptr %gld_y, ptr %ref_y
   %use_ru = select i1 %use_gld, ptr %gld_u, ptr %ref_u
   %use_rv = select i1 %use_gld, ptr %gld_v, ptr %ref_v
@@ -1421,7 +1548,7 @@ reg_ref_done:
   call void @enc_fwd_dct_quant_ex(ptr %pys, i32 %ys,  ptr %pred_y, i32 %bw,  i32 %bsl,   i32 %qstep, ptr %qy, i32 1)
   call void @enc_fwd_dct_quant_ex(ptr %pus, i32 %uvs, ptr %pred_u, i32 %cbw, i32 %c_bsl, i32 %qstep, ptr %qu, i32 1)
   call void @enc_fwd_dct_quant_ex(ptr %pvs, i32 %uvs, ptr %pred_v, i32 %cbw, i32 %c_bsl, i32 %qstep, ptr %qv, i32 1)
-  %zy = call i32 @enc_is_all_zero(ptr %qy, i32 %yn2)
+  %zy = call i32 @enc_rd_skip_y(ptr %qy, i32 %yn2, i32 %qstep)
   %zu = call i32 @enc_is_all_zero(ptr %qu, i32 %uvn2)
   %zv = call i32 @enc_is_all_zero(ptr %qv, i32 %uvn2)
   %zyu = and i32 %zy, %zu
@@ -1449,7 +1576,7 @@ wr_drl:
   br i1 %is_new_b, label %wr_mvd, label %copy_pred
 
 wr_mvd:
-  call void @avm_v15_write_shell_mvd(ptr %ictx, ptr %e, i32 5, i32 %upd, i32 %dr_new, i32 %dc_new)
+  call void @avm_v15_write_shell_mvd(ptr %ictx, ptr %e, i32 5, i32 %upd, i32 %dr_use, i32 %dc_use)
   br label %copy_pred
 
 copy_pred:
@@ -1880,7 +2007,8 @@ do_leaf:
   i32, i32,      ; 14..15: r0_mi, r1_mi
   ptr, i64, i64, ; 16..18: out_buf, out_cap, out_len
   ptr, ptr,      ; 19..20: cdf_in (read-only), cdf_out (tile 0 save if rff!=0)
-  ptr, ptr, ptr, i32 ; 21..24: gld_y, gld_u, gld_v, gld_is_r0
+  ptr, ptr, ptr, i32, ; 21..24: gld_y, gld_u, gld_v, gld_is_r0
+  i32, i32       ; 25..26: rdist0, rdist1
 }
 
 define internal ptr @enc_pf_tile_worker(ptr %arg) {
@@ -1910,6 +2038,8 @@ entry:
   %p22 = getelementptr inbounds %PfTileTask, ptr %arg, i32 0, i32 22
   %p23 = getelementptr inbounds %PfTileTask, ptr %arg, i32 0, i32 23
   %p24 = getelementptr inbounds %PfTileTask, ptr %arg, i32 0, i32 24
+  %p25 = getelementptr inbounds %PfTileTask, ptr %arg, i32 0, i32 25
+  %p26 = getelementptr inbounds %PfTileTask, ptr %arg, i32 0, i32 26
 
   %y_src  = load ptr, ptr %p0, align 8
   %u_src  = load ptr, ptr %p1, align 8
@@ -1935,6 +2065,8 @@ entry:
   %gld_u   = load ptr, ptr %p22, align 8
   %gld_v   = load ptr, ptr %p23, align 8
   %gld_r0  = load i32, ptr %p24, align 4
+  %rdist0  = load i32, ptr %p25, align 4
+  %rdist1  = load i32, ptr %p26, align 4
 
   %core = call ptr @malloc(i64 36864)
   %ictx = call ptr @malloc(i64 163840)
@@ -1981,6 +2113,10 @@ entry:
   %fi34 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 34
   %has_gw = icmp ne ptr %gld_y, null
   %ntot_w = select i1 %has_gw, i32 2, i32 1
+  %fi14_0 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 14, i64 0
+  %fi14_1 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 14, i64 1
+  store i32 %rdist0, ptr %fi14_0, align 4
+  store i32 %rdist1, ptr %fi14_1, align 4
   store i32 %ntot_w, ptr %fi15, align 4
   store i32 1,     ptr %fi16, align 4
   store i32 5,     ptr %fi17, align 4
@@ -2092,6 +2228,31 @@ free_w:
 ; Automatically uses 1xN parallel horizontal tiles (6-8 threads) when H >= 450!
 declare i32 @avm_v15_calc_uniform_tiles(i32, i32, i32, ptr)
 
+; Write TD + OBU_SEF (obu_type=12, show_existing_frame) for DPB slot_idx (0..7)
+define i64 @avm_v15_write_sef_obu(ptr %out_buf, i64 %out_cap, i32 %slot_idx) {
+entry:
+  %bw = alloca %BitWriter, align 8
+  %pay = alloca [4 x i8], align 4
+  %n_td = call i64 @avm_v15_write_td_obu(ptr %out_buf)
+  call void @av2_bw_init(ptr %bw, ptr %pay, i64 4)
+  ; mfh_id=0 (uvlc: 1b '1'), sh_id=0 (uvlc: 1b '1'), existing_frame_idx (3b), display_oh_eq=1 (1b '1')
+  call void @av2_bw_write_uvlc(ptr %bw, i32 0)
+  call void @av2_bw_write_uvlc(ptr %bw, i32 0)
+  %s3 = and i32 %slot_idx, 7
+  %s64 = zext i32 %s3 to i64
+  call void @av2_bw_write_bits(ptr %bw, i64 %s64, i32 3)
+  call void @av2_bw_write_bit(ptr %bw, i32 1)
+  ; AV2 trailing_one_bit before byte alignment (required by dav2d check_trailing_bits!)
+  call void @av2_bw_write_bit(ptr %bw, i32 1)
+  call void @av2_bw_byte_align(ptr %bw)
+  %plen = call i64 @av2_bw_bytes_written(ptr %bw)
+  %p_sef = getelementptr inbounds i8, ptr %out_buf, i64 %n_td
+  %rem = sub i64 %out_cap, %n_td
+  %n_sef = call i64 @avm_v15_wrap_obu(ptr %p_sef, i64 %rem, i32 12, ptr %pay, i64 %plen)
+  %tot = add i64 %n_td, %n_sef
+  ret i64 %tot
+}
+
 define i64 @avm_v15_encode_pframe_obu_2ref(
     ptr %y_src, ptr %u_src, ptr %v_src,
     ptr %ref_y, ptr %ref_u, ptr %ref_v,
@@ -2099,7 +2260,8 @@ define i64 @avm_v15_encode_pframe_obu_2ref(
     ptr %y_rec, ptr %u_rec, ptr %v_rec,
     i32 %w, i32 %h, i32 %base_q, i32 %order_hint, i32 %rff,
     ptr %out_buf, i64 %out_cap,
-    ptr %cdf_snap, i32 %use_prev_cdf, ptr %mt_pool) {
+    ptr %cdf_snap, i32 %use_prev_cdf, ptr %mt_pool,
+    i32 %show_frame, i32 %rdist0, i32 %rdist1) {
 entry:
   %cdf_next = alloca [18432 x i8], align 8
   %wp3 = add i32 %w, 3
@@ -2116,7 +2278,7 @@ entry:
   %n_td = call i64 @avm_v15_write_td_obu(ptr %out_buf)
   %pf_cap = sub i64 %out_cap, %n_td
   %pf_tmp = call ptr @malloc(i64 %pf_cap)
-  %hdr_len = call i64 @avm_v15_write_inter_hdr(ptr %pf_tmp, i64 %pf_cap, i32 %w, i32 %h, i32 %base_q, i32 %order_hint, i32 %rff, i32 %use_prev_cdf)
+  %hdr_len = call i64 @avm_v15_write_inter_hdr(ptr %pf_tmp, i64 %pf_cap, i32 %w, i32 %h, i32 %base_q, i32 %order_hint, i32 %rff, i32 %use_prev_cdf, i32 %show_frame)
 
   %h63 = add i32 %h, 63
   %sb_rows = lshr i32 %h63, 6
@@ -2203,6 +2365,10 @@ init_l:
   store ptr %gld_v, ptr %f23, align 8
   %f24 = getelementptr inbounds %PfTileTask, ptr %tk, i32 0, i32 24
   store i32 %gld_is_r0, ptr %f24, align 4
+  %f25 = getelementptr inbounds %PfTileTask, ptr %tk, i32 0, i32 25
+  %f26 = getelementptr inbounds %PfTileTask, ptr %tk, i32 0, i32 26
+  store i32 %rdist0, ptr %f25, align 4
+  store i32 %rdist1, ptr %f26, align 4
 
   %is_w = icmp sgt i32 %ti, 0
   br i1 %is_w, label %spawn_w, label %init_next
@@ -2332,7 +2498,8 @@ entry:
       ptr null, ptr null, ptr null, i32 0,
       ptr %y_rec, ptr %u_rec, ptr %v_rec,
       i32 %w, i32 %h, i32 %base_q, i32 %order_hint, i32 %rff,
-      ptr %out_buf, i64 %out_cap, ptr %cdf_snap, i32 %use_prev_cdf, ptr null)
+      ptr %out_buf, i64 %out_cap, ptr %cdf_snap, i32 %use_prev_cdf, ptr null,
+      i32 1, i32 1, i32 0)
   ret i64 %r
 }
 

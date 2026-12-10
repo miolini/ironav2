@@ -19,7 +19,9 @@
   i32, i32, i32, i32, i32, i32, i32, i32, i32,
   ptr, ptr, ptr,
   [6 x i16], i32, [4096 x i8], i32, i32,
-  i32, i32, i32, i32, [12 x i16]
+  i32, i32, i32, i32, [12 x i16],
+  i32, [18 x i16], [6 x i16], [12 x i16], [72 x i16], [1024 x i8], [64 x i8], i32,
+  i32, [18 x i16], [33 x i16], i32
 }
 
 declare i32 @pthread_create(ptr, ptr, ptr, ptr)
@@ -44,7 +46,8 @@ declare i32 @pthread_join(ptr, ptr)
   [30 x i16], [12 x i16], [45 x i16], i32,
   [18 x i16], [36 x i16], [8 x [282 x i8]],
   i32, i32, [8 x [7 x i32]], [8 x i32], [8 x ptr], ptr, i32, i32,
-  i32, [18 x i16], [18 x i16], [8 x [72 x i8]]
+  i32, [18 x i16], [18 x i16], [8 x [72 x i8]],
+  [8 x [344 x i8]]
 }
 
 @enc_mfmv_ictx = internal global ptr null, align 8
@@ -161,6 +164,8 @@ declare void @enc_write_bt_split(ptr, ptr, ptr, i32, i32, i32, i32, i32, i32, i3
 
 ; Core & Inter decoder helpers (exact shared logic!)
 declare void @avm_v15_core_ctx_init(ptr, i32, i32, i32, i32, ptr, ptr, ptr)
+declare void @avm_v15_set_cfl(ptr, i32)
+declare void @avm_v15_set_red_txtp(ptr, i32)
 declare void @avm_v15_set_part_ctx(ptr, i32, i32, i32)
 declare void @avm_v15_mark_coded_and_dc(ptr, i32, i32, i32, i32)
 declare void @avm_v15_clear_txb_ent(ptr, i32, i32, i32, i32)
@@ -3075,7 +3080,7 @@ entry:
   %rdist1  = load i32, ptr %p26, align 4
   %rmode_w = load i32, ptr %p27, align 4
 
-  %core = call ptr @malloc(i64 36864)
+  %core = call ptr @malloc(i64 65536)
   %ictx = call ptr @malloc(i64 262144)
   ; Only zero the 2560-byte active prefix (skips 136KB unused DPB CDF history!)
   call void @llvm.memset.p0.i64(ptr align 8 %ictx, i8 0, i64 2560, i1 false)
@@ -3088,6 +3093,8 @@ entry:
   %msac = alloca %AvmMsacEnc, align 8
 
   call void @avm_v15_core_ctx_init(ptr %core, i32 %base_q, i32 1, i32 %w, i32 %h, ptr %y_rec, ptr %u_rec, ptr %v_rec)
+  call void @avm_v15_set_cfl(ptr %core, i32 1)
+  call void @avm_v15_set_red_txtp(ptr %core, i32 2)
   %f37 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 37
   %f47 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 47
   %f49 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 49
@@ -3212,6 +3219,15 @@ load_cdf:
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_lc0, ptr align 2 %ci_c0, i64 174, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_lc1, ptr align 2 %ci_c1, i64 108, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_lc2, ptr align 2 %ci_c2, i64 72, i1 false)
+  %ci_c3 = getelementptr inbounds i8, ptr %cdf_in, i64 17864
+  %ci_c4 = getelementptr inbounds i8, ptr %cdf_in, i64 17888
+  %ci_c5 = getelementptr inbounds i8, ptr %cdf_in, i64 18104
+  %p_lc3 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 55, i64 0
+  %p_lc4 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 57, i64 0
+  %p_lc5 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 65, i64 0
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_lc3, ptr align 2 %ci_c3, i64 24,  i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_lc4, ptr align 2 %ci_c4, i64 216, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_lc5, ptr align 2 %ci_c5, i64 102, i1 false)
   br label %start_enc
 
 start_enc:
@@ -3230,6 +3246,8 @@ sbr_init:
   call void @llvm.memset.p0.i64(ptr align 1 %plp, i8 0, i64 64, i1 false)
   call void @llvm.memset.p0.i64(ptr align 1 %ply, i8 0, i64 64, i1 false)
   call void @llvm.memset.p0.i64(ptr align 1 %ple, i8 0, i64 192, i1 false)
+  %plcf_p = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 62
+  call void @llvm.memset.p0.i64(ptr align 1 %plcf_p, i8 0, i64 64, i1 false)
   br label %sbc_l
 
 sbc_l:
@@ -3282,6 +3300,15 @@ save_cdf:
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %co_c0, ptr align 2 %p_sc0, i64 174, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %co_c1, ptr align 2 %p_sc1, i64 108, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %co_c2, ptr align 2 %p_sc2, i64 72, i1 false)
+  %co_c3 = getelementptr inbounds i8, ptr %cdf_out, i64 17864
+  %co_c4 = getelementptr inbounds i8, ptr %cdf_out, i64 17888
+  %co_c5 = getelementptr inbounds i8, ptr %cdf_out, i64 18104
+  %p_sc3 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 55, i64 0
+  %p_sc4 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 57, i64 0
+  %p_sc5 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 65, i64 0
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %co_c3, ptr align 2 %p_sc3, i64 24,  i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %co_c4, ptr align 2 %p_sc4, i64 216, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %co_c5, ptr align 2 %p_sc5, i64 102, i1 false)
   br label %free_w
 
 free_w:
@@ -3510,7 +3537,7 @@ concat_init:
   %do_cm  = and i1 %rff_cm, %sn_cm
   br i1 %do_cm, label %commit_cdf, label %concat_go
 commit_cdf:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %cdf_snap, ptr align 2 %cdf_next, i64 17864, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %cdf_snap, ptr align 2 %cdf_next, i64 18208, i1 false)
   br label %concat_go
 concat_go:
   %nt_m1 = sub i32 %n_tiles, 1

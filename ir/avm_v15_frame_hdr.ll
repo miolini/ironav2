@@ -624,9 +624,12 @@ r_fg_ext:
   %rfmv_sh  = shl i32 %seq_rfmv, 8
   %rrfmv_sh = shl i32 %seq_rrfmv, 9
   %mdrl_sh  = shl i32 %seq_mdrl, 12
+  %i8_32    = trunc i64 %_i8 to i32
+  %i8_sh    = shl i32 %i8_32, 16
   %imv_pk0  = or i32 %seq_imv, %rfmv_sh
   %imv_pk1  = or i32 %imv_pk0, %rrfmv_sh
-  %imv_pk   = or i32 %imv_pk1, %mdrl_sh
+  %imv_pk2  = or i32 %imv_pk1, %mdrl_sh
+  %imv_pk   = or i32 %imv_pk2, %i8_sh
   store i32 %imv_pk, ptr %p16, align 4
   store i32 %tcq, ptr %p17, align 4
   %p18 = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 18

@@ -119,7 +119,7 @@ entry:
   %has_ci = icmp ne ptr %cdf_in, null
   br i1 %has_ci, label %cp_ci, label %enc_go
 cp_ci:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %cdf_tmp, ptr align 8 %cdf_in, i64 17864, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %cdf_tmp, ptr align 8 %cdf_in, i64 18208, i1 false)
   br label %enc_go
 enc_go:
   %ob_cur = load i64, ptr %p_ob, align 8
@@ -136,7 +136,7 @@ enc_go:
   %has_co = icmp ne ptr %cdf_out, null
   br i1 %has_co, label %cp_co, label %after_co
 cp_co:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %cdf_out, ptr align 8 %cdf_tmp, i64 17864, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %cdf_out, ptr align 8 %cdf_tmp, i64 18208, i1 false)
   br label %after_co
 after_co:
 

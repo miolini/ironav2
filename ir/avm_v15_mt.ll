@@ -1608,8 +1608,8 @@ entry:
   %frm_sz = add i64 %y_sz, %uv2_sz
   %uv_w = trunc i64 %uv_w64 to i32
 
-  %ictx = call ptr @malloc(i64 200000)
-  %core = call ptr @malloc(i64 32768)
+  %ictx = call ptr @malloc(i64 262144)
+  %core = call ptr @malloc(i64 65536)
   %mir_g = add i64 %h64, 3
   %mir_g2 = lshr i64 %mir_g, 2
   %mic_g = add i64 %w64, 3

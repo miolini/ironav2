@@ -2212,3 +2212,21 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - **Verification**:
     - `make verify && make test`: **100% PASS** (82 `.ll`, 11 `.mlir`, all 37 native tests including `test_avm_v15_suite: 8/8 == dav2d`).
     - 60-frame `1920×1080` `street_60f.yuv`: `q=169` (`551,779 B`, `Y=37.50 dB`, `avg 38.99 dB`, `min 37.79 dB`, `Dec = 338.7 fps`, **100% Triple Bit-Exact MD5 `3d3453a5c8bf7954056ae969312247a8`** == `dav2d --strict 1`); `q=168` (`563,661 B`, bitrate-matched to SVT-AV1 `563,397 B`, **`Y=37.62 dB`**, `avg 39.11 dB`, **`min 37.88 dB`**, `BitExactDiff=0`).
+
+### M202 — Normative AV2 `CfL` (Explicit + Implicit) + `ADST`/`FlipADST` 4-Way Parseval RDO + Keyframe Deblocking with Per-SB `delta_q` Blending (`Enc 113.6 fps`, `Dec 381.2 fps`, `KF 40.31 dB`, 100% Triple Bit-Exact vs `dav2d --strict 1`)
+- **Date**: 2026-12-10
+- **Status**: Complete
+- **Files**: `ir/avm_v15_cdf_core.ll`, `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_recon_txfm.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`, `ir/avm_v15_mt.ll`, `ir/avm_v15_enc.ll`, `ir/avm_v15_enc_inter.ll`, `ir/bench_avm_v15_codec.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Normative AV2 Chroma-from-Luma (`CfL`, Explicit + Implicit `CFL_PRED`, `cfl=1`, `cfl_ds_filter_index=0 UNIFORM`)**:
+    - Added exact AVM v15.0.0 CDF tables (`@avm_cdf_cfl`, `@avm_cdf_cfl_type`, `@avm_cdf_cfl_sign`, `@avm_cdf_cfl_alpha`), `@avm_div_recip[129]`, `@avm_fast_div32_dc`, `@avm_derive_alpha`, `@avm_v15_cfl_pred_8bit`, and closed-form optimal `[-8..+8]` encoder alpha solver `@avm_v15_cfl_solve_alpha_8bit`.
+    - Packed 8-bit `intra_tools` into `seq[16]` bits `16..23`, extended `%AvmCoreCtx` (`56..63`), reconstructed luma prior to chroma mode decision in `@enc_intra_leaf`, and wired exact CfL MSAC syntax & DPB CDF persistence across encoder and decoder.
+  - **Normative AV2 Intra `ADST` / `FlipADST` (`reduced_txtp_set = 0/1/2`)**:
+    - Added exact transposed 1D ADST/FlipADST 4/8/16 `i32` matrices (`@avm_v15_iadst_mat4/8/16`, `@avm_v15_iflipadst_mat4/8/16`), `@avm_cdf_txtp_ext_reduced`, `@avm_cdf_txtp_ext`, general SIMD `@avm_v15_itx1d_gen` + `@avm_v15_itx2d_add_8bit` (fast-pathing `(0,0)` to `@avm_v15_idct2d_add_8bit`), and exact forward `@avm_v15_ftx2d_c64` (`4×4: 4,4`, `8×8: 4,5`, `16×16: 5,5`).
+    - Wired `reduced_txtp_set = 0` on keyframes with zero-IDCT Parseval RDO 4-way transform selection (`{DCT_DCT, ADST_ADST, ADST_DCT, DCT_ADST}`) on `8×8` & `16×16` intra blocks (`eob >= 2`), saving `-770 B` on `street` KF while increasing KF Y-PSNR.
+  - **Normative Keyframe Deblocking & Per-SB `delta_q` Deblock Threshold Blending**:
+    - Added `@lpf_dq_edge_thr` in `ir/avm_v15_recon_txfm.ll` implementing exact AV2 SB-boundary threshold blending (`(cur && prev) ? (cur + prev + 1) >> 1 : cur | prev`, matching `dav2d/src/deblock_tmpl.c:356-359`) via per-MI `q_grid` stored in the unused `[mir*mic*12 .. mir*mic*16)` slice of `mi_grid` (zero ABI changes, zero overhead when uniform QP).
+    - Enabled Keyframe deblocking (`dby0=1, dby1=1, dbu=1, dbv=1`, `dq=0,0,0,0`) in `@avm_v15_write_kf_hdr` and `@avm_v15_encode_keyframe_obu`, and unified BT keyframe decoding onto `@avm_v15_decode_bt_partition_inter(..., is_inter=0)` so single-tile and multi-tile decoders populate both `mi_grid` and `q_grid`.
+  - **Verification**:
+    - `make verify && make test`: **100% PASS** across all 82 `.ll` modules, 11 `.mlir` modules, and all **37/37 native tests** (`test_avm_v15_enc` `ReconDiff=0`, `test_avm_v15_gop` `DecDiff=0` on all 4 frames, `test_avm_v15_suite: 8/8 == dav2d`).
+    - 60-frame `1920×1080` `street_60f.yuv` (`q=168`, `1×8` tiles): **`563,060 B`** (`-1,063 B` vs M202a) | **`Enc = 113.6 fps`** | **`Dec = 381.2 fps`** | **`KF avg PSNR = 40.31 dB` (`Y=38.87, U=47.73, V=46.38`)** | **`60f Y=37.62 dB, avg=39.11 dB, min=37.90 dB`** | `BitExactDiff = 0`, official `dav2d --strict 1` `exit 0` with **100% Triple Bit-Exact MD5 (`2674d35c4a5572181767bd7a3133a246`)**.

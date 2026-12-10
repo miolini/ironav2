@@ -41,7 +41,76 @@ declare i32 @pthread_join(ptr, ptr)
   [4 x ptr], i32,
   [264 x i16], [8 x [528 x i8]],
   [30 x i16], [12 x i16], [45 x i16], i32,
-  [18 x i16], [36 x i16], [8 x [282 x i8]]
+  [18 x i16], [36 x i16], [8 x [282 x i8]],
+  i32, i32, [8 x [7 x i32]], [8 x i32], [8 x ptr], ptr, i32, i32
+}
+
+@enc_mfmv_ictx = internal global ptr null, align 8
+@enc_mfmv_use  = internal global i32 0, align 4
+
+declare void @avm_v15_dec_set_tmv_buf(ptr, ptr, i64)
+declare void @avm_v15_mfmv_project_frame(ptr)
+declare void @avm_v15_mfmv_save_frame(ptr, i32, i32)
+declare void @avm_rank_ref_frames(ptr)
+
+define void @avm_v15_enc_set_tmv_buf(ptr %buf, i64 %slot_bytes) {
+entry:
+  %is_null = icmp eq ptr %buf, null
+  br i1 %is_null, label %clr, label %set_on
+clr:
+  store ptr null, ptr @enc_mfmv_ictx, align 8
+  store i32 0, ptr @enc_mfmv_use, align 4
+  ret void
+set_on:
+  %cur = load ptr, ptr @enc_mfmv_ictx, align 8
+  %has = icmp ne ptr %cur, null
+  br i1 %has, label %have_c, label %alloc_c
+alloc_c:
+  %nc = call ptr @malloc(i64 262144)
+  call void @llvm.memset.p0.i64(ptr align 8 %nc, i8 0, i64 262144, i1 false)
+  store ptr %nc, ptr @enc_mfmv_ictx, align 8
+  br label %have_c
+have_c:
+  %ctx = phi ptr [ %cur, %set_on ], [ %nc, %alloc_c ]
+  call void @avm_v15_dec_set_tmv_buf(ptr %ctx, ptr %buf, i64 %slot_bytes)
+  ret void
+}
+
+define void @avm_v15_enc_mfmv_kf(i32 %kf_oh, i32 %w, i32 %h) {
+entry:
+  %ctx = load ptr, ptr @enc_mfmv_ictx, align 8
+  %has = icmp ne ptr %ctx, null
+  br i1 %has, label %go, label %ret_now
+ret_now:
+  ret void
+go:
+  %wp7 = add i32 %w, 7
+  %iw8 = lshr i32 %wp7, 3
+  %hp7 = add i32 %h, 7
+  %ih8 = lshr i32 %hp7, 3
+  %p20 = getelementptr inbounds %AvmInterCtx, ptr %ctx, i32 0, i32 20
+  %p29 = getelementptr inbounds %AvmInterCtx, ptr %ctx, i32 0, i32 29
+  %p65 = getelementptr inbounds %AvmInterCtx, ptr %ctx, i32 0, i32 65
+  %p66 = getelementptr inbounds %AvmInterCtx, ptr %ctx, i32 0, i32 66
+  store i32 8, ptr %p20, align 4
+  store i32 8, ptr %p29, align 4
+  store i32 %iw8, ptr %p65, align 4
+  store i32 %ih8, ptr %p66, align 4
+  br label %lp
+lp:
+  %i = phi i32 [ 0, %go ], [ %in, %lp ]
+  %i64 = zext i32 %i to i64
+  %po = getelementptr inbounds %AvmInterCtx, ptr %ctx, i32 0, i32 10, i64 %i64
+  %pv = getelementptr inbounds %AvmInterCtx, ptr %ctx, i32 0, i32 12, i64 %i64
+  %pf = getelementptr inbounds %AvmInterCtx, ptr %ctx, i32 0, i32 38, i64 %i64
+  %pr = getelementptr inbounds %AvmInterCtx, ptr %ctx, i32 0, i32 62, i64 %i64
+  store i32 %kf_oh, ptr %po, align 4
+  store i32 1,      ptr %pv, align 4
+  store i32 0,      ptr %pf, align 4
+  store i32 0,      ptr %pr, align 4
+  %in = add i32 %i, 1
+  %c  = icmp slt i32 %in, 8
+  br i1 %c, label %lp, label %ret_now
 }
 
 declare i32 @avm_calc_comp_ctx(ptr, i1, i32, i1, i32)
@@ -475,6 +544,10 @@ w_rff:
   %rff8 = and i32 %rff, 255
   %rff64 = zext i32 %rff8 to i64
   call void @av2_bw_write_bits(ptr %bw, i64 %rff64, i32 8)
+
+  ; use_ref_frame_mvs (1b, since seqhdr.ref_frame_mvs=1, sbsz=64x64 -> no sample_step bit)
+  %em_u = load i32, ptr @enc_mfmv_use, align 4
+  call void @av2_bw_write_bit(ptr %bw, i32 %em_u)
 
   ; allow_ibc=0(1b)
   call void @av2_bw_write_bit(ptr %bw, i32 0)
@@ -2904,7 +2977,7 @@ entry:
   %rmode_w = load i32, ptr %p27, align 4
 
   %core = call ptr @malloc(i64 36864)
-  %ictx = call ptr @malloc(i64 163840)
+  %ictx = call ptr @malloc(i64 262144)
   ; Only zero the 2560-byte active prefix (skips 136KB unused DPB CDF history!)
   call void @llvm.memset.p0.i64(ptr align 8 %ictx, i8 0, i64 2560, i1 false)
   %wp3 = add i32 %w, 3
@@ -2978,6 +3051,39 @@ entry:
   store ptr %y_rec, ptr %fi32, align 8
   store ptr %u_rec, ptr %fi33, align 8
   store ptr %v_rec, ptr %fi34, align 8
+  ; Attach read-only MFMV projection from @enc_mfmv_ictx if active
+  %em_ctx_w = load ptr, ptr @enc_mfmv_ictx, align 8
+  %em_has_w = icmp ne ptr %em_ctx_w, null
+  br i1 %em_has_w, label %copy_mfmv_w, label %no_mfmv_w
+no_mfmv_w:
+  %em_z59 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 59
+  %em_z64 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 64
+  store i32 0, ptr %em_z59, align 4
+  store ptr null, ptr %em_z64, align 8
+  br label %after_mfmv_w
+copy_mfmv_w:
+  %em_s59 = getelementptr inbounds %AvmInterCtx, ptr %em_ctx_w, i32 0, i32 59
+  %em_s60 = getelementptr inbounds %AvmInterCtx, ptr %em_ctx_w, i32 0, i32 60
+  %em_s64 = getelementptr inbounds %AvmInterCtx, ptr %em_ctx_w, i32 0, i32 64
+  %em_s65 = getelementptr inbounds %AvmInterCtx, ptr %em_ctx_w, i32 0, i32 65
+  %em_s66 = getelementptr inbounds %AvmInterCtx, ptr %em_ctx_w, i32 0, i32 66
+  %em_v59 = load i32, ptr %em_s59, align 4
+  %em_v60 = load i32, ptr %em_s60, align 4
+  %em_v64 = load ptr, ptr %em_s64, align 8
+  %em_v65 = load i32, ptr %em_s65, align 4
+  %em_v66 = load i32, ptr %em_s66, align 4
+  %em_d59 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 59
+  %em_d60 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 60
+  %em_d64 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 64
+  %em_d65 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 65
+  %em_d66 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 66
+  store i32 %em_v59, ptr %em_d59, align 4
+  store i32 %em_v60, ptr %em_d60, align 4
+  store ptr %em_v64, ptr %em_d64, align 8
+  store i32 %em_v65, ptr %em_d65, align 4
+  store i32 %em_v66, ptr %em_d66, align 4
+  br label %after_mfmv_w
+after_mfmv_w:
 
   ; Inherit cross-frame CDFs from previous anchor P-frame if cdf_in != null!
   %has_ci = icmp ne ptr %cdf_in, null
@@ -3138,6 +3244,35 @@ entry:
   %allow_cp = or i1 %rff_z_rm, %fc_on
   %en_comp  = and i1 %has_g_rm, %allow_cp
   %ref_mode = zext i1 %en_comp to i32
+  ; Run MFMV temporal projection on @enc_mfmv_ictx before writing header & spawning tile workers
+  %em_ctx0 = load ptr, ptr @enc_mfmv_ictx, align 8
+  %em_on0  = icmp ne ptr %em_ctx0, null
+  br i1 %em_on0, label %enc_mfmv_pre, label %enc_mfmv_off
+enc_mfmv_off:
+  store i32 0, ptr @enc_mfmv_use, align 4
+  br label %enc_mfmv_rdy
+enc_mfmv_pre:
+  %em_p19 = getelementptr inbounds %AvmInterCtx, ptr %em_ctx0, i32 0, i32 19
+  %em_p22 = getelementptr inbounds %AvmInterCtx, ptr %em_ctx0, i32 0, i32 22
+  %em_p23 = getelementptr inbounds %AvmInterCtx, ptr %em_ctx0, i32 0, i32 23
+  %em_p24 = getelementptr inbounds %AvmInterCtx, ptr %em_ctx0, i32 0, i32 24
+  %em_p25 = getelementptr inbounds %AvmInterCtx, ptr %em_ctx0, i32 0, i32 25
+  store i32 %order_hint, ptr %em_p19, align 4
+  store i32 %w,          ptr %em_p22, align 4
+  store i32 %h,          ptr %em_p23, align 4
+  store i32 %mir,        ptr %em_p24, align 4
+  store i32 %mic,        ptr %em_p25, align 4
+  call void @avm_rank_ref_frames(ptr %em_ctx0)
+  %em_p15 = getelementptr inbounds %AvmInterCtx, ptr %em_ctx0, i32 0, i32 15
+  %em_nr  = load i32, ptr %em_p15, align 4
+  %em_ge2 = icmp sge i32 %em_nr, 2
+  %em_uf  = zext i1 %em_ge2 to i32
+  store i32 %em_uf, ptr @enc_mfmv_use, align 4
+  %em_p59 = getelementptr inbounds %AvmInterCtx, ptr %em_ctx0, i32 0, i32 59
+  store i32 %em_uf, ptr %em_p59, align 4
+  call void @avm_v15_mfmv_project_frame(ptr %em_ctx0)
+  br label %enc_mfmv_rdy
+enc_mfmv_rdy:
   %hdr_len = call i64 @avm_v15_write_inter_hdr(ptr %pf_tmp, i64 %pf_cap, i32 %w, i32 %h, i32 %base_q, i32 %order_hint, i32 %rff, i32 %use_prev_cdf, i32 %show_frame, i32 %ref_mode)
 
   %h63 = add i32 %h, 63
@@ -3155,7 +3290,7 @@ entry:
   br label %init_l
 
 init_l:
-  %ti = phi i32 [ 0, %entry ], [ %tin, %init_next ]
+  %ti = phi i32 [ 0, %enc_mfmv_rdy ], [ %tin, %init_next ]
   %ti64 = zext i32 %ti to i64
   %tk = getelementptr inbounds [8 x %PfTileTask], ptr %tasks, i64 0, i64 %ti64
   %p_sb0 = getelementptr inbounds [17 x i32], ptr %starts_sb, i64 0, i64 %ti64
@@ -3364,6 +3499,37 @@ cd_done:
   %p_pf = getelementptr inbounds i8, ptr %out_buf, i64 %n_td
   %n_pf = call i64 @avm_v15_wrap_obu(ptr %p_pf, i64 %pf_cap, i32 7, ptr %pf_tmp, i64 %pos_n)
   call void @free(ptr %pf_tmp)
+  ; Save current inter frame's 8x8 temporal MV field + DPB metadata into @enc_mfmv_ictx
+  %em_ctx1 = load ptr, ptr @enc_mfmv_ictx, align 8
+  %em_on1  = icmp ne ptr %em_ctx1, null
+  %em_rnz  = icmp ne i32 %rff, 0
+  %em_sv   = and i1 %em_on1, %em_rnz
+  br i1 %em_sv, label %enc_mfmv_post, label %enc_mfmv_free
+enc_mfmv_post:
+  %em_p31 = getelementptr inbounds %AvmInterCtx, ptr %em_ctx1, i32 0, i32 31
+  store ptr %mig, ptr %em_p31, align 8
+  call void @avm_v15_mfmv_save_frame(ptr %em_ctx1, i32 %rff, i32 1)
+  br label %em_dpb_l
+em_dpb_l:
+  %esi = phi i32 [ 0, %enc_mfmv_post ], [ %esin, %em_dpb_n ]
+  %esb = lshr i32 %rff, %esi
+  %esa = and i32 %esb, 1
+  %esh = icmp ne i32 %esa, 0
+  br i1 %esh, label %em_dpb_st, label %em_dpb_n
+em_dpb_st:
+  %esi64 = zext i32 %esi to i64
+  %epo = getelementptr inbounds %AvmInterCtx, ptr %em_ctx1, i32 0, i32 10, i64 %esi64
+  %epv = getelementptr inbounds %AvmInterCtx, ptr %em_ctx1, i32 0, i32 12, i64 %esi64
+  %epf = getelementptr inbounds %AvmInterCtx, ptr %em_ctx1, i32 0, i32 38, i64 %esi64
+  store i32 %order_hint, ptr %epo, align 4
+  store i32 1,           ptr %epv, align 4
+  store i32 1,           ptr %epf, align 4
+  br label %em_dpb_n
+em_dpb_n:
+  %esin = add i32 %esi, 1
+  %esc  = icmp slt i32 %esin, 8
+  br i1 %esc, label %em_dpb_l, label %enc_mfmv_free
+enc_mfmv_free:
   call void @free(ptr %mig)
   %total = add i64 %n_td, %n_pf
   ret i64 %total

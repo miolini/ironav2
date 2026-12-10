@@ -327,6 +327,7 @@ r_rrfmv:
   %_rrfmv = call i32 @av2_br_read_bit(ptr %br)
   br label %r_ohb
 r_ohb:
+  %rrfmv_v = phi i32 [ 0, %r_mc ], [ %_rrfmv, %r_rrfmv ]
   %ohb64 = call i64 @av2_br_read_bits(ptr %br, i32 4)
   %ohb32 = trunc i64 %ohb64 to i32
   %oh_nb = add i32 %ohb32, 1
@@ -419,6 +420,8 @@ r_tx_grp:
   %seq_oh_nb = phi i32 [ 0, %r_bawp_r ], [ %oh_nb, %r_imv_chk ], [ %oh_nb, %r_imv ], [ %oh_nb, %r_imv_f ]
   %seq_sct = phi i32 [ 2, %r_bawp_r ], [ %sct_val, %r_imv_chk ], [ %sct_val, %r_imv ], [ %sct_val, %r_imv_f ]
   %seq_imv = phi i32 [ 2, %r_bawp_r ], [ 0, %r_imv_chk ], [ 2, %r_imv ], [ %_imvf, %r_imv_f ]
+  %seq_rfmv  = phi i32 [ 0, %r_bawp_r ], [ %rfmv, %r_imv_chk ], [ %rfmv, %r_imv ], [ %rfmv, %r_imv_f ]
+  %seq_rrfmv = phi i32 [ 0, %r_bawp_r ], [ %rrfmv_v, %r_imv_chk ], [ %rrfmv_v, %r_imv ], [ %rrfmv_v, %r_imv_f ]
   %seq_rf  = phi i32 [ 2, %r_bawp_r ], [ %rf_full, %r_imv_chk ], [ %rf_full, %r_imv ], [ %rf_full, %r_imv_f ]
   %seq_nsrc = phi i32 [ 0, %r_bawp_r ], [ %nsrc32, %r_imv_chk ], [ %nsrc32, %r_imv ], [ %nsrc32, %r_imv_f ]
   ; Exact read_sequence_transform_quant_entropy_group_tool_flags (decodeframe.c:6297)
@@ -612,7 +615,11 @@ r_fg_ext:
   store i32 %asp_log2, ptr %p14, align 4
   store i32 %seq_sct, ptr %p15, align 4
   %p16 = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 16
-  store i32 %seq_imv, ptr %p16, align 4
+  %rfmv_sh  = shl i32 %seq_rfmv, 8
+  %rrfmv_sh = shl i32 %seq_rrfmv, 9
+  %imv_pk0  = or i32 %seq_imv, %rfmv_sh
+  %imv_pk   = or i32 %imv_pk0, %rrfmv_sh
+  store i32 %imv_pk, ptr %p16, align 4
   store i32 %tcq, ptr %p17, align 4
   %p18 = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 18
   store i32 %reuse_tile, ptr %p18, align 4
@@ -669,7 +676,10 @@ entry:
   %mw   = load i32, ptr %p_mw, align 4
   %mh   = load i32, ptr %p_mh, align 4
   %sct  = load i32, ptr %p_sct, align 4
-  %simv = load i32, ptr %p_imv, align 4
+  %simv_raw = load i32, ptr %p_imv, align 4
+  %simv     = and i32 %simv_raw, 3
+  %s_rfmv0  = lshr i32 %simv_raw, 8
+  %s_rfmv   = and i32 %s_rfmv0, 1
   %stcq = load i32, ptr %p_tcq, align 4
   %scdf = load i32, ptr %p_cdef, align 4
   %cskp = load i32, ptr %p_cskp, align 4
@@ -726,16 +736,21 @@ r_rff:
   %prf_v = phi i32 [ 7, %r_inter_hdr ], [ %prf32, %r_prf3 ]
   %rff64 = call i64 @av2_br_read_bits(ptr %br, i32 %s_rf)
   %rff32 = trunc i64 %rff64 to i32
+  %has_seq_rfmv = icmp ne i32 %s_rfmv, 0
+  br i1 %has_seq_rfmv, label %r_use_rfmv, label %r_sct_chk
+r_use_rfmv:
+  %urfmv_b = call i32 @av2_br_read_bit(ptr %br)
   br label %r_sct_chk
 
 r_sct_chk:
-  %is_inter_fin = phi i1 [ false, %entry ], [ %is_inter_fh, %r_inter_hdr_chk ], [ true, %r_rff ]
-  %imm_fin = phi i32 [ 1, %entry ], [ %_imm, %r_inter_hdr_chk ], [ %_imm, %r_rff ]
-  %oh_fin  = phi i32 [ 0, %entry ], [ %fh_oh, %r_inter_hdr_chk ], [ %fh_oh, %r_rff ]
-  %sig_prf_fin = phi i32 [ 0, %entry ], [ 0, %r_inter_hdr_chk ], [ %sig_prf, %r_rff ]
-  %prf_fin = phi i32 [ 7, %entry ], [ 7, %r_inter_hdr_chk ], [ %prf_v, %r_rff ]
-  %cfc_fin = phi i32 [ 0, %entry ], [ 0, %r_inter_hdr_chk ], [ %cfc_i, %r_rff ]
-  %rff_fin = phi i32 [ 255, %entry ], [ 255, %r_inter_hdr_chk ], [ %rff32, %r_rff ]
+  %is_inter_fin = phi i1 [ false, %entry ], [ %is_inter_fh, %r_inter_hdr_chk ], [ true, %r_rff ], [ true, %r_use_rfmv ]
+  %imm_fin = phi i32 [ 1, %entry ], [ %_imm, %r_inter_hdr_chk ], [ %_imm, %r_rff ], [ %_imm, %r_use_rfmv ]
+  %oh_fin  = phi i32 [ 0, %entry ], [ %fh_oh, %r_inter_hdr_chk ], [ %fh_oh, %r_rff ], [ %fh_oh, %r_use_rfmv ]
+  %sig_prf_fin = phi i32 [ 0, %entry ], [ 0, %r_inter_hdr_chk ], [ %sig_prf, %r_rff ], [ %sig_prf, %r_use_rfmv ]
+  %prf_fin = phi i32 [ 7, %entry ], [ 7, %r_inter_hdr_chk ], [ %prf_v, %r_rff ], [ %prf_v, %r_use_rfmv ]
+  %cfc_fin = phi i32 [ 0, %entry ], [ 0, %r_inter_hdr_chk ], [ %cfc_i, %r_rff ], [ %cfc_i, %r_use_rfmv ]
+  %rff_fin = phi i32 [ 255, %entry ], [ 255, %r_inter_hdr_chk ], [ %rff32, %r_rff ], [ %rff32, %r_use_rfmv ]
+  %urfmv_fin = phi i32 [ 0, %entry ], [ 0, %r_inter_hdr_chk ], [ 0, %r_rff ], [ %urfmv_b, %r_use_rfmv ]
   ; 2. screen_content_tools & intrabc
   %sct_adp = icmp eq i32 %sct, 2
   br i1 %sct_adp, label %r_sct, label %sct_done
@@ -1200,7 +1215,9 @@ post_th_pos:
   store i32 %dqy1, ptr %f22, align 4
   store i32 %cdef_en_f, ptr %f23, align 4
   store i32 %cdef_damp_f, ptr %f24, align 4
-  store i32 %cdef_nstr_f, ptr %f25, align 4
+  %urfmv_sh = shl i32 %urfmv_fin, 24
+  %f25_pk   = or i32 %cdef_nstr_f, %urfmv_sh
+  store i32 %f25_pk, ptr %f25, align 4
   store i32 %rst_ty_f, ptr %f26, align 4
   store i32 %rst_tu_f, ptr %f27, align 4
   store i32 %rst_tv_f, ptr %f28, align 4

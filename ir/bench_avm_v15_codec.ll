@@ -26,6 +26,9 @@ declare i64 @avm_v15_encode_pframe_obu_2ref(ptr, ptr, ptr, ptr, ptr, ptr, ptr, p
 declare i64 @avm_v15_write_sef_obu(ptr, i64, i32)
 declare void @avm_v15_dec_init(ptr, ptr, ptr, ptr, i64, i64)
 declare void @avm_v15_dec_set_mt_pool(ptr, ptr)
+declare void @avm_v15_dec_set_tmv_buf(ptr, ptr, i64)
+declare void @avm_v15_enc_set_tmv_buf(ptr, i64)
+declare void @avm_v15_enc_mfmv_kf(i32, i32, i32)
 declare ptr @avm_mt_pool_create(i32)
 declare void @avm_mt_pool_destroy(ptr)
 declare i32 @avm_v15_dec_frame(ptr, ptr, i64, ptr, ptr, ptr, i32, i32, ptr, ptr)
@@ -263,6 +266,8 @@ parse_args:
   %q_l5  = call i32 @clamp_q(i32 %q_l50)
 
   ; 1. ENCODE PASS (timed)
+  %etmv_b = call ptr @malloc(i64 4718592)
+  call void @avm_v15_enc_set_tmv_buf(ptr %etmv_b, i64 524288)
   %t_enc0 = call double @now_sec()
 
   ; Encode Keyframe F0 -> slot 0 (s0_buf)
@@ -271,6 +276,7 @@ parse_args:
   %ru0 = getelementptr inbounds i8, ptr %rec_all, i64 %y_sz
   %rv0 = getelementptr inbounds i8, ptr %ru0, i64 %uv_sz
   %nk0 = call i64 @avm_v15_encode_keyframe_obu(ptr %in_buf, ptr %su0, ptr %sv0, ptr %rec_all, ptr %ru0, ptr %rv0, i32 %w, i32 %h, i32 %q_kf, ptr %obu_all, i64 %obu_cap_tot)
+  call void @avm_v15_enc_mfmv_kf(i32 0, i32 %w, i32 %h)
   store i64 0,    ptr %obu_offs, align 8
   store i64 %nk0, ptr %obu_lens, align 8
   store i64 %nk0, ptr %p_ob, align 8
@@ -494,7 +500,7 @@ enc_done:
   %_co = call i32 @fclose(ptr %fo)
 
   ; 2. DECODE PASS (timed)
-  %ictx = call ptr @malloc(i64 163840)
+  %ictx = call ptr @malloc(i64 262144)
   %core = call ptr @malloc(i64 36864)
   %wp3  = add i32 %w, 3
   %mic  = ashr i32 %wp3, 2
@@ -507,6 +513,8 @@ enc_done:
   %dpb_f = mul i64 %f_sz, 14
   %dpb   = call ptr @malloc(i64 %dpb_f)
   call void @avm_v15_dec_init(ptr %ictx, ptr %core, ptr %mig, ptr %dpb, i64 %y_sz, i64 %uv_sz)
+  %dtmv_b = call ptr @malloc(i64 4718592)
+  call void @avm_v15_dec_set_tmv_buf(ptr %ictx, ptr %dtmv_b, i64 524288)
   %dpool = call ptr @avm_mt_pool_create(i32 8)
   call void @avm_v15_dec_set_mt_pool(ptr %ictx, ptr %dpool)
 

@@ -20,10 +20,8 @@ declare i64 @avm_v15_encode_keyframe_obu(
     i32, i32, i32,
     ptr, i64)
 
-declare i32 @avm_v15_decode_keyframe_bt(
-    ptr, ptr, i64,
-    ptr, ptr, ptr,
-    ptr, ptr)
+declare void @avm_v15_dec_init(ptr, ptr, ptr, ptr, i64, i64)
+declare i32 @avm_v15_dec_frame(ptr, ptr, i64, ptr, ptr, ptr, i32, i32, ptr, ptr)
 
 @.str_obu = private unnamed_addr constant [25 x i8] c"/tmp/ironav2_avm_kf.obu\00\00"
 @.str_rec = private unnamed_addr constant [29 x i8] c"/tmp/ironav2_avm_kf_rec.yuv\00\00"
@@ -130,10 +128,15 @@ do_enc:
   %nr3 = call i64 @fwrite(ptr %rec_v, i64 1, i64 %uv_sz, ptr %f_rec)
   %clr = call i32 @fclose(ptr %f_rec)
 
-  ; Decode with IronAV2 AVM v15.0.0 BT decoder
-  %rc = call i32 @avm_v15_decode_keyframe_bt(
-      ptr %ctx, ptr %obu, i64 %obu_len,
+  ; Decode with IronAV2 unified AVM v15.0.0 decoder (@avm_v15_dec_frame, includes CDEF)
+  %ictx  = call ptr @malloc(i64 262144)
+  %mig   = call ptr @malloc(i64 16384)
+  %dpb   = call ptr @malloc(i64 262144)
+  call void @avm_v15_dec_init(ptr %ictx, ptr %ctx, ptr %mig, ptr %dpb, i64 16384, i64 4096)
+  %rc = call i32 @avm_v15_dec_frame(
+      ptr %ictx, ptr %obu, i64 %obu_len,
       ptr %dec_y, ptr %dec_u, ptr %dec_v,
+      i32 128, i32 64,
       ptr %dw_p, ptr %dh_p)
   %dw = load i32, ptr %dw_p, align 4
   %dh = load i32, ptr %dh_p, align 4

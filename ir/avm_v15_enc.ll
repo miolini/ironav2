@@ -563,8 +563,8 @@ entry:
   call void @av2_bw_write_bits(ptr %bw, i64 0, i32 8)
 
   ; inter_tools (!red):
-  ; mm0..3=0(4b), masked_comp=0(1b), ref_frame_mvs=0(1b), oh_bits-1=7(4b -> 8b)
-  call void @av2_bw_write_bits(ptr %bw, i64 0, i32 6)
+  ; mm0..3=0(4b), masked_comp=0(1b), ref_frame_mvs=1(1b), reduced_ref_frame_mvs_mode=1(1b), oh_bits-1=7(4b -> 8b)
+  call void @av2_bw_write_bits(ptr %bw, i64 3, i32 7)
   call void @av2_bw_write_bits(ptr %bw, i64 7, i32 4)
   ; enable_refmvbank=0(1b), drl_reorder_disable=1(1b), expl_ref_map=0(1b), exp_dpb=0(1b -> 8 refs)
   call void @av2_bw_write_bits(ptr %bw, i64 4, i32 4)

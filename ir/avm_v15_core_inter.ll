@@ -82,7 +82,7 @@
   [4 x ptr], i32,
   [264 x i16], [8 x [528 x i8]],
   [30 x i16], [12 x i16], [45 x i16], i32,
-  [18 x i16], [36 x i16]
+  [18 x i16], [36 x i16], [8 x [282 x i8]]
 }
 
 ; External default inter CDF tables (ir/avm_v15_cdf_core.ll)
@@ -3813,6 +3813,12 @@ restore_cdfs:
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dpal, ptr align 2 %p_spal, i64 12, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_cpd, ptr align 2 %p_spdr, i64 528, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %pdir_cdf, ptr align 2 %p_spdr, i64 528, i1 false)
+  %p_scp0 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 58, i64 %psl64, i64 0
+  %p_scp1 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 58, i64 %psl64, i64 174
+  %p_dcp0 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 52, i64 0
+  %p_dcp1 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 56, i64 0
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dcp0, ptr align 2 %p_scp0, i64 174, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dcp1, ptr align 2 %p_scp1, i64 108, i1 false)
   ; Note: seq_hdr avg_cdf=0 -> skip secondary ref CDF blending (matches dav2d!)
   br label %chk_mt_tiles
 
@@ -4200,6 +4206,12 @@ dpb_cp:
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dct, ptr align 2 %p_sctx, i64 144, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dcpal, ptr align 2 %p_scpal, i64 12, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dcpdr, ptr align 2 %p_cpd, i64 528, i1 false)
+  %p_dccp0 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 58, i64 %ds64, i64 0
+  %p_dccp1 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 58, i64 %ds64, i64 174
+  %p_sccp0 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 52, i64 0
+  %p_sccp1 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 56, i64 0
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dccp0, ptr align 2 %p_sccp0, i64 174, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dccp1, ptr align 2 %p_sccp1, i64 108, i1 false)
   br label %dpb_next
 
 dpb_next:

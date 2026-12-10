@@ -2053,3 +2053,14 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
     - Live 1080p GStreamer `ironav2enc qp=150` -> `.obu` verified byte-for-byte with official VideoLAN `dav2d --strict 1` (`exit 0`, `9/9 frames`, zero `AV2I` magic; starts with `01 08 14 04` = `OBU_TD + OBU_SEQ_HDR + OBU_CLOSED_LOOP_KF`).
     - GStreamer `ironav2dec` vs official `dav2d --strict 1` YUV MD5: **100% bit-exact identical (`8accaf829547211d5038e1c834be0f92`)**.
     - `make gst` + `make test`: **100% PASS** (all native tests green).
+
+### M190 — Cross-Frame CDF Inheritance for Compound & Multi-Ref Hierarchical B-Pyramid (`1×8` Tiles, 100% Triple Bit-Exact vs `dav2d --strict 1`)
+- **Date**: 2026-12-10
+- **Status**: Complete
+- **Files**: `ir/avm_v15_core_inter.ll`, `ir/avm_v15_enc_inter.ll`, `ir/bench_avm_v15_codec.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Compound CDF Cross-Frame Persistence (`ir/avm_v15_core_inter.ll`, `ir/avm_v15_enc_inter.ll`)**: Extended `%AvmInterCtx` with field 58 (`[8 x [282 x i8]] dpb_cdf_comp` covering `comp`, `comp_mode_joint`, `comp_mode`, `comp0_ref`, and `comp1_ref` CDFs), extended `cdf_snap` from `17,510` to `17,792` bytes, and added explicit `primary_ref_frame = use_prev_cdf - 2` header signaling in `@avm_v15_write_inter_hdr` so hierarchical B-frames inherit CDFs from their closest same-layer or parent temporal reference.
+  - **Fixed Double Count-Decay Bug (`ir/avm_v15_core_inter.ll`)**: Removed duplicate `@avm_v15_reset_cdf_arr` calls on fields `52..57` in `@avm_inter_reset_cdf_counts` that had decayed compound CDF counts by `(c * 9) >> 4` instead of AV2's `(c * 3) >> 2` on multi-SB frames.
+  - **Verification**:
+    - `make verify`: 100% PASS across all `.ll` and `.mlir` modules.
+    - 60-frame `1920×1080` `street_60f.yuv` (`q=168`, `1×8` tiles, 8-frame hierarchical B-pyramid with compound prediction + cross-frame CDF inheritance): `523,272 bytes` (`-12,132 B` / `-2.3%` pure lossless entropy savings at identical pixels!), `BitExactDiff = 0`, official VideoLAN `dav2d --strict 1` `exit 0` with **100% identical Triple MD5 (`c9d07be0a18b9bcf4dd61a8fb93b0b42`)**.

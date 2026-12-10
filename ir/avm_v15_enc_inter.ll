@@ -41,7 +41,7 @@ declare i32 @pthread_join(ptr, ptr)
   [4 x ptr], i32,
   [264 x i16], [8 x [528 x i8]],
   [30 x i16], [12 x i16], [45 x i16], i32,
-  [18 x i16], [36 x i16]
+  [18 x i16], [36 x i16], [8 x [282 x i8]]
 }
 
 declare i32 @avm_calc_comp_ctx(ptr, i1, i32, i1, i32)
@@ -313,18 +313,23 @@ entry:
   %oh64 = zext i32 %oh8 to i64
   call void @av2_bw_write_bits(ptr %bw, i64 %oh64, i32 8)
 
-  ; When use_prev_cdf != 0: signal_primary_ref_frame=0(1b), cross_frame_context=0(1b) -> auto-derives INTER primary ref!
-  ; When use_prev_cdf == 0: signal_primary_ref_frame=1(1b), cross_frame_context=0(1b), primary_ref_frame=7(3b -> NONE)
-  %upc_b = icmp ne i32 %use_prev_cdf, 0
-  br i1 %upc_b, label %w_prf_auto, label %w_prf_none
+  ; When use_prev_cdf == 0: signal_primary_ref_frame=1, cfc=0, primary_ref_frame=7 (NONE)
+  ; When use_prev_cdf == 1: signal_primary_ref_frame=0, cfc=0 (auto-derive INTER primary ref)
+  ; When use_prev_cdf >= 2: signal_primary_ref_frame=1, cfc=0, primary_ref_frame=(use_prev_cdf - 2)
+  %upc_is1 = icmp eq i32 %use_prev_cdf, 1
+  br i1 %upc_is1, label %w_prf_auto, label %w_prf_expl
 w_prf_auto:
   call void @av2_bw_write_bit(ptr %bw, i32 0)
   call void @av2_bw_write_bit(ptr %bw, i32 0)
   br label %w_rff
-w_prf_none:
+w_prf_expl:
+  %upc_ge2 = icmp sge i32 %use_prev_cdf, 2
+  %prf_m2  = sub i32 %use_prev_cdf, 2
+  %prf_v   = select i1 %upc_ge2, i32 %prf_m2, i32 7
+  %prf_64  = zext i32 %prf_v to i64
   call void @av2_bw_write_bit(ptr %bw, i32 1)
   call void @av2_bw_write_bit(ptr %bw, i32 0)
-  call void @av2_bw_write_bits(ptr %bw, i64 7, i32 3)
+  call void @av2_bw_write_bits(ptr %bw, i64 %prf_64, i32 3)
   br label %w_rff
 w_rff:
 
@@ -2547,6 +2552,12 @@ load_cdf:
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_et, ptr align 2 %ci_t, i64 144, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_pl, ptr align 2 %ci_p, i64 12, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %pdir_cdf, ptr align 2 %ci_d, i64 528, i1 false)
+  %ci_c0 = getelementptr inbounds i8, ptr %cdf_in, i64 17510
+  %ci_c1 = getelementptr inbounds i8, ptr %cdf_in, i64 17684
+  %p_lc0 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 52, i64 0
+  %p_lc1 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 56, i64 0
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_lc0, ptr align 2 %ci_c0, i64 174, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_lc1, ptr align 2 %ci_c1, i64 108, i1 false)
   br label %start_enc
 
 start_enc:
@@ -2608,6 +2619,12 @@ save_cdf:
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %co_t, ptr align 2 %p_eto, i64 144, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %co_p, ptr align 2 %p_plo, i64 12, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %co_d, ptr align 2 %pdir_cdf, i64 528, i1 false)
+  %co_c0 = getelementptr inbounds i8, ptr %cdf_out, i64 17510
+  %co_c1 = getelementptr inbounds i8, ptr %cdf_out, i64 17684
+  %p_sc0 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 52, i64 0
+  %p_sc1 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 56, i64 0
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %co_c0, ptr align 2 %p_sc0, i64 174, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %co_c1, ptr align 2 %p_sc1, i64 108, i1 false)
   br label %free_w
 
 free_w:
@@ -2807,7 +2824,7 @@ concat_init:
   %do_cm  = and i1 %rff_cm, %sn_cm
   br i1 %do_cm, label %commit_cdf, label %concat_go
 commit_cdf:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %cdf_snap, ptr align 2 %cdf_next, i64 17510, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %cdf_snap, ptr align 2 %cdf_next, i64 17792, i1 false)
   br label %concat_go
 concat_go:
   %nt_m1 = sub i32 %n_tiles, 1

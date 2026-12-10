@@ -136,6 +136,7 @@ declare void @av2_fdct4x4(ptr, ptr)
 declare void @av2_fdct8x8(ptr, ptr)
 declare void @av2_fdct16x16(ptr, ptr)
 declare void @av2_fdct32x32(ptr, ptr)
+declare void @av2_fdct32x32_24(ptr, ptr)
 
 define internal i32 @enc_min(i32 %a, i32 %b) alwaysinline {
 entry:
@@ -1763,7 +1764,8 @@ d16:
   call void @av2_fdct16x16(ptr %res, ptr %coef)
   br label %q_loop_init
 d32:
-  call void @av2_fdct32x32(ptr %res, ptr %coef)
+  call void @llvm.memset.p0.i64(ptr align 16 %coef, i8 0, i64 4096, i1 false)
+  call void @av2_fdct32x32_24(ptr %res, ptr %coef)
   br label %q_loop_init
 
 q_loop_init:

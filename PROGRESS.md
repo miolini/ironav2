@@ -2064,3 +2064,15 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - **Verification**:
     - `make verify`: 100% PASS across all `.ll` and `.mlir` modules.
     - 60-frame `1920×1080` `street_60f.yuv` (`q=168`, `1×8` tiles, 8-frame hierarchical B-pyramid with compound prediction + cross-frame CDF inheritance): `523,272 bytes` (`-12,132 B` / `-2.3%` pure lossless entropy savings at identical pixels!), `BitExactDiff = 0`, official VideoLAN `dav2d --strict 1` `exit 0` with **100% identical Triple MD5 (`c9d07be0a18b9bcf4dd61a8fb93b0b42`)**.
+
+### M191 — Tier 1b: Joint Compound `NEWMV_NEWMV`/`NEWMV_NEARMV`, 16-Frame Hierarchical B-Pyramid (`GOP16`), 2D Coarse-Grid ME, `24×24` `32×32` DCT & `16×16->8×8` Inter Split (`125.4 fps` 1080p Encode, 100% Triple Bit-Exact vs `dav2d --strict 1`)
+- **Date**: 2026-12-10
+- **Status**: Complete
+- **Files**: `ir/avm_v15_core_inter.ll`, `ir/avm_v15_enc_inter.ll`, `ir/avm_v15_enc.ll`, `ir/bench_avm_v15_codec.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Joint Compound `NEWMV_NEWMV` (`cm=4`) & `NEWMV_NEARMV` (`cm=2`) (`ir/avm_v15_core_inter.ll`, `ir/avm_v15_enc_inter.ll`)**: Implemented exact AV2 joint compound spatial MV stack (`@avm_setup_comp_ref_mv_list` with `add_candidate_c2s` cross-ref single-ref combination matching `dav2d/src/refmvs.c:351-417`), split shell MVD into `_mag` + `_signs` so `NEWMV_NEWMV` encodes/decodes `(mvd0_mag, mvd1_mag, mvd0_signs, mvd1_signs)` with 1 DRL matching `dav2d/src/decode.c:2879,2941-2991`, and set exact `NEWMV0_MODE_MASK` / `NEWMV1_MODE_MASK` flags (`3072` / `7168`).
+  - **16-Frame 5-Layer Hierarchical B-Pyramid (`ir/bench_avm_v15_codec.ll`)**: Upgraded to 5-slot ping-pong `GOP16` (`KF -> L1[16] -> L2[8] -> L3[4,12] -> L4[2,6,10,14] -> L5[odd]`) with `n_refs = 1..5`, per-slot cross-frame CDF inheritance, and anchor-focused QP schedule (`KF:-72, L1:-64, L2:-40, L3:-20, L4:-4, L5:+18`).
+  - **2D Coarse-Grid ME + `24×24` `32×32` DCT + `16×16->8×8` Split (`ir/avm_v15_enc_inter.ll`, `ir/avm_v15_enc.ll`)**: Replaced top-down `step=32` diamond (which fell into local minima on moving objects) with a `7×5` 2D coarse grid (`dx in [-24..+24], dy in [-16..+16]`, step 8) + 8-direction `4->2->1` fine refinement (slashing moving-car block MSE by 8.3× from `126.4 -> 15.3`), upgraded `d32` to MLIR `@av2_fdct32x32_24` (2.25× more frequency resolution), and added `qstep`-adaptive `32×32->16×16` and anchor `16×16->8×8` inter splits.
+  - **Verification**:
+    - `make verify`: 100% PASS across all `.ll` and `.mlir` modules.
+    - 60-frame `1920×1080` `street_60f.yuv` (`q=172`, `1×8` tiles): `560,955 B` | **`Enc = 125.4 fps`** (`4.1×` faster than `SVT-AV1 --preset 8` at `30.5 fps`!) | **`Dec = 302.3 fps`** | **`Y-PSNR = 35.79 dB` (`37.34 dB` avg, `max 42.21 dB`), `SSIM = 0.9672`** | `BitExactDiff = 0`, official `dav2d --strict 1` `exit 0` with **100% Triple Bit-Exact MD5 (`a70e5fbf73e07d6ef7f749119adf846b`)**.

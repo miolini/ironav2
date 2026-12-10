@@ -245,24 +245,27 @@ parse_args:
   %cdf_s1   = call ptr @malloc(i64 18432)
   %cdf_s2   = call ptr @malloc(i64 18432)
   %cdf_s3   = call ptr @malloc(i64 18432)
+  %cdf_s4   = call ptr @malloc(i64 18432)
   %cdf_tmp  = call ptr @malloc(i64 18432)
 
-  ; Crisp Permanent-GOLDEN QP pyramid: KF(-55), L1(-20), L2(-8), L3(+2), L4(+12)
-  %q_kf0 = sub i32 %qp, 65
+  ; 16-frame Hierarchical B-Pyramid QP schedule: KF(-72), L1(-64), L2(-40), L3(-20), L4(-4), L5(+18)
+  %q_kf0 = sub i32 %qp, 72
   %q_kf  = call i32 @clamp_q(i32 %q_kf0)
-  %q_l10 = sub i32 %qp, 42
+  %q_l10 = sub i32 %qp, 64
   %q_l1  = call i32 @clamp_q(i32 %q_l10)
-  %q_l20 = sub i32 %qp, 22
+  %q_l20 = sub i32 %qp, 40
   %q_l2  = call i32 @clamp_q(i32 %q_l20)
-  %q_l30 = sub i32 %qp, 4
+  %q_l30 = sub i32 %qp, 20
   %q_l3  = call i32 @clamp_q(i32 %q_l30)
-  %q_l40 = add i32 %qp, 16
+  %q_l40 = sub i32 %qp, 4
   %q_l4  = call i32 @clamp_q(i32 %q_l40)
+  %q_l50 = add i32 %qp, 18
+  %q_l5  = call i32 @clamp_q(i32 %q_l50)
 
   ; 1. ENCODE PASS (timed)
   %t_enc0 = call double @now_sec()
 
-  ; Encode Keyframe F0 -> slot 0 (s0_buf, PERMANENT GOLDEN!)
+  ; Encode Keyframe F0 -> slot 0 (s0_buf)
   %su0 = getelementptr inbounds i8, ptr %in_buf, i64 %y_sz
   %sv0 = getelementptr inbounds i8, ptr %su0, i64 %uv_sz
   %ru0 = getelementptr inbounds i8, ptr %rec_all, i64 %y_sz
@@ -278,17 +281,15 @@ parse_args:
 chunk_loop:
   %s = phi i32 [ 0, %parse_args ], [ %s_next, %chunk_next ]
   %c = phi i32 [ 0, %parse_args ], [ %c_next, %chunk_next ]
-  %f8 = add i32 %s, 8
-  %has_8 = icmp slt i32 %f8, %nf
-  br i1 %has_8, label %chunk_body, label %tail_init
+  %f16 = add i32 %s, 16
+  %has_16 = icmp slt i32 %f16, %nf
+  br i1 %has_16, label %chunk_body, label %tail_init
 
 chunk_body:
   %is_c0   = icmp eq i32 %c, 0
   %c_odd_i = and i32 %c, 1
   %c_odd   = icmp ne i32 %c_odd_i, 0
-  ; Clean 4-slot ping-pong: s0/s1 = L1 anchors, s2 (slot 2) = L2, s3 (slot 3) = L3!
-  ; Even c: prev=s0 (slot 0), fut=s1 (slot 1), rff_l1=254 (refreshes slots 1..7)
-  ; Odd  c: prev=s1 (slot 1), fut=s0 (slot 0), rff_l1=253 (refreshes slots 0,2..7)
+  ; 5-slot ping-pong GOP16: s0/s1 = L1 anchors, s2 (slot 2) = L2, s3 (slot 3) = L3, s4 (slot 4) = L4!
   %p_buf  = select i1 %c_odd, ptr %s1_buf, ptr %s0_buf
   %f_buf  = select i1 %c_odd, ptr %s0_buf, ptr %s1_buf
   %cp_cdf = select i1 %c_odd, ptr %cdf_s1, ptr %cdf_s0
@@ -296,103 +297,156 @@ chunk_body:
   %slot_b = select i1 %c_odd, i32 0, i32 1
   %rff_l1 = select i1 %c_odd, i32 253, i32 254
 
-  ; Step 1: L1 anchor F[s+8] (show=0, SINGLE_REF)
-  ; On c==1, F0(slot0, q_kf, tdist=16) may outrank F8(slot1, q_l1, tdist=8)! Pick exact winner!
-  %is_c1_l1 = icmp eq i32 %c, 1
-  %sc_f0_1  = call i32 @past_score(i32 16, i32 %q_kf)
-  %sc_f8_1  = call i32 @past_score(i32 8,  i32 %q_l1)
-  %f0_wins  = icmp sle i32 %sc_f0_1, %sc_f8_1
-  %use_f0_1 = and i1 %is_c1_l1, %f0_wins
-  %l1_ref   = select i1 %use_f0_1, ptr %s0_buf, ptr %p_buf
-  %l1_dist  = select i1 %use_f0_1, i32 16, i32 8
-  %l1_nr = select i1 %is_c0, i32 256, i32 1024
-  %l1_no_cdf = or i1 %is_c0, %use_f0_1
-  %l1_upc    = select i1 %l1_no_cdf, i32 0, i32 2
-  %l1_cin    = select i1 %l1_no_cdf, ptr null, ptr %cp_cdf
-  call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %f8, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
-      ptr %l1_ref, ptr null, i32 %l1_nr, ptr %f_buf,
-      i32 %q_l1, i32 %rff_l1, i32 0, i32 %l1_dist, i32 0,
+  ; Step 1: L1 anchor F[s+16] (show=0, SINGLE_REF, n_refs = 1 on c=0 else 5)
+  %l1_nr     = select i1 %is_c0, i32 256, i32 1280
+  %l1_upc    = select i1 %is_c0, i32 0, i32 2
+  %l1_cin    = select i1 %is_c0, ptr null, ptr %cp_cdf
+  call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %f16, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
+      ptr %p_buf, ptr null, i32 %l1_nr, ptr %f_buf,
+      i32 %q_l1, i32 %rff_l1, i32 0, i32 16, i32 0,
       ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
       ptr %l1_cin, ptr %cf_cdf, i32 %l1_upc, ptr %cdf_tmp)
 
-  ; Step 2: L2 mid-B-ref F[s+4] (show=0, rff=4 -> slot 2, COMPOUND, n_refs=2!)
-  %f4 = add i32 %s, 4
+  ; Step 2: L2 mid-B-ref F[s+8] (show=0, rff=4 -> slot 2, COMPOUND, n_refs=2!)
+  %f8 = add i32 %s, 8
   %l2_r0 = select i1 %c_odd, ptr %f_buf, ptr %p_buf
   %l2_r1 = select i1 %c_odd, ptr %p_buf, ptr %f_buf
-  %l2_d0 = select i1 %c_odd, i32 -4, i32 4
-  %l2_d1 = select i1 %c_odd, i32 4,  i32 -4
-  %l2_upc = select i1 %is_c0, i32 3, i32 2
+  %l2_d0 = select i1 %c_odd, i32 -8, i32 8
+  %l2_d1 = select i1 %c_odd, i32 8,  i32 -8
+  %l2_upc  = select i1 %is_c0, i32 3, i32 2
   %l2_cin0 = select i1 %c_odd, ptr %cf_cdf, ptr %cp_cdf
   %l2_cin  = select i1 %is_c0, ptr %cf_cdf, ptr %l2_cin0
-  call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %f4, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
+  call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %f8, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
       ptr %l2_r0, ptr %l2_r1, i32 528, ptr %s2_buf,
       i32 %q_l2, i32 4, i32 0, i32 %l2_d0, i32 %l2_d1,
       ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
       ptr %l2_cin, ptr %cdf_s2, i32 %l2_upc, ptr %cdf_tmp)
 
-  ; Step 3: L3 left-B-ref F[s+2] (show=0, rff=8 -> slot 3, COMPOUND, n_refs=3, ref1=s2 -> upc=3!)
+  ; --- LEFT HALF: F[s+1..s+8] ---
+  ; L3 left F[s+4] (show=0, rff=8 -> slot 3, n_refs=3, ref0=p_buf(+4), ref1=s2(-4))
+  %f4 = add i32 %s, 4
+  call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %f4, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
+      ptr %p_buf, ptr %s2_buf, i32 784, ptr %s3_buf,
+      i32 %q_l3, i32 8, i32 0, i32 4, i32 -4,
+      ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
+      ptr %cdf_s2, ptr %cdf_s3, i32 3, ptr %cdf_tmp)
+
+  ; L4 F[s+2] (show=0, rff=16 -> slot 4, n_refs=4, ref0=p_buf(+2), ref1=s3(-2))
   %f2 = add i32 %s, 2
   call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %f2, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
-      ptr %p_buf, ptr %s2_buf, i32 784, ptr %s3_buf,
-      i32 %q_l3, i32 8, i32 0, i32 2, i32 -2,
+      ptr %p_buf, ptr %s3_buf, i32 1040, ptr %s4_buf,
+      i32 %q_l4, i32 16, i32 0, i32 2, i32 -2,
       ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
-      ptr %cdf_s2, ptr %cdf_s3, i32 3, ptr %cdf_tmp)
+      ptr %cdf_s3, ptr %cdf_s4, i32 3, ptr %cdf_tmp)
 
-  ; Step 4: L4 leaf B F[s+1] (show=1, rff=0, COMPOUND, n_refs=4, ref1=s3 -> upc=3!)
+  ; L5 F[s+1] (show=1, rff=0, n_refs=5, ref0=p_buf(+1), ref1=s4(-1))
   %f1 = add i32 %s, 1
   call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %f1, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
-      ptr %p_buf, ptr %s3_buf, i32 1040, ptr null,
-      i32 %q_l4, i32 0, i32 1, i32 1, i32 -1,
+      ptr %p_buf, ptr %s4_buf, i32 1296, ptr null,
+      i32 %q_l5, i32 0, i32 1, i32 1, i32 -1,
       ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
-      ptr %cdf_s3, ptr null, i32 3, ptr %cdf_tmp)
+      ptr %cdf_s4, ptr null, i32 3, ptr %cdf_tmp)
+  call void @emit_sef_pkt(i32 4, ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt)
 
-  ; Step 5: OBU_SEF(3) -> displays F[s+2]
-  call void @emit_sef_pkt(i32 3, ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt)
-
-  ; Step 6: L4 leaf B F[s+3] (show=1, rff=0, COMPOUND, n_refs=4, ref1=s3 -> upc=3!)
+  ; L5 F[s+3] (show=1, rff=0, n_refs=5, ref0=s3(-1), ref1=s4(+1))
   %f3 = add i32 %s, 3
   call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %f3, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
-      ptr %s2_buf, ptr %s3_buf, i32 1040, ptr null,
-      i32 %q_l4, i32 0, i32 1, i32 -1, i32 1,
+      ptr %s3_buf, ptr %s4_buf, i32 1296, ptr null,
+      i32 %q_l5, i32 0, i32 1, i32 -1, i32 1,
       ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
-      ptr %cdf_s3, ptr null, i32 3, ptr %cdf_tmp)
+      ptr %cdf_s4, ptr null, i32 3, ptr %cdf_tmp)
+  call void @emit_sef_pkt(i32 3, ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt)
 
-  ; Step 7: OBU_SEF(2) -> displays F[s+4]
-  call void @emit_sef_pkt(i32 2, ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt)
-
-  ; Step 8: L3 right-B-ref F[s+6] (show=0, rff=8 -> slot 3, COMPOUND, n_refs=4, ref1=s2 -> upc=3!)
+  ; L4 F[s+6] (show=0, rff=16 -> slot 4, n_refs=5, ref0=s2(-2), ref1=s3(+2))
   %f6 = add i32 %s, 6
   call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %f6, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
-      ptr %f_buf, ptr %s2_buf, i32 1040, ptr %s3_buf,
-      i32 %q_l3, i32 8, i32 0, i32 -2, i32 2,
+      ptr %s2_buf, ptr %s3_buf, i32 1296, ptr %s4_buf,
+      i32 %q_l4, i32 16, i32 0, i32 -2, i32 2,
+      ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
+      ptr %cdf_s3, ptr %cdf_s4, i32 3, ptr %cdf_tmp)
+
+  ; L5 F[s+5] (show=1, rff=0, n_refs=5, ref0=s3(+1), ref1=s4(-1))
+  %f5 = add i32 %s, 5
+  call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %f5, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
+      ptr %s3_buf, ptr %s4_buf, i32 1296, ptr null,
+      i32 %q_l5, i32 0, i32 1, i32 1, i32 -1,
+      ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
+      ptr %cdf_s4, ptr null, i32 3, ptr %cdf_tmp)
+  call void @emit_sef_pkt(i32 4, ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt)
+
+  ; L5 F[s+7] (show=1, rff=0, n_refs=5, ref0=s2(-1), ref1=s4(+1))
+  %f7 = add i32 %s, 7
+  call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %f7, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
+      ptr %s2_buf, ptr %s4_buf, i32 1296, ptr null,
+      i32 %q_l5, i32 0, i32 1, i32 -1, i32 1,
+      ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
+      ptr %cdf_s4, ptr null, i32 3, ptr %cdf_tmp)
+  call void @emit_sef_pkt(i32 2, ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt)
+
+  ; --- RIGHT HALF: F[s+9..s+16] ---
+  ; L3 right F[s+12] (show=0, rff=8 -> slot 3, n_refs=5, ref0=f_buf(-4), ref1=s2(+4))
+  %f12 = add i32 %s, 12
+  call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %f12, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
+      ptr %f_buf, ptr %s2_buf, i32 1296, ptr %s3_buf,
+      i32 %q_l3, i32 8, i32 0, i32 -4, i32 4,
       ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
       ptr %cdf_s2, ptr %cdf_s3, i32 3, ptr %cdf_tmp)
 
-  ; Step 9: L4 leaf B F[s+5] (show=1, rff=0, COMPOUND, n_refs=4, ref1=s3 -> upc=3!)
-  %f5 = add i32 %s, 5
-  call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %f5, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
-      ptr %s2_buf, ptr %s3_buf, i32 1040, ptr null,
-      i32 %q_l4, i32 0, i32 1, i32 1, i32 -1,
+  ; L4 F[s+10] (show=0, rff=16 -> slot 4, n_refs=5, ref0=s2(+2), ref1=s3(-2))
+  %f10 = add i32 %s, 10
+  call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %f10, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
+      ptr %s2_buf, ptr %s3_buf, i32 1296, ptr %s4_buf,
+      i32 %q_l4, i32 16, i32 0, i32 2, i32 -2,
       ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
-      ptr %cdf_s3, ptr null, i32 3, ptr %cdf_tmp)
+      ptr %cdf_s3, ptr %cdf_s4, i32 3, ptr %cdf_tmp)
 
-  ; Step 10: OBU_SEF(3) -> displays F[s+6]
+  ; L5 F[s+9] (show=1, rff=0, n_refs=5, ref0=s2(+1), ref1=s4(-1))
+  %f9 = add i32 %s, 9
+  call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %f9, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
+      ptr %s2_buf, ptr %s4_buf, i32 1296, ptr null,
+      i32 %q_l5, i32 0, i32 1, i32 1, i32 -1,
+      ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
+      ptr %cdf_s4, ptr null, i32 3, ptr %cdf_tmp)
+  call void @emit_sef_pkt(i32 4, ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt)
+
+  ; L5 F[s+11] (show=1, rff=0, n_refs=5, ref0=s3(-1), ref1=s4(+1))
+  %f11 = add i32 %s, 11
+  call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %f11, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
+      ptr %s3_buf, ptr %s4_buf, i32 1296, ptr null,
+      i32 %q_l5, i32 0, i32 1, i32 -1, i32 1,
+      ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
+      ptr %cdf_s4, ptr null, i32 3, ptr %cdf_tmp)
   call void @emit_sef_pkt(i32 3, ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt)
 
-  ; Step 11: L4 leaf B F[s+7] (show=1, rff=0, COMPOUND, n_refs=4, ref1=s3 -> upc=3!)
-  %f7 = add i32 %s, 7
-  call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %f7, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
-      ptr %f_buf, ptr %s3_buf, i32 1040, ptr null,
-      i32 %q_l4, i32 0, i32 1, i32 -1, i32 1,
+  ; L4 F[s+14] (show=0, rff=16 -> slot 4, n_refs=5, ref0=f_buf(-2), ref1=s3(+2))
+  %f14 = add i32 %s, 14
+  call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %f14, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
+      ptr %f_buf, ptr %s3_buf, i32 1296, ptr %s4_buf,
+      i32 %q_l4, i32 16, i32 0, i32 -2, i32 2,
       ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
-      ptr %cdf_s3, ptr null, i32 3, ptr %cdf_tmp)
+      ptr %cdf_s3, ptr %cdf_s4, i32 3, ptr %cdf_tmp)
 
-  ; Step 12: OBU_SEF(slot_b) -> displays F[s+8]
+  ; L5 F[s+13] (show=1, rff=0, n_refs=5, ref0=s3(+1), ref1=s4(-1))
+  %f13 = add i32 %s, 13
+  call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %f13, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
+      ptr %s3_buf, ptr %s4_buf, i32 1296, ptr null,
+      i32 %q_l5, i32 0, i32 1, i32 1, i32 -1,
+      ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
+      ptr %cdf_s4, ptr null, i32 3, ptr %cdf_tmp)
+  call void @emit_sef_pkt(i32 4, ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt)
+
+  ; L5 F[s+15] (show=1, rff=0, n_refs=5, ref0=f_buf(-1), ref1=s4(+1))
+  %f15 = add i32 %s, 15
+  call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %f15, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
+      ptr %f_buf, ptr %s4_buf, i32 1296, ptr null,
+      i32 %q_l5, i32 0, i32 1, i32 -1, i32 1,
+      ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
+      ptr %cdf_s4, ptr null, i32 3, ptr %cdf_tmp)
   call void @emit_sef_pkt(i32 %slot_b, ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt)
   br label %chunk_next
 
 chunk_next:
-  %s_next = add i32 %s, 8
+  %s_next = add i32 %s, 16
   %c_next = add i32 %c, 1
   br label %chunk_loop
 
@@ -402,7 +456,7 @@ tail_init:
   %t_c_odd   = icmp ne i32 %t_c_odd_i, 0
   %t_ref0 = select i1 %t_c_odd, ptr %s1_buf, ptr %s0_buf
   %t_cdf0 = select i1 %t_c_odd, ptr %cdf_s1, ptr %cdf_s0
-  %t_nref0 = select i1 %t_is_c0, i32 256, i32 1024
+  %t_nref0 = select i1 %t_is_c0, i32 256, i32 1280
   %t_upc0  = select i1 %t_is_c0, i32 0, i32 2
   %t_cin0  = select i1 %t_is_c0, ptr null, ptr %t_cdf0
   %t_start = add i32 %s, 1

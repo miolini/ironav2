@@ -804,17 +804,44 @@ t_read_unif:
   %multi_c = icmp sgt i32 %sb_cols, 1
   br i1 %multi_c, label %t_col_loop, label %t_row_chk
 t_col_loop:
+  %l2c = phi i32 [ 0, %t_read_unif ], [ %l2c_n, %t_col_cont ]
   %tc_b = call i32 @av2_br_read_bit(ptr %br)
   %tc_more = icmp ne i32 %tc_b, 0
-  br i1 %tc_more, label %t_col_loop, label %t_row_chk
+  br i1 %tc_more, label %t_col_cont, label %t_row_chk
+t_col_cont:
+  %l2c_n = add i32 %l2c, 1
+  %tc_lim = shl i32 1, %l2c_n
+  %tc_lt = icmp slt i32 %tc_lim, %sb_cols
+  br i1 %tc_lt, label %t_col_loop, label %t_row_chk
 t_row_chk:
+  %l2c_f = phi i32 [ 0, %t_read_unif ], [ %l2c, %t_col_loop ], [ %l2c_n, %t_col_cont ]
   %multi_r = icmp sgt i32 %sb_rows, 1
-  br i1 %multi_r, label %t_row_loop, label %t_done
+  br i1 %multi_r, label %t_row_loop, label %t_extra_chk
 t_row_loop:
+  %l2r = phi i32 [ 0, %t_row_chk ], [ %l2r_n, %t_row_cont ]
   %tr_b = call i32 @av2_br_read_bit(ptr %br)
   %tr_more = icmp ne i32 %tr_b, 0
-  br i1 %tr_more, label %t_row_loop, label %t_done
+  br i1 %tr_more, label %t_row_cont, label %t_extra_chk
+t_row_cont:
+  %l2r_n = add i32 %l2r, 1
+  %tr_lim = shl i32 1, %l2r_n
+  %tr_lt = icmp slt i32 %tr_lim, %sb_rows
+  br i1 %tr_lt, label %t_row_loop, label %t_extra_chk
+t_extra_chk:
+  %l2r_f = phi i32 [ 0, %t_row_chk ], [ %l2r, %t_row_loop ], [ %l2r_n, %t_row_cont ]
+  %l2_sum = add i32 %l2c_f, %l2r_f
+  %has_mt = icmp sgt i32 %l2_sum, 0
+  br i1 %has_mt, label %t_read_extra, label %t_done
+t_read_extra:
+  %_cutid = call i64 @av2_br_read_bits(ptr %br, i32 %l2_sum)
+  %tsb64  = call i64 @av2_br_read_bits(ptr %br, i32 2)
+  %tsb32  = trunc i64 %tsb64 to i32
+  %tsb_v  = add i32 %tsb32, 1
+  br label %t_done
 t_done:
+  %l2c_fin = phi i32 [ 0, %ibc_done ], [ %l2c_f, %t_extra_chk ], [ %l2c_f, %t_read_extra ]
+  %l2r_fin = phi i32 [ 0, %ibc_done ], [ %l2r_f, %t_extra_chk ], [ %l2r_f, %t_read_extra ]
+  %tsb_fin = phi i32 [ 0, %ibc_done ], [ 0, %t_extra_chk ], [ %tsb_v, %t_read_extra ]
 
   ; 5. quant: yac (8 + !!hbd bits) -> off=15
   %has_hbd = icmp ne i32 %hbd, 0
@@ -1118,8 +1145,16 @@ r_rtx_bits:
   store i32 %allow_sct, ptr %f6, align 4
   store i32 %allow_ibc, ptr %f7, align 4
   store i32 %dis_cdf, ptr %f8, align 4
-  store i32 1, ptr %f9, align 4
-  store i32 1, ptr %f10, align 4
+  %tc_cnt = shl i32 1, %l2c_fin
+  %tr_cnt = shl i32 1, %l2r_fin
+  %l2c_sh = shl i32 %l2c_fin, 16
+  %f9_pk  = or i32 %tc_cnt, %l2c_sh
+  %l2r_sh = shl i32 %l2r_fin, 16
+  %tsb_sh = shl i32 %tsb_fin, 24
+  %f10_0  = or i32 %tr_cnt, %l2r_sh
+  %f10_pk = or i32 %f10_0, %tsb_sh
+  store i32 %f9_pk, ptr %f9, align 4
+  store i32 %f10_pk, ptr %f10, align 4
   store i32 %yac, ptr %f12, align 4
   store i32 %seg_en, ptr %f13, align 4
   store i32 %qm_en, ptr %f14, align 4
@@ -1146,4 +1181,57 @@ r_rtx_bits:
   store i32 %hdr_bits, ptr %f31, align 4
   store i32 %t_off, ptr %f32, align 4
   ret i32 0
+}
+
+; =============================================================================
+; Exact AV2 calc_uniform_tiles (matches dav2d/src/obu.c:104-126)
+; Writes start_sb[0..n] (with start_sb[n] = ssb) and returns n (number of tiles).
+; =============================================================================
+define i32 @avm_v15_calc_uniform_tiles(i32 %sz, i32 %sb_log2, i32 %log2_n, ptr %starts_out) {
+entry:
+  %sz7 = add i32 %sz, 7
+  %fsb0 = ashr i32 %sz7, %sb_log2
+  %fsb_lt1 = icmp slt i32 %fsb0, 1
+  %fsb = select i1 %fsb_lt1, i32 1, i32 %fsb0
+  %szm1 = sub i32 %sz, 1
+  %ssb0 = ashr i32 %szm1, %sb_log2
+  %ssb = add i32 %ssb0, 1
+  %tsz = ashr i32 %fsb, %log2_n
+  %tsz_s = shl i32 %tsz, %log2_n
+  %ex0 = sub i32 %fsb, %tsz_s
+  %ex_lt0 = icmp slt i32 %ex0, 0
+  %ex1 = select i1 %ex_lt0, i32 0, i32 %ex0
+  %tsz_z = icmp eq i32 %tsz, 0
+  %sf_diff = sub i32 %ssb, %fsb
+  %ex_add = select i1 %tsz_z, i32 %sf_diff, i32 0
+  %ex_init = add i32 %ex1, %ex_add
+  %max_n = shl i32 1, %log2_n
+  br label %loop
+
+loop:
+  %sb = phi i32 [ 0, %entry ], [ %sb_n, %body ]
+  %n  = phi i32 [ 0, %entry ], [ %n_n, %body ]
+  %ex = phi i32 [ %ex_init, %entry ], [ %ex_n, %body ]
+  %c1 = icmp slt i32 %sb, %ssb
+  %c2 = icmp slt i32 %n, %max_n
+  %ok = and i1 %c1, %c2
+  br i1 %ok, label %body, label %done
+
+body:
+  %n64 = sext i32 %n to i64
+  %p_st = getelementptr inbounds i32, ptr %starts_out, i64 %n64
+  store i32 %sb, ptr %p_st, align 4
+  %ex_pos = icmp sgt i32 %ex, 0
+  %ex_b = zext i1 %ex_pos to i32
+  %step = add i32 %tsz, %ex_b
+  %sb_n = add i32 %sb, %step
+  %n_n = add i32 %n, 1
+  %ex_n = sub i32 %ex, 1
+  br label %loop
+
+done:
+  %nf64 = sext i32 %n to i64
+  %p_end = getelementptr inbounds i32, ptr %starts_out, i64 %nf64
+  store i32 %ssb, ptr %p_end, align 4
+  ret i32 %n
 }

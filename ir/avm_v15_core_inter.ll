@@ -19,7 +19,7 @@
   [1024 x i8], [64 x i8], [1024 x i8], [64 x i8], [3072 x i8], [192 x i8],
   i32, i32, i32, i32, i32, i32, i32, i32, i32,
   ptr, ptr, ptr,
-  [6 x i16], i32, [4096 x i8], i32
+  [6 x i16], i32, [4096 x i8], i32, i32
 }
 
 ; %AvmInterCtx layout (~10 KB, caller-allocated or static in WASM):
@@ -79,7 +79,8 @@
   [72 x i16], [8 x [144 x i8]], [8 x [12 x i8]],
   ptr,
   [13 x ptr], [13 x ptr], [13 x ptr],
-  [4 x ptr], i32
+  [4 x ptr], i32,
+  [264 x i16], [8 x [528 x i8]]
 }
 
 ; External default inter CDF tables (ir/avm_v15_cdf_core.ll)
@@ -426,7 +427,7 @@ entry:
 }
 
 ; Reset all inter CDF symbol counters to 0 (av2_reset_cdf_symbol_counters)
-define internal void @avm_inter_reset_cdf_counts(ptr %ictx) {
+define void @avm_inter_reset_cdf_counts(ptr %ictx) {
 entry:
   %f0 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 0, i64 0
   call void @avm_v15_reset_cdf_arr(ptr %f0, i32 4, i32 2)
@@ -1344,7 +1345,11 @@ chk_bounds:
   %p_mic = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 25
   %mir = load i32, ptr %p_mir, align 4
   %mic = load i32, ptr %p_mic, align 4
-  %ok_r0 = icmp sge i32 %nr, 0
+  %p_core_c = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 30
+  %core_c = load ptr, ptr %p_core_c, align 8
+  %p_r0_c = getelementptr inbounds %AvmCoreCtx, ptr %core_c, i32 0, i32 50
+  %r0_c = load i32, ptr %p_r0_c, align 4
+  %ok_r0 = icmp sge i32 %nr, %r0_c
   %ok_r1 = icmp slt i32 %nr, %mir
   %ok_c0 = icmp sge i32 %nc, 0
   %ok_c1 = icmp slt i32 %nc, %mic
@@ -1482,7 +1487,11 @@ tr_chk_sbb:
 tr_chk_insb:
   %tr_mcol = add i32 %c_mod16, %bw_mi
   %tr_in_sb = icmp slt i32 %tr_mcol, %sbmi_mv
-  %tr_in_r = icmp sge i32 %rm1, 0
+  %p_core_tr = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 30
+  %core_tr = load ptr, ptr %p_core_tr, align 8
+  %p_r0_tr = getelementptr inbounds %AvmCoreCtx, ptr %core_tr, i32 0, i32 50
+  %r0_tr = load i32, ptr %p_r0_tr, align 4
+  %tr_in_r = icmp sge i32 %rm1, %r0_tr
   %p_mic_tr = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 25
   %mic_tr = load i32, ptr %p_mic_tr, align 4
   %tr_in_c = icmp slt i32 %c_tr, %mic_tr
@@ -1641,7 +1650,9 @@ entry:
   %c_rgt = add i32 %mi_col, %bwm1
 
   ; Load all 4 spatial neighbors: above (-1,0), left (0,-1), bottom_left (bh-1,-1), above_right (-1,bw-1)
-  %has_a = icmp sgt i32 %mi_row, 0
+  %p_r0_b = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 50
+  %r0_b = load i32, ptr %p_r0_b, align 4
+  %has_a = icmp sgt i32 %mi_row, %r0_b
   %has_l = icmp sgt i32 %mi_col, 0
   %in_bot = icmp slt i32 %r_bot, %mir
   %in_rgt = icmp slt i32 %c_rgt, %mic
@@ -2645,8 +2656,8 @@ rd_split:
   %hh_mi = lshr i32 %bh_mi, 1
   %end_c = add i32 %mi_col, %hw_mi
   %end_r = add i32 %mi_row, %hh_mi
-  %have_v = icmp slt i32 %end_c, %mic
-  %have_h = icmp slt i32 %end_r, %mir
+  %have_h = icmp slt i32 %end_c, %mic
+  %have_v = icmp slt i32 %end_r, %mir
 
   %sha0 = sub i32 %bw_l, 1
   %sha_n = icmp slt i32 %sha0, 0
@@ -2696,11 +2707,21 @@ forced_split:
 rd_dir:
   %no_v = xor i1 %have_v, true
   %no_h = xor i1 %have_h, true
-  %only_h = or i1 %no_v, %is_w0
+  %le_wh = icmp sle i32 %bw_l, %bh_l
+  %ge_wh = icmp sge i32 %bw_l, %bh_l
+  %fh_edge = and i1 %no_v, %le_wh
+  %d_hw = sub i32 %bh_l, %bw_l
+  %tall8 = icmp sge i32 %d_hw, 3
+  %only_h0 = or i1 %fh_edge, %is_w0
+  %only_h = or i1 %only_h0, %tall8
   br i1 %only_h, label %do_horz, label %chk_only_v
 
 chk_only_v:
-  %only_v = or i1 %no_h, %is_h0
+  %fv_edge = and i1 %no_h, %ge_wh
+  %d_wh = sub i32 %bw_l, %bh_l
+  %wide8 = icmp sge i32 %d_wh, 3
+  %only_v0 = or i1 %fv_edge, %is_h0
+  %only_v = or i1 %only_v0, %wide8
   br i1 %only_v, label %do_vert, label %msac_dir
 
 msac_dir:
@@ -2745,11 +2766,133 @@ do_leaf:
   ret void
 }
 
+; Decode a single horizontal tile row [r0_mi, r1_mi) using caller-provided private (ictx, core)
+; Pure LLVM 23 IR (zero malloc, zero pthread — safe for both native MT workers and WASM!).
+define void @avm_v15_dec_tile_range(ptr %ictx, ptr %core, ptr %tbuf, i64 %tlen,
+                                    i32 %is_inter, i32 %use_bt, i32 %sb_bsl, i32 %sb_mi,
+                                    i32 %r0_mi, i32 %r1_mi) {
+entry:
+  %msac = alloca %AvmMsac, align 8
+  %pdir_cdf = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 50, i64 0
+  call void @avm_v15_msac_init(ptr %msac, ptr %tbuf, i64 %tlen)
+
+  ; Reset above_* neighbor contexts for this tile & clamp mir/h/tile_row_start
+  %pa_p = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 28
+  %pa_y = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 30
+  %pa_e = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 32
+  call void @llvm.memset.p0.i64(ptr align 1 %pa_p, i8 0, i64 1024, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 1 %pa_y, i8 0, i64 1024, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 1 %pa_e, i8 0, i64 3072, i1 false)
+
+  %f35 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 35
+  %f36 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 36
+  %f37 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 37
+  %f50 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 50
+  %fi23 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 23
+  %fi24 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 24
+  %fh_v = load i32, ptr %fi23, align 4
+  %mic  = load i32, ptr %f36, align 4
+  %r1_px = shl i32 %r1_mi, 2
+  %ht_lt = icmp slt i32 %r1_px, %fh_v
+  %h_tile = select i1 %ht_lt, i32 %r1_px, i32 %fh_v
+  store i32 %h_tile, ptr %f35, align 4
+  store i32 %r1_mi,  ptr %f37, align 4
+  store i32 %r0_mi,  ptr %f50, align 4
+  store i32 %r1_mi,  ptr %fi24, align 4
+
+  %is_inter_b = icmp ne i32 %is_inter, 0
+  %use_bt_b   = icmp ne i32 %use_bt, 0
+  br label %sbr_l
+
+sbr_l:
+  %sb_r = phi i32 [ %r0_mi, %entry ], [ %sb_r_n, %sb_rn ]
+  %rdone = icmp sge i32 %sb_r, %r1_mi
+  br i1 %rdone, label %done, label %sb_row_init
+
+sb_row_init:
+  call void @avm_v15_reset_sb_row(ptr %core)
+  br label %sb_c_loop
+
+sb_c_loop:
+  %sb_c = phi i32 [ 0, %sb_row_init ], [ %sb_c_n, %sb_cn ]
+  %cdone = icmp sge i32 %sb_c, %mic
+  br i1 %cdone, label %sb_rn, label %sb_body
+
+sb_body:
+  call void @avm_v15_reset_sb_coded(ptr %core)
+  br i1 %is_inter_b, label %sb_inter, label %sb_intra
+
+sb_intra:
+  br i1 %use_bt_b, label %sb_intra_bt, label %sb_intra_sq
+sb_intra_bt:
+  call void @avm_v15_decode_bt_partition(ptr %core, ptr %pdir_cdf, ptr %msac, i32 %sb_r, i32 %sb_c, i32 %sb_bsl, i32 %sb_bsl)
+  br label %sb_cn
+sb_intra_sq:
+  call void @avm_v15_decode_partition_key_grid(ptr %ictx, ptr %msac, i32 %sb_r, i32 %sb_c, i32 %sb_bsl)
+  br label %sb_cn
+
+sb_inter:
+  br i1 %use_bt_b, label %sb_inter_bt, label %sb_inter_sq
+sb_inter_bt:
+  call void @avm_v15_decode_bt_partition_inter(ptr %ictx, ptr %pdir_cdf, ptr %msac, i32 %sb_r, i32 %sb_c, i32 %sb_bsl, i32 %sb_bsl)
+  br label %sb_cn
+sb_inter_sq:
+  call void @avm_v15_decode_partition_inter(ptr %ictx, ptr %msac, i32 %sb_r, i32 %sb_c, i32 %sb_bsl)
+  br label %sb_cn
+
+sb_cn:
+  %sb_c_n = add i32 %sb_c, %sb_mi
+  br label %sb_c_loop
+
+sb_rn:
+  %sb_r_n = add i32 %sb_r, %sb_mi
+  br label %sbr_l
+
+done:
+  ret void
+}
+
 ; ============================================================================
 ; 5. Top-Level Streaming Frame Decoder (@avm_v15_dec_frame)
 ;    Handles BOTH KEY frames (ot=4/2/3) AND INTER frames (ot=7)!
 ;    Updates DPB according to refresh_frame_flags!
 ; ============================================================================
+declare i32 @avm_v15_calc_uniform_tiles(i32, i32, i32, ptr)
+
+; Clone frame-start decoder contexts for a parallel tile worker (skips 136KB DPB CDF history)
+define void @avm_v15_dec_ctx_sizes(ptr %out_ictx_sz, ptr %out_core_sz) {
+entry:
+  %sz_i = ptrtoint ptr getelementptr (%AvmInterCtx, ptr null, i32 1) to i64
+  %sz_c = ptrtoint ptr getelementptr (%AvmCoreCtx, ptr null, i32 1) to i64
+  store i64 %sz_i, ptr %out_ictx_sz, align 8
+  store i64 %sz_c, ptr %out_core_sz, align 8
+  ret void
+}
+
+define void @avm_v15_clone_tile_ctx(ptr %dst_ictx, ptr %dst_core, ptr %src_ictx, ptr %src_core) {
+entry:
+  ; Copy full %AvmCoreCtx (~28 KB)
+  %sz_c = ptrtoint ptr getelementptr (%AvmCoreCtx, ptr null, i32 1) to i64
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %dst_core, ptr align 8 %src_core, i64 %sz_c, i1 false)
+  ; Copy %AvmInterCtx prefix (fields 0..38, ~2 KB, before huge dpb_cdf_core)
+  %p_end = getelementptr inbounds %AvmInterCtx, ptr null, i32 0, i32 39
+  %sz_pre = ptrtoint ptr %p_end to i64
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %dst_ictx, ptr align 8 %src_ictx, i64 %sz_pre, i1 false)
+  ; Copy field 41: inter_ext_tx_cdf (144 bytes) + field 50: cur_pdir_cdf (528 bytes)
+  %s41 = getelementptr inbounds %AvmInterCtx, ptr %src_ictx, i32 0, i32 41
+  %d41 = getelementptr inbounds %AvmInterCtx, ptr %dst_ictx, i32 0, i32 41
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %d41, ptr align 2 %s41, i64 144, i1 false)
+  %s50 = getelementptr inbounds %AvmInterCtx, ptr %src_ictx, i32 0, i32 50
+  %d50 = getelementptr inbounds %AvmInterCtx, ptr %dst_ictx, i32 0, i32 50
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %d50, ptr align 2 %s50, i64 528, i1 false)
+  ; Bind private core and disable nested mt_ctx inside tile worker
+  %d30 = getelementptr inbounds %AvmInterCtx, ptr %dst_ictx, i32 0, i32 30
+  store ptr %dst_core, ptr %d30, align 8
+  %d44 = getelementptr inbounds %AvmInterCtx, ptr %dst_ictx, i32 0, i32 44
+  store ptr null, ptr %d44, align 8
+  ret void
+}
+
 define i32 @avm_v15_dec_frame(ptr %ictx, ptr %tu, i64 %tu_len,
                               ptr %y_out, ptr %u_out, ptr %v_out,
                               i32 %y_stride, i32 %uv_stride,
@@ -2967,6 +3110,8 @@ setup_frame:
   %sb_msk_f = sub i32 %sb_mi_f, 1
   call void @avm_v15_set_sb_mask(ptr %core, i32 %sb_msk_f)
   call void @avm_inter_reset_cdfs(ptr %ictx)
+  %p_cpd = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 50, i64 0
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_cpd, ptr align 2 @avm_cdf_part_dir, i64 528, i1 false)
 
   ; Init MSAC on tile payload
   %toff64 = sext i32 %toff to i64
@@ -2975,7 +3120,7 @@ setup_frame:
   call void @avm_v15_msac_init(ptr %msac, ptr %tbuf, i64 %tlen)
 
   %is_inter_f = icmp ne i32 %ftype, 0
-  br i1 %is_inter_f, label %prep_inter, label %dec_sb_loop
+  br i1 %is_inter_f, label %prep_inter, label %chk_mt_tiles
 
 prep_inter:
   call void @avm_rank_ref_frames(ptr %ictx)
@@ -2989,7 +3134,7 @@ prep_inter:
   %prf_ok = icmp ne i32 %prf_use, 7
   %cfc_en = icmp eq i32 %cfc, 0
   %do_rest = and i1 %prf_ok, %cfc_en
-  br i1 %do_rest, label %restore_cdfs, label %dec_sb_loop
+  br i1 %do_rest, label %restore_cdfs, label %chk_mt_tiles
 
 restore_cdfs:
   %prf64 = zext i32 %prf_use to i64
@@ -3002,15 +3147,18 @@ restore_cdfs:
   %p_dt = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 41, i64 0
   %p_spal = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 43, i64 %psl64, i64 0
   %p_dpal = call ptr @avm_v15_get_pal_cdf(ptr %core)
+  %p_spdr = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 51, i64 %psl64, i64 0
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %core, ptr align 2 %p_sc, i64 15292, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %ictx, ptr align 2 %p_si, i64 1534, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dt, ptr align 2 %p_st, i64 144, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dpal, ptr align 2 %p_spal, i64 12, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_cpd, ptr align 2 %p_spdr, i64 528, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %pdir_cdf, ptr align 2 %p_spdr, i64 528, i1 false)
   ; Blend secondary reference CDFs (7/8 primary + 1/8 secondary) when available and distinct!
   %srf_ok0 = icmp ne i32 %srf_use, 7
   %srf_ok1 = icmp ne i32 %srf_use, %prf_use
   %do_blend = and i1 %srf_ok0, %srf_ok1
-  br i1 %do_blend, label %blend_cdfs, label %dec_sb_loop
+  br i1 %do_blend, label %blend_cdfs, label %chk_mt_tiles
 
 blend_cdfs:
   %srf64 = zext i32 %srf_use to i64
@@ -3021,14 +3169,166 @@ blend_cdfs:
   %p_bi = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 40, i64 %ssl64, i64 0
   %p_bt = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 42, i64 %ssl64, i64 0
   %p_bpal = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 43, i64 %ssl64, i64 0
+  %p_bpdr = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 51, i64 %ssl64, i64 0
   call void @avm_blend_cdf_7_1(ptr %core, ptr %p_bc, i32 7646)
   call void @avm_blend_cdf_7_1(ptr %ictx, ptr %p_bi, i32 767)
   call void @avm_blend_cdf_7_1(ptr %p_dt, ptr %p_bt, i32 72)
   call void @avm_blend_cdf_7_1(ptr %p_dpal, ptr %p_bpal, i32 6)
-  br label %dec_sb_loop
+  call void @avm_blend_cdf_7_1(ptr %p_cpd, ptr %p_bpdr, i32 264)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %pdir_cdf, ptr align 2 %p_cpd, i64 528, i1 false)
+  br label %chk_mt_tiles
+
+chk_mt_tiles:
+  %p_f10 = getelementptr inbounds i32, ptr %fh, i64 10
+  %f10_v = load i32, ptr %p_f10, align 4
+  %l2r_0 = lshr i32 %f10_v, 16
+  %l2r_v = and i32 %l2r_0, 255
+  %tsb_v = lshr i32 %f10_v, 24
+  %has_mt_r = icmp sgt i32 %l2r_v, 0
+  br i1 %has_mt_r, label %dec_mt_tiles, label %dec_sb_loop
+
+dec_mt_tiles:
+  %t_ptrs = alloca [16 x ptr], align 8
+  %t_lens = alloca [16 x i64], align 8
+  %t_r0s  = alloca [16 x i32], align 4
+  %t_r1s  = alloca [16 x i32], align 4
+  %sbr_0  = add i32 %mir, %sb_mi_f
+  %sbr_1  = sub i32 %sbr_0, 1
+  %sb_rows_mt = sdiv i32 %sbr_1, %sb_mi_f
+  %tr_cnt_mt = shl i32 1, %l2r_v
+  %sb_log2_mt = add i32 %sb_bsl_f, 2
+  %starts_sb = alloca [17 x i32], align 4
+  %n_tiles = call i32 @avm_v15_calc_uniform_tiles(i32 %fh_v, i32 %sb_log2_mt, i32 %l2r_v, ptr %starts_sb)
+  %nt_m1  = sub i32 %n_tiles, 1
+  %tsb64  = zext i32 %tsb_v to i64
+  br label %parse_t_l
+
+parse_t_l:
+  %pti = phi i32 [ 0, %dec_mt_tiles ], [ %ptin, %parse_t_next ]
+  %poff = phi i64 [ 0, %dec_mt_tiles ], [ %poff_n, %parse_t_next ]
+  %pti64 = zext i32 %pti to i64
+  %p_psb0 = getelementptr inbounds [17 x i32], ptr %starts_sb, i64 0, i64 %pti64
+  %pti1_64 = add nuw nsw i64 %pti64, 1
+  %p_psb1 = getelementptr inbounds [17 x i32], ptr %starts_sb, i64 0, i64 %pti1_64
+  %psb0 = load i32, ptr %p_psb0, align 4
+  %psb1 = load i32, ptr %p_psb1, align 4
+  %pr0  = mul i32 %psb0, %sb_mi_f
+  %pr1_0 = mul i32 %psb1, %sb_mi_f
+  %pr1  = call i32 @llvm.smin.i32(i32 %pr1_0, i32 %mir)
+  %p_r0a = getelementptr inbounds [16 x i32], ptr %t_r0s, i64 0, i64 %pti64
+  %p_r1a = getelementptr inbounds [16 x i32], ptr %t_r1s, i64 0, i64 %pti64
+  store i32 %pr0, ptr %p_r0a, align 4
+  store i32 %pr1, ptr %p_r1a, align 4
+  %is_last_t = icmp eq i32 %pti, %nt_m1
+  br i1 %is_last_t, label %parse_t_last, label %parse_t_sz
+
+parse_t_sz:
+  br label %rd_le_l
+rd_le_l:
+  %bi = phi i32 [ 0, %parse_t_sz ], [ %bin, %rd_le_l ]
+  %acc = phi i64 [ 0, %parse_t_sz ], [ %acc_n, %rd_le_l ]
+  %bi64 = zext i32 %bi to i64
+  %boff = add i64 %poff, %bi64
+  %pb_p = getelementptr inbounds i8, ptr %tbuf, i64 %boff
+  %bv8  = load i8, ptr %pb_p, align 1
+  %bv64 = zext i8 %bv8 to i64
+  %sh_b = shl i64 %bi64, 3
+  %bv_s = shl i64 %bv64, %sh_b
+  %acc_n = or i64 %acc, %bv_s
+  %bin = add i32 %bi, 1
+  %bc_l = icmp slt i32 %bin, %tsb_v
+  br i1 %bc_l, label %rd_le_l, label %rd_le_done
+rd_le_done:
+  %tsz_v = add i64 %acc_n, 1
+  %tstart = add i64 %poff, %tsb64
+  %tptr_s = getelementptr inbounds i8, ptr %tbuf, i64 %tstart
+  %poff_s = add i64 %tstart, %tsz_v
+  br label %parse_t_next
+
+parse_t_last:
+  %tptr_l = getelementptr inbounds i8, ptr %tbuf, i64 %poff
+  %tsz_l  = sub i64 %tlen, %poff
+  br label %parse_t_next
+
+parse_t_next:
+  %tptr_u = phi ptr [ %tptr_s, %rd_le_done ], [ %tptr_l, %parse_t_last ]
+  %tsz_u  = phi i64 [ %tsz_v, %rd_le_done ], [ %tsz_l, %parse_t_last ]
+  %poff_n = phi i64 [ %poff_s, %rd_le_done ], [ %tlen, %parse_t_last ]
+  %p_pa = getelementptr inbounds [16 x ptr], ptr %t_ptrs, i64 0, i64 %pti64
+  %p_la = getelementptr inbounds [16 x i64], ptr %t_lens, i64 0, i64 %pti64
+  store ptr %tptr_u, ptr %p_pa, align 8
+  store i64 %tsz_u,  ptr %p_la, align 8
+  %ptin = add i32 %pti, 1
+  %more_pt = icmp slt i32 %ptin, %n_tiles
+  br i1 %more_pt, label %parse_t_l, label %dispatch_mt_tiles
+
+dispatch_mt_tiles:
+  %p_s_asp_m = getelementptr inbounds i32, ptr %p_seq, i64 14
+  %s_asp_m = load i32, ptr %p_s_asp_m, align 4
+  %use_bt_mb = icmp sge i32 %s_asp_m, 2
+  %use_bt_mi = zext i1 %use_bt_mb to i32
+  %is_int_mi = zext i1 %is_inter_f to i32
+  ; Check if native MT tile dispatcher is attached at mt_ctx[3]
+  %p_mt_t = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 44
+  %mt_t = load ptr, ptr %p_mt_t, align 8
+  %has_mt_t = icmp ne ptr %mt_t, null
+  br i1 %has_mt_t, label %chk_mt_tfn, label %seq_mt_tiles
+
+chk_mt_tfn:
+  %p_tfn = getelementptr inbounds ptr, ptr %mt_t, i64 8
+  %tfn = load ptr, ptr %p_tfn, align 8
+  %has_tfn = icmp ne ptr %tfn, null
+  br i1 %has_tfn, label %run_par_tiles, label %seq_mt_tiles
+
+run_par_tiles:
+  call void %tfn(ptr %mt_t, ptr %ictx, ptr %core, i32 %n_tiles, ptr %t_ptrs, ptr %t_lens, ptr %t_r0s, ptr %t_r1s, i32 %is_int_mi, i32 %use_bt_mi, i32 %sb_bsl_f, i32 %sb_mi_f, i32 %base_q, i32 %allow_upd)
+  br label %restore_frame_dims
+
+seq_mt_tiles:
+  br label %seq_t_l
+
+seq_t_l:
+  %sti = phi i32 [ 0, %seq_mt_tiles ], [ %stin, %seq_t_go ]
+  %sti64 = zext i32 %sti to i64
+  ; Reset CDFs to frame-start for each tile (when sti > 0; tile 0 already initialized!)
+  %st_gt0 = icmp sgt i32 %sti, 0
+  br i1 %st_gt0, label %seq_t_rst, label %seq_t_go
+
+seq_t_rst:
+  call void @avm_v15_core_ctx_init(ptr %core, i32 %base_q, i32 %allow_upd, i32 %fw, i32 %fh_v, ptr %y_out, ptr %u_out, ptr %v_out)
+  call void @avm_v15_set_sct(ptr %core, i32 %fh_sct)
+  call void @avm_v15_set_sb_mask(ptr %core, i32 %sb_msk_f)
+  call void @avm_inter_reset_cdfs(ptr %ictx)
+  %p_cpd2 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 50, i64 0
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_cpd2, ptr align 2 @avm_cdf_part_dir, i64 528, i1 false)
+  br label %seq_t_go
+
+seq_t_go:
+  %sp_p = getelementptr inbounds [16 x ptr], ptr %t_ptrs, i64 0, i64 %sti64
+  %sp_l = getelementptr inbounds [16 x i64], ptr %t_lens, i64 0, i64 %sti64
+  %sp_0 = getelementptr inbounds [16 x i32], ptr %t_r0s, i64 0, i64 %sti64
+  %sp_1 = getelementptr inbounds [16 x i32], ptr %t_r1s, i64 0, i64 %sti64
+  %st_p = load ptr, ptr %sp_p, align 8
+  %st_l = load i64, ptr %sp_l, align 8
+  %st_0 = load i32, ptr %sp_0, align 4
+  %st_1 = load i32, ptr %sp_1, align 4
+  call void @avm_v15_dec_tile_range(ptr %ictx, ptr %core, ptr %st_p, i64 %st_l, i32 %is_int_mi, i32 %use_bt_mi, i32 %sb_bsl_f, i32 %sb_mi_f, i32 %st_0, i32 %st_1)
+  %stin = add i32 %sti, 1
+  %more_st = icmp slt i32 %stin, %n_tiles
+  br i1 %more_st, label %seq_t_l, label %restore_frame_dims
+
+restore_frame_dims:
+  %f35_r = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 35
+  %f37_r = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 37
+  %f50_r = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 50
+  store i32 %fh_v, ptr %f35_r, align 4
+  store i32 %mir,  ptr %f37_r, align 4
+  store i32 0,     ptr %f50_r, align 4
+  store i32 %mir,  ptr %f24,  align 4
+  br label %do_deblock
 
 dec_sb_loop:
-  %sb_r = phi i32 [ 0, %setup_frame ], [ 0, %prep_inter ], [ 0, %restore_cdfs ], [ 0, %blend_cdfs ], [ %sb_r_n, %sb_rn ]
+  %sb_r = phi i32 [ 0, %chk_mt_tiles ], [ %sb_r_n, %sb_rn ]
   %rdone = icmp sge i32 %sb_r, %mir
   br i1 %rdone, label %do_deblock, label %sb_row_init
 
@@ -3145,6 +3445,7 @@ run_db_st:
 update_dpb:
   call void @avm_v15_reset_core_cdf_counts(ptr %core)
   call void @avm_inter_reset_cdf_counts(ptr %ictx)
+  call void @avm_v15_reset_cdf_arr(ptr %p_cpd, i32 44, i32 2)
   %has_rff = icmp ne i32 %rff, 0
   br i1 %has_rff, label %dpb_prep, label %ret_ok
 
@@ -3233,6 +3534,7 @@ dpb_cp:
   %p_sctx = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 41, i64 0
   %p_dcpal = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 43, i64 %ds64, i64 0
   %p_scpal = call ptr @avm_v15_get_pal_cdf(ptr %core)
+  %p_dcpdr = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 51, i64 %ds64, i64 0
   store i32 %oh, ptr %p_do, align 4
   store i32 %base_q, ptr %p_dq, align 4
   store i32 1, ptr %p_dvld, align 4
@@ -3241,6 +3543,7 @@ dpb_cp:
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dci, ptr align 2 %ictx, i64 1534, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dct, ptr align 2 %p_sctx, i64 144, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dcpal, ptr align 2 %p_scpal, i64 12, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dcpdr, ptr align 2 %p_cpd, i64 528, i1 false)
   br label %dpb_next
 
 dpb_next:

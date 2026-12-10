@@ -50,7 +50,7 @@ module {
 
     %p3a = arith.muli %s2, %c3784 : i32
     %p3b = arith.muli %s3, %c1567 : i32
-    %diff3 = arith.subi %p3a, %p3b : i32
+    %diff3 = arith.subi %p3b, %p3a : i32
     %y3 = func.call @round_shift12(%diff3) : (i32) -> i32
 
     return %y0, %y1, %y2, %y3 : i32, i32, i32, i32
@@ -75,12 +75,12 @@ module {
 
     %o0a = arith.muli %y1, %c1567 : i32
     %o0b = arith.muli %y3, %c3784 : i32
-    %o0s = arith.addi %o0a, %o0b : i32
+    %o0s = arith.subi %o0a, %o0b : i32
     %t2 = func.call @round_shift12(%o0s) : (i32) -> i32
 
     %o1a = arith.muli %y1, %c3784 : i32
     %o1b = arith.muli %y3, %c1567 : i32
-    %o1d = arith.subi %o1a, %o1b : i32
+    %o1d = arith.addi %o1a, %o1b : i32
     %t3 = func.call @round_shift12(%o1d) : (i32) -> i32
 
     %x0 = arith.addi %t0, %t3 : i32
@@ -988,57 +988,378 @@ module {
     return %res : i32
   }
 
-  func.func @av2_fdct16x16(%in: memref<256xi32>, %out: memref<256xi32>) {
-    %tab = memref.alloca() : memref<17xi32>
-    %tmp = memref.alloca() : memref<256xi32>
-    func.call @fill_cos32_tab(%tab) : (memref<17xi32>) -> ()
+  func.func private @fdct16_1d(
+      %x0: i32, %x1: i32, %x2: i32, %x3: i32,
+      %x4: i32, %x5: i32, %x6: i32, %x7: i32,
+      %x8: i32, %x9: i32, %x10: i32, %x11: i32,
+      %x12: i32, %x13: i32, %x14: i32, %x15: i32)
+      -> (i32, i32, i32, i32, i32, i32, i32, i32,
+          i32, i32, i32, i32, i32, i32, i32, i32) {
+    // Even-odd butterfly decomposition
+    %e0 = arith.addi %x0, %x15 : i32
+    %e1 = arith.addi %x1, %x14 : i32
+    %e2 = arith.addi %x2, %x13 : i32
+    %e3 = arith.addi %x3, %x12 : i32
+    %e4 = arith.addi %x4, %x11 : i32
+    %e5 = arith.addi %x5, %x10 : i32
+    %e6 = arith.addi %x6, %x9  : i32
+    %e7 = arith.addi %x7, %x8  : i32
+    %o0 = arith.subi %x0, %x15 : i32
+    %o1 = arith.subi %x1, %x14 : i32
+    %o2 = arith.subi %x2, %x13 : i32
+    %o3 = arith.subi %x3, %x12 : i32
+    %o4 = arith.subi %x4, %x11 : i32
+    %o5 = arith.subi %x5, %x10 : i32
+    %o6 = arith.subi %x6, %x9  : i32
+    %o7 = arith.subi %x7, %x8  : i32
 
-    %c0 = arith.constant 0 : index
-    %c1 = arith.constant 1 : index
+    // Even outputs via fast 8-point butterfly
+    %y0, %y2, %y4, %y6, %y8, %y10, %y12, %y14 =
+        func.call @fdct8_1d(%e0, %e1, %e2, %e3, %e4, %e5, %e6, %e7)
+        : (i32, i32, i32, i32, i32, i32, i32, i32) -> (i32, i32, i32, i32, i32, i32, i32, i32)
+
+    // Odd outputs via exact Q12 odd DCT-16 constants (unrolled, zero table lookups)
+    %c1  = arith.constant 4076 : i32
+    %c3  = arith.constant 3920 : i32
+    %c5  = arith.constant 3612 : i32
+    %c7  = arith.constant 3166 : i32
+    %c9  = arith.constant 2598 : i32
+    %c11 = arith.constant 1931 : i32
+    %c13 = arith.constant 1189 : i32
+    %c15 = arith.constant 401  : i32
+    %c2048 = arith.constant 2048 : i32
+    %c12 = arith.constant 12 : i32
+
+    // k=1: [4076, 3920, 3612, 3166, 2598, 1931, 1189, 401]
+    %a1_0 = arith.muli %o0, %c1 : i32
+    %a1_1 = arith.muli %o1, %c3 : i32
+    %a1_2 = arith.muli %o2, %c5 : i32
+    %a1_3 = arith.muli %o3, %c7 : i32
+    %a1_4 = arith.muli %o4, %c9 : i32
+    %a1_5 = arith.muli %o5, %c11 : i32
+    %a1_6 = arith.muli %o6, %c13 : i32
+    %a1_7 = arith.muli %o7, %c15 : i32
+    %s1_0 = arith.addi %a1_0, %a1_1 : i32
+    %s1_1 = arith.addi %a1_2, %a1_3 : i32
+    %s1_2 = arith.addi %a1_4, %a1_5 : i32
+    %s1_3 = arith.addi %a1_6, %a1_7 : i32
+    %s1_a = arith.addi %s1_0, %s1_1 : i32
+    %s1_b = arith.addi %s1_2, %s1_3 : i32
+    %s1_c = arith.addi %s1_a, %s1_b : i32
+    %s1_r = arith.addi %s1_c, %c2048 : i32
+    %y1   = arith.shrsi %s1_r, %c12 : i32
+
+    // k=3: [3920, 2598, 401, -1931, -3612, -4076, -3166, -1189]
+    %a3_0 = arith.muli %o0, %c3 : i32
+    %a3_1 = arith.muli %o1, %c9 : i32
+    %a3_2 = arith.muli %o2, %c15 : i32
+    %a3_3 = arith.muli %o3, %c11 : i32
+    %a3_4 = arith.muli %o4, %c5 : i32
+    %a3_5 = arith.muli %o5, %c1 : i32
+    %a3_6 = arith.muli %o6, %c7 : i32
+    %a3_7 = arith.muli %o7, %c13 : i32
+    %s3_0 = arith.addi %a3_0, %a3_1 : i32
+    %s3_1 = arith.subi %a3_2, %a3_3 : i32
+    %s3_2 = arith.addi %a3_4, %a3_5 : i32
+    %s3_3 = arith.addi %a3_6, %a3_7 : i32
+    %s3_a = arith.addi %s3_0, %s3_1 : i32
+    %s3_b = arith.addi %s3_2, %s3_3 : i32
+    %s3_c = arith.subi %s3_a, %s3_b : i32
+    %s3_r = arith.addi %s3_c, %c2048 : i32
+    %y3   = arith.shrsi %s3_r, %c12 : i32
+
+    // k=5: [3612, 401, -3166, -3920, -1189, 2598, 4076, 1931]
+    %a5_0 = arith.muli %o0, %c5 : i32
+    %a5_1 = arith.muli %o1, %c15 : i32
+    %a5_2 = arith.muli %o2, %c7 : i32
+    %a5_3 = arith.muli %o3, %c3 : i32
+    %a5_4 = arith.muli %o4, %c13 : i32
+    %a5_5 = arith.muli %o5, %c9 : i32
+    %a5_6 = arith.muli %o6, %c1 : i32
+    %a5_7 = arith.muli %o7, %c11 : i32
+    %s5_0 = arith.addi %a5_0, %a5_1 : i32
+    %s5_1 = arith.addi %a5_2, %a5_3 : i32
+    %s5_2 = arith.subi %a5_5, %a5_4 : i32
+    %s5_3 = arith.addi %a5_6, %a5_7 : i32
+    %s5_a = arith.subi %s5_0, %s5_1 : i32
+    %s5_b = arith.addi %s5_2, %s5_3 : i32
+    %s5_c = arith.addi %s5_a, %s5_b : i32
+    %s5_r = arith.addi %s5_c, %c2048 : i32
+    %y5   = arith.shrsi %s5_r, %c12 : i32
+
+    // k=7: [3166, -1931, -3920, 401, 4076, 1189, -3612, -2598]
+    %a7_0 = arith.muli %o0, %c7 : i32
+    %a7_1 = arith.muli %o1, %c11 : i32
+    %a7_2 = arith.muli %o2, %c3 : i32
+    %a7_3 = arith.muli %o3, %c15 : i32
+    %a7_4 = arith.muli %o4, %c1 : i32
+    %a7_5 = arith.muli %o5, %c13 : i32
+    %a7_6 = arith.muli %o6, %c5 : i32
+    %a7_7 = arith.muli %o7, %c9 : i32
+    %s7_0 = arith.subi %a7_0, %a7_1 : i32
+    %s7_1 = arith.subi %a7_3, %a7_2 : i32
+    %s7_2 = arith.addi %a7_4, %a7_5 : i32
+    %s7_3 = arith.addi %a7_6, %a7_7 : i32
+    %s7_a = arith.addi %s7_0, %s7_1 : i32
+    %s7_b = arith.subi %s7_2, %s7_3 : i32
+    %s7_c = arith.addi %s7_a, %s7_b : i32
+    %s7_r = arith.addi %s7_c, %c2048 : i32
+    %y7   = arith.shrsi %s7_r, %c12 : i32
+
+    // k=9: [2598, -3612, -1189, 4076, -401, -3920, 1931, 3166]
+    %a9_0 = arith.muli %o0, %c9 : i32
+    %a9_1 = arith.muli %o1, %c5 : i32
+    %a9_2 = arith.muli %o2, %c13 : i32
+    %a9_3 = arith.muli %o3, %c1 : i32
+    %a9_4 = arith.muli %o4, %c15 : i32
+    %a9_5 = arith.muli %o5, %c3 : i32
+    %a9_6 = arith.muli %o6, %c11 : i32
+    %a9_7 = arith.muli %o7, %c7 : i32
+    %s9_0 = arith.subi %a9_0, %a9_1 : i32
+    %s9_1 = arith.subi %a9_3, %a9_2 : i32
+    %s9_2 = arith.addi %a9_4, %a9_5 : i32
+    %s9_3 = arith.addi %a9_6, %a9_7 : i32
+    %s9_a = arith.addi %s9_0, %s9_1 : i32
+    %s9_b = arith.subi %s9_3, %s9_2 : i32
+    %s9_c = arith.addi %s9_a, %s9_b : i32
+    %s9_r = arith.addi %s9_c, %c2048 : i32
+    %y9   = arith.shrsi %s9_r, %c12 : i32
+
+    // k=11: [1931, -4076, 2598, 1189, -3920, 3166, 401, -3612]
+    %a11_0 = arith.muli %o0, %c11 : i32
+    %a11_1 = arith.muli %o1, %c1 : i32
+    %a11_2 = arith.muli %o2, %c9 : i32
+    %a11_3 = arith.muli %o3, %c13 : i32
+    %a11_4 = arith.muli %o4, %c3 : i32
+    %a11_5 = arith.muli %o5, %c7 : i32
+    %a11_6 = arith.muli %o6, %c15 : i32
+    %a11_7 = arith.muli %o7, %c5 : i32
+    %s11_0 = arith.subi %a11_0, %a11_1 : i32
+    %s11_1 = arith.addi %a11_2, %a11_3 : i32
+    %s11_2 = arith.subi %a11_5, %a11_4 : i32
+    %s11_3 = arith.subi %a11_6, %a11_7 : i32
+    %s11_a = arith.addi %s11_0, %s11_1 : i32
+    %s11_b = arith.addi %s11_2, %s11_3 : i32
+    %s11_c = arith.addi %s11_a, %s11_b : i32
+    %s11_r = arith.addi %s11_c, %c2048 : i32
+    %y11   = arith.shrsi %s11_r, %c12 : i32
+
+    // k=13: [1189, -3166, 4076, -3612, 1931, 401, -2598, 3920]
+    %a13_0 = arith.muli %o0, %c13 : i32
+    %a13_1 = arith.muli %o1, %c7 : i32
+    %a13_2 = arith.muli %o2, %c1 : i32
+    %a13_3 = arith.muli %o3, %c5 : i32
+    %a13_4 = arith.muli %o4, %c11 : i32
+    %a13_5 = arith.muli %o5, %c15 : i32
+    %a13_6 = arith.muli %o6, %c9 : i32
+    %a13_7 = arith.muli %o7, %c3 : i32
+    %s13_0 = arith.subi %a13_0, %a13_1 : i32
+    %s13_1 = arith.subi %a13_2, %a13_3 : i32
+    %s13_2 = arith.addi %a13_4, %a13_5 : i32
+    %s13_3 = arith.subi %a13_7, %a13_6 : i32
+    %s13_a = arith.addi %s13_0, %s13_1 : i32
+    %s13_b = arith.addi %s13_2, %s13_3 : i32
+    %s13_c = arith.addi %s13_a, %s13_b : i32
+    %s13_r = arith.addi %s13_c, %c2048 : i32
+    %y13   = arith.shrsi %s13_r, %c12 : i32
+
+    // k=15: [401, -1189, 1931, -2598, 3166, -3612, 3920, -4076]
+    %a15_0 = arith.muli %o0, %c15 : i32
+    %a15_1 = arith.muli %o1, %c13 : i32
+    %a15_2 = arith.muli %o2, %c11 : i32
+    %a15_3 = arith.muli %o3, %c9 : i32
+    %a15_4 = arith.muli %o4, %c7 : i32
+    %a15_5 = arith.muli %o5, %c5 : i32
+    %a15_6 = arith.muli %o6, %c3 : i32
+    %a15_7 = arith.muli %o7, %c1 : i32
+    %s15_0 = arith.subi %a15_0, %a15_1 : i32
+    %s15_1 = arith.subi %a15_2, %a15_3 : i32
+    %s15_2 = arith.subi %a15_4, %a15_5 : i32
+    %s15_3 = arith.subi %a15_6, %a15_7 : i32
+    %s15_a = arith.addi %s15_0, %s15_1 : i32
+    %s15_b = arith.addi %s15_2, %s15_3 : i32
+    %s15_c = arith.addi %s15_a, %s15_b : i32
+    %s15_r = arith.addi %s15_c, %c2048 : i32
+    %y15   = arith.shrsi %s15_r, %c12 : i32
+
+    return %y0, %y1, %y2, %y3, %y4, %y5, %y6, %y7,
+           %y8, %y9, %y10, %y11, %y12, %y13, %y14, %y15
+        : i32, i32, i32, i32, i32, i32, i32, i32,
+          i32, i32, i32, i32, i32, i32, i32, i32
+  }
+
+  func.func @av2_fdct16x16(%in: memref<256xi32>, %out: memref<256xi32>) {
+    %tmp = memref.alloca() : memref<256xi32>
+    %c0  = arith.constant 0 : index
+    %c1  = arith.constant 1 : index
+    %c2  = arith.constant 2 : index
+    %c3  = arith.constant 3 : index
+    %c4  = arith.constant 4 : index
+    %c5  = arith.constant 5 : index
+    %c6  = arith.constant 6 : index
+    %c7  = arith.constant 7 : index
+    %c8  = arith.constant 8 : index
+    %c9  = arith.constant 9 : index
+    %c10 = arith.constant 10 : index
+    %c11 = arith.constant 11 : index
+    %c12 = arith.constant 12 : index
+    %c13 = arith.constant 13 : index
+    %c14 = arith.constant 14 : index
+    %c15 = arith.constant 15 : index
     %c16 = arith.constant 16 : index
-    %c0_i32 = arith.constant 0 : i32
     %c4_i32 = arith.constant 4 : i32
 
     // Row pass (upscale input by 16 for precision)
     scf.for %r = %c0 to %c16 step %c1 {
-      %rb = arith.muli %r, %c16 : index
-      scf.for %k = %c0 to %c16 step %c1 {
-        %k_i32 = arith.index_cast %k : index to i32
-        %sum = scf.for %n = %c0 to %c16 step %c1 iter_args(%acc = %c0_i32) -> (i32) {
-          %n_i32 = arith.index_cast %n : index to i32
-          %iidx = arith.addi %rb, %n : index
-          %v = memref.load %in[%iidx] : memref<256xi32>
-          %vs = arith.shli %v, %c4_i32 : i32
-          %w = func.call @dct16_coeff(%tab, %k_i32, %n_i32) : (memref<17xi32>, i32, i32) -> i32
-          %p = arith.muli %vs, %w : i32
-          %na = arith.addi %acc, %p : i32
-          scf.yield %na : i32
-        }
-        %y = func.call @round_shift12(%sum) : (i32) -> i32
-        %oidx = arith.addi %rb, %k : index
-        memref.store %y, %tmp[%oidx] : memref<256xi32>
-      }
+      %b = arith.muli %r, %c16 : index
+      %i0  = arith.addi %b, %c0  : index
+      %i1  = arith.addi %b, %c1  : index
+      %i2  = arith.addi %b, %c2  : index
+      %i3  = arith.addi %b, %c3  : index
+      %i4  = arith.addi %b, %c4  : index
+      %i5  = arith.addi %b, %c5  : index
+      %i6  = arith.addi %b, %c6  : index
+      %i7  = arith.addi %b, %c7  : index
+      %i8  = arith.addi %b, %c8  : index
+      %i9  = arith.addi %b, %c9  : index
+      %i10 = arith.addi %b, %c10 : index
+      %i11 = arith.addi %b, %c11 : index
+      %i12 = arith.addi %b, %c12 : index
+      %i13 = arith.addi %b, %c13 : index
+      %i14 = arith.addi %b, %c14 : index
+      %i15 = arith.addi %b, %c15 : index
+      %v0  = memref.load %in[%i0]  : memref<256xi32>
+      %v1  = memref.load %in[%i1]  : memref<256xi32>
+      %v2  = memref.load %in[%i2]  : memref<256xi32>
+      %v3  = memref.load %in[%i3]  : memref<256xi32>
+      %v4  = memref.load %in[%i4]  : memref<256xi32>
+      %v5  = memref.load %in[%i5]  : memref<256xi32>
+      %v6  = memref.load %in[%i6]  : memref<256xi32>
+      %v7  = memref.load %in[%i7]  : memref<256xi32>
+      %v8  = memref.load %in[%i8]  : memref<256xi32>
+      %v9  = memref.load %in[%i9]  : memref<256xi32>
+      %v10 = memref.load %in[%i10] : memref<256xi32>
+      %v11 = memref.load %in[%i11] : memref<256xi32>
+      %v12 = memref.load %in[%i12] : memref<256xi32>
+      %v13 = memref.load %in[%i13] : memref<256xi32>
+      %v14 = memref.load %in[%i14] : memref<256xi32>
+      %v15 = memref.load %in[%i15] : memref<256xi32>
+      %s0  = arith.shli %v0,  %c4_i32 : i32
+      %s1  = arith.shli %v1,  %c4_i32 : i32
+      %s2  = arith.shli %v2,  %c4_i32 : i32
+      %s3  = arith.shli %v3,  %c4_i32 : i32
+      %s4  = arith.shli %v4,  %c4_i32 : i32
+      %s5  = arith.shli %v5,  %c4_i32 : i32
+      %s6  = arith.shli %v6,  %c4_i32 : i32
+      %s7  = arith.shli %v7,  %c4_i32 : i32
+      %s8  = arith.shli %v8,  %c4_i32 : i32
+      %s9  = arith.shli %v9,  %c4_i32 : i32
+      %s10 = arith.shli %v10, %c4_i32 : i32
+      %s11 = arith.shli %v11, %c4_i32 : i32
+      %s12 = arith.shli %v12, %c4_i32 : i32
+      %s13 = arith.shli %v13, %c4_i32 : i32
+      %s14 = arith.shli %v14, %c4_i32 : i32
+      %s15 = arith.shli %v15, %c4_i32 : i32
+      %y0, %y1, %y2, %y3, %y4, %y5, %y6, %y7,
+      %y8, %y9, %y10, %y11, %y12, %y13, %y14, %y15 =
+          func.call @fdct16_1d(%s0, %s1, %s2, %s3, %s4, %s5, %s6, %s7,
+                               %s8, %s9, %s10, %s11, %s12, %s13, %s14, %s15)
+          : (i32, i32, i32, i32, i32, i32, i32, i32,
+             i32, i32, i32, i32, i32, i32, i32, i32)
+          -> (i32, i32, i32, i32, i32, i32, i32, i32,
+              i32, i32, i32, i32, i32, i32, i32, i32)
+      memref.store %y0,  %tmp[%i0]  : memref<256xi32>
+      memref.store %y1,  %tmp[%i1]  : memref<256xi32>
+      memref.store %y2,  %tmp[%i2]  : memref<256xi32>
+      memref.store %y3,  %tmp[%i3]  : memref<256xi32>
+      memref.store %y4,  %tmp[%i4]  : memref<256xi32>
+      memref.store %y5,  %tmp[%i5]  : memref<256xi32>
+      memref.store %y6,  %tmp[%i6]  : memref<256xi32>
+      memref.store %y7,  %tmp[%i7]  : memref<256xi32>
+      memref.store %y8,  %tmp[%i8]  : memref<256xi32>
+      memref.store %y9,  %tmp[%i9]  : memref<256xi32>
+      memref.store %y10, %tmp[%i10] : memref<256xi32>
+      memref.store %y11, %tmp[%i11] : memref<256xi32>
+      memref.store %y12, %tmp[%i12] : memref<256xi32>
+      memref.store %y13, %tmp[%i13] : memref<256xi32>
+      memref.store %y14, %tmp[%i14] : memref<256xi32>
+      memref.store %y15, %tmp[%i15] : memref<256xi32>
     }
 
     // Column pass
+    %r0   = arith.constant 0   : index
+    %r16  = arith.constant 16  : index
+    %r32  = arith.constant 32  : index
+    %r48  = arith.constant 48  : index
+    %r64  = arith.constant 64  : index
+    %r80  = arith.constant 80  : index
+    %r96  = arith.constant 96  : index
+    %r112 = arith.constant 112 : index
+    %r128 = arith.constant 128 : index
+    %r144 = arith.constant 144 : index
+    %r160 = arith.constant 160 : index
+    %r176 = arith.constant 176 : index
+    %r192 = arith.constant 192 : index
+    %r208 = arith.constant 208 : index
+    %r224 = arith.constant 224 : index
+    %r240 = arith.constant 240 : index
     scf.for %c = %c0 to %c16 step %c1 {
-      scf.for %k = %c0 to %c16 step %c1 {
-        %k_i32 = arith.index_cast %k : index to i32
-        %sum = scf.for %n = %c0 to %c16 step %c1 iter_args(%acc = %c0_i32) -> (i32) {
-          %n_i32 = arith.index_cast %n : index to i32
-          %nb = arith.muli %n, %c16 : index
-          %iidx = arith.addi %nb, %c : index
-          %v = memref.load %tmp[%iidx] : memref<256xi32>
-          %w = func.call @dct16_coeff(%tab, %k_i32, %n_i32) : (memref<17xi32>, i32, i32) -> i32
-          %p = arith.muli %v, %w : i32
-          %na = arith.addi %acc, %p : i32
-          scf.yield %na : i32
-        }
-        %y = func.call @round_shift12(%sum) : (i32) -> i32
-        %kb = arith.muli %k, %c16 : index
-        %oidx = arith.addi %kb, %c : index
-        memref.store %y, %out[%oidx] : memref<256xi32>
-      }
+      %j0  = arith.addi %c, %r0   : index
+      %j1  = arith.addi %c, %r16  : index
+      %j2  = arith.addi %c, %r32  : index
+      %j3  = arith.addi %c, %r48  : index
+      %j4  = arith.addi %c, %r64  : index
+      %j5  = arith.addi %c, %r80  : index
+      %j6  = arith.addi %c, %r96  : index
+      %j7  = arith.addi %c, %r112 : index
+      %j8  = arith.addi %c, %r128 : index
+      %j9  = arith.addi %c, %r144 : index
+      %j10 = arith.addi %c, %r160 : index
+      %j11 = arith.addi %c, %r176 : index
+      %j12 = arith.addi %c, %r192 : index
+      %j13 = arith.addi %c, %r208 : index
+      %j14 = arith.addi %c, %r224 : index
+      %j15 = arith.addi %c, %r240 : index
+      %t0  = memref.load %tmp[%j0]  : memref<256xi32>
+      %t1  = memref.load %tmp[%j1]  : memref<256xi32>
+      %t2  = memref.load %tmp[%j2]  : memref<256xi32>
+      %t3  = memref.load %tmp[%j3]  : memref<256xi32>
+      %t4  = memref.load %tmp[%j4]  : memref<256xi32>
+      %t5  = memref.load %tmp[%j5]  : memref<256xi32>
+      %t6  = memref.load %tmp[%j6]  : memref<256xi32>
+      %t7  = memref.load %tmp[%j7]  : memref<256xi32>
+      %t8  = memref.load %tmp[%j8]  : memref<256xi32>
+      %t9  = memref.load %tmp[%j9]  : memref<256xi32>
+      %t10 = memref.load %tmp[%j10] : memref<256xi32>
+      %t11 = memref.load %tmp[%j11] : memref<256xi32>
+      %t12 = memref.load %tmp[%j12] : memref<256xi32>
+      %t13 = memref.load %tmp[%j13] : memref<256xi32>
+      %t14 = memref.load %tmp[%j14] : memref<256xi32>
+      %t15 = memref.load %tmp[%j15] : memref<256xi32>
+      %z0, %z1, %z2, %z3, %z4, %z5, %z6, %z7,
+      %z8, %z9, %z10, %z11, %z12, %z13, %z14, %z15 =
+          func.call @fdct16_1d(%t0, %t1, %t2, %t3, %t4, %t5, %t6, %t7,
+                               %t8, %t9, %t10, %t11, %t12, %t13, %t14, %t15)
+          : (i32, i32, i32, i32, i32, i32, i32, i32,
+             i32, i32, i32, i32, i32, i32, i32, i32)
+          -> (i32, i32, i32, i32, i32, i32, i32, i32,
+              i32, i32, i32, i32, i32, i32, i32, i32)
+      memref.store %z0,  %out[%j0]  : memref<256xi32>
+      memref.store %z1,  %out[%j1]  : memref<256xi32>
+      memref.store %z2,  %out[%j2]  : memref<256xi32>
+      memref.store %z3,  %out[%j3]  : memref<256xi32>
+      memref.store %z4,  %out[%j4]  : memref<256xi32>
+      memref.store %z5,  %out[%j5]  : memref<256xi32>
+      memref.store %z6,  %out[%j6]  : memref<256xi32>
+      memref.store %z7,  %out[%j7]  : memref<256xi32>
+      memref.store %z8,  %out[%j8]  : memref<256xi32>
+      memref.store %z9,  %out[%j9]  : memref<256xi32>
+      memref.store %z10, %out[%j10] : memref<256xi32>
+      memref.store %z11, %out[%j11] : memref<256xi32>
+      memref.store %z12, %out[%j12] : memref<256xi32>
+      memref.store %z13, %out[%j13] : memref<256xi32>
+      memref.store %z14, %out[%j14] : memref<256xi32>
+      memref.store %z15, %out[%j15] : memref<256xi32>
     }
     return
   }

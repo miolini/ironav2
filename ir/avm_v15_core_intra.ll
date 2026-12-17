@@ -1148,10 +1148,12 @@ entry:
   %q64 = sext i32 %base_qindex to i64
   %pq = getelementptr inbounds [256 x i32], ptr @avm_v15_qstep_8bit, i64 0, i64 %q64
   %qstep = load i32, ptr %pq, align 4
-  %wp3 = add i32 %w, 3
-  %mic = ashr i32 %wp3, 2
-  %hp3 = add i32 %h, 3
-  %mir = ashr i32 %hp3, 2
+  %wp7 = add i32 %w, 7
+  %mic0 = lshr i32 %wp7, 3
+  %mic = shl i32 %mic0, 1
+  %hp7 = add i32 %h, 7
+  %mir0 = lshr i32 %hp7, 3
+  %mir = shl i32 %mir0, 1
   %uvs = lshr i32 %w, 1
 
   %f34 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 34
@@ -4030,8 +4032,11 @@ small_blk:
   %hti = zext i1 %ht to i32
   %hli = zext i1 %hl to i32
   %px_tr_y = call i32 @calc_px_top_right(ptr %ctx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 0, i32 %px, i32 %w, i32 %n)
-  %px_bl_y = call i32 @calc_px_bottom_left(ptr %ctx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 0, i32 %py, i32 %h, i32 %n)
-  %tl_y = call i32 @build_intra_refs(ptr %ybuf_t, i32 %ys, i32 %w, i32 %h_rel, i32 %px, i32 %py_rel, i32 %n, i32 %px_tr_y, i32 %px_bl_y, ptr %above, ptr %left)
+  %hp7_ir = add i32 %h, 7
+  %h_mi_px = and i32 %hp7_ir, -8
+  %h_rel_ir = sub i32 %h_mi_px, %py0_b
+  %px_bl_y = call i32 @calc_px_bottom_left(ptr %ctx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 0, i32 %py, i32 %h_mi_px, i32 %n)
+  %tl_y = call i32 @build_intra_refs(ptr %ybuf_t, i32 %ys, i32 %w, i32 %h_rel_ir, i32 %px, i32 %py_rel, i32 %n, i32 %px_tr_y, i32 %px_bl_y, ptr %above, ptr %left)
   %yoff0 = mul i32 %py, %ys
   %yoff  = add i32 %yoff0, %px
   %yoff64 = sext i32 %yoff to i64
@@ -4039,7 +4044,7 @@ small_blk:
   %y_px_end = add i32 %px, %n
   %y_py_end = add i32 %py, %n
   %y_oob_x = icmp sgt i32 %y_px_end, %w
-  %y_oob_y = icmp sgt i32 %y_py_end, %h
+  %y_oob_y = icmp sgt i32 %y_py_end, %h_mi_px
   %y_clip  = or i1 %y_oob_x, %y_oob_y
   %ydst    = select i1 %y_clip, ptr %tmpb, ptr %ydst0
   %ystr    = select i1 %y_clip, i32 %n, i32 %ys
@@ -4094,6 +4099,8 @@ dec_uv:
   %upy0 = shl i32 %r0_b, 1
   %upy_rel = sub i32 %upy, %upy0
   %uh_rel  = sub i32 %uh, %upy0
+  %uh_mi_px = lshr i32 %h_mi_px, 1
+  %uh_rel_ir = sub i32 %uh_mi_px, %upy0
   %u0_off0 = mul i32 %upy0, %uvs
   %u0_off64 = sext i32 %u0_off0 to i64
   %ubuf_t = getelementptr inbounds i8, ptr %ubuf, i64 %u0_off64
@@ -4103,14 +4110,14 @@ dec_uv:
   %uhti = zext i1 %uht to i32
   %uhli = zext i1 %uhl to i32
   %px_tr_uv = call i32 @calc_px_top_right(ptr %ctx, i32 %uv_mi_r, i32 %uv_mi_c, i32 %uv_bw_mi, i32 1, i32 %upx, i32 %uw, i32 %uv_n)
-  %px_bl_uv = call i32 @calc_px_bottom_left(ptr %ctx, i32 %uv_mi_r, i32 %uv_mi_c, i32 %uv_bw_mi, i32 1, i32 %upy, i32 %uh, i32 %uv_n)
+  %px_bl_uv = call i32 @calc_px_bottom_left(ptr %ctx, i32 %uv_mi_r, i32 %uv_mi_c, i32 %uv_bw_mi, i32 1, i32 %upy, i32 %uh_mi_px, i32 %uv_n)
   %u_px_end = add i32 %upx, %uv_n
   %u_py_end = add i32 %upy, %uv_n
   %u_oob_x = icmp sgt i32 %u_px_end, %uw
-  %u_oob_y = icmp sgt i32 %u_py_end, %uh
+  %u_oob_y = icmp sgt i32 %u_py_end, %uh_mi_px
   %u_clip  = or i1 %u_oob_x, %u_oob_y
   %ucw0 = sub i32 %uw, %upx
-  %uch0 = sub i32 %uh, %upy
+  %uch0 = sub i32 %uh_mi_px, %upy
   %ucw = call i32 @min_i32(i32 %uv_n, i32 %ucw0)
   %uch = call i32 @min_i32(i32 %uv_n, i32 %uch0)
 
@@ -4151,7 +4158,7 @@ do_cfl_pred:
   br label %dec_txb_u
 
 do_std_u:
-  %tl_u = call i32 @build_intra_refs(ptr %ubuf_t, i32 %uvs, i32 %uw, i32 %uh_rel, i32 %upx, i32 %upy_rel, i32 %uv_n, i32 %px_tr_uv, i32 %px_bl_uv, ptr %above, ptr %left)
+  %tl_u = call i32 @build_intra_refs(ptr %ubuf_t, i32 %uvs, i32 %uw, i32 %uh_rel_ir, i32 %upx, i32 %upy_rel, i32 %uv_n, i32 %px_tr_uv, i32 %px_bl_uv, ptr %above, ptr %left)
   call void @avm_v15_intra_pred_8bit(ptr %udst, i32 %ustr, ptr %above, ptr %left, i32 %tl_u, i32 %uv_n, i32 %uv_mode_p, i32 %uhti, i32 %uhli)
   br label %dec_txb_u
 
@@ -4175,7 +4182,7 @@ do_v:
   br i1 %is_cfl_m, label %dec_txb_v, label %do_std_v
 
 do_std_v:
-  %tl_v = call i32 @build_intra_refs(ptr %vbuf_t, i32 %uvs, i32 %uw, i32 %uh_rel, i32 %upx, i32 %upy_rel, i32 %uv_n, i32 %px_tr_uv, i32 %px_bl_uv, ptr %above, ptr %left)
+  %tl_v = call i32 @build_intra_refs(ptr %vbuf_t, i32 %uvs, i32 %uw, i32 %uh_rel_ir, i32 %upx, i32 %upy_rel, i32 %uv_n, i32 %px_tr_uv, i32 %px_bl_uv, ptr %above, ptr %left)
   call void @avm_v15_intra_pred_8bit(ptr %vdst, i32 %ustr, ptr %above, ptr %left, i32 %tl_v, i32 %uv_n, i32 %uv_mode_p, i32 %uhti, i32 %uhli)
   br label %dec_txb_v
 
@@ -4293,7 +4300,9 @@ entry:
   %hli_s = shl i32 %hli, 1
   %y_hh = or i32 %hti, %hli_s
   %px_tr_y = call i32 @calc_px_top_right(ptr %ctx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 0, i32 %px, i32 %w, i32 %n)
-  %px_bl_y = call i32 @calc_px_bottom_left(ptr %ctx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 0, i32 %py, i32 %h, i32 %n)
+  %hp7_mt = add i32 %h, 7
+  %h_mi_mt = and i32 %hp7_mt, -8
+  %px_bl_y = call i32 @calc_px_bottom_left(ptr %ctx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 0, i32 %py, i32 %h_mi_mt, i32 %n)
 
   %is_4 = icmp eq i32 %bsl, 0
   %ro = and i32 %mi_row, 1
@@ -4308,7 +4317,7 @@ entry:
   %ydc = icmp eq i32 %eob_y, 1
   %ytk0 = select i1 %ydc, i32 5, i32 1
   %ytk = select i1 %hy, i32 %ytk0, i32 0
-  call void %ei_fn(ptr %pool, ptr %ybuf, i32 %ys, i32 %w, i32 %h, i32 %px, i32 %py, i32 %n, i32 %px_tr_y, i32 %px_bl_y, i32 %y_mode_p, i32 %y_hh, i32 %ytk, i32 %bsl, ptr %dq, i32 1)
+  call void %ei_fn(ptr %pool, ptr %ybuf, i32 %ys, i32 %w, i32 %h_mi_mt, i32 %px, i32 %py, i32 %n, i32 %px_tr_y, i32 %px_bl_y, i32 %y_mode_p, i32 %y_hh, i32 %ytk, i32 %bsl, ptr %dq, i32 1)
   br i1 %do_uv, label %dec_uv, label %exit
 
 dec_uv:
@@ -4331,21 +4340,22 @@ dec_uv:
   %uhli_s = shl i32 %uhli, 1
   %uv_hh = or i32 %uhti, %uhli_s
   %px_tr_uv = call i32 @calc_px_top_right(ptr %ctx, i32 %uv_mi_r, i32 %uv_mi_c, i32 %uv_bw_mi, i32 1, i32 %upx, i32 %uw, i32 %uv_n)
-  %px_bl_uv = call i32 @calc_px_bottom_left(ptr %ctx, i32 %uv_mi_r, i32 %uv_mi_c, i32 %uv_bw_mi, i32 1, i32 %upy, i32 %uh, i32 %uv_n)
+  %uh_mi_mt = lshr i32 %h_mi_mt, 1
+  %px_bl_uv = call i32 @calc_px_bottom_left(ptr %ctx, i32 %uv_mi_r, i32 %uv_mi_c, i32 %uv_bw_mi, i32 1, i32 %upy, i32 %uh_mi_mt, i32 %uv_n)
 
   %eob_u = call i32 @avm_v15_decode_txb(ptr %ctx, ptr %m, i32 1, i32 %uv_row, i32 %uv_col, i32 %uv_tx_idx, ptr %dq)
   %hu = icmp sgt i32 %eob_u, 0
   %udc = icmp eq i32 %eob_u, 1
   %utk0 = select i1 %udc, i32 5, i32 1
   %utk = select i1 %hu, i32 %utk0, i32 0
-  call void %ei_fn(ptr %pool, ptr %ubuf, i32 %uvs, i32 %uw, i32 %uh, i32 %upx, i32 %upy, i32 %uv_n, i32 %px_tr_uv, i32 %px_bl_uv, i32 %uv_mode_p, i32 %uv_hh, i32 %utk, i32 %uv_tx_idx, ptr %dq, i32 0)
+  call void %ei_fn(ptr %pool, ptr %ubuf, i32 %uvs, i32 %uw, i32 %uh_mi_mt, i32 %upx, i32 %upy, i32 %uv_n, i32 %px_tr_uv, i32 %px_bl_uv, i32 %uv_mode_p, i32 %uv_hh, i32 %utk, i32 %uv_tx_idx, ptr %dq, i32 0)
 
   %eob_v = call i32 @avm_v15_decode_txb(ptr %ctx, ptr %m, i32 2, i32 %uv_row, i32 %uv_col, i32 %uv_tx_idx, ptr %dq)
   %hv = icmp sgt i32 %eob_v, 0
   %vdc = icmp eq i32 %eob_v, 1
   %vtk0 = select i1 %vdc, i32 5, i32 1
   %vtk = select i1 %hv, i32 %vtk0, i32 0
-  call void %ei_fn(ptr %pool, ptr %vbuf, i32 %uvs, i32 %uw, i32 %uh, i32 %upx, i32 %upy, i32 %uv_n, i32 %px_tr_uv, i32 %px_bl_uv, i32 %uv_mode_p, i32 %uv_hh, i32 %vtk, i32 %uv_tx_idx, ptr %dq, i32 0)
+  call void %ei_fn(ptr %pool, ptr %vbuf, i32 %uvs, i32 %uw, i32 %uh_mi_mt, i32 %upx, i32 %upy, i32 %uv_n, i32 %px_tr_uv, i32 %px_bl_uv, i32 %uv_mode_p, i32 %uv_hh, i32 %vtk, i32 %uv_tx_idx, ptr %dq, i32 0)
   br label %exit
 
 exit:

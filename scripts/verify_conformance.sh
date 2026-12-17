@@ -10,16 +10,98 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BENCH_BIN="${BENCH_BIN:-/tmp/bench_v2/bench_avm_v15_codec}"
+DEC_BIN="${DEC_BIN:-$ROOT_DIR/build/bin/ironav2_dec}"
 DAV2D="${DAV2D:-/Users/mio/.gemini/antigravity/brain/449f3b4d-0689-48ac-afa1-696e9291b496/scratch/dav2d/builddir/tools/dav2d}"
+VECTORS="${VECTORS:-/Users/mio/.gemini/antigravity/brain/449f3b4d-0689-48ac-afa1-696e9291b496/scratch/dav2d-test-data/avm}"
 TMP_DIR="${TMP_DIR:-/tmp/bench_v2}"
 QUICK=0
+EXTERNAL=0
 
 for arg in "$@"; do
   case "$arg" in
     --quick) QUICK=1 ;;
-    *) echo "Usage: $0 [--quick]" >&2; exit 2 ;;
+    --external) EXTERNAL=1 ;;
+    *) echo "Usage: $0 [--quick] [--external]" >&2; exit 2 ;;
   esac
 done
+
+if [ "$EXTERNAL" -eq 1 ]; then
+  if [ ! -x "$DEC_BIN" ]; then
+    echo "ERROR: DEC_BIN not found or not executable: $DEC_BIN" >&2
+    exit 1
+  fi
+  if [ ! -x "$DAV2D" ]; then
+    echo "ERROR: dav2d oracle not found or not executable: $DAV2D" >&2
+    exit 1
+  fi
+  if [ ! -d "$VECTORS" ]; then
+    echo "ERROR: VECTORS dir not found: $VECTORS" >&2
+    exit 1
+  fi
+  mkdir -p "$TMP_DIR"
+  run_with_timeout() {
+    local secs="$1"; shift
+    if command -v gtimeout >/dev/null 2>&1; then
+      gtimeout "$secs" "$@"
+      return $?
+    elif command -v timeout >/dev/null 2>&1; then
+      timeout "$secs" "$@"
+      return $?
+    else
+      "$@" &
+      local pid=$!
+      local elapsed=0
+      while kill -0 "$pid" 2>/dev/null; do
+        if [ "$elapsed" -ge $((secs * 10)) ]; then
+          kill -9 "$pid" 2>/dev/null || true
+          wait "$pid" 2>/dev/null || true
+          return 124
+        fi
+        sleep 0.1
+        elapsed=$((elapsed + 1))
+      done
+      wait "$pid"
+      return $?
+    fi
+  }
+  PASS=0
+  TOTAL=0
+  for obu in "$VECTORS"/*.obu; do
+    [ -f "$obu" ] || continue
+    TOTAL=$((TOTAL + 1))
+    name="$(basename "$obu")"
+    dav_yuv="$TMP_DIR/ext_dav.yuv"
+    dec_yuv="$TMP_DIR/ext_dec.yuv"
+    err_log="$TMP_DIR/ext_dav.err"
+    rm -f "$dav_yuv" "$dec_yuv" "$err_log"
+    d_rc=0
+    run_with_timeout 5 "$DAV2D" --strict 1 --threads 1 -i "$obu" -o "$dav_yuv" >/dev/null 2>"$err_log" || d_rc=$?
+    i_rc=0
+    run_with_timeout 5 "$DEC_BIN" "$obu" "$dec_yuv" >/dev/null 2>&1 || i_rc=$?
+    sz_d="$(stat -f%z "$dav_yuv" 2>/dev/null || echo 0)"
+    sz_i="$(stat -f%z "$dec_yuv" 2>/dev/null || echo 0)"
+    m_d="$(md5 -q "$dav_yuv" 2>/dev/null || echo none_d)"
+    m_i="$(md5 -q "$dec_yuv" 2>/dev/null || echo none_i)"
+    st="PASS"
+    if [ "$d_rc" -ne 0 ]; then
+      st="FAIL(dav_rc=$d_rc)"
+    elif [ "$i_rc" -ne 0 ]; then
+      st="FAIL(dec_rc=$i_rc)"
+    elif [ "$sz_i" -eq 0 ] || [ "$sz_i" -ne "$sz_d" ]; then
+      st="FAIL(sz_i=$sz_i,sz_d=$sz_d)"
+    elif [ "$m_i" != "$m_d" ]; then
+      st="FAIL(md5_mismatch)"
+    fi
+    if [ "$st" = "PASS" ]; then
+      PASS=$((PASS + 1))
+    fi
+    printf "%-40s %10s %12s %s\n" "$name" "$sz_d" "${m_d:0:12}" "$st"
+    rm -f "$dav_yuv" "$dec_yuv" "$err_log"
+  done
+  echo "EXTERNAL CONFORMANCE: $PASS/$TOTAL PASS"
+  [ "$PASS" -eq "$TOTAL" ]
+  exit $?
+fi
 
 if [ ! -x "$BENCH_BIN" ]; then
   echo "ERROR: BENCH_BIN not found or not executable: $BENCH_BIN" >&2
@@ -40,6 +122,7 @@ gen_clip() {
   fi
 }
 
+gen_clip "$TMP_DIR/t320.yuv"        "testsrc2"   320  180  16
 gen_clip "$TMP_DIR/t640.yuv"        "testsrc2"   640  360  16
 gen_clip "$TMP_DIR/t640_mandel.yuv" "mandelbrot" 640  360  16
 if [ "$QUICK" -eq 1 ]; then
@@ -49,6 +132,7 @@ else
 fi
 
 TESTS=(
+  "t320_16f:$TMP_DIR/t320.yuv:320:180:16:128"
   "t640_4f:$TMP_DIR/t640.yuv:640:360:4:135"
   "t640_16f:$TMP_DIR/t640.yuv:640:360:16:135"
   "t640_mandel_16f:$TMP_DIR/t640_mandel.yuv:640:360:16:135"

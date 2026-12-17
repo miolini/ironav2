@@ -44,7 +44,7 @@ else
   METAL_EXCLUDE := ir/metal_gpu_runtime.ll
   METAL_LDFLAGS :=
 endif
-LIB_IR_SRCS := $(filter-out ir/test_%.ll ir/bench_%.ll ir/wasm_%.ll ir/encode_%.ll ir/ivf_to_%.ll ir/gst_%.ll $(MC_I8MM_EXCLUDE) $(METAL_EXCLUDE), $(wildcard ir/*.ll))
+LIB_IR_SRCS := $(filter-out ir/test_%.ll ir/bench_%.ll ir/wasm_%.ll ir/encode_%.ll ir/ivf_to_%.ll ir/gst_%.ll ir/ironav2_%.ll $(MC_I8MM_EXCLUDE) $(METAL_EXCLUDE), $(wildcard ir/*.ll))
 TEST_IR_SRCS := $(wildcard ir/test_*.ll)
 BENCH_IR_SRC := ir/bench_ironav2.ll
 MLIR_KERNEL_SRCS := $(wildcard mlir/*.mlir)
@@ -56,7 +56,7 @@ MLIR_KERNEL_LLS := $(patsubst mlir/%.mlir, $(IR_GEN_DIR)/mlir_%.ll, $(MLIR_KERNE
 MLIR_KERNEL_BCS := $(patsubst mlir/%.mlir, $(IR_GEN_DIR)/mlir_%.bc, $(MLIR_KERNEL_SRCS))
 MLIR_KERNEL_OBJS := $(patsubst mlir/%.mlir, $(OBJ_DIR)/mlir_%.o, $(MLIR_KERNEL_SRCS))
 
-.PHONY: all verify test bench bench-gpu wasm gst encoder mp4mux targets clean dirs
+.PHONY: all verify test bench bench-gpu wasm gst encoder decoder mp4mux targets clean dirs
 
 all: verify test
 
@@ -149,6 +149,13 @@ encoder: dirs $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS)
 	@$(OPT) -passes='verify,default<O3>' $(IR_GEN_DIR)/bench_avm_v15_codec.bc -o $(IR_GEN_DIR)/bench_avm_v15_codec.opt.bc
 	@$(LLC) -O3 -mcpu=native -filetype=obj $(IR_GEN_DIR)/bench_avm_v15_codec.opt.bc -o $(OBJ_DIR)/bench_avm_v15_codec.o
 	@$(CLANG) $(OBJ_DIR)/bench_avm_v15_codec.o $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS) $(METAL_LDFLAGS) -lpthread -lm -o $(BIN_DIR)/ironav2_enc
+
+# Build pure LLVM IR standalone AV2 (AVM v15.0.0) decoder CLI
+decoder: dirs $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS)
+	@$(LLVM_AS) ir/ironav2_dec_cli.ll -o $(IR_GEN_DIR)/ironav2_dec_cli.bc
+	@$(OPT) -passes='verify,default<O3>' $(IR_GEN_DIR)/ironav2_dec_cli.bc -o $(IR_GEN_DIR)/ironav2_dec_cli.opt.bc
+	@$(LLC) -O3 -mcpu=native -filetype=obj $(IR_GEN_DIR)/ironav2_dec_cli.opt.bc -o $(OBJ_DIR)/ironav2_dec_cli.o
+	@$(CLANG) $(OBJ_DIR)/ironav2_dec_cli.o $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS) $(METAL_LDFLAGS) -lpthread -lm -o $(BIN_DIR)/ironav2_dec
 
 # Build pure LLVM IR IVF (AVM/AV2) -> ISOBMFF MP4 (av02 + av2C) muxer CLI
 mp4mux: dirs $(OBJ_DIR)/ir_mp4_av2.o

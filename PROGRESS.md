@@ -2279,3 +2279,21 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `make wasm`: **PASS** (`build/wasm/ironav2.wasm`, 424 KB).
   - `rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`build/gst/libgstironav2.dylib`, 870 KB).
   - `make encoder && BENCH_BIN=build/bin/ironav2_enc bash scripts/verify_conformance.sh --quick`: **5/5 PASS** (`t640_4f`, `t640_16f`, `t640_mandel_16f`, `t1080_4f`, `t1080_16f` — all 100% triple bit-exact vs `dav2d --strict 1`).
+
+
+### M206 — `h % 8 == 4` (`320x180`) 8-Pixel Alignment Fix, Standalone `ironav2_dec` CLI & `--external` Conformance Gate
+- **Date**: 2026-12-17
+- **Status**: Complete (**Live Verified** for `h % 8 == 4` and `ironav2_dec`; **Baseline Recorded** for `--external`)
+- **Files**: `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`, `ir/avm_v15_enc.ll`, `ir/avm_v15_enc_inter.ll`, `ir/bench_avm_v15_codec.ll`, `ir/ironav2_dec_cli.ll` (new), `Makefile`, `scripts/verify_conformance.sh`, `PROGRESS.md`
+- **Summary**:
+  - **`h % 8 == 4` (`320x180`) Normative Alignment (Live Verified)**: Aligned `mic`/`mir` to `((x + 7) >> 3) << 1` across intra/inter core and encoder modules; aligned intra edge availability, MT intra enqueue, CfL `uch`, deblock, CDEF, NS_WIENER, and inter MC `fh` to `h_pad = (h + 7) & ~7` matching `dav2d`; added `_pad` encoder entry points (`avm_v15_encode_keyframe_obu_pad`, `avm_v15_encode_pframe_obu_2ref_pad`) so padded DPB reference rows `h..h_pad-1` are preserved across frames. Added `t320_16f` (`320x180`, 16 frames) to `scripts/verify_conformance.sh`.
+  - **Standalone Decoder CLI (Live Verified)**: Implemented pure LLVM 23 IR decoder CLI `ir/ironav2_dec_cli.ll` and `Makefile` `decoder:` target (`build/bin/ironav2_dec`), excluded `ir/ironav2_%.ll` from `LIB_IR_SRCS`.
+  - **Bidirectional Conformance Gate (`--external`)**: Added `--external` mode to `scripts/verify_conformance.sh` testing all 48 external `dav2d-test-data/avm/*.obu` vectors against `dav2d --strict 1 --threads 1` (`0/48 PASS` baseline: byte-size-matching `md5_mismatch` on `l1`–`l3` vectors, truncated frame counts on `l5`+ vectors, 4 segfaults on `444`/`layers`/`cdef-on-skip-txfm0`).
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make wasm`: **PASS** (`build/wasm/ironav2.wasm`, 424 KB).
+  - `make encoder && make decoder`: **PASS**.
+  - `build/bin/ironav2_dec` vs `dav2d --strict 1` on `640x360 16f`: exact MD5 `115a1206ff30606724916cee7beb3a38` (`enc == dec == cli_dec == dav2d`).
+  - `BENCH_BIN=build/bin/ironav2_enc bash scripts/verify_conformance.sh --quick`: **6/6 PASS** (`t320_16f` `33,626 B` `ce73f8d447c3`, `t640_4f` `21,030 B` `f27d76981d2a`, `t640_16f` `61,143 B` `115a1206ff30`, `t640_mandel_16f` `65,261 B` `ec6069ac82a1`, `t1080_4f` `126,508 B` `a3490b53954d`, `t1080_16f` `401,470 B` `3b5b35188db3`).
+  - `bash scripts/verify_conformance.sh --external`: `0/48 PASS` baseline recorded.
+- **Next**: M207 (Proposal 3) — refactor mutable encoder globals into `thread_local` + `%AvmEncFrameCtx` and add Frame-DAG parallel B-pyramid encoding.

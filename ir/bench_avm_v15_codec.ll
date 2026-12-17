@@ -21,8 +21,8 @@ declare void @llvm.memcpy.p0.p0.i64(ptr nocapture writeonly, ptr nocapture reado
 declare i32 @llvm.smin.i32(i32, i32)
 declare i32 @llvm.smax.i32(i32, i32)
 
-declare i64 @avm_v15_encode_keyframe_obu(ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, i32, ptr, i64)
-declare i64 @avm_v15_encode_pframe_obu_2ref(ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, ptr, ptr, ptr, i32, i32, i32, i32, i32, ptr, i64, ptr, i32, ptr, i32, i32, i32)
+declare i64 @avm_v15_encode_keyframe_obu_pad(ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, i32, ptr, i64, i32)
+declare i64 @avm_v15_encode_pframe_obu_2ref_pad(ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, ptr, ptr, ptr, i32, i32, i32, i32, i32, ptr, i64, ptr, i32, ptr, i32, i32, i32, i32)
 declare i64 @avm_v15_write_sef_obu(ptr, i64, i32)
 declare void @avm_v15_dec_init(ptr, ptr, ptr, ptr, i64, i64)
 declare void @avm_v15_dec_set_mt_pool(ptr, ptr)
@@ -133,13 +133,42 @@ entry:
   %ru = getelementptr inbounds i8, ptr %ry, i64 %y_sz
   %rv = getelementptr inbounds i8, ptr %ru, i64 %uv_sz
 
-  %r0u = getelementptr inbounds i8, ptr %r0_buf, i64 %y_sz
-  %r0v = getelementptr inbounds i8, ptr %r0u, i64 %uv_sz
+  %hp7_e = add i32 %h, 7
+  %hpad_e = and i32 %hp7_e, -8
+  %need_p = icmp ne i32 %hpad_e, %h
+  %w64_e = zext i32 %w to i64
+  %hp64_e = zext i32 %hpad_e to i64
+  %uvw_e = lshr i32 %w, 1
+  %uvhp_e = lshr i32 %hpad_e, 1
+  %uvw64_e = zext i32 %uvw_e to i64
+  %uvhp64_e = zext i32 %uvhp_e to i64
+  %ysz_pad_e = mul i64 %w64_e, %hp64_e
+  %uvsz_pad_e = mul i64 %uvw64_e, %uvhp64_e
+  %uv2_pad_e = shl i64 %uvsz_pad_e, 1
+  %fsz_pad_e = add i64 %ysz_pad_e, %uv2_pad_e
+
+  %r0u = getelementptr inbounds i8, ptr %r0_buf, i64 %ysz_pad_e
+  %r0v = getelementptr inbounds i8, ptr %r0u, i64 %uvsz_pad_e
   %has_r1 = icmp ne ptr %r1_buf, null
-  %r1u0 = getelementptr inbounds i8, ptr %r1_buf, i64 %y_sz
-  %r1v0 = getelementptr inbounds i8, ptr %r1u0, i64 %uv_sz
+  %r1u0 = getelementptr inbounds i8, ptr %r1_buf, i64 %ysz_pad_e
+  %r1v0 = getelementptr inbounds i8, ptr %r1u0, i64 %uvsz_pad_e
   %r1u = select i1 %has_r1, ptr %r1u0, ptr null
   %r1v = select i1 %has_r1, ptr %r1v0, ptr null
+
+  br i1 %need_p, label %alloc_rp, label %no_rp
+
+alloc_rp:
+  %rp_buf = call ptr @malloc(i64 %fsz_pad_e)
+  call void @llvm.memset.p0.i64(ptr align 1 %rp_buf, i8 0, i64 %fsz_pad_e, i1 false)
+  %rp_u = getelementptr inbounds i8, ptr %rp_buf, i64 %ysz_pad_e
+  %rp_v = getelementptr inbounds i8, ptr %rp_u, i64 %uvsz_pad_e
+  br label %no_rp
+
+no_rp:
+  %rp_ptr = phi ptr [ null, %entry ], [ %rp_buf, %alloc_rp ]
+  %ry_u = phi ptr [ %ry, %entry ], [ %rp_buf, %alloc_rp ]
+  %ru_u = phi ptr [ %ru, %entry ], [ %rp_u, %alloc_rp ]
+  %rv_u = phi ptr [ %rv, %entry ], [ %rp_v, %alloc_rp ]
 
   %has_ci = icmp ne ptr %cdf_in, null
   br i1 %has_ci, label %cp_ci, label %enc_go
@@ -151,13 +180,22 @@ enc_go:
   %po = getelementptr inbounds i8, ptr %obu_all, i64 %ob_cur
   %rem = sub i64 %obu_cap, %ob_cur
   %oh = and i32 %fidx, 255
-  %nb = call i64 @avm_v15_encode_pframe_obu_2ref(
+  %nb = call i64 @avm_v15_encode_pframe_obu_2ref_pad(
       ptr %sy, ptr %su, ptr %sv,
       ptr %r0_buf, ptr %r0u, ptr %r0v,
       ptr %r1_buf, ptr %r1u, ptr %r1v, i32 %gld_flags,
-      ptr %ry, ptr %ru, ptr %rv,
+      ptr %ry_u, ptr %ru_u, ptr %rv_u,
       i32 %w, i32 %h, i32 %q, i32 %oh, i32 %rff,
-      ptr %po, i64 %rem, ptr %cdf_tmp, i32 %upc, ptr %epool, i32 %show_f, i32 %rd0, i32 %rd1)
+      ptr %po, i64 %rem, ptr %cdf_tmp, i32 %upc, ptr %epool, i32 %show_f, i32 %rd0, i32 %rd1, i32 1)
+  br i1 %need_p, label %cp_rec_back, label %after_rec_back
+
+cp_rec_back:
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ry, ptr align 1 %ry_u, i64 %y_sz, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ru, ptr align 1 %ru_u, i64 %uv_sz, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %rv, ptr align 1 %rv_u, i64 %uv_sz, i1 false)
+  br label %after_rec_back
+
+after_rec_back:
   %has_co = icmp ne ptr %cdf_out, null
   br i1 %has_co, label %cp_co, label %after_co
 cp_co:
@@ -179,9 +217,14 @@ after_co:
   %do_cp = icmp ne ptr %dpb_dst, null
   br i1 %do_cp, label %cp_dpb, label %done
 cp_dpb:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %dpb_dst, ptr align 1 %ry, i64 %f_sz, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %dpb_dst, ptr align 1 %ry_u, i64 %fsz_pad_e, i1 false)
   br label %done
 done:
+  br i1 %need_p, label %free_rp, label %ret_eif
+free_rp:
+  call void @free(ptr %rp_ptr)
+  br label %ret_eif
+ret_eif:
   ret void
 }
 
@@ -261,6 +304,15 @@ parse_args:
   %uv_sz = mul i64 %uvw64, %uvh64
   %uv2   = shl i64 %uv_sz, 1
   %f_sz  = add i64 %y_sz, %uv2
+  %hp7_p = add i32 %h, 7
+  %h_pad = and i32 %hp7_p, -8
+  %uvh_pad = lshr i32 %h_pad, 1
+  %hp64_p = zext i32 %h_pad to i64
+  %uvhp64 = zext i32 %uvh_pad to i64
+  %y_sz_pad = mul i64 %w64, %hp64_p
+  %uv_sz_pad = mul i64 %uvw64, %uvhp64
+  %uv2_pad = shl i64 %uv_sz_pad, 1
+  %f_sz_pad = add i64 %y_sz_pad, %uv2_pad
   %nf64  = zext i32 %nf to i64
   %in_tot = mul i64 %f_sz, %nf64
 
@@ -270,13 +322,15 @@ parse_args:
   %_ci = call i32 @fclose(ptr %fi)
 
   %rec_all = call ptr @malloc(i64 %in_tot)
-  %s0_buf  = call ptr @malloc(i64 %f_sz) ; slot 0: PERMANENT GOLDEN F0 (never overwritten!)
-  %s1_buf  = call ptr @malloc(i64 %f_sz) ; slot 1: L1 ping-pong A
-  %s2_buf  = call ptr @malloc(i64 %f_sz) ; slot 2: L1 ping-pong B
-  %s3_buf  = call ptr @malloc(i64 %f_sz) ; slot 3: L2 mid-B-ref
-  %s4_buf  = call ptr @malloc(i64 %f_sz) ; slot 4: L3 sub-B-ref
-  %s5_buf  = call ptr @malloc(i64 %f_sz) ; slot 5: L4 sub-sub-B-ref
-  %tf_buf  = call ptr @malloc(i64 %f_sz) ; MCTF temporal-filtered anchor source buffer
+  %s0_buf  = call ptr @malloc(i64 %f_sz_pad) ; slot 0: PERMANENT GOLDEN F0 (never overwritten!)
+  %s1_buf  = call ptr @malloc(i64 %f_sz_pad) ; slot 1: L1 ping-pong A
+  %s2_buf  = call ptr @malloc(i64 %f_sz_pad) ; slot 2: L1 ping-pong B
+  %s3_buf  = call ptr @malloc(i64 %f_sz_pad) ; slot 3: L2 mid-B-ref
+  %s4_buf  = call ptr @malloc(i64 %f_sz_pad) ; slot 4: L3 sub-B-ref
+  %s5_buf  = call ptr @malloc(i64 %f_sz_pad) ; slot 5: L4 sub-sub-B-ref
+  %tf_buf  = call ptr @malloc(i64 %f_sz_pad) ; MCTF temporal-filtered anchor source buffer
+  call void @llvm.memset.p0.i64(ptr align 1 %s0_buf, i8 0, i64 %f_sz_pad, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 1 %s1_buf, i8 0, i64 %f_sz_pad, i1 false)
 
   %obu_cap_f   = add i64 %f_sz, 131072
   %obu_cap_tot = mul i64 %obu_cap_f, %nf64
@@ -342,9 +396,11 @@ parse_args:
   call void @avm_v15_set_kf_tpl_dq(ptr %tpl_dq, i32 %sbc_k)
   %su0 = getelementptr inbounds i8, ptr %in_buf, i64 %y_sz
   %sv0 = getelementptr inbounds i8, ptr %su0, i64 %uv_sz
+  %s0_u = getelementptr inbounds i8, ptr %s0_buf, i64 %y_sz_pad
+  %s0_v = getelementptr inbounds i8, ptr %s0_u, i64 %uv_sz_pad
   %ru0 = getelementptr inbounds i8, ptr %rec_all, i64 %y_sz
   %rv0 = getelementptr inbounds i8, ptr %ru0, i64 %uv_sz
-  %nk0 = call i64 @avm_v15_encode_keyframe_obu(ptr %in_buf, ptr %su0, ptr %sv0, ptr %rec_all, ptr %ru0, ptr %rv0, i32 %w, i32 %h, i32 %q_kf, ptr %obu_all, i64 %obu_cap_tot)
+  %nk0 = call i64 @avm_v15_encode_keyframe_obu_pad(ptr %in_buf, ptr %su0, ptr %sv0, ptr %s0_buf, ptr %s0_u, ptr %s0_v, i32 %w, i32 %h, i32 %q_kf, ptr %obu_all, i64 %obu_cap_tot, i32 1)
   call void @avm_v15_set_kf_tpl_dq(ptr null, i32 0)
   %kf_ohq = shl i32 %q_kf, 16
   call void @avm_v15_enc_mfmv_kf(i32 %kf_ohq, i32 %w, i32 %h)
@@ -352,7 +408,9 @@ parse_args:
   store i64 %nk0, ptr %obu_lens, align 8
   store i64 %nk0, ptr %p_ob, align 8
   store i32 1,    ptr %p_npkt, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %s0_buf, ptr align 1 %rec_all, i64 %f_sz, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %rec_all, ptr align 1 %s0_buf, i64 %y_sz, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ru0, ptr align 1 %s0_u, i64 %uv_sz, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %rv0, ptr align 1 %s0_v, i64 %uv_sz, i1 false)
   br label %chunk_loop
 
 chunk_loop:
@@ -817,23 +875,32 @@ enc_done:
   ; 2. DECODE PASS (timed)
   %ictx = call ptr @malloc(i64 262144)
   %core = call ptr @malloc(i64 36864)
-  %wp3  = add i32 %w, 3
-  %mic  = ashr i32 %wp3, 2
-  %hp3  = add i32 %h, 3
-  %mir  = ashr i32 %hp3, 2
+  %wp7  = add i32 %w, 7
+  %mic0 = lshr i32 %wp7, 3
+  %mic  = shl i32 %mic0, 1
+  %hp7  = add i32 %h, 7
+  %mir0 = lshr i32 %hp7, 3
+  %mir  = shl i32 %mir0, 1
   %micnt = mul i32 %mir, %mic
   %misz0 = zext i32 %micnt to i64
   %misz  = shl i64 %misz0, 4
   %mig   = call ptr @malloc(i64 %misz)
-  %dpb_f = mul i64 %f_sz, 14
+  %dpb_f = mul i64 %f_sz_pad, 14
   %dpb   = call ptr @malloc(i64 %dpb_f)
-  call void @avm_v15_dec_init(ptr %ictx, ptr %core, ptr %mig, ptr %dpb, i64 %y_sz, i64 %uv_sz)
+  call void @llvm.memset.p0.i64(ptr align 1 %mig, i8 0, i64 %misz, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 1 %dpb, i8 0, i64 %dpb_f, i1 false)
+  call void @avm_v15_dec_init(ptr %ictx, ptr %core, ptr %mig, ptr %dpb, i64 %y_sz_pad, i64 %uv_sz_pad)
   %dtmv_b = call ptr @malloc(i64 4718592)
   call void @avm_v15_dec_set_tmv_buf(ptr %ictx, ptr %dtmv_b, i64 524288)
   %dpool = call ptr @avm_mt_pool_create(i32 8)
   call void @avm_v15_dec_set_mt_pool(ptr %ictx, ptr %dpool)
 
   %dec_all = call ptr @malloc(i64 %in_tot)
+  %dec_tmp = call ptr @malloc(i64 %f_sz_pad)
+  call void @llvm.memset.p0.i64(ptr align 1 %dec_tmp, i8 0, i64 %f_sz_pad, i1 false)
+  %dec_ty  = getelementptr inbounds i8, ptr %dec_tmp, i64 0
+  %dec_tu  = getelementptr inbounds i8, ptr %dec_ty, i64 %y_sz_pad
+  %dec_tv  = getelementptr inbounds i8, ptr %dec_tu, i64 %uv_sz_pad
   %dw_p = alloca i32, align 4
   %dh_p = alloca i32, align 4
 
@@ -861,11 +928,20 @@ dec_body:
   %dy = getelementptr inbounds i8, ptr %dec_all, i64 %dout_off
   %du = getelementptr inbounds i8, ptr %dy, i64 %y_sz
   %dv = getelementptr inbounds i8, ptr %du, i64 %uv_sz
-  %drc = call i32 @avm_v15_dec_frame(ptr %ictx, ptr %pd_obu, i64 %dlen, ptr %dy, ptr %du, ptr %dv, i32 %w, i32 %uv_w, ptr %dw_p, ptr %dh_p)
+  %drc = call i32 @avm_v15_dec_frame(ptr %ictx, ptr %pd_obu, i64 %dlen, ptr %dec_ty, ptr %dec_tu, ptr %dec_tv, i32 %w, i32 %uv_w, ptr %dw_p, ptr %dh_p)
   %dok0 = icmp eq i32 %drc, 0
   %dok1 = icmp eq i32 %drc, 1
   %dok  = or i1 %dok0, %dok1
-  br i1 %dok, label %dec_next, label %dec_err
+  br i1 %dok, label %dec_copy_chk, label %dec_err
+
+dec_copy_chk:
+  br i1 %dok0, label %dec_copy, label %dec_next
+
+dec_copy:
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %dy, ptr align 1 %dec_ty, i64 %y_sz, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %du, ptr align 1 %dec_tu, i64 %uv_sz, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %dv, ptr align 1 %dec_tv, i64 %uv_sz, i1 false)
+  br label %dec_next
 
 dec_err:
   %_pe = call i32 (ptr, ...) @printf(ptr @.str_err, i32 %drc, i32 %dp)
@@ -904,6 +980,7 @@ dec_done:
   call void @free(ptr %core)
   call void @free(ptr %mig)
   call void @free(ptr %dpb)
+  call void @free(ptr %dec_tmp)
   call void @free(ptr %dec_all)
   %ok = icmp eq i64 %diffs, 0
   %rc = select i1 %ok, i32 0, i32 3

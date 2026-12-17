@@ -1,0 +1,250 @@
+; ============================================================================
+; IronAV2 Standalone Pure LLVM IR AV2 (AVM v15.0.0) Decoder CLI
+; Usage: ironav2_dec <in.obu> <out.yuv>
+; ============================================================================
+
+@.str_rb   = private unnamed_addr constant [3 x i8] c"rb\00", align 1
+@.str_wb   = private unnamed_addr constant [3 x i8] c"wb\00", align 1
+@.str_usg  = private unnamed_addr constant [35 x i8] c"Usage: ironav2_dec <in.obu> <out>\0A\00", align 1
+@.str_oerr = private unnamed_addr constant [25 x i8] c"Error opening input/out\0A\00", align 1
+@.str_derr = private unnamed_addr constant [28 x i8] c"Decode error rc=%d pos=%ld\0A\00", align 1
+
+declare ptr @fopen(ptr, ptr)
+declare i32 @fclose(ptr)
+declare i32 @fseek(ptr, i64, i32)
+declare i64 @ftell(ptr)
+declare i64 @fread(ptr, i64, i64, ptr)
+declare i64 @fwrite(ptr, i64, i64, ptr)
+declare i32 @printf(ptr, ...)
+declare ptr @malloc(i64)
+declare void @free(ptr)
+declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg)
+
+declare void @av2_br_init(ptr, ptr, i64)
+declare i32 @av2_spec_read_obu_hdr(ptr, ptr, ptr, ptr)
+declare i32 @avm_v15_parse_seq_hdr_exact(ptr, ptr)
+declare void @avm_v15_dec_init(ptr, ptr, ptr, ptr, i64, i64)
+declare void @avm_v15_dec_set_tmv_buf(ptr, ptr, i64)
+declare i32 @avm_v15_dec_frame(ptr, ptr, i64, ptr, ptr, ptr, i32, i32, ptr, ptr)
+
+define internal void @write_plane(ptr %fo, ptr %buf, i32 %w, i32 %h, i32 %stride) {
+entry:
+  %w64 = zext i32 %w to i64
+  %st64 = sext i32 %stride to i64
+  br label %loop
+loop:
+  %r = phi i32 [ 0, %entry ], [ %rn, %body ]
+  %done = icmp sge i32 %r, %h
+  br i1 %done, label %exit, label %body
+body:
+  %r64 = zext i32 %r to i64
+  %off = mul i64 %r64, %st64
+  %p = getelementptr inbounds i8, ptr %buf, i64 %off
+  %_wr = call i64 @fwrite(ptr %p, i64 1, i64 %w64, ptr %fo)
+  %rn = add i32 %r, 1
+  br label %loop
+exit:
+  ret void
+}
+
+define i32 @main(i32 %argc, ptr %argv) {
+entry:
+  %ok_args = icmp sge i32 %argc, 3
+  br i1 %ok_args, label %open_in, label %bad_args
+
+bad_args:
+  %_pu = call i32 (ptr, ...) @printf(ptr @.str_usg)
+  ret i32 2
+
+open_in:
+  %p_a1 = getelementptr inbounds ptr, ptr %argv, i64 1
+  %p_a2 = getelementptr inbounds ptr, ptr %argv, i64 2
+  %in_path = load ptr, ptr %p_a1, align 8
+  %out_path = load ptr, ptr %p_a2, align 8
+  %fi = call ptr @fopen(ptr %in_path, ptr @.str_rb)
+  %fi_ok = icmp ne ptr %fi, null
+  br i1 %fi_ok, label %read_in, label %err_io
+
+err_io:
+  %_po = call i32 (ptr, ...) @printf(ptr @.str_oerr)
+  ret i32 1
+
+read_in:
+  %_s1 = call i32 @fseek(ptr %fi, i64 0, i32 2)
+  %fsz = call i64 @ftell(ptr %fi)
+  %_s0 = call i32 @fseek(ptr %fi, i64 0, i32 0)
+  %fsz_ok = icmp sgt i64 %fsz, 0
+  br i1 %fsz_ok, label %alloc_in, label %err_io_close
+
+err_io_close:
+  %_ci0 = call i32 @fclose(ptr %fi)
+  br label %err_io
+
+alloc_in:
+  %buf_sz = add i64 %fsz, 1
+  %buf = call ptr @malloc(i64 %buf_sz)
+  %nread = call i64 @fread(ptr %buf, i64 1, i64 %fsz, ptr %fi)
+  %_ci1 = call i32 @fclose(ptr %fi)
+
+  %fo = call ptr @fopen(ptr %out_path, ptr @.str_wb)
+  %fo_ok = icmp ne ptr %fo, null
+  br i1 %fo_ok, label %init_dec, label %err_out
+
+err_out:
+  call void @free(ptr %buf)
+  br label %err_io
+
+init_dec:
+  %ictx = call ptr @malloc(i64 262144)
+  %core = call ptr @malloc(i64 36864)
+  %mig  = call ptr @malloc(i64 8912896)
+  %dtmv = call ptr @malloc(i64 4718592)
+  %dpb  = call ptr @malloc(i64 187170816)
+  %tmp  = call ptr @malloc(i64 13369344)
+  call void @llvm.memset.p0.i64(ptr align 8 %ictx, i8 0, i64 262144, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 8 %core, i8 0, i64 36864, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 8 %mig,  i8 0, i64 8912896, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 8 %dtmv, i8 0, i64 4718592, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 1 %tmp,  i8 0, i64 13369344, i1 false)
+
+  call void @avm_v15_dec_init(ptr %ictx, ptr %core, ptr %mig, ptr %dpb, i64 8912896, i64 2228224)
+  call void @avm_v15_dec_set_tmv_buf(ptr %ictx, ptr %dtmv, i64 524288)
+
+  %dy = getelementptr inbounds i8, ptr %tmp, i64 0
+  %du = getelementptr inbounds i8, ptr %tmp, i64 8912896
+  %dv = getelementptr inbounds i8, ptr %tmp, i64 11141120
+
+  %br   = alloca [64 x i8], align 8
+  %ot_p = alloca i32, align 4
+  %pl_p = alloca i64, align 8
+  %tl_p = alloca i64, align 8
+  %w_p  = alloca i32, align 4
+  %h_p  = alloca i32, align 4
+  %seq_tmp = alloca [64 x i32], align 4
+  store i32 0, ptr %w_p, align 4
+  store i32 0, ptr %h_p, align 4
+  br label %obu_loop
+
+obu_loop:
+  %pos = phi i64 [ 0, %init_dec ], [ %pos_n, %obu_next ]
+  %tu_start = phi i64 [ -1, %init_dec ], [ %tu_start_n, %obu_next ]
+  %cur_w = phi i32 [ 0, %init_dec ], [ %cur_w_n, %obu_next ]
+  %done = icmp sge i64 %pos, %fsz
+  br i1 %done, label %finish_ok, label %obu_read
+
+obu_read:
+  %rem = sub i64 %fsz, %pos
+  %p_cur = getelementptr inbounds i8, ptr %buf, i64 %pos
+  call void @av2_br_init(ptr %br, ptr %p_cur, i64 %rem)
+  %hrc = call i32 @av2_spec_read_obu_hdr(ptr %br, ptr %ot_p, ptr %pl_p, ptr %tl_p)
+  %hok = icmp eq i32 %hrc, 0
+  br i1 %hok, label %obu_chk_len, label %finish_ok
+
+obu_chk_len:
+  %p_bpos = getelementptr inbounds i64, ptr %br, i64 2
+  %bpos = load i64, ptr %p_bpos, align 8
+  %hdr_b = lshr i64 %bpos, 3
+  %pl = load i64, ptr %pl_p, align 8
+  %tl = add i64 %hdr_b, %pl
+  %tl_pos = icmp sgt i64 %tl, 0
+  %end_pos = add i64 %pos, %tl
+  %in_b = icmp sle i64 %end_pos, %fsz
+  %len_ok = and i1 %tl_pos, %in_b
+  br i1 %len_ok, label %obu_dispatch, label %finish_ok
+
+obu_dispatch:
+  %ot = load i32, ptr %ot_p, align 4
+  %is_seq = icmp eq i32 %ot, 1
+  br i1 %is_seq, label %on_seq, label %chk_frm
+
+on_seq:
+  %seq_pay = getelementptr inbounds i8, ptr %p_cur, i64 %hdr_b
+  call void @av2_br_init(ptr %br, ptr %seq_pay, i64 %pl)
+  %_sr = call i32 @avm_v15_parse_seq_hdr_exact(ptr %br, ptr %seq_tmp)
+  %p_mw = getelementptr inbounds [64 x i32], ptr %seq_tmp, i64 0, i64 7
+  %mw_v = load i32, ptr %p_mw, align 4
+  %no_pend = icmp slt i64 %tu_start, 0
+  %ts_seq = select i1 %no_pend, i64 %pos, i64 %tu_start
+  br label %obu_next
+
+chk_frm:
+  %is_k2  = icmp eq i32 %ot, 3
+  %is_k3  = icmp eq i32 %ot, 4
+  %is_reg = icmp eq i32 %ot, 7
+  %is_s11 = icmp eq i32 %ot, 11
+  %is_s12 = icmp eq i32 %ot, 12
+  %f0 = or i1 %is_k2, %is_k3
+  %f1 = or i1 %f0, %is_reg
+  %f2 = or i1 %f1, %is_s11
+  %is_frm = or i1 %f2, %is_s12
+  br i1 %is_frm, label %on_frm, label %on_other
+
+on_frm:
+  %no_p_f = icmp slt i64 %tu_start, 0
+  %start_f = select i1 %no_p_f, i64 %pos, i64 %tu_start
+  %tu_ptr = getelementptr inbounds i8, ptr %buf, i64 %start_f
+  %tu_len = sub i64 %end_pos, %start_f
+  %has_cw = icmp sgt i32 %cur_w, 0
+  %yst_u = select i1 %has_cw, i32 %cur_w, i32 4096
+  %uvst_u = lshr i32 %yst_u, 1
+  %drc = call i32 @avm_v15_dec_frame(ptr %ictx, ptr %tu_ptr, i64 %tu_len, ptr %dy, ptr %du, ptr %dv, i32 %yst_u, i32 %uvst_u, ptr %w_p, ptr %h_p)
+  %derr = icmp slt i32 %drc, 0
+  br i1 %derr, label %dec_fail, label %chk_show
+
+chk_show:
+  %shown = icmp eq i32 %drc, 0
+  br i1 %shown, label %write_frm, label %obu_next_reset
+
+write_frm:
+  %fw = load i32, ptr %w_p, align 4
+  %fh = load i32, ptr %h_p, align 4
+  %cw0 = add i32 %fw, 1
+  %cw  = ashr i32 %cw0, 1
+  %ch0 = add i32 %fh, 1
+  %ch  = ashr i32 %ch0, 1
+  call void @write_plane(ptr %fo, ptr %dy, i32 %fw, i32 %fh, i32 %yst_u)
+  call void @write_plane(ptr %fo, ptr %du, i32 %cw, i32 %ch, i32 %uvst_u)
+  call void @write_plane(ptr %fo, ptr %dv, i32 %cw, i32 %ch, i32 %uvst_u)
+  br label %obu_next_reset
+
+obu_next_reset:
+  br label %obu_next
+
+on_other:
+  br label %obu_next
+
+obu_next:
+  %pos_n = phi i64 [ %end_pos, %on_seq ], [ %end_pos, %obu_next_reset ], [ %end_pos, %on_other ]
+  %tu_start_n = phi i64 [ %ts_seq, %on_seq ], [ -1, %obu_next_reset ], [ %tu_start, %on_other ]
+  %cur_w_n = phi i32 [ %mw_v, %on_seq ], [ %cur_w, %obu_next_reset ], [ %cur_w, %on_other ]
+  br label %obu_loop
+
+dec_fail:
+  %_pd = call i32 (ptr, ...) @printf(ptr @.str_derr, i32 %drc, i64 %pos)
+  br label %cleanup_err
+
+finish_ok:
+  br label %cleanup_ok
+
+cleanup_ok:
+  %_co = call i32 @fclose(ptr %fo)
+  call void @free(ptr %tmp)
+  call void @free(ptr %dpb)
+  call void @free(ptr %dtmv)
+  call void @free(ptr %mig)
+  call void @free(ptr %core)
+  call void @free(ptr %ictx)
+  call void @free(ptr %buf)
+  ret i32 0
+
+cleanup_err:
+  %_co2 = call i32 @fclose(ptr %fo)
+  call void @free(ptr %tmp)
+  call void @free(ptr %dpb)
+  call void @free(ptr %dtmv)
+  call void @free(ptr %mig)
+  call void @free(ptr %core)
+  call void @free(ptr %ictx)
+  call void @free(ptr %buf)
+  ret i32 1
+}

@@ -812,8 +812,9 @@ save_inter:
   %mic_s   = load i32, ptr %p_mic_s, align 4
   %mig_s   = load ptr, ptr %p_mig_s, align 8
   %fh_s    = load i32, ptr %p_fh_s, align 4
-  %fhp3_s  = add i32 %fh_s, 3
-  %fmir_s  = ashr i32 %fhp3_s, 2
+  %fhp7_s  = add i32 %fh_s, 7
+  %fmir0_s = lshr i32 %fhp7_s, 3
+  %fmir_s  = shl i32 %fmir0_s, 1
   %mic_s64 = zext i32 %mic_s to i64
   %fmir_64 = zext i32 %fmir_s to i64
   %mi_tot_s = mul i64 %mic_s64, %fmir_64
@@ -2690,8 +2691,9 @@ entry:
   %p_mic = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 25
   %fh    = load i32, ptr %p_h, align 4
   %mic   = load i32, ptr %p_mic, align 4
-  %fhp3  = add i32 %fh, 3
-  %fmir  = ashr i32 %fhp3, 2
+  %fhp7  = add i32 %fh, 7
+  %fmir0 = lshr i32 %fhp7, 3
+  %fmir  = shl i32 %fmir0, 1
   %p_mig = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 31
   %mig   = load ptr, ptr %p_mig, align 8
   %tot   = mul i32 %fmir, %mic
@@ -2715,8 +2717,9 @@ entry:
   %fh    = load i32, ptr %p_h, align 4
   %mir   = load i32, ptr %p_mir, align 4
   %mic   = load i32, ptr %p_mic, align 4
-  %fhp3  = add i32 %fh, 3
-  %fmir  = ashr i32 %fhp3, 2
+  %fhp7  = add i32 %fh, 7
+  %fmir0 = lshr i32 %fhp7, 3
+  %fmir  = shl i32 %fmir0, 1
   %mig   = load ptr, ptr %p_mig, align 8
   %er0 = add i32 %mi_row, %bh_mi
   %ec0 = add i32 %mi_col, %bw_mi
@@ -2768,8 +2771,9 @@ entry:
   %p_mic = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 25
   %fh    = load i32, ptr %p_h, align 4
   %mic   = load i32, ptr %p_mic, align 4
-  %fhp3  = add i32 %fh, 3
-  %fmir  = ashr i32 %fhp3, 2
+  %fhp7  = add i32 %fh, 7
+  %fmir0 = lshr i32 %fhp7, 3
+  %fmir  = shl i32 %fmir0, 1
   %p_mig = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 31
   %mig   = load ptr, ptr %p_mig, align 8
   %tot   = mul i32 %fmir, %mic
@@ -2798,8 +2802,9 @@ entry:
   %fh    = load i32, ptr %p_h, align 4
   %mir   = load i32, ptr %p_mir, align 4
   %mic   = load i32, ptr %p_mic, align 4
-  %fhp3  = add i32 %fh, 3
-  %fmir  = ashr i32 %fhp3, 2
+  %fhp7  = add i32 %fh, 7
+  %fmir0 = lshr i32 %fhp7, 3
+  %fmir  = shl i32 %fmir0, 1
   %mig   = load ptr, ptr %p_mig, align 8
   %er0   = add i32 %mi_row, %bh_mi
   %ec0   = add i32 %mi_col, %bw_mi
@@ -3010,8 +3015,9 @@ fill_q_go:
   %lq8  = trunc i32 %lq_v to i8
   %p_fhq = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 23
   %fh_q  = load i32, ptr %p_fhq, align 4
-  %fhp3q = add i32 %fh_q, 3
-  %fmirq = ashr i32 %fhp3q, 2
+  %fhp7q = add i32 %fh_q, 7
+  %fmir0q = lshr i32 %fhp7q, 3
+  %fmirq = shl i32 %fmir0q, 1
   %totq  = mul i32 %fmirq, %mic
   %totq64 = zext i32 %totq to i64
   %qoff64 = mul i64 %totq64, 12
@@ -4818,8 +4824,9 @@ entry:
   %iw8_1 = lshr i32 %mic, 1
   %iw8_ok = icmp sgt i32 %iw8_0, 0
   %iw8   = select i1 %iw8_ok, i32 %iw8_0, i32 %iw8_1
-  %fhp3  = add i32 %fh, 3
-  %fmir  = ashr i32 %fhp3, 2
+  %fhp7  = add i32 %fh, 7
+  %fmir0 = lshr i32 %fhp7, 3
+  %fmir  = shl i32 %fmir0, 1
   %ih8   = lshr i32 %fmir, 1
   %mic64 = zext i32 %mic to i64
   %fmir6 = zext i32 %fmir to i64
@@ -6386,8 +6393,9 @@ small_comp_rmv:
   %p_mic_rm  = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 25
   %mig_rm    = load ptr, ptr %p_mig_rm, align 8
   %mic_rm    = load i32, ptr %p_mic_rm, align 4
-  %fhp3_rm   = add i32 %fh, 3
-  %fmir_rm   = ashr i32 %fhp3_rm, 2
+  %fhp7_rm   = add i32 %fh, 7
+  %fmir0_rm  = lshr i32 %fhp7_rm, 3
+  %fmir_rm   = shl i32 %fmir0_rm, 1
   %mic_rm64  = zext i32 %mic_rm to i64
   %fmir_rm64 = zext i32 %fmir_rm to i64
   %mi_tot_rm = mul i64 %mic_rm64, %fmir_rm64
@@ -7490,10 +7498,14 @@ setup_frame:
   %mdrl0 = lshr i32 %s16_v, 12
   %mdrl  = and i32 %mdrl0, 7
 
-  %fw3 = add i32 %fw, 3
-  %mic = ashr i32 %fw3, 2
-  %fh3 = add i32 %fh_v, 3
-  %mir = ashr i32 %fh3, 2
+  %fw7_m = add i32 %fw, 7
+  %mic0_m = lshr i32 %fw7_m, 3
+  %mic = shl i32 %mic0_m, 1
+  %fh7_m = add i32 %fh_v, 7
+  %mir0_m = lshr i32 %fh7_m, 3
+  %mir = shl i32 %mir0_m, 1
+  %fh_pad_d = shl i32 %mir, 2
+  %uvh_pad_d = shl i32 %mir, 1
 
   ; Store frame params into %ictx
   %f16 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 16
@@ -7521,7 +7533,7 @@ setup_frame:
   store i32 %ohb, ptr %f20, align 4
   store i32 %mdrl, ptr %f21, align 4
   store i32 %fw, ptr %f22, align 4
-  store i32 %fh_v, ptr %f23, align 4
+  store i32 %fh_pad_d, ptr %f23, align 4
   store i32 %mir, ptr %f24, align 4
   store i32 %mic, ptr %f25, align 4
   store i32 %y_stride, ptr %f26, align 4
@@ -7569,7 +7581,7 @@ setup_frame:
   %p_core = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 30
   %core = load ptr, ptr %p_core, align 8
   call void @avm_v15_core_ctx_init(ptr %core, i32 %base_q, i32 %allow_upd,
-                                   i32 %fw, i32 %fh_v, ptr %y_out, ptr %u_out, ptr %v_out)
+                                   i32 %fw, i32 %fh_pad_d, ptr %y_out, ptr %u_out, ptr %v_out)
   call void @avm_v15_set_sct(ptr %core, i32 %fh_sct)
   %p_s9 = getelementptr inbounds i32, ptr %p_seq, i64 9
   %sb_idx_raw = load i32, ptr %p_s9, align 4
@@ -7879,7 +7891,7 @@ seq_t_l:
   br i1 %st_gt0, label %seq_t_rst, label %seq_t_go
 
 seq_t_rst:
-  call void @avm_v15_core_ctx_init(ptr %core, i32 %base_q, i32 %allow_upd, i32 %fw, i32 %fh_v, ptr %y_out, ptr %u_out, ptr %v_out)
+  call void @avm_v15_core_ctx_init(ptr %core, i32 %base_q, i32 %allow_upd, i32 %fw, i32 %fh_pad_d, ptr %y_out, ptr %u_out, ptr %v_out)
   call void @avm_v15_set_sct(ptr %core, i32 %fh_sct)
   call void @avm_v15_set_sb_mask(ptr %core, i32 %sb_msk_f)
   %p_f15_dq2 = getelementptr inbounds i32, ptr %fh, i64 15
@@ -7911,7 +7923,7 @@ restore_frame_dims:
   %f35_r = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 35
   %f37_r = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 37
   %f50_r = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 50
-  store i32 %fh_v, ptr %f35_r, align 4
+  store i32 %fh_pad_d, ptr %f35_r, align 4
   store i32 %mir,  ptr %f37_r, align 4
   store i32 0,     ptr %f50_r, align 4
   store i32 %mir,  ptr %f24,  align 4
@@ -8042,8 +8054,6 @@ run_deblock:
   %mig_db = load ptr, ptr %p_mig_db, align 8
   %fw1_db = add i32 %fw, 1
   %uvw_db = ashr i32 %fw1_db, 1
-  %fh1_db = add i32 %fh_v, 1
-  %uvh_db = ashr i32 %fh1_db, 1
   %p_mt_db = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 44
   %mt_db = load ptr, ptr %p_mt_db, align 8
   %mt_db_ok = icmp ne ptr %mt_db, null
@@ -8051,12 +8061,12 @@ run_deblock:
 run_db_mt:
   %p_dbfn = getelementptr inbounds ptr, ptr %mt_db, i64 2
   %dbfn = load ptr, ptr %p_dbfn, align 8
-  call void %dbfn(ptr %mt_db, ptr %y_out, ptr %u_out, ptr %v_out, i32 %y_stride, i32 %uv_stride, i32 %fw, i32 %fh_v, i32 %uvw_db, i32 %uvh_db, i32 %dby0, i32 %dby1, i32 %dbu, i32 %dbv, i32 %qy0_t, i32 %sy0_t, i32 %qy1_t, i32 %sy1_t, i32 %qu_t, i32 %su_t, i32 %qv_t, i32 %sv_t, ptr %mig_db, i32 %mic, i32 %mir)
+  call void %dbfn(ptr %mt_db, ptr %y_out, ptr %u_out, ptr %v_out, i32 %y_stride, i32 %uv_stride, i32 %fw, i32 %fh_pad_d, i32 %uvw_db, i32 %uvh_pad_d, i32 %dby0, i32 %dby1, i32 %dbu, i32 %dbv, i32 %qy0_t, i32 %sy0_t, i32 %qy1_t, i32 %sy1_t, i32 %qu_t, i32 %su_t, i32 %qv_t, i32 %sv_t, ptr %mig_db, i32 %mic, i32 %mir)
   br label %chk_cdef
 run_db_st:
-  call void @avm_v15_deblock_plane_8bit(ptr %y_out, i32 %y_stride, i32 %fw, i32 %fh_v, i32 0, i32 %dby0, i32 %dby1, i32 %qy0_t, i32 %sy0_t, i32 %qy1_t, i32 %sy1_t, ptr %mig_db, i32 %mic, i32 %mir)
-  call void @avm_v15_deblock_plane_8bit(ptr %u_out, i32 %uv_stride, i32 %uvw_db, i32 %uvh_db, i32 1, i32 %dbu, i32 %dbu, i32 %qu_t, i32 %su_t, i32 %qu_t, i32 %su_t, ptr %mig_db, i32 %mic, i32 %mir)
-  call void @avm_v15_deblock_plane_8bit(ptr %v_out, i32 %uv_stride, i32 %uvw_db, i32 %uvh_db, i32 2, i32 %dbv, i32 %dbv, i32 %qv_t, i32 %sv_t, i32 %qv_t, i32 %sv_t, ptr %mig_db, i32 %mic, i32 %mir)
+  call void @avm_v15_deblock_plane_8bit(ptr %y_out, i32 %y_stride, i32 %fw, i32 %fh_pad_d, i32 0, i32 %dby0, i32 %dby1, i32 %qy0_t, i32 %sy0_t, i32 %qy1_t, i32 %sy1_t, ptr %mig_db, i32 %mic, i32 %mir)
+  call void @avm_v15_deblock_plane_8bit(ptr %u_out, i32 %uv_stride, i32 %uvw_db, i32 %uvh_pad_d, i32 1, i32 %dbu, i32 %dbu, i32 %qu_t, i32 %su_t, i32 %qu_t, i32 %su_t, ptr %mig_db, i32 %mic, i32 %mir)
+  call void @avm_v15_deblock_plane_8bit(ptr %v_out, i32 %uv_stride, i32 %uvw_db, i32 %uvh_pad_d, i32 2, i32 %dbv, i32 %dbv, i32 %qv_t, i32 %sv_t, i32 %qv_t, i32 %sv_t, ptr %mig_db, i32 %mic, i32 %mir)
   br label %chk_cdef
 
 chk_cdef:
@@ -8097,12 +8107,11 @@ save_lpf_y:
   %lpf_buf = load ptr, ptr %p_lpf_b, align 8
   %lpf_ub  = load ptr, ptr %p_lpf_u, align 8
   %lpf_vb  = load ptr, ptr %p_lpf_v, align 8
-  call void @avm_v15_copy_lr_lpf_rows(ptr %lpf_buf, ptr %y_out, i32 %y_stride, i32 %fh_v)
-  %uvh_lpf = lshr i32 %fh_v, 1
+  call void @avm_v15_copy_lr_lpf_rows(ptr %lpf_buf, ptr %y_out, i32 %y_stride, i32 %fh_pad_d)
   br i1 %do_lr_uv, label %save_lpf_uv, label %after_save_lpf
 save_lpf_uv:
-  call void @avm_v15_copy_lr_lpf_rows_uv(ptr %lpf_ub, ptr %u_out, i32 %uv_stride, i32 %uvh_lpf)
-  call void @avm_v15_copy_lr_lpf_rows_uv(ptr %lpf_vb, ptr %v_out, i32 %uv_stride, i32 %uvh_lpf)
+  call void @avm_v15_copy_lr_lpf_rows_uv(ptr %lpf_ub, ptr %u_out, i32 %uv_stride, i32 %uvh_pad_d)
+  call void @avm_v15_copy_lr_lpf_rows_uv(ptr %lpf_vb, ptr %v_out, i32 %uv_stride, i32 %uvh_pad_d)
   br label %after_save_lpf
 
 after_save_lpf:
@@ -8143,10 +8152,10 @@ run_cdef:
 run_cdef_mt:
   %p_cfn = getelementptr inbounds ptr, ptr %mt_cd, i64 10
   %cfn   = load ptr, ptr %p_cfn, align 8
-  call void %cfn(ptr %mt_cd, ptr %y_out, i32 %y_stride, ptr %u_out, ptr %v_out, i32 %uv_stride, i32 %fw, i32 %fh_v, i32 %cdef_dp, i32 %cdef_yl, i32 %cdef_ul, ptr %csy, ptr %csu, ptr %csv, ptr %cd_mig_u, i32 %mic)
+  call void %cfn(ptr %mt_cd, ptr %y_out, i32 %y_stride, ptr %u_out, ptr %v_out, i32 %uv_stride, i32 %fw, i32 %fh_pad_d, i32 %cdef_dp, i32 %cdef_yl, i32 %cdef_ul, ptr %csy, ptr %csu, ptr %csv, ptr %cd_mig_u, i32 %mic)
   br label %chk_lr
 run_cdef_st:
-  call void @avm_v15_cdef_frame_8bit(ptr %y_out, i32 %y_stride, ptr %u_out, ptr %v_out, i32 %uv_stride, i32 %fw, i32 %fh_v, ptr %mig_cd, i32 %mic, i32 %cdef_os, i32 %cdef_dp, i32 %cdef_yl, i32 %cdef_ul, ptr %csy, ptr %csu, ptr %csv)
+  call void @avm_v15_cdef_frame_8bit(ptr %y_out, i32 %y_stride, ptr %u_out, ptr %v_out, i32 %uv_stride, i32 %fw, i32 %fh_pad_d, ptr %mig_cd, i32 %mic, i32 %cdef_os, i32 %cdef_dp, i32 %cdef_yl, i32 %cdef_ul, ptr %csy, ptr %csu, ptr %csv)
   br label %chk_lr
 
 chk_lr:
@@ -8165,8 +8174,7 @@ run_lr_prep:
   %lr_tptr  = select i1 %lr_has_t, ptr %starts_sb, ptr null
   ; Run Chroma NS_WIENER BEFORE Luma NS_WIENER (reads post-CDEF / pre-LR luma per dav2d lr_apply_tmpl.c:232-260!)
   %lr_uvw  = lshr i32 %fw, 1
-  %lr_uvh  = lshr i32 %fh_v, 1
-  %lr_uvb32 = mul i32 %uv_stride, %lr_uvh
+  %lr_uvb32 = mul i32 %uv_stride, %uvh_pad_d
   %lr_uvb64 = sext i32 %lr_uvb32 to i64
   %p_mt_lu  = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 44
   %mt_lu    = load ptr, ptr %p_mt_lu, align 8
@@ -8179,10 +8187,10 @@ run_lr_u:
 run_lr_u_mt:
   %p_lufn = getelementptr inbounds ptr, ptr %mt_lu, i64 14
   %lufn   = load ptr, ptr %p_lufn, align 8
-  call void %lufn(ptr %mt_lu, ptr %u_out, ptr %lpf_u_use, ptr %lr_dstu, ptr %y_out, ptr %lpf_y_use, i32 %uv_stride, i32 %y_stride, i32 %lr_uvw, i32 %lr_uvh, ptr %lr_fltu, ptr %lr_unu, i32 %lr_uuv_v, ptr %lr_tptr, i32 %lr_n_tiles)
+  call void %lufn(ptr %mt_lu, ptr %u_out, ptr %lpf_u_use, ptr %lr_dstu, ptr %y_out, ptr %lpf_y_use, i32 %uv_stride, i32 %y_stride, i32 %lr_uvw, i32 %uvh_pad_d, ptr %lr_fltu, ptr %lr_unu, i32 %lr_uuv_v, ptr %lr_tptr, i32 %lr_n_tiles)
   br label %chk_lr_v
 run_lr_u_st:
-  call void @avm_v15_ns_wiener_frame_uv_8bit(ptr %u_out, ptr %lpf_u_use, ptr %lr_dstu, ptr %y_out, ptr %lpf_y_use, i32 %uv_stride, i32 %y_stride, i32 %lr_uvw, i32 %lr_uvh, ptr %lr_fltu, ptr %lr_unu, i32 %lr_uuv_v, ptr %lr_tptr, i32 %lr_n_tiles)
+  call void @avm_v15_ns_wiener_frame_uv_8bit(ptr %u_out, ptr %lpf_u_use, ptr %lr_dstu, ptr %y_out, ptr %lpf_y_use, i32 %uv_stride, i32 %y_stride, i32 %lr_uvw, i32 %uvh_pad_d, ptr %lr_fltu, ptr %lr_unu, i32 %lr_uuv_v, ptr %lr_tptr, i32 %lr_n_tiles)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %u_out, ptr align 1 %lr_dstu, i64 %lr_uvb64, i1 false)
   br label %chk_lr_v
 chk_lr_v:
@@ -8194,10 +8202,10 @@ run_lr_v:
 run_lr_v_mt:
   %p_lvfn = getelementptr inbounds ptr, ptr %mt_lu, i64 14
   %lvfn   = load ptr, ptr %p_lvfn, align 8
-  call void %lvfn(ptr %mt_lu, ptr %v_out, ptr %lpf_v_use, ptr %lr_dstv, ptr %y_out, ptr %lpf_y_use, i32 %uv_stride, i32 %y_stride, i32 %lr_uvw, i32 %lr_uvh, ptr %lr_fltv, ptr %lr_unv, i32 %lr_uuv_v, ptr %lr_tptr, i32 %lr_n_tiles)
+  call void %lvfn(ptr %mt_lu, ptr %v_out, ptr %lpf_v_use, ptr %lr_dstv, ptr %y_out, ptr %lpf_y_use, i32 %uv_stride, i32 %y_stride, i32 %lr_uvw, i32 %uvh_pad_d, ptr %lr_fltv, ptr %lr_unv, i32 %lr_uuv_v, ptr %lr_tptr, i32 %lr_n_tiles)
   br label %chk_lr_y
 run_lr_v_st:
-  call void @avm_v15_ns_wiener_frame_uv_8bit(ptr %v_out, ptr %lpf_v_use, ptr %lr_dstv, ptr %y_out, ptr %lpf_y_use, i32 %uv_stride, i32 %y_stride, i32 %lr_uvw, i32 %lr_uvh, ptr %lr_fltv, ptr %lr_unv, i32 %lr_uuv_v, ptr %lr_tptr, i32 %lr_n_tiles)
+  call void @avm_v15_ns_wiener_frame_uv_8bit(ptr %v_out, ptr %lpf_v_use, ptr %lr_dstv, ptr %y_out, ptr %lpf_y_use, i32 %uv_stride, i32 %y_stride, i32 %lr_uvw, i32 %uvh_pad_d, ptr %lr_fltv, ptr %lr_unv, i32 %lr_uuv_v, ptr %lr_tptr, i32 %lr_n_tiles)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v_out, ptr align 1 %lr_dstv, i64 %lr_uvb64, i1 false)
   br label %chk_lr_y
 chk_lr_y:
@@ -8210,11 +8218,11 @@ run_lr:
 run_lr_mt:
   %p_lfn = getelementptr inbounds ptr, ptr %mt_lr, i64 13
   %lfn   = load ptr, ptr %p_lfn, align 8
-  call void %lfn(ptr %mt_lr, ptr %y_out, ptr %lpf_y_use, ptr %lr_dst, i32 %y_stride, i32 %fw, i32 %fh_v, ptr %lr_flt16, ptr %lr_units, i32 %lr_uy, ptr %lr_tptr, i32 %lr_n_tiles)
+  call void %lfn(ptr %mt_lr, ptr %y_out, ptr %lpf_y_use, ptr %lr_dst, i32 %y_stride, i32 %fw, i32 %fh_pad_d, ptr %lr_flt16, ptr %lr_units, i32 %lr_uy, ptr %lr_tptr, i32 %lr_n_tiles)
   br label %update_dpb
 run_lr_st:
-  call void @avm_v15_ns_wiener_frame_y_8bit(ptr %y_out, ptr %lpf_y_use, ptr %lr_dst, i32 %y_stride, i32 %fw, i32 %fh_v, ptr %lr_flt16, ptr %lr_units, i32 %lr_uy, ptr %lr_tptr, i32 %lr_n_tiles)
-  %lrc_b32 = mul i32 %y_stride, %fh_v
+  call void @avm_v15_ns_wiener_frame_y_8bit(ptr %y_out, ptr %lpf_y_use, ptr %lr_dst, i32 %y_stride, i32 %fw, i32 %fh_pad_d, ptr %lr_flt16, ptr %lr_units, i32 %lr_uy, ptr %lr_tptr, i32 %lr_n_tiles)
+  %lrc_b32 = mul i32 %y_stride, %fh_pad_d
   %lrc_b64 = sext i32 %lrc_b32 to i64
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %y_out, ptr align 1 %lr_dst, i64 %lrc_b64, i1 false)
   br label %update_dpb
@@ -8255,11 +8263,9 @@ dpb_need_cp:
   %c_fby = load ptr, ptr %p_fby, align 8
   %c_fbu = load ptr, ptr %p_fbu, align 8
   %c_fbv = load ptr, ptr %p_fbv, align 8
-  %y_bytes = mul i32 %y_stride, %fh_v
+  %y_bytes = mul i32 %y_stride, %fh_pad_d
   %y_b64 = sext i32 %y_bytes to i64
-  %fh1 = add i32 %fh_v, 1
-  %uv_h = ashr i32 %fh1, 1
-  %uv_bytes = mul i32 %uv_stride, %uv_h
+  %uv_bytes = mul i32 %uv_stride, %uvh_pad_d
   %uv_b64 = sext i32 %uv_bytes to i64
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %c_fby, ptr align 1 %y_out, i64 %y_b64, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %c_fbu, ptr align 1 %u_out, i64 %uv_b64, i1 false)

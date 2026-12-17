@@ -42,6 +42,12 @@ declare void @avm_v15_enc_set_opfl(i32)
 declare ptr @avm_mt_pool_create(i32)
 declare void @avm_mt_pool_destroy(ptr)
 declare i32 @avm_v15_dec_frame(ptr, ptr, i64, ptr, ptr, ptr, i32, i32, ptr, ptr)
+declare i32 @pthread_create(ptr, ptr, ptr, ptr)
+declare i32 @pthread_join(ptr, ptr)
+declare void @avm_enc_frame_ctx_save(ptr)
+declare void @avm_enc_frame_ctx_load(ptr)
+declare void @avm_v15_enc_mfmv_clone(ptr, ptr)
+declare void @avm_v15_enc_bind_mfmv(ptr)
 
 @.str_rb  = private unnamed_addr constant [3 x i8] c"rb\00"
 @.str_wb  = private unnamed_addr constant [3 x i8] c"wb\00"
@@ -265,6 +271,175 @@ entry:
   ret void
 }
 
+%L5Task = type {
+  ptr, ptr, i32, i32, i32, i64, i64, i64,
+  ptr, ptr, i32, i32, i32, i32, i32, ptr,
+  ptr, ptr, ptr, ptr, i64
+}
+
+define internal ptr @l5_worker(ptr %arg) {
+entry:
+  %p0  = getelementptr inbounds %L5Task, ptr %arg, i32 0, i32 0
+  %p1  = getelementptr inbounds %L5Task, ptr %arg, i32 0, i32 1
+  %p2  = getelementptr inbounds %L5Task, ptr %arg, i32 0, i32 2
+  %p3  = getelementptr inbounds %L5Task, ptr %arg, i32 0, i32 3
+  %p4  = getelementptr inbounds %L5Task, ptr %arg, i32 0, i32 4
+  %p5  = getelementptr inbounds %L5Task, ptr %arg, i32 0, i32 5
+  %p6  = getelementptr inbounds %L5Task, ptr %arg, i32 0, i32 6
+  %p7  = getelementptr inbounds %L5Task, ptr %arg, i32 0, i32 7
+  %p8  = getelementptr inbounds %L5Task, ptr %arg, i32 0, i32 8
+  %p9  = getelementptr inbounds %L5Task, ptr %arg, i32 0, i32 9
+  %p10 = getelementptr inbounds %L5Task, ptr %arg, i32 0, i32 10
+  %p11 = getelementptr inbounds %L5Task, ptr %arg, i32 0, i32 11
+  %p12 = getelementptr inbounds %L5Task, ptr %arg, i32 0, i32 12
+  %p13 = getelementptr inbounds %L5Task, ptr %arg, i32 0, i32 13
+  %p14 = getelementptr inbounds %L5Task, ptr %arg, i32 0, i32 14
+  %p15 = getelementptr inbounds %L5Task, ptr %arg, i32 0, i32 15
+  %p16 = getelementptr inbounds %L5Task, ptr %arg, i32 0, i32 16
+  %p17 = getelementptr inbounds %L5Task, ptr %arg, i32 0, i32 17
+  %p18 = getelementptr inbounds %L5Task, ptr %arg, i32 0, i32 18
+  %p19 = getelementptr inbounds %L5Task, ptr %arg, i32 0, i32 19
+  %p20 = getelementptr inbounds %L5Task, ptr %arg, i32 0, i32 20
+
+  %in_buf  = load ptr, ptr %p0,  align 8
+  %rec_all = load ptr, ptr %p1,  align 8
+  %fidx    = load i32, ptr %p2,  align 4
+  %w       = load i32, ptr %p3,  align 4
+  %h       = load i32, ptr %p4,  align 4
+  %y_sz    = load i64, ptr %p5,  align 8
+  %uv_sz   = load i64, ptr %p6,  align 8
+  %f_sz    = load i64, ptr %p7,  align 8
+  %r0_buf  = load ptr, ptr %p8,  align 8
+  %r1_buf  = load ptr, ptr %p9,  align 8
+  %gld_flg = load i32, ptr %p10, align 4
+  %q       = load i32, ptr %p11, align 4
+  %rd0     = load i32, ptr %p12, align 4
+  %rd1     = load i32, ptr %p13, align 4
+  %ex_pk   = load i32, ptr %p14, align 4
+  %cdf_in  = load ptr, ptr %p15, align 8
+  %obu_b   = load ptr, ptr %p16, align 8
+  %fctx_b  = load ptr, ptr %p17, align 8
+  %ictx_b  = load ptr, ptr %p18, align 8
+  %cdf_b   = load ptr, ptr %p19, align 8
+
+  call void @avm_enc_frame_ctx_load(ptr %fctx_b)
+  call void @avm_v15_enc_bind_mfmv(ptr %ictx_b)
+  call void @avm_v15_enc_set_explicit_refs(i32 %ex_pk)
+
+  %w_ob  = alloca i64, align 8
+  %w_off = alloca i64, align 8
+  %w_len = alloca i64, align 8
+  %w_np  = alloca i32, align 4
+  store i64 0, ptr %w_ob, align 8
+  store i32 0, ptr %w_np, align 4
+  call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %fidx, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
+      ptr %r0_buf, ptr %r1_buf, i32 %gld_flg, ptr null,
+      i32 %q, i32 0, i32 1, i32 %rd0, i32 %rd1,
+      ptr %obu_b, i64 2097152, ptr %w_ob, ptr %w_off, ptr %w_len, ptr %w_np, ptr null,
+      ptr %cdf_in, ptr null, i32 3, ptr %cdf_b)
+  %nb = load i64, ptr %w_len, align 8
+  store i64 %nb, ptr %p20, align 8
+  ret ptr null
+}
+
+define internal void @emit_l5_pair(
+    ptr %in_buf, ptr %rec_all, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz, i32 %q,
+    i32 %fA, ptr %r0A, ptr %r1A, i32 %exA, i32 %sefA,
+    i32 %fB, ptr %r0B, ptr %r1B, i32 %exB, i32 %sefB,
+    ptr %cdf_in, ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt,
+    ptr %epool, ptr %cdf_tmp, ptr %l5_ws) {
+entry:
+  %pw0 = getelementptr inbounds ptr, ptr %l5_ws, i64 0
+  %pw1 = getelementptr inbounds ptr, ptr %l5_ws, i64 1
+  %pw2 = getelementptr inbounds ptr, ptr %l5_ws, i64 2
+  %pw3 = getelementptr inbounds ptr, ptr %l5_ws, i64 3
+  %pw4 = getelementptr inbounds ptr, ptr %l5_ws, i64 4
+  %l5_obu_b  = load ptr, ptr %pw0, align 8
+  %l5_fctx_b = load ptr, ptr %pw1, align 8
+  %l5_ictx_b = load ptr, ptr %pw2, align 8
+  %l5_tmv_b  = load ptr, ptr %pw3, align 8
+  %l5_cdf_b  = load ptr, ptr %pw4, align 8
+
+  call void @avm_v15_enc_mfmv_clone(ptr %l5_ictx_b, ptr %l5_tmv_b)
+  call void @avm_enc_frame_ctx_save(ptr %l5_fctx_b)
+
+  %task = alloca %L5Task, align 8
+  %tid  = alloca ptr, align 8
+  %t0  = getelementptr inbounds %L5Task, ptr %task, i32 0, i32 0
+  %t1  = getelementptr inbounds %L5Task, ptr %task, i32 0, i32 1
+  %t2  = getelementptr inbounds %L5Task, ptr %task, i32 0, i32 2
+  %t3  = getelementptr inbounds %L5Task, ptr %task, i32 0, i32 3
+  %t4  = getelementptr inbounds %L5Task, ptr %task, i32 0, i32 4
+  %t5  = getelementptr inbounds %L5Task, ptr %task, i32 0, i32 5
+  %t6  = getelementptr inbounds %L5Task, ptr %task, i32 0, i32 6
+  %t7  = getelementptr inbounds %L5Task, ptr %task, i32 0, i32 7
+  %t8  = getelementptr inbounds %L5Task, ptr %task, i32 0, i32 8
+  %t9  = getelementptr inbounds %L5Task, ptr %task, i32 0, i32 9
+  %t10 = getelementptr inbounds %L5Task, ptr %task, i32 0, i32 10
+  %t11 = getelementptr inbounds %L5Task, ptr %task, i32 0, i32 11
+  %t12 = getelementptr inbounds %L5Task, ptr %task, i32 0, i32 12
+  %t13 = getelementptr inbounds %L5Task, ptr %task, i32 0, i32 13
+  %t14 = getelementptr inbounds %L5Task, ptr %task, i32 0, i32 14
+  %t15 = getelementptr inbounds %L5Task, ptr %task, i32 0, i32 15
+  %t16 = getelementptr inbounds %L5Task, ptr %task, i32 0, i32 16
+  %t17 = getelementptr inbounds %L5Task, ptr %task, i32 0, i32 17
+  %t18 = getelementptr inbounds %L5Task, ptr %task, i32 0, i32 18
+  %t19 = getelementptr inbounds %L5Task, ptr %task, i32 0, i32 19
+  %t20 = getelementptr inbounds %L5Task, ptr %task, i32 0, i32 20
+  store ptr %in_buf,   ptr %t0,  align 8
+  store ptr %rec_all,  ptr %t1,  align 8
+  store i32 %fB,       ptr %t2,  align 4
+  store i32 %w,        ptr %t3,  align 4
+  store i32 %h,        ptr %t4,  align 4
+  store i64 %y_sz,     ptr %t5,  align 8
+  store i64 %uv_sz,    ptr %t6,  align 8
+  store i64 %f_sz,     ptr %t7,  align 8
+  store ptr %r0B,      ptr %t8,  align 8
+  store ptr %r1B,      ptr %t9,  align 8
+  store i32 528,       ptr %t10, align 4
+  store i32 %q,        ptr %t11, align 4
+  store i32 -1,        ptr %t12, align 4
+  store i32 1,         ptr %t13, align 4
+  store i32 %exB,      ptr %t14, align 4
+  store ptr %cdf_in,   ptr %t15, align 8
+  store ptr %l5_obu_b, ptr %t16, align 8
+  store ptr %l5_fctx_b,ptr %t17, align 8
+  store ptr %l5_ictx_b,ptr %t18, align 8
+  store ptr %l5_cdf_b, ptr %t19, align 8
+  store i64 0,         ptr %t20, align 8
+
+  %_pc = call i32 @pthread_create(ptr %tid, ptr null, ptr @l5_worker, ptr %task)
+
+  call void @avm_v15_enc_set_explicit_refs(i32 %exA)
+  call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %fA, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
+      ptr %r0A, ptr %r1A, i32 528, ptr null,
+      i32 %q, i32 0, i32 1, i32 1, i32 -1,
+      ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
+      ptr %cdf_in, ptr null, i32 3, ptr %cdf_tmp)
+  call void @emit_sef_pkt(i32 %sefA, ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt)
+
+  %tid_v = load ptr, ptr %tid, align 8
+  %_pj = call i32 @pthread_join(ptr %tid_v, ptr null)
+
+  %nbB = load i64, ptr %t20, align 8
+  %ob_cur = load i64, ptr %p_ob, align 8
+  %po = getelementptr inbounds i8, ptr %obu_all, i64 %ob_cur
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %po, ptr align 1 %l5_obu_b, i64 %nbB, i1 false)
+  %np = load i32, ptr %p_npkt, align 4
+  %np64 = zext i32 %np to i64
+  %p_off = getelementptr inbounds i64, ptr %obu_offs, i64 %np64
+  %p_len = getelementptr inbounds i64, ptr %obu_lens, i64 %np64
+  store i64 %ob_cur, ptr %p_off, align 8
+  store i64 %nbB,    ptr %p_len, align 8
+  %ob_n = add i64 %ob_cur, %nbB
+  %np_n = add i32 %np, 1
+  store i64 %ob_n, ptr %p_ob, align 8
+  store i32 %np_n, ptr %p_npkt, align 4
+
+  call void @emit_sef_pkt(i32 %sefB, ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt)
+  ret void
+}
+
 define i32 @main(i32 %argc, ptr %argv) {
 entry:
   %ok_arg = icmp sge i32 %argc, 8
@@ -343,6 +518,22 @@ parse_args:
   store i32 0, ptr %p_npkt, align 4
 
   %epool = call ptr @avm_mt_pool_create(i32 8)
+  %l5_ws    = alloca [5 x ptr], align 8
+  %l5_obu_b  = call ptr @malloc(i64 2097152)
+  %l5_fctx_b = call ptr @malloc(i64 1024)
+  %l5_ictx_b = call ptr @malloc(i64 262144)
+  %l5_tmv_b  = call ptr @malloc(i64 524288)
+  %l5_cdf_b  = call ptr @malloc(i64 24576)
+  %l5_p0 = getelementptr inbounds [5 x ptr], ptr %l5_ws, i64 0, i64 0
+  %l5_p1 = getelementptr inbounds [5 x ptr], ptr %l5_ws, i64 0, i64 1
+  %l5_p2 = getelementptr inbounds [5 x ptr], ptr %l5_ws, i64 0, i64 2
+  %l5_p3 = getelementptr inbounds [5 x ptr], ptr %l5_ws, i64 0, i64 3
+  %l5_p4 = getelementptr inbounds [5 x ptr], ptr %l5_ws, i64 0, i64 4
+  store ptr %l5_obu_b,  ptr %l5_p0, align 8
+  store ptr %l5_fctx_b, ptr %l5_p1, align 8
+  store ptr %l5_ictx_b, ptr %l5_p2, align 8
+  store ptr %l5_tmv_b,  ptr %l5_p3, align 8
+  store ptr %l5_cdf_b,  ptr %l5_p4, align 8
   %cdf_s0   = call ptr @malloc(i64 24576)
   %cdf_s1   = call ptr @malloc(i64 24576)
   %cdf_s2   = call ptr @malloc(i64 24576)
@@ -508,27 +699,16 @@ chunk_body:
       ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
       ptr %cdf_s4, ptr %cdf_s5, i32 3, ptr %cdf_tmp)
 
-  ; L5 F[s+1] (show=1, rff=0, explicit [p_slot(+1), 5(-1)])
+  ; L5 F[s+1] + F[s+3] (parallel!)
   %f1 = add i32 %s, 1
-  %ex_f1 = call i32 @pack_ex2(i32 %p_slot, i32 5)
-  call void @avm_v15_enc_set_explicit_refs(i32 %ex_f1)
-  call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %f1, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
-      ptr %p_buf, ptr %s5_buf, i32 528, ptr null,
-      i32 %q_l5, i32 0, i32 1, i32 1, i32 -1,
-      ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
-      ptr %cdf_s5, ptr null, i32 3, ptr %cdf_tmp)
-  call void @emit_sef_pkt(i32 5, ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt)
-
-  ; L5 F[s+3] (show=1, rff=0, explicit [4(-1), 5(+1)])
   %f3 = add i32 %s, 3
+  %ex_f1 = call i32 @pack_ex2(i32 %p_slot, i32 5)
   %ex_f3 = call i32 @pack_ex2(i32 4, i32 5)
-  call void @avm_v15_enc_set_explicit_refs(i32 %ex_f3)
-  call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %f3, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
-      ptr %s4_buf, ptr %s5_buf, i32 528, ptr null,
-      i32 %q_l5, i32 0, i32 1, i32 -1, i32 1,
-      ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
-      ptr %cdf_s5, ptr null, i32 3, ptr %cdf_tmp)
-  call void @emit_sef_pkt(i32 4, ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt)
+  call void @emit_l5_pair(ptr %in_buf, ptr %rec_all, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz, i32 %q_l5,
+      i32 %f1, ptr %p_buf, ptr %s5_buf, i32 %ex_f1, i32 5,
+      i32 %f3, ptr %s4_buf, ptr %s5_buf, i32 %ex_f3, i32 4,
+      ptr %cdf_s5, ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt,
+      ptr %epool, ptr %cdf_tmp, ptr %l5_ws)
 
   ; L4 F[s+6] (show=0, rff=32 -> slot 5, explicit [3(-2), 4(+2)])
   %f6 = add i32 %s, 6
@@ -540,26 +720,15 @@ chunk_body:
       ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
       ptr %cdf_s4, ptr %cdf_s5, i32 3, ptr %cdf_tmp)
 
-  ; L5 F[s+5] (show=1, rff=0, explicit [4(+1), 5(-1)])
+  ; L5 F[s+5] + F[s+7] (parallel!)
   %f5 = add i32 %s, 5
-  call void @avm_v15_enc_set_explicit_refs(i32 %ex_f3)
-  call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %f5, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
-      ptr %s4_buf, ptr %s5_buf, i32 528, ptr null,
-      i32 %q_l5, i32 0, i32 1, i32 1, i32 -1,
-      ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
-      ptr %cdf_s5, ptr null, i32 3, ptr %cdf_tmp)
-  call void @emit_sef_pkt(i32 5, ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt)
-
-  ; L5 F[s+7] (show=1, rff=0, explicit [3(-1), 5(+1)])
   %f7 = add i32 %s, 7
   %ex_f7 = call i32 @pack_ex2(i32 3, i32 5)
-  call void @avm_v15_enc_set_explicit_refs(i32 %ex_f7)
-  call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %f7, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
-      ptr %s3_buf, ptr %s5_buf, i32 528, ptr null,
-      i32 %q_l5, i32 0, i32 1, i32 -1, i32 1,
-      ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
-      ptr %cdf_s5, ptr null, i32 3, ptr %cdf_tmp)
-  call void @emit_sef_pkt(i32 3, ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt)
+  call void @emit_l5_pair(ptr %in_buf, ptr %rec_all, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz, i32 %q_l5,
+      i32 %f5, ptr %s4_buf, ptr %s5_buf, i32 %ex_f3, i32 5,
+      i32 %f7, ptr %s3_buf, ptr %s5_buf, i32 %ex_f7, i32 3,
+      ptr %cdf_s5, ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt,
+      ptr %epool, ptr %cdf_tmp, ptr %l5_ws)
 
   ; --- RIGHT HALF: F[s+9..s+16] (ALL explicit 2-ref COMPOUND!) ---
   ; L3 right F[s+12] (show=0, rff=16 -> slot 4, explicit [f_slot(-4), 3(+4)])
@@ -581,25 +750,14 @@ chunk_body:
       ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
       ptr %cdf_s4, ptr %cdf_s5, i32 3, ptr %cdf_tmp)
 
-  ; L5 F[s+9] (show=1, rff=0, explicit [3(+1), 5(-1)])
-  %f9 = add i32 %s, 9
-  call void @avm_v15_enc_set_explicit_refs(i32 %ex_f7)
-  call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %f9, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
-      ptr %s3_buf, ptr %s5_buf, i32 528, ptr null,
-      i32 %q_l5, i32 0, i32 1, i32 1, i32 -1,
-      ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
-      ptr %cdf_s5, ptr null, i32 3, ptr %cdf_tmp)
-  call void @emit_sef_pkt(i32 5, ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt)
-
-  ; L5 F[s+11] (show=1, rff=0, explicit [4(-1), 5(+1)])
+  ; L5 F[s+9] + F[s+11] (parallel!)
+  %f9  = add i32 %s, 9
   %f11 = add i32 %s, 11
-  call void @avm_v15_enc_set_explicit_refs(i32 %ex_f3)
-  call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %f11, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
-      ptr %s4_buf, ptr %s5_buf, i32 528, ptr null,
-      i32 %q_l5, i32 0, i32 1, i32 -1, i32 1,
-      ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
-      ptr %cdf_s5, ptr null, i32 3, ptr %cdf_tmp)
-  call void @emit_sef_pkt(i32 4, ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt)
+  call void @emit_l5_pair(ptr %in_buf, ptr %rec_all, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz, i32 %q_l5,
+      i32 %f9,  ptr %s3_buf, ptr %s5_buf, i32 %ex_f7, i32 5,
+      i32 %f11, ptr %s4_buf, ptr %s5_buf, i32 %ex_f3, i32 4,
+      ptr %cdf_s5, ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt,
+      ptr %epool, ptr %cdf_tmp, ptr %l5_ws)
 
   ; L4 F[s+14] (show=0, rff=32 -> slot 5, explicit [f_slot(-2), 4(+2)])
   %f14 = add i32 %s, 14
@@ -611,26 +769,15 @@ chunk_body:
       ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
       ptr %cdf_s4, ptr %cdf_s5, i32 3, ptr %cdf_tmp)
 
-  ; L5 F[s+13] (show=1, rff=0, explicit [4(+1), 5(-1)])
+  ; L5 F[s+13] + F[s+15] (parallel!)
   %f13 = add i32 %s, 13
-  call void @avm_v15_enc_set_explicit_refs(i32 %ex_f3)
-  call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %f13, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
-      ptr %s4_buf, ptr %s5_buf, i32 528, ptr null,
-      i32 %q_l5, i32 0, i32 1, i32 1, i32 -1,
-      ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
-      ptr %cdf_s5, ptr null, i32 3, ptr %cdf_tmp)
-  call void @emit_sef_pkt(i32 5, ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt)
-
-  ; L5 F[s+15] (show=1, rff=0, explicit [f_slot(-1), 5(+1)])
   %f15 = add i32 %s, 15
   %ex_f15 = call i32 @pack_ex2(i32 %f_slot, i32 5)
-  call void @avm_v15_enc_set_explicit_refs(i32 %ex_f15)
-  call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %f15, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
-      ptr %f_buf, ptr %s5_buf, i32 528, ptr null,
-      i32 %q_l5, i32 0, i32 1, i32 -1, i32 1,
-      ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
-      ptr %cdf_s5, ptr null, i32 3, ptr %cdf_tmp)
-  call void @emit_sef_pkt(i32 %f_slot, ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt)
+  call void @emit_l5_pair(ptr %in_buf, ptr %rec_all, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz, i32 %q_l5,
+      i32 %f13, ptr %s4_buf, ptr %s5_buf, i32 %ex_f3,  i32 5,
+      i32 %f15, ptr %f_buf,  ptr %s5_buf, i32 %ex_f15, i32 %f_slot,
+      ptr %cdf_s5, ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt,
+      ptr %epool, ptr %cdf_tmp, ptr %l5_ws)
   br label %chunk_next
 
 chunk_next:
@@ -709,27 +856,16 @@ gop8_body:
       ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
       ptr %cdf_s4, ptr %cdf_s5, i32 3, ptr %cdf_tmp)
 
-  ; L5 F[s+1] (show=1, rff=0, explicit [p_slot(+1), 5(-1)])
+  ; L5 F[s+1] + F[s+3] (GOP8 parallel!)
   %g8_f1 = add i32 %s, 1
-  %g8_ex1b = call i32 @pack_ex2(i32 %g8_psl, i32 5)
-  call void @avm_v15_enc_set_explicit_refs(i32 %g8_ex1b)
-  call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %g8_f1, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
-      ptr %g8_pbuf, ptr %s5_buf, i32 528, ptr null,
-      i32 %q_l5, i32 0, i32 1, i32 1, i32 -1,
-      ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
-      ptr %cdf_s5, ptr null, i32 3, ptr %cdf_tmp)
-  call void @emit_sef_pkt(i32 5, ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt)
-
-  ; L5 F[s+3] (show=1, rff=0, explicit [4(-1), 5(+1)])
   %g8_f3 = add i32 %s, 3
+  %g8_ex1b = call i32 @pack_ex2(i32 %g8_psl, i32 5)
   %g8_ex3 = call i32 @pack_ex2(i32 4, i32 5)
-  call void @avm_v15_enc_set_explicit_refs(i32 %g8_ex3)
-  call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %g8_f3, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
-      ptr %s4_buf, ptr %s5_buf, i32 528, ptr null,
-      i32 %q_l5, i32 0, i32 1, i32 -1, i32 1,
-      ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
-      ptr %cdf_s5, ptr null, i32 3, ptr %cdf_tmp)
-  call void @emit_sef_pkt(i32 4, ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt)
+  call void @emit_l5_pair(ptr %in_buf, ptr %rec_all, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz, i32 %q_l5,
+      i32 %g8_f1, ptr %g8_pbuf, ptr %s5_buf, i32 %g8_ex1b, i32 5,
+      i32 %g8_f3, ptr %s4_buf,  ptr %s5_buf, i32 %g8_ex3,  i32 4,
+      ptr %cdf_s5, ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt,
+      ptr %epool, ptr %cdf_tmp, ptr %l5_ws)
 
   ; L4 F[s+6] (show=0, rff=32 -> slot 5, explicit [f_slot(-2), 4(+2)])
   %g8_f6 = add i32 %s, 6
@@ -741,26 +877,15 @@ gop8_body:
       ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
       ptr %cdf_s4, ptr %cdf_s5, i32 3, ptr %cdf_tmp)
 
-  ; L5 F[s+5] (show=1, rff=0, explicit [4(+1), 5(-1)])
+  ; L5 F[s+5] + F[s+7] (GOP8 parallel!)
   %g8_f5 = add i32 %s, 5
-  call void @avm_v15_enc_set_explicit_refs(i32 %g8_ex3)
-  call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %g8_f5, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
-      ptr %s4_buf, ptr %s5_buf, i32 528, ptr null,
-      i32 %q_l5, i32 0, i32 1, i32 1, i32 -1,
-      ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
-      ptr %cdf_s5, ptr null, i32 3, ptr %cdf_tmp)
-  call void @emit_sef_pkt(i32 5, ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt)
-
-  ; L5 F[s+7] (show=1, rff=0, explicit [f_slot(-1), 5(+1)])
   %g8_f7 = add i32 %s, 7
   %g8_ex7 = call i32 @pack_ex2(i32 %g8_fsl, i32 5)
-  call void @avm_v15_enc_set_explicit_refs(i32 %g8_ex7)
-  call void @emit_inter_frame(ptr %in_buf, ptr %rec_all, i32 %g8_f7, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz,
-      ptr %g8_fbuf, ptr %s5_buf, i32 528, ptr null,
-      i32 %q_l5, i32 0, i32 1, i32 -1, i32 1,
-      ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt, ptr %epool,
-      ptr %cdf_s5, ptr null, i32 3, ptr %cdf_tmp)
-  call void @emit_sef_pkt(i32 %g8_fsl, ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt)
+  call void @emit_l5_pair(ptr %in_buf, ptr %rec_all, i32 %w, i32 %h, i64 %y_sz, i64 %uv_sz, i64 %f_sz, i32 %q_l5,
+      i32 %g8_f5, ptr %s4_buf,  ptr %s5_buf, i32 %g8_ex3, i32 5,
+      i32 %g8_f7, ptr %g8_fbuf, ptr %s5_buf, i32 %g8_ex7, i32 %g8_fsl,
+      ptr %cdf_s5, ptr %obu_all, i64 %obu_cap_tot, ptr %p_ob, ptr %obu_offs, ptr %obu_lens, ptr %p_npkt,
+      ptr %epool, ptr %cdf_tmp, ptr %l5_ws)
   %g8_sn = add i32 %s, 8
   %g8_cn = add i32 %c, 1
   br label %tail_pre
@@ -982,6 +1107,11 @@ dec_done:
   call void @free(ptr %dpb)
   call void @free(ptr %dec_tmp)
   call void @free(ptr %dec_all)
+  call void @free(ptr %l5_obu_b)
+  call void @free(ptr %l5_fctx_b)
+  call void @free(ptr %l5_ictx_b)
+  call void @free(ptr %l5_tmv_b)
+  call void @free(ptr %l5_cdf_b)
   %ok = icmp eq i64 %diffs, 0
   %rc = select i1 %ok, i32 0, i32 3
   ret i32 %rc

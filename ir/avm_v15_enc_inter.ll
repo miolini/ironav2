@@ -85,28 +85,170 @@ done:
   ret void
 }
 
-@enc_mfmv_ictx = internal global ptr null, align 8
-@enc_mfmv_use  = internal global i32 0, align 4
-@enc_expl_pack = internal global i32 0, align 4
-@enc_opfl_mode = internal global i32 0, align 4
+@enc_mfmv_ictx = internal thread_local global ptr null, align 8
+@enc_mfmv_use  = internal thread_local global i32 0, align 4
+@enc_expl_pack = internal thread_local global i32 0, align 4
+@enc_opfl_mode = internal thread_local global i32 0, align 4
 define void @avm_v15_enc_set_opfl(i32 %m) {
 entry:
   store i32 %m, ptr @enc_opfl_mode, align 4
   ret void
 }
-@avm_lr_orig_y = external global ptr
-@avm_inter_dq_map = internal global ptr null, align 8
-@avm_inter_dq_sbc = internal global i32 0, align 4
-@enc_gm0_r = internal global i32 0, align 4
-@enc_gm0_c = internal global i32 0, align 4
-@enc_gm1_r = internal global i32 0, align 4
-@enc_gm1_c = internal global i32 0, align 4
-@enc_gmv_type = internal global [7 x i32] zeroinitializer, align 4
-@enc_gmv_mat  = internal global [42 x i32] zeroinitializer, align 4
-@enc_gmv_abcd = internal global [28 x i16] zeroinitializer, align 2
-@enc_gmv_aff  = internal global [7 x i32] zeroinitializer, align 4
-@enc_gmv_wok  = internal global [7 x i32] zeroinitializer, align 4
-@enc_gmv_nref = internal global i32 1, align 4
+@avm_lr_orig_y = external thread_local global ptr
+@avm_inter_dq_map = internal thread_local global ptr null, align 8
+@avm_inter_dq_sbc = internal thread_local global i32 0, align 4
+@enc_gm0_r = internal thread_local global i32 0, align 4
+@enc_gm0_c = internal thread_local global i32 0, align 4
+@enc_gm1_r = internal thread_local global i32 0, align 4
+@enc_gm1_c = internal thread_local global i32 0, align 4
+@enc_gmv_type = internal thread_local global [7 x i32] zeroinitializer, align 4
+@enc_gmv_mat  = internal thread_local global [42 x i32] zeroinitializer, align 4
+@enc_gmv_abcd = internal thread_local global [28 x i16] zeroinitializer, align 2
+@enc_gmv_aff  = internal thread_local global [7 x i32] zeroinitializer, align 4
+@enc_gmv_wok  = internal thread_local global [7 x i32] zeroinitializer, align 4
+@enc_gmv_nref = internal thread_local global i32 1, align 4
+
+declare void @avm_enc_lr_dpb_save(ptr, ptr)
+declare void @avm_enc_lr_dpb_load(ptr, ptr)
+
+%AvmEncFrameCtx = type {
+  ptr, i32, i32, i32, ptr, ptr, i32, i32, i32, i32, i32,
+  [7 x i32], [42 x i32], [28 x i16], [7 x i32], [7 x i32], i32,
+  [8 x i32], [8 x i32]
+}
+
+define void @avm_enc_frame_ctx_save(ptr %dst) {
+entry:
+  %v0  = load ptr, ptr @enc_mfmv_ictx, align 8
+  %v1  = load i32, ptr @enc_mfmv_use, align 4
+  %v2  = load i32, ptr @enc_expl_pack, align 4
+  %v3  = load i32, ptr @enc_opfl_mode, align 4
+  %v4  = load ptr, ptr @avm_lr_orig_y, align 8
+  %v5  = load ptr, ptr @avm_inter_dq_map, align 8
+  %v6  = load i32, ptr @avm_inter_dq_sbc, align 4
+  %v7  = load i32, ptr @enc_gm0_r, align 4
+  %v8  = load i32, ptr @enc_gm0_c, align 4
+  %v9  = load i32, ptr @enc_gm1_r, align 4
+  %v10 = load i32, ptr @enc_gm1_c, align 4
+  %v16 = load i32, ptr @enc_gmv_nref, align 4
+  %p0  = getelementptr inbounds %AvmEncFrameCtx, ptr %dst, i32 0, i32 0
+  %p1  = getelementptr inbounds %AvmEncFrameCtx, ptr %dst, i32 0, i32 1
+  %p2  = getelementptr inbounds %AvmEncFrameCtx, ptr %dst, i32 0, i32 2
+  %p3  = getelementptr inbounds %AvmEncFrameCtx, ptr %dst, i32 0, i32 3
+  %p4  = getelementptr inbounds %AvmEncFrameCtx, ptr %dst, i32 0, i32 4
+  %p5  = getelementptr inbounds %AvmEncFrameCtx, ptr %dst, i32 0, i32 5
+  %p6  = getelementptr inbounds %AvmEncFrameCtx, ptr %dst, i32 0, i32 6
+  %p7  = getelementptr inbounds %AvmEncFrameCtx, ptr %dst, i32 0, i32 7
+  %p8  = getelementptr inbounds %AvmEncFrameCtx, ptr %dst, i32 0, i32 8
+  %p9  = getelementptr inbounds %AvmEncFrameCtx, ptr %dst, i32 0, i32 9
+  %p10 = getelementptr inbounds %AvmEncFrameCtx, ptr %dst, i32 0, i32 10
+  %p11 = getelementptr inbounds %AvmEncFrameCtx, ptr %dst, i32 0, i32 11, i64 0
+  %p12 = getelementptr inbounds %AvmEncFrameCtx, ptr %dst, i32 0, i32 12, i64 0
+  %p13 = getelementptr inbounds %AvmEncFrameCtx, ptr %dst, i32 0, i32 13, i64 0
+  %p14 = getelementptr inbounds %AvmEncFrameCtx, ptr %dst, i32 0, i32 14, i64 0
+  %p15 = getelementptr inbounds %AvmEncFrameCtx, ptr %dst, i32 0, i32 15, i64 0
+  %p16 = getelementptr inbounds %AvmEncFrameCtx, ptr %dst, i32 0, i32 16
+  %p17 = getelementptr inbounds %AvmEncFrameCtx, ptr %dst, i32 0, i32 17, i64 0
+  %p18 = getelementptr inbounds %AvmEncFrameCtx, ptr %dst, i32 0, i32 18, i64 0
+  store ptr %v0,  ptr %p0,  align 8
+  store i32 %v1,  ptr %p1,  align 4
+  store i32 %v2,  ptr %p2,  align 4
+  store i32 %v3,  ptr %p3,  align 4
+  store ptr %v4,  ptr %p4,  align 8
+  store ptr %v5,  ptr %p5,  align 8
+  store i32 %v6,  ptr %p6,  align 4
+  store i32 %v7,  ptr %p7,  align 4
+  store i32 %v8,  ptr %p8,  align 4
+  store i32 %v9,  ptr %p9,  align 4
+  store i32 %v10, ptr %p10, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %p11, ptr align 4 @enc_gmv_type, i64 28,  i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %p12, ptr align 4 @enc_gmv_mat,  i64 168, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p13, ptr align 2 @enc_gmv_abcd, i64 56,  i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %p14, ptr align 4 @enc_gmv_aff,  i64 28,  i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %p15, ptr align 4 @enc_gmv_wok,  i64 28,  i1 false)
+  store i32 %v16, ptr %p16, align 4
+  call void @avm_enc_lr_dpb_save(ptr %p17, ptr %p18)
+  ret void
+}
+
+define void @avm_enc_frame_ctx_load(ptr %src) {
+entry:
+  %p0  = getelementptr inbounds %AvmEncFrameCtx, ptr %src, i32 0, i32 0
+  %p1  = getelementptr inbounds %AvmEncFrameCtx, ptr %src, i32 0, i32 1
+  %p2  = getelementptr inbounds %AvmEncFrameCtx, ptr %src, i32 0, i32 2
+  %p3  = getelementptr inbounds %AvmEncFrameCtx, ptr %src, i32 0, i32 3
+  %p4  = getelementptr inbounds %AvmEncFrameCtx, ptr %src, i32 0, i32 4
+  %p5  = getelementptr inbounds %AvmEncFrameCtx, ptr %src, i32 0, i32 5
+  %p6  = getelementptr inbounds %AvmEncFrameCtx, ptr %src, i32 0, i32 6
+  %p7  = getelementptr inbounds %AvmEncFrameCtx, ptr %src, i32 0, i32 7
+  %p8  = getelementptr inbounds %AvmEncFrameCtx, ptr %src, i32 0, i32 8
+  %p9  = getelementptr inbounds %AvmEncFrameCtx, ptr %src, i32 0, i32 9
+  %p10 = getelementptr inbounds %AvmEncFrameCtx, ptr %src, i32 0, i32 10
+  %p11 = getelementptr inbounds %AvmEncFrameCtx, ptr %src, i32 0, i32 11, i64 0
+  %p12 = getelementptr inbounds %AvmEncFrameCtx, ptr %src, i32 0, i32 12, i64 0
+  %p13 = getelementptr inbounds %AvmEncFrameCtx, ptr %src, i32 0, i32 13, i64 0
+  %p14 = getelementptr inbounds %AvmEncFrameCtx, ptr %src, i32 0, i32 14, i64 0
+  %p15 = getelementptr inbounds %AvmEncFrameCtx, ptr %src, i32 0, i32 15, i64 0
+  %p16 = getelementptr inbounds %AvmEncFrameCtx, ptr %src, i32 0, i32 16
+  %p17 = getelementptr inbounds %AvmEncFrameCtx, ptr %src, i32 0, i32 17, i64 0
+  %p18 = getelementptr inbounds %AvmEncFrameCtx, ptr %src, i32 0, i32 18, i64 0
+  %v0  = load ptr, ptr %p0,  align 8
+  %v1  = load i32, ptr %p1,  align 4
+  %v2  = load i32, ptr %p2,  align 4
+  %v3  = load i32, ptr %p3,  align 4
+  %v4  = load ptr, ptr %p4,  align 8
+  %v5  = load ptr, ptr %p5,  align 8
+  %v6  = load i32, ptr %p6,  align 4
+  %v7  = load i32, ptr %p7,  align 4
+  %v8  = load i32, ptr %p8,  align 4
+  %v9  = load i32, ptr %p9,  align 4
+  %v10 = load i32, ptr %p10, align 4
+  %v16 = load i32, ptr %p16, align 4
+  store ptr %v0,  ptr @enc_mfmv_ictx, align 8
+  store i32 %v1,  ptr @enc_mfmv_use, align 4
+  store i32 %v2,  ptr @enc_expl_pack, align 4
+  store i32 %v3,  ptr @enc_opfl_mode, align 4
+  store ptr %v4,  ptr @avm_lr_orig_y, align 8
+  store ptr %v5,  ptr @avm_inter_dq_map, align 8
+  store i32 %v6,  ptr @avm_inter_dq_sbc, align 4
+  store i32 %v7,  ptr @enc_gm0_r, align 4
+  store i32 %v8,  ptr @enc_gm0_c, align 4
+  store i32 %v9,  ptr @enc_gm1_r, align 4
+  store i32 %v10, ptr @enc_gm1_c, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 @enc_gmv_type, ptr align 4 %p11, i64 28,  i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 @enc_gmv_mat,  ptr align 4 %p12, i64 168, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 @enc_gmv_abcd, ptr align 2 %p13, i64 56,  i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 @enc_gmv_aff,  ptr align 4 %p14, i64 28,  i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 @enc_gmv_wok,  ptr align 4 %p15, i64 28,  i1 false)
+  store i32 %v16, ptr @enc_gmv_nref, align 4
+  call void @avm_enc_lr_dpb_load(ptr %p17, ptr %p18)
+  ret void
+}
+
+define void @avm_v15_enc_mfmv_clone(ptr %dst_ictx, ptr %dst_tmv_cur) {
+entry:
+  %src = load ptr, ptr @enc_mfmv_ictx, align 8
+  %has = icmp ne ptr %src, null
+  br i1 %has, label %go, label %ret_now
+go:
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %dst_ictx, ptr align 8 %src, i64 262144, i1 false)
+  %p64 = getelementptr inbounds %AvmInterCtx, ptr %dst_ictx, i32 0, i32 64
+  store ptr %dst_tmv_cur, ptr %p64, align 8
+  br label %ret_now
+ret_now:
+  ret void
+}
+
+define void @avm_v15_enc_bind_mfmv(ptr %ictx) {
+entry:
+  store ptr %ictx, ptr @enc_mfmv_ictx, align 8
+  ret void
+}
+
+define i64 @avm_enc_frame_ctx_size() {
+entry:
+  ret i64 1024
+}
 
 declare void @avm_v15_write_gmv_hdr(ptr, i32, ptr, ptr)
 declare i32  @avm_v15_get_shear_params(ptr, ptr, ptr)
@@ -6198,11 +6340,15 @@ do_leaf:
   ptr, i64, i64, ; 16..18: out_buf, out_cap, out_len
   ptr, ptr,      ; 19..20: cdf_in (read-only), cdf_out (tile 0 save if rff!=0)
   ptr, ptr, ptr, i32, ; 21..24: gld_y, gld_u, gld_v, gld_is_r0
-  i32, i32, i32  ; 25..27: rdist0, rdist1, ref_mode
+  i32, i32, i32, ; 25..27: rdist0, rdist1, ref_mode
+  ptr            ; 28: AvmEncFrameCtx*
 }
 
 define internal ptr @enc_pf_tile_worker(ptr %arg) {
 entry:
+  %p28 = getelementptr inbounds %PfTileTask, ptr %arg, i32 0, i32 28
+  %pf_fctx = load ptr, ptr %p28, align 8
+  call void @avm_enc_frame_ctx_load(ptr %pf_fctx)
   %p0  = getelementptr inbounds %PfTileTask, ptr %arg, i32 0, i32 0
   %p1  = getelementptr inbounds %PfTileTask, ptr %arg, i32 0, i32 1
   %p2  = getelementptr inbounds %PfTileTask, ptr %arg, i32 0, i32 2
@@ -6941,6 +7087,8 @@ gm_est_done:
 
   %tasks = alloca [8 x %PfTileTask], align 8
   %tids  = alloca [8 x ptr], align 8
+  %pf_fctx_s = alloca %AvmEncFrameCtx, align 8
+  call void @avm_enc_frame_ctx_save(ptr %pf_fctx_s)
   %t_cap_each = sdiv i64 %pf_cap, 8
   %t_cap_use  = select i1 %use_mt, i64 %t_cap_each, i64 %pf_cap
 
@@ -7020,9 +7168,11 @@ init_l:
   %f25 = getelementptr inbounds %PfTileTask, ptr %tk, i32 0, i32 25
   %f26 = getelementptr inbounds %PfTileTask, ptr %tk, i32 0, i32 26
   %f27 = getelementptr inbounds %PfTileTask, ptr %tk, i32 0, i32 27
+  %f28 = getelementptr inbounds %PfTileTask, ptr %tk, i32 0, i32 28
   store i32 %rdist0, ptr %f25, align 4
   store i32 %rdist1, ptr %f26, align 4
   store i32 %ref_mode, ptr %f27, align 4
+  store ptr %pf_fctx_s, ptr %f28, align 8
 
   %is_w = icmp sgt i32 %ti, 0
   br i1 %is_w, label %spawn_w, label %init_next

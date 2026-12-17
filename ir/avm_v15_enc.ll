@@ -107,9 +107,9 @@ declare void @avm_v15_ns_wiener_frame_uv_8bit(ptr, ptr, ptr, ptr, ptr, i32, i32,
 declare void @avm_v15_copy_lr_lpf_rows_uv(ptr, ptr, i32, i32)
 
 ; External tables from ir/avm_v15_cdf_core.ll
-@avm_kf_tpl_dq_map  = global ptr null, align 8
-@avm_kf_tpl_sb_cols = global i32 0, align 4
-@avm_lr_orig_y      = global ptr null, align 8
+@avm_kf_tpl_dq_map  = thread_local global ptr null, align 8
+@avm_kf_tpl_sb_cols = thread_local global i32 0, align 4
+@avm_lr_orig_y      = thread_local global ptr null, align 8
 
 define void @avm_v15_set_kf_tpl_dq(ptr %dq_map, i32 %sb_cols) {
 entry:
@@ -1061,8 +1061,22 @@ entry:
 }
 
 ; Pure LLVM IR DPB LR ref-count tracker (matches dav2d get_ref_frames distinct order_hint count)
-@enc_lr_dpb_oh = internal global [8 x i32] zeroinitializer, align 4
-@enc_lr_dpb_v  = internal global [8 x i32] zeroinitializer, align 4
+@enc_lr_dpb_oh = internal thread_local global [8 x i32] zeroinitializer, align 4
+@enc_lr_dpb_v  = internal thread_local global [8 x i32] zeroinitializer, align 4
+
+define void @avm_enc_lr_dpb_save(ptr %dst_oh, ptr %dst_v) {
+entry:
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %dst_oh, ptr align 4 @enc_lr_dpb_oh, i64 32, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %dst_v,  ptr align 4 @enc_lr_dpb_v,  i64 32, i1 false)
+  ret void
+}
+
+define void @avm_enc_lr_dpb_load(ptr %src_oh, ptr %src_v) {
+entry:
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 @enc_lr_dpb_oh, ptr align 4 %src_oh, i64 32, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 @enc_lr_dpb_v,  ptr align 4 %src_v,  i64 32, i1 false)
+  ret void
+}
 
 define void @avm_enc_lr_dpb_kf() {
 entry:
@@ -4985,13 +4999,16 @@ do_leaf:
   ret void
 }
 
+%KfFrameCtx = type { ptr, i32, ptr, [8 x i32], [8 x i32] }
+
 %KfTileTask = type {
   ptr, ptr, ptr, ; 0..2: y_src, u_src, v_src
   ptr, ptr, ptr, ; 3..5: y_rec, u_rec, v_rec
   i32, i32, i32, ; 6..8: w, h, base_q
   i32, i32,      ; 9..10: r0_mi, r1_mi
   ptr, i64, i64, ; 11..13: out_buf, out_cap, out_len
-  ptr, i32       ; 14..15: mi_grid, full_mir
+  ptr, i32,      ; 14..15: mi_grid, full_mir
+  ptr            ; 16: KfFrameCtx*
 }
 
 define internal ptr @enc_kf_tile_worker(ptr %arg) {
@@ -5012,6 +5029,7 @@ entry:
   %p13 = getelementptr inbounds %KfTileTask, ptr %arg, i32 0, i32 13
   %p14 = getelementptr inbounds %KfTileTask, ptr %arg, i32 0, i32 14
   %p15 = getelementptr inbounds %KfTileTask, ptr %arg, i32 0, i32 15
+  %p16 = getelementptr inbounds %KfTileTask, ptr %arg, i32 0, i32 16
   %y_src  = load ptr, ptr %p0, align 8
   %u_src  = load ptr, ptr %p1, align 8
   %v_src  = load ptr, ptr %p2, align 8
@@ -5027,6 +5045,19 @@ entry:
   %tcap   = load i64, ptr %p12, align 8
   %kf_mig = load ptr, ptr %p14, align 8
   %kf_fmir = load i32, ptr %p15, align 4
+  %kf_fctx = load ptr, ptr %p16, align 8
+  %kfc0 = getelementptr inbounds %KfFrameCtx, ptr %kf_fctx, i32 0, i32 0
+  %kfc1 = getelementptr inbounds %KfFrameCtx, ptr %kf_fctx, i32 0, i32 1
+  %kfc2 = getelementptr inbounds %KfFrameCtx, ptr %kf_fctx, i32 0, i32 2
+  %kfc3 = getelementptr inbounds %KfFrameCtx, ptr %kf_fctx, i32 0, i32 3, i64 0
+  %kfc4 = getelementptr inbounds %KfFrameCtx, ptr %kf_fctx, i32 0, i32 4, i64 0
+  %kfv0 = load ptr, ptr %kfc0, align 8
+  %kfv1 = load i32, ptr %kfc1, align 4
+  %kfv2 = load ptr, ptr %kfc2, align 8
+  store ptr %kfv0, ptr @avm_kf_tpl_dq_map, align 8
+  store i32 %kfv1, ptr @avm_kf_tpl_sb_cols, align 4
+  store ptr %kfv2, ptr @avm_lr_orig_y, align 8
+  call void @avm_enc_lr_dpb_load(ptr %kfc3, ptr %kfc4)
 
   %ctx = call ptr @malloc(i64 65536)
   %pdir_cdf = alloca [264 x i16], align 4
@@ -5366,6 +5397,19 @@ no_hpad:
 
   %tasks = alloca [8 x %KfTileTask], align 8
   %tids  = alloca [8 x ptr], align 8
+  %kf_fctx_s = alloca %KfFrameCtx, align 8
+  %kfs0 = getelementptr inbounds %KfFrameCtx, ptr %kf_fctx_s, i32 0, i32 0
+  %kfs1 = getelementptr inbounds %KfFrameCtx, ptr %kf_fctx_s, i32 0, i32 1
+  %kfs2 = getelementptr inbounds %KfFrameCtx, ptr %kf_fctx_s, i32 0, i32 2
+  %kfs3 = getelementptr inbounds %KfFrameCtx, ptr %kf_fctx_s, i32 0, i32 3, i64 0
+  %kfs4 = getelementptr inbounds %KfFrameCtx, ptr %kf_fctx_s, i32 0, i32 4, i64 0
+  %kfq0 = load ptr, ptr @avm_kf_tpl_dq_map, align 8
+  %kfq1 = load i32, ptr @avm_kf_tpl_sb_cols, align 4
+  %kfq2 = load ptr, ptr @avm_lr_orig_y, align 8
+  store ptr %kfq0, ptr %kfs0, align 8
+  store i32 %kfq1, ptr %kfs1, align 4
+  store ptr %kfq2, ptr %kfs2, align 8
+  call void @avm_enc_lr_dpb_save(ptr %kfs3, ptr %kfs4)
   %t_cap_each = sdiv i64 %kf_cap, 8
   %t_cap_use  = select i1 %use_mt, i64 %t_cap_each, i64 %kf_cap
 
@@ -5402,6 +5446,7 @@ init_l:
   %f12 = getelementptr inbounds %KfTileTask, ptr %tk, i32 0, i32 12
   %f14 = getelementptr inbounds %KfTileTask, ptr %tk, i32 0, i32 14
   %f15 = getelementptr inbounds %KfTileTask, ptr %tk, i32 0, i32 15
+  %f16 = getelementptr inbounds %KfTileTask, ptr %tk, i32 0, i32 16
   store ptr %y_s_use, ptr %f0, align 8
   store ptr %u_s_use, ptr %f1, align 8
   store ptr %v_s_use, ptr %f2, align 8
@@ -5417,6 +5462,7 @@ init_l:
   store i64 %t_cap_use, ptr %f12, align 8
   store ptr %mig_k, ptr %f14, align 8
   store i32 %mir, ptr %f15, align 4
+  store ptr %kf_fctx_s, ptr %f16, align 8
 
   %is_w = icmp sgt i32 %ti, 0
   br i1 %is_w, label %spawn_w, label %init_next

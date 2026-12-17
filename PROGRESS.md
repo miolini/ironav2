@@ -2297,3 +2297,20 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=build/bin/ironav2_enc bash scripts/verify_conformance.sh --quick`: **6/6 PASS** (`t320_16f` `33,626 B` `ce73f8d447c3`, `t640_4f` `21,030 B` `f27d76981d2a`, `t640_16f` `61,143 B` `115a1206ff30`, `t640_mandel_16f` `65,261 B` `ec6069ac82a1`, `t1080_4f` `126,508 B` `a3490b53954d`, `t1080_16f` `401,470 B` `3b5b35188db3`).
   - `bash scripts/verify_conformance.sh --external`: `0/48 PASS` baseline recorded.
 - **Next**: M207 (Proposal 3) — refactor mutable encoder globals into `thread_local` + `%AvmEncFrameCtx` and add Frame-DAG parallel B-pyramid encoding.
+
+
+### M207 — Thread-Safe Encoder TLS Context (`%AvmEncFrameCtx`) & Frame-DAG Parallel L5 B-Pyramid Encoding (Proposal 3)
+- **Date**: 2026-12-17
+- **Status**: Complete (**Live Verified** across CLI, GStreamer, WASM, and `dav2d --strict 1`)
+- **Files**: `ir/avm_v15_enc.ll`, `ir/avm_v15_enc_inter.ll`, `ir/bench_avm_v15_codec.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Thread-Safe Encoder Globals (Live Verified)**: Converted all 22 mutable per-frame encoder globals (`ir/avm_v15_enc.ll`: 5, `ir/avm_v15_enc_inter.ll`: 17) to `thread_local` and added `%AvmEncFrameCtx` (`avm_enc_frame_ctx_save` / `avm_enc_frame_ctx_load`), `%KfFrameCtx`, `@avm_enc_lr_dpb_save` / `@avm_enc_lr_dpb_load`, `@avm_v15_enc_mfmv_clone`, and `@avm_v15_enc_bind_mfmv` so both tile workers (`%KfTileTask`, `%PfTileTask`) and concurrent frame workers inherit isolated per-frame state.
+  - **Frame-DAG Parallel L5 B-Pyramid Encoding (Live Verified)**: Added `%L5Task`, `@l5_worker`, and `@emit_l5_pair` in `ir/bench_avm_v15_codec.ll` to encode all 4 GOP16 leaf B-frame pairs (`f1/f3`, `f5/f7`, `f9/f11`, `f13/f15`) and both GOP8 leaf pairs (`f1/f3`, `f5/f7`) concurrently on separate threads with cloned MFMV contexts and zero shared mutable state.
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make wasm`: **PASS** (`build/wasm/ironav2.wasm`, 424 KB).
+  - `rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`build/gst/libgstironav2.dylib`, 888 KB).
+  - `make encoder && make decoder`: **PASS**.
+  - `BENCH_BIN=build/bin/ironav2_enc bash scripts/verify_conformance.sh --quick`: **6/6 PASS** with 100% bit-identical MD5s (`t320_16f` `245.8 fps` vs `201.0 fps` `ce73f8d447c3`, `t640_4f` `f27d76981d2a`, `t640_16f` `96.3 fps` vs `79.7 fps` `115a1206ff30`, `t640_mandel_16f` `76.7 fps` vs `70.0 fps` `ec6069ac82a1`, `t1080_4f` `a3490b53954d`, `t1080_16f` `3b5b35188db3`).
+  - Determinism check (`t640_16f` x2): `115a1206ff30606724916cee7beb3a38` identical across runs.
+- **Next**: M208 (Proposal 2) — MLIR vectorization + real Apple Metal GPU offload wired into `avm_v15`.

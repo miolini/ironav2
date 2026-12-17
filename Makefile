@@ -143,12 +143,12 @@ bench-gpu: dirs $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS)
 	@$(CLANG) $(OBJ_DIR)/bench_metal_gpu.o $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS) -framework Metal -framework Foundation -lobjc -o $(BIN_DIR)/bench_metal_gpu
 	@$(BIN_DIR)/bench_metal_gpu
 
-# Build pure LLVM IR multi-frame YUV 4:2:0 -> .iv2 video encoder CLI
+# Build pure LLVM IR multi-frame YUV 4:2:0 -> AVM v15.0.0 AV2 OBU encoder CLI
 encoder: dirs $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS)
-	@$(LLVM_AS) ir/encode_iv2_video.ll -o $(IR_GEN_DIR)/encode_iv2_video.bc
-	@$(OPT) -passes='verify,default<O2>' $(IR_GEN_DIR)/encode_iv2_video.bc -o $(IR_GEN_DIR)/encode_iv2_video.opt.bc
-	@$(LLC) -O2 -mcpu=native -filetype=obj $(IR_GEN_DIR)/encode_iv2_video.opt.bc -o $(OBJ_DIR)/encode_iv2_video.o
-	@$(CLANG) $(OBJ_DIR)/encode_iv2_video.o $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS) $(METAL_LDFLAGS) -o $(BIN_DIR)/encode_iv2_video
+	@$(LLVM_AS) ir/bench_avm_v15_codec.ll -o $(IR_GEN_DIR)/bench_avm_v15_codec.bc
+	@$(OPT) -passes='verify,default<O3>' $(IR_GEN_DIR)/bench_avm_v15_codec.bc -o $(IR_GEN_DIR)/bench_avm_v15_codec.opt.bc
+	@$(LLC) -O3 -mcpu=native -filetype=obj $(IR_GEN_DIR)/bench_avm_v15_codec.opt.bc -o $(OBJ_DIR)/bench_avm_v15_codec.o
+	@$(CLANG) $(OBJ_DIR)/bench_avm_v15_codec.o $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS) $(METAL_LDFLAGS) -lpthread -lm -o $(BIN_DIR)/ironav2_enc
 
 # Build pure LLVM IR IVF (AVM/AV2) -> ISOBMFF MP4 (av02 + av2C) muxer CLI
 mp4mux: dirs $(OBJ_DIR)/ir_mp4_av2.o
@@ -162,7 +162,7 @@ targets: dirs $(MLIR_KERNEL_LLS)
 	@LLVM_BIN=$(LLVM_BIN) bash scripts/build_targets.sh
 
 # Build standalone WebAssembly (wasm32 + simd128) WebCodecs decoder from 100% pure LLVM IR + MLIR
-WASM_IR_SRCS := ir/bitstream.ll ir/obu.ll ir/av2_spec_obu.ll ir/mp4_av2.ll ir/avm_v15_frame_hdr.ll ir/avm_v15_cdf_core.ll ir/avm_v15_mc_i8mm_stub.ll ir/metal_gpu_stub.ll ir/avm_v15_recon_txfm.ll ir/avm_v15_core_intra.ll ir/avm_v15_core_inter.ll ir/cdf_tables.ll ir/msac.ll ir/txb_msac.ll ir/frame_codec.ll ir/quadtree_codec.ll ir/wasm_webcodec.ll
+WASM_IR_SRCS := ir/bitstream.ll ir/obu.ll ir/av2_spec_obu.ll ir/mp4_av2.ll ir/avm_v15_frame_hdr.ll ir/avm_v15_cdf_core.ll ir/avm_v15_mc_i8mm_stub.ll ir/metal_gpu_stub.ll ir/avm_v15_recon_txfm.ll ir/avm_v15_core_intra.ll ir/avm_v15_core_inter.ll ir/cdf_tables.ll ir/msac.ll ir/txb_msac.ll ir/frame_codec.ll ir/wasm_webcodec.ll
 WASM_MLIR_SRCS := mlir/transforms.mlir mlir/quant.mlir mlir/intra_pred.mlir mlir/inter_pred.mlir mlir/loop_filter.mlir
 WASM_IR_BCS := $(patsubst ir/%.ll, $(IR_GEN_DIR)/wasm_ir_%.bc, $(WASM_IR_SRCS))
 WASM_MLIR_BCS := $(patsubst mlir/%.mlir, $(IR_GEN_DIR)/wasm_mlir_%.bc, $(WASM_MLIR_SRCS))
@@ -186,7 +186,6 @@ wasm: dirs $(WASM_IR_BCS) $(WASM_MLIR_BCS)
 		--export=ironav2_wasm_decode_yuv420_rgba \
 		--export=ironav2_wasm_decode_yuv420_planes \
 		--export=ironav2_wasm_decode_iv2_frame_planes \
-		--export=ironav2_wasm_decode_qt_frame_planes \
 		--export=ironav2_wasm_decode_obu_rgba \
 		--export=ironav2_wasm_av2_mp4_open \
 		--export=ironav2_wasm_av2_mp4_decode_frame \

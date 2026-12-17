@@ -2265,3 +2265,17 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `bash scripts/verify_conformance.sh`: **6/6 PASS** (`t640_4f` `21,030 B` `f27d76981d2a`, `t640_16f` `61,143 B` `115a1206ff30`, `t640_mandel_16f` `65,261 B` `ec6069ac82a1`, `t1080_4f` `126,508 B` `a3490b53954d`, `t1080_16f` `401,470 B` `3b5b35188db3`, `t1080_60f` `1,287,963 B` `bf19843f72ca` — all 100% triple bit-exact vs `dav2d --strict 1` with zero stderr warnings/errors).
   - Positive exercise: `lldb` on `dav2d` confirmed `read_wedge_idx` actively decoded wedge blocks (`53`, `12`, ...) in `t640_4.obu`.
   - `make verify && make test` (single-threaded): **100% PASS** across all `.ll`/`.mlir` modules and all native tests.
+
+### M205 — Complete `AV2I` / `quadtree_codec` Purge & Unified Real AV2 (AVM v15.0.0) Pipeline Across CLI, GStreamer & WebAssembly
+- **Date**: 2026-12-17
+- **Status**: Complete (**Live Verified** across CLI, GStreamer, WASM, and `dav2d --strict 1`)
+- **Files**: `Makefile`, `ir/avm_v15_mt.ll`, `ir/gst_ironav2.ll`, `ir/wasm_webcodec.ll`, `PROGRESS.md` (removed `ir/quadtree_codec.ll`, `ir/bench_qt_encode.ll`, `ir/bench_qt_decode.ll`, `ir/test_quadtree.ll`, `ir/encode_iv2_video.ll`)
+- **Summary**:
+  - **Zero `AV2I` Code Paths**: Deleted `ir/quadtree_codec.ll`, `ir/bench_qt_encode.ll`, `ir/bench_qt_decode.ll`, `ir/test_quadtree.ll`, and `ir/encode_iv2_video.ll`, and stripped all `av2_qt_*` / `AV2I` / `AV2B` fallback branches from `ir/avm_v15_mt.ll`, `ir/gst_ironav2.ll`, `ir/wasm_webcodec.ll`, and `Makefile`.
+  - **Unified AV2 Pipeline**: `make encoder` (`build/bin/ironav2_enc`), GStreamer (`build/gst/libgstironav2.dylib`, 870 KB), MP4 (`av02`/`av2C`), and WebAssembly (`build/wasm/ironav2.wasm`, 424 KB) now share a single spec-compliant AVM v15.0.0 OBU pipeline.
+- **Verification**:
+  - `grep -rn "AV2I\|av2_qt_\|quadtree_codec" ir/ Makefile scripts/`: zero code references remaining.
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make wasm`: **PASS** (`build/wasm/ironav2.wasm`, 424 KB).
+  - `rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`build/gst/libgstironav2.dylib`, 870 KB).
+  - `make encoder && BENCH_BIN=build/bin/ironav2_enc bash scripts/verify_conformance.sh --quick`: **5/5 PASS** (`t640_4f`, `t640_16f`, `t640_mandel_16f`, `t1080_4f`, `t1080_16f` — all 100% triple bit-exact vs `dav2d --strict 1`).

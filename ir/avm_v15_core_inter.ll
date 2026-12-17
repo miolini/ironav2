@@ -24,7 +24,8 @@
   i32, [18 x i16], [6 x i16], [12 x i16], [72 x i16], [1024 x i8], [64 x i8], i32,
   i32, [18 x i16], [33 x i16], i32, [6 x i16], i32, i32,
   i32, [108 x i16], [308 x i16], [24 x i16],
-  i32, [144 x i16], [24 x i16], [18 x i16], [1024 x i8], [64 x i8], i32
+  i32, [144 x i16], [24 x i16], [18 x i16], [1024 x i8], [64 x i8], i32,
+  [18 x i16], [10 x i16], [80 x i16], [11 x i16], [8 x i16], [11 x i16], i32
 }
 
 ; %AvmInterCtx layout (~10 KB, caller-allocated or static in WASM):
@@ -7969,8 +7970,16 @@ dims_ok:
   %ite_mrl0  = lshr i32 %s16_cfl_v, 21
   %ite_mrl1  = and i32 %ite_mrl0, 1
   %ite_mrl   = shl i32 %ite_mrl1, 1
+  %ite_dip0  = lshr i32 %s16_cfl_v, 23
+  %ite_dip1  = and i32 %ite_dip0, 1
+  %ite_dip   = shl i32 %ite_dip1, 3
+  %ite_ist0  = lshr i32 %s18_ite, 10
+  %ite_ist1  = and i32 %ite_ist0, 7
+  %ite_ist   = shl i32 %ite_ist1, 4
   %ite_pk0   = or i32 %ite_idtx, %ite_mrl
-  %ite_pk    = or i32 %ite_pk0, %ite_fsc
+  %ite_pk1   = or i32 %ite_pk0, %ite_fsc
+  %ite_pk2   = or i32 %ite_pk1, %ite_dip
+  %ite_pk    = or i32 %ite_pk2, %ite_ist
   call void @avm_v15_set_intra_tools_ext(ptr %core, i32 %ite_pk)
   call void @avm_inter_reset_cdfs(ptr %ictx)
   %p_cpd = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 50, i64 0
@@ -8279,8 +8288,16 @@ seq_t_rst:
   %ite_mrl0_2  = lshr i32 %s16_cfl_v, 21
   %ite_mrl1_2  = and i32 %ite_mrl0_2, 1
   %ite_mrl_2   = shl i32 %ite_mrl1_2, 1
+  %ite_dip0_2  = lshr i32 %s16_cfl_v, 23
+  %ite_dip1_2  = and i32 %ite_dip0_2, 1
+  %ite_dip_2   = shl i32 %ite_dip1_2, 3
+  %ite_ist0_2  = lshr i32 %s18_ite2, 10
+  %ite_ist1_2  = and i32 %ite_ist0_2, 7
+  %ite_ist_2   = shl i32 %ite_ist1_2, 4
   %ite_pk0_2   = or i32 %ite_idtx_2, %ite_mrl_2
-  %ite_pk_2    = or i32 %ite_pk0_2, %ite_fsc_2
+  %ite_pk1_2   = or i32 %ite_pk0_2, %ite_fsc_2
+  %ite_pk2_2   = or i32 %ite_pk1_2, %ite_dip_2
+  %ite_pk_2    = or i32 %ite_pk2_2, %ite_ist_2
   call void @avm_v15_set_intra_tools_ext(ptr %core, i32 %ite_pk_2)
   call void @avm_inter_reset_cdfs(ptr %ictx)
   %p_cpd2 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 50, i64 0

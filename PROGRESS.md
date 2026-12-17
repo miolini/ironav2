@@ -2414,3 +2414,19 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=build/bin/ironav2_enc bash scripts/verify_conformance.sh --quick`: **6/6 PASS** (`t320_16f`, `t640_4f`, `t640_16f`, `t640_mandel_16f`, `t1080_4f`, `t1080_16f`).
   - `bash scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
 - **Next**: M214 — implement `1:4` block reconstruction, `cctx`, `dip`, and `stx`/`ist` toward `avm-v15.0.0-bus.64x64.l1.sdp0.obu`.
+
+
+### M214 — Normative `DIP`, `STX`/`IST`, and `CCTX` Syntax Decoding & CDF Tables
+- **Date**: 2026-12-17
+- **Status**: Complete (**Decoder-Only Syntax (Recon Pending)** for `dip`/`stx`/`cctx`; **Live Verified** on `6/6` internal clips & `0`-crash external gate)
+- **Files**: `ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`, `ir/avm_v15_enc.ll`, `ir/avm_v15_enc_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Exact `DIP`/`STX`/`CCTX` CDF Tables (`ir/avm_v15_cdf_core.ll`)**: Extracted `@avm_cdf_dip` (`18 x i16`), `@avm_cdf_dip_mode` (`10 x i16`), `@avm_cdf_stx` (`80 x i16`), `@avm_cdf_stx_set` (`11 x i16`), `@avm_cdf_stx_set_adst` (`8 x i16`), and `@avm_cdf_cctx` (`11 x i16`) from `dav2d/src/cdf.c` (`32768 - val`, `PARA(a,b,c)`).
+  - **Synchronized `%AvmCoreCtx` & Flag Packing (`ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`, `ir/avm_v15_enc*.ll`)**: Extended `%AvmCoreCtx` with fields `82..88` (`dip_cdf`, `dip_mode_cdf`, `stx_cdf`, `stx_set_cdf`, `stx_set_adst_cdf`, `cctx_cdf`, `last_stx_cctx`; total `29032` bytes <= `40960`), wired `avm_v15_core_ctx_init` and `avm_v15_reset_core_cdf_counts`, and packed `dip`/`ist`/`inter_ist`/`cctx` (`bits 3..6`) into `intra_tools_ext` at both call sites in `avm_v15_core_inter.ll`.
+  - **Normative `DIP`, `STX`, and `CCTX` Syntax Decoding (`ir/avm_v15_core_intra.ll`)**: Decoded `dip` + `dip_mode` (preserving pre-update `above_fm`/`left_fm` neighbor context bit 3) in `avm_v15_read_intra_modes`, and decoded `stx`/`stx_set`/`stx_set_adst` and `cctx` after `txtp` in `avm_v15_decode_txb_ex` (zero-libc WASM-safe).
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 429 KB, `libgstironav2.dylib` 888 KB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (`t320_16f`, `t640_4f`, `t640_16f`, `t640_mandel_16f`, `t1080_4f`, `t1080_16f`).
+  - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
+- **Next**: M215 — implement `1:4` rectangular intra pixel reconstruction (`avm_v15_decode_block_intra` `bsl` masking) and `tcq` Viterbi state machine toward `avm-v15.0.0-bus.64x64.l1.sdp0.obu`.

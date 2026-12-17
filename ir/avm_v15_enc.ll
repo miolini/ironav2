@@ -92,7 +92,14 @@
   [18 x i16],    ; 78: multi_mrl_cdf
   [1024 x i8],   ; 79: above_fm
   [64 x i8],     ; 80: left_fm
-  i32            ; 81: last_fsc_mrl
+  i32,           ; 81: last_fsc_mrl
+  [18 x i16],    ; 82: dip_cdf [3][6]
+  [10 x i16],    ; 83: dip_mode_cdf [10]
+  [80 x i16],    ; 84: stx_cdf [2][5][8]
+  [11 x i16],    ; 85: stx_set_cdf [11]
+  [8 x i16],     ; 86: stx_set_adst_cdf [8]
+  [11 x i16],    ; 87: cctx_cdf [11]
+  i32            ; 88: last_stx_cctx
 }
 
 declare i32 @pthread_create(ptr, ptr, ptr, ptr)

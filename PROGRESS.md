@@ -2430,3 +2430,19 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (`t320_16f`, `t640_4f`, `t640_16f`, `t640_mandel_16f`, `t1080_4f`, `t1080_16f`).
   - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
 - **Next**: M215 — implement `1:4` rectangular intra pixel reconstruction (`avm_v15_decode_block_intra` `bsl` masking) and `tcq` Viterbi state machine toward `avm-v15.0.0-bus.64x64.l1.sdp0.obu`.
+
+
+### M215 — Rectangular (`2:1`/`1:2`/`4:1`/`1:4`) Intra Reconstruction, `tx_part` Sub-TX Loop & `1:4` Scans
+- **Date**: 2026-12-17
+- **Status**: Complete (**Decoder-Only Verified** for `2:1`/`1:2`/`4:1`/`1:4` intra recon & `tx_part` sub-TX loop; **Live Verified** on `6/6` internal clips & `0`-crash external gate)
+- **Files**: `ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_intra.ll`, `PROGRESS.md`
+- **Summary**:
+  - **`4:1`/`1:4` Diagonal Scan Tables (`ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_intra.ll`)**: Verified diagonal scan generation against `4x8`/`8x4` and added `@avm_v15_scan_4x16`, `@avm_v15_scan_16x4`, `@avm_v15_scan_8x32`, and `@avm_v15_scan_32x8` plus `sel_rect_scan` 4:1/1:4 routing and `%is_int_f` `txtp` gating in `avm_v15_decode_txb_ex`.
+  - **Exact 4:2:0 `has_chroma` (`ir/avm_v15_core_intra.ll`)**: Replaced `bsl == 0` check in `avm_v15_read_intra_modes` (`read_uv`) and `avm_v15_decode_block_intra` (`chk_uv`) with `((mi_row & 1) + bh_mi >= 2) && ((mi_col & 1) + bw_mi >= 2)` so `pal_y`, `dip`, and `last_fsc_mrl` always run even when `!has_chroma`.
+  - **Rectangular & `tx_part` Intra Reconstruction (`ir/avm_v15_core_intra.ll`)**: Added `y_sub_init`/`y_sr_loop`/`y_sc_loop` in `avm_v15_decode_block_intra` to unpack `rect_d in 0..4` and `tx_part in 0..5`, predict/transform each sub-TX (`avm_v15_intra_pred_8bit`/`avm_v15_intra_pred_rect_8bit`, `avm_v15_itx2d_add_8bit`/`avm_v15_idct2d_wh_add_8bit`), and handle rectangular UV planes (zero-libc WASM-safe).
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 432 KB, `libgstironav2.dylib` 905 KB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
+- **Next**: M216 — implement `tcq` (Trellis-Coded Quantization Viterbi state machine) in `avm_v15_decode_txb_ex` toward `avm-v15.0.0-bus.64x64.l1.sdp0.obu`.

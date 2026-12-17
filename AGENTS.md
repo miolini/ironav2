@@ -44,7 +44,7 @@
 Every codec feature, syntax element, entropy context, transform, predictor, filter, or bug fix MUST follow this 6-stage engineering gate in order:
 
 1. **Stage 1 — Spec & Reference Audit (Before Writing Code)**:
-   - Verify exact normative syntax, context derivation, probability/CDF update rules (e.g., `PARA(a,b,c)` binary vs multi-symbol rate offsets and `32768 - val` Q15 representation), fixed-point rounding/clipping, and sequence/frame header gating in `docs/av2.pdf`, `docs/all_tables.h`, and the read-only `dav2d` reference source before authoring any `.ll`/`.mlir` changes.
+   - Verify exact normative syntax, context derivation, probability/CDF update rules (e.g., `PARA(a,b,c)`: `nsyms <= 3` uses `(a+0, b+1, c+2)` while `nsyms >= 4` uses `(a+1, b+2, c+3)`, and `32768 - val` Q15 representation), fixed-point rounding/clipping, and sequence/frame header gating in `docs/av2.pdf`, `docs/all_tables.h`, and the read-only `dav2d` reference source before authoring any `.ll`/`.mlir` changes.
    - Audit every coupled state boundary up front: `%AvmCoreCtx` / `%AvmInterCtx` struct layouts, CDF init/reset, tile worker context cloning, DPB slot CDF save/restore, inter-frame CDF snapshot `memcpy` byte counts, `mi_grid` / `rmv_grid` / temporal MV buffers, and zero-libc WASM compatibility (`ir/avm_v15_recon_txfm.ll`, `ir/avm_v15_core_inter.ll`).
 2. **Stage 2 — Exact Normative Tables & Integer Arithmetic**:
    - Embed exact normative tables from `docs/all_tables.h` / AV2 spec; never approximate constants or replace normative integer/fixed-point operations with floating-point approximations.

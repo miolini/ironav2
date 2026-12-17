@@ -2246,3 +2246,22 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - **Verification**:
     - `make verify && make test`: **100% PASS** across all 82 `.ll` modules, 11 `.mlir` modules, and **37/37 native tests** (`test_avm_v15_enc` `ReconDiff=0`, `test_avm_v15_gop` 4/4 `DecDiff=0`, `test_avm_v15_suite: 8/8 == dav2d`).
     - 60-frame `1920×1080` `street_60f.yuv` (`q=168`, `1×8` tiles): **`559,963 B`** (`-3,097 B` vs M202) | **`Y=37.72 dB` (`+0.10 dB`)**, **`avg=39.19 dB`**, **`min=38.01 dB` (`+0.11 dB`)**, **`KF max=40.53 dB` (`+0.23 dB`)**, **`Y-SSIM=0.9699 (15.21 dB, +0.13 dB)`** | `BitExactDiff = 0`, official `dav2d --strict 1` `exit 0` with **100% Triple Bit-Exact MD5 (`85186e5e59838b52be8181b25972d711`)**.
+
+### M204 — Normative AV2 `COMP_INTER_WEDGE`, Full 61-Mode Intra, `RefineMV` Stage B, `OPFL`, `BAWP`-Free Normative Tool Suite, `tail_b3`, Chroma DC RDOQ & Strict Conformance Gate
+- **Date**: 2026-12-17
+- **Status**: Complete (**Live Verified** end-to-end against `dav2d --strict 1`)
+- **Files**: `ir/avm_v15_cdf_core.ll`, `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_recon_txfm.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`, `ir/avm_v15_mt.ll`, `ir/avm_v15_enc.ll`, `ir/avm_v15_enc_inter.ll`, `ir/bench_avm_v15_codec.ll`, `ir/gst_ironav2.ll`, `scripts/verify_conformance.sh`, `AGENTS.md`, `PROGRESS.md`
+- **Summary**:
+  - **Normative AV2 `COMP_INTER_WEDGE` + `WEDGE_TMVP` (`Live Verified`)**:
+    - Added exact AVM v15.0.0 wedge CDFs (`@avm_cdf_wedge_quad`, `@avm_cdf_wedge_angle`, `@avm_cdf_wedge_dist`, `@avm_cdf_wedge_dist2` with exact `nsyms <= 3` `(a+0,b+1,c+2)` rate offsets for `wedge_dist2`), 68-orientation mask tables, and zero-libc `@avm_v15_wedge_gen_masks` in `ir/avm_v15_recon_txfm.ll`.
+    - Wired `%AvmInterCtx` fields `95..99` (`20176`-byte CDF snapshot), `@avm_v15_write_wedge_tmvp` (sharing `rmv_grid` with `49152` `mi_grid` flags), `WEDGE_TMVP` in `avm_v15_mfmv_save_frame`, `mc_rd_wedge` in `ir/avm_v15_core_inter.ll`, and 12-orientation × 2-sign `@enc_eval_wedge_rdo` + `enc_write_comp_mask` in `ir/avm_v15_enc_inter.ll`.
+  - **Full 61-Mode Intra, `RefineMV` Stage B, `OPFL`, `MM_INTERINTRA`, `COMP_INTER_SEG`, `GLOBAL_MOTION`, Chroma `NS_WIENER`, `TX_MODE_SELECT`, `SWITCHABLE` Subpel, Chroma DC RDOQ, `tail_b3` B-Pyramid (`Live Verified`)**:
+    - Wired all 56 fine directional intra angles (`mode_set 0..3`) for `enc_intra_leaf` while keeping `avm_v15_eval_intra_pred_sq` at 13 modes for speed.
+    - Enabled explicit `RefineMV` Stage B + `OPFL` (`opfl_refine = 3`), `MM_INTERINTRA`, `COMP_INTER_SEG` (`DIFFWTD`), `GLOBAL_MOTION` (`ROT_ZOOM`/`AFFINE`), Chroma `NS_WIENER`, `TX_MODE_SELECT`, `SWITCHABLE` subpel filter, Chroma DC RDOQ (`min_s = 1`), and 3-frame B-pyramid tail `tail_b3`.
+  - **Strict Conformance Gate (`scripts/verify_conformance.sh`)**:
+    - Added automated shell gate verifying `BitExactDiff=0`, `dav2d --strict 1 --threads 1` `exit 0`, zero stderr errors/warnings, exact decoded frame byte counts, and `MD5(IronAV2) == MD5(dav2d)` across `640x360` and `1920x1080` multi-frame clips.
+    - Known follow-up: `320x180` (`w < 480`) has a pre-existing keyframe mismatch vs `dav2d` (unrelated to `COMP_INTER_WEDGE`) to be fixed alongside the `AV2I` purge and external `avmenc` conformance suite.
+- **Verification**:
+  - `bash scripts/verify_conformance.sh`: **6/6 PASS** (`t640_4f` `21,030 B` `f27d76981d2a`, `t640_16f` `61,143 B` `115a1206ff30`, `t640_mandel_16f` `65,261 B` `ec6069ac82a1`, `t1080_4f` `126,508 B` `a3490b53954d`, `t1080_16f` `401,470 B` `3b5b35188db3`, `t1080_60f` `1,287,963 B` `bf19843f72ca` — all 100% triple bit-exact vs `dav2d --strict 1` with zero stderr warnings/errors).
+  - Positive exercise: `lldb` on `dav2d` confirmed `read_wedge_idx` actively decoded wedge blocks (`53`, `12`, ...) in `t640_4.obu`.
+  - `make verify && make test` (single-threaded): **100% PASS** across all `.ll`/`.mlir` modules and all native tests.

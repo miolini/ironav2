@@ -239,7 +239,7 @@ declare i32 @avm_v15_dec_frame(ptr, ptr, i64, ptr, ptr, ptr, i32, i32, ptr, ptr)
 declare i64 @avm_v15_encode_keyframe_obu(ptr, ptr, ptr, ptr, ptr, ptr, i32, i32, i32, ptr, i64)
 declare i64 @avm_v15_encode_pframe_obu_2ref(ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, ptr, i32, ptr, ptr, ptr, i32, i32, i32, i32, i32, ptr, i64, ptr, i32, ptr, i32, i32, i32)
 
-@g_gst_av2_cdf_snap = internal global [20480 x i8] zeroinitializer, align 8
+@g_gst_av2_cdf_snap = internal global [24576 x i8] zeroinitializer, align 8
 @g_gst_av2_has_cdf  = internal global i32 0, align 4
 @g_gst_av2_enc_pool = internal global ptr null, align 8
 

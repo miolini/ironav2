@@ -57,7 +57,8 @@ declare i32 @pthread_join(ptr, ptr)
   i32, [24 x i16], [32 x i16], [6 x i16], [8 x [124 x i8]],
   [72 x i16], [6 x i16], [8 x [156 x i8]],
   [7 x i32], [42 x i32], [28 x i16], [7 x i32], [7 x i32],
-  [8 x i16], [36 x i16], [8 x i16], [7 x i16], [8 x [118 x i8]]
+  [8 x i16], [36 x i16], [8 x i16], [7 x i16], [8 x [118 x i8]],
+  [168 x i16], [168 x i16], [8 x [672 x i8]]
 }
 
 @avm_enc_cwp_wt = private constant [10 x i8] [

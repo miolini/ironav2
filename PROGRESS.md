@@ -2382,3 +2382,19 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=build/bin/ironav2_enc bash scripts/verify_conformance.sh --quick`: **6/6 PASS** (`t320_16f`, `t640_4f`, `t640_16f`, `t640_mandel_16f`, `t1080_4f`, `t1080_16f` — all identical MD5s vs `dav2d --strict 1`).
   - `bash scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
 - **Next**: M212 — wire `extpart` / `uneven_4way` (`H3/V3/H4A/H4B/V4A/V4B`) and `fsc` decoder support toward `avm-v15.0.0-bus.64x64.l1.sdp0.obu`.
+
+
+### M212 — Normative `extpart` / `uneven_4way` (`H3`/`V3`/`H4A`/`H4B`/`V4A`/`V4B`) Partition Decoder
+- **Date**: 2026-12-17
+- **Status**: Complete (**Decoder-Only Verified** for `extpart`/`uneven_4way`; **Live Verified** on `6/6` internal clips & `0`-crash external gate)
+- **Files**: `ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_inter.ll`, `ir/avm_v15_enc_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Exact `part_ext` & `part_4way` CDF Tables (`ir/avm_v15_cdf_core.ll`)**: Extracted `@avm_cdf_part_ext` (`168 x i16`, 28 entries) and `@avm_cdf_part_4way` (`168 x i16`, 28 entries) directly from `dav2d/src/cdf.c` using exact `32768 - val` and `PARA(a,b,c)` `a+0, b+1, c+2` offsets.
+  - **Synchronized `%AvmInterCtx` & CDF Lifecycle (`ir/avm_v15_core_inter.ll`, `ir/avm_v15_enc_inter.ll`)**: Added fields `100` (`part_ext`), `101` (`part_4way`), and `102` (`[8 x [672 x i8]]` DPB bank) to `%AvmInterCtx` and wired default init, DPB restore, 7:1 CDF blend, single-tile init, count reset, and DPB save.
+  - **Normative 3-Way & 4-Way Partitioning (`ir/avm_v15_core_inter.ll`)**: Added `@avm_inter_bt_ext_grp` and wired `H3`/`V3`/`H4A`/`H4B`/`V4A`/`V4B` into `avm_v15_decode_bt_partition_inter` (gated by `seq[12]` `ext_partitions` and `seq[13]` `uneven_4way`, matching `dav2d/src/decode.c:4203-4247` & `env.h:109-117`, zero-libc WASM-safe).
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 425 KB, `libgstironav2.dylib` 888 KB).
+  - `BENCH_BIN=build/bin/ironav2_enc bash scripts/verify_conformance.sh --quick`: **6/6 PASS** (`t320_16f` `247.2 fps`, `t640_4f` `35.4 fps`, `t640_16f` `84.1 fps`, `t640_mandel_16f` `67.7 fps`, `t1080_4f` `15.0 fps`, `t1080_16f` `19.6 fps`).
+  - `bash scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
+- **Next**: M213 — wire `fsc` + `mrl` + `cctx` + `dip` decoder support toward `avm-v15.0.0-bus.64x64.l1.sdp0.obu`.

@@ -14,7 +14,7 @@ declare i32 @pthread_mutex_lock(ptr)
 declare i32 @pthread_mutex_unlock(ptr)
 declare void @llvm.memcpy.p0.p0.i64(ptr noalias writeonly, ptr noalias readonly, i64, i1 immarg)
 
-@.env.nogpu = private unnamed_addr constant [15 x i8] c"IRONAV2_NO_GPU\00"
+@.env.gpume = private unnamed_addr constant [15 x i8] c"IRONAV2_GPU_ME\00"
 @.cls.nsstr = private unnamed_addr constant [9 x i8] c"NSString\00"
 @.sel.utf8  = private unnamed_addr constant [22 x i8] c"stringWithUTF8String:\00"
 @.sel.lib   = private unnamed_addr constant [36 x i8] c"newLibraryWithSource:options:error:\00"
@@ -36,11 +36,12 @@ declare void @llvm.memcpy.p0.p0.i64(ptr noalias writeonly, ptr noalias readonly,
 @.fn.cdef   = private unnamed_addr constant [16 x i8] c"av2_gpu_cdef_u8\00"
 
 ; Metal compute shaders lowered 1:1 from mlir/targets/gpu_kernels.mlir (@av2_gpu_me_16x16 + @av2_gpu_cdef_u8)
-@.msl.me16 = private unnamed_addr constant [5053 x i8] c"#include <metal_stdlib>\0Ausing namespace metal;\0Akernel void av2_gpu_me_16x16(\0A  device const uchar* src [[buffer(0)]],\0A  device const uchar* ref [[buffer(1)]],\0A  device int* out_mv [[buffer(2)]],\0A  device const int* params [[buffer(3)]],\0A  uint gid [[thread_position_in_grid]],\0A  uint tid [[thread_index_in_threadgroup]])\0A{\0A  int w = params[0], h = params[1], bw = params[2], bh = params[3];\0A  int idx = int(gid >> 5);\0A  uint lane = gid & 31u;\0A  uint sg = tid >> 5;\0A  if (idx >= bw * bh) return;\0A  int x0 = (idx % bw) * 16, y0 = (idx / bw) * 16;\0A  int wm1 = w - 1, hm1 = h - 1;\0A  threadgroup uchar s_blk[8][64];\0A  { int p0 = int(lane), p1 = int(lane + 32u);\0A    s_blk[sg][p0] = src[min(y0 + (p0 >> 3) * 2, hm1) * w + min(x0 + (p0 & 7) * 2, wm1)];\0A    s_blk[sg][p1] = src[min(y0 + (p1 >> 3) * 2, hm1) * w + min(x0 + (p1 & 7) * 2, wm1)];\0A  }\0A  simdgroup_barrier(mem_flags::mem_threadgroup);\0A  uint bkey = 0xFFFFFFFFu;\0A  for (int c = int(lane); c < 1681; c += 32) {\0A    int cy = c / 41, cx = c - cy * 41;\0A    int dy = cy * 4 - 80, dx = cx * 4 - 80;\0A    int y_lo = y0 + dy, x_lo = x0 + dx;\0A    uint sad = 0;\0A    if (y_lo >= 0 && y_lo + 14 <= hm1 && x_lo >= 0 && x_lo + 14 <= wm1) {\0A      device const uchar* rp = ref + y_lo * w + x_lo;\0A      int w2 = w * 2;\0A      for (int py = 0; py < 8; py++) {\0A        int o = py * 8;\0A        uchar4 d0 = absdiff(uchar4(s_blk[sg][o+0],s_blk[sg][o+1],s_blk[sg][o+2],s_blk[sg][o+3]), uchar4(rp[0],rp[2],rp[4],rp[6]));\0A        uchar4 d1 = absdiff(uchar4(s_blk[sg][o+4],s_blk[sg][o+5],s_blk[sg][o+6],s_blk[sg][o+7]), uchar4(rp[8],rp[10],rp[12],rp[14]));\0A        sad += uint(d0.x)+uint(d0.y)+uint(d0.z)+uint(d0.w)+uint(d1.x)+uint(d1.y)+uint(d1.z)+uint(d1.w);\0A        rp += w2;\0A      }\0A    } else {\0A      for (int py = 0; py < 8; py++) {\0A        int rr = clamp(min(y0 + py * 2, hm1) + dy, 0, hm1) * w;\0A        int o = py * 8;\0A        for (int px = 0; px < 8; px++) sad += uint(abs(int(s_blk[sg][o + px]) - int(ref[rr + clamp(min(x0 + px * 2, wm1) + dx, 0, wm1)])));\0A      }\0A    }\0A    uint k = (sad << 16) | uint(c);\0A    bkey = min(bkey, k);\0A  }\0A  bkey = simd_min(bkey);\0A  int bc = int(bkey & 0xFFFFu);\0A  int bdy = (bc / 41) * 4 - 80, bdx = (bc % 41) * 4 - 80;\0A  uint mkey = 0xFFFFFFFFu;\0A  if (lane < 9u) {\0A    int oy = int(lane / 3u) * 2 - 2, ox = int(lane % 3u) * 2 - 2;\0A    int dy = bdy + oy, dx = bdx + ox;\0A    uint sad = 0;\0A    for (int py = 0; py < 8; py++) {\0A      int rr = clamp(min(y0 + py * 2, hm1) + dy, 0, hm1) * w;\0A      int o = py * 8;\0A      for (int px = 0; px < 8; px++) sad += uint(abs(int(s_blk[sg][o + px]) - int(ref[rr + clamp(min(x0 + px * 2, wm1) + dx, 0, wm1)])));\0A    }\0A    mkey = (sad << 8) | lane;\0A  }\0A  mkey = simd_min(mkey);\0A  uint ml = mkey & 0xFFu;\0A  int mdy = bdy + int(ml / 3u) * 2 - 2, mdx = bdx + int(ml % 3u) * 2 - 2;\0A  uint fkey = 0xFFFFFFFFu;\0A  if (lane < 9u) {\0A    int oy = int(lane / 3u) - 1, ox = int(lane % 3u) - 1;\0A    int dy = mdy + oy, dx = mdx + ox;\0A    uint sad = 0;\0A    for (int py = 0; py < 16; py++) {\0A      int sy = min(y0 + py, hm1);\0A      int ry = clamp(sy + dy, 0, hm1);\0A      int sr = sy * w, rr = ry * w;\0A      for (int px = 0; px < 16; px++) {\0A        int sx = min(x0 + px, wm1);\0A        int rx = clamp(sx + dx, 0, wm1);\0A        sad += uint(abs(int(src[sr + sx]) - int(ref[rr + rx])));\0A      }\0A    }\0A    fkey = (sad << 8) | lane;\0A  }\0A  fkey = simd_min(fkey);\0A  if (lane == 0u) {\0A    uint fl = fkey & 0xFFu;\0A    int fdy = mdy + int(fl / 3u) - 1, fdx = mdx + int(fl % 3u) - 1;\0A    out_mv[idx * 2]     = fdx * 4;\0A    out_mv[idx * 2 + 1] = fdy * 4;\0A  }\0A}\0Astatic inline int cdef_tap(int d, int s) {\0A  int ad = abs(d);\0A  int r = max(0, s - (ad >> 2));\0A  int m = min(ad, r);\0A  return d < 0 ? -m : m;\0A}\0Akernel void av2_gpu_cdef_u8(\0A  device const uchar* in [[buffer(0)]],\0A  device uchar* out [[buffer(1)]],\0A  device const int* params [[buffer(2)]],\0A  uint2 gid [[thread_position_in_grid]])\0A{\0A  int w = params[0], h = params[1], s = params[2];\0A  int x = int(gid.x), y = int(gid.y);\0A  if (x >= w || y >= h) return;\0A  int idx = y * w + x;\0A  if (x == 0 || y == 0 || x == w - 1 || y == h - 1) { out[idx] = in[idx]; return; }\0A  int vc = int(in[idx]);\0A  int dl = int(in[idx - 1]) - vc, dr = int(in[idx + 1]) - vc;\0A  int du = int(in[idx - w]) - vc, dd = int(in[idx + w]) - vc;\0A  int dul = int(in[idx - w - 1]) - vc, dur = int(in[idx - w + 1]) - vc;\0A  int ddl = int(in[idx + w - 1]) - vc, ddr = int(in[idx + w + 1]) - vc;\0A  int gh = abs(dl) + abs(dr), gv = abs(du) + abs(dd);\0A  int gd1 = abs(dul) + abs(ddr), gd2 = abs(dur) + abs(ddl);\0A  int sp = s + (s >> 1), tot;\0A  if (min(gh, gv) <= min(gd1, gd2)) {\0A    int p0 = (gh <= gv) ? dl : du, p1 = (gh <= gv) ? dr : dd;\0A    tot = ((cdef_tap(p0, sp) + cdef_tap(p1, sp)) << 2) + ((cdef_tap(dul, s) + cdef_tap(dur, s) + cdef_tap(ddl, s) + cdef_tap(ddr, s)) << 1);\0A  } else {\0A    int p0 = (gd1 <= gd2) ? dul : dur, p1 = (gd1 <= gd2) ? ddr : ddl;\0A    tot = ((cdef_tap(p0, sp) + cdef_tap(p1, sp)) << 2) + ((cdef_tap(dl, s) + cdef_tap(dr, s) + cdef_tap(du, s) + cdef_tap(dd, s)) << 1);\0A  }\0A  out[idx] = uchar(clamp(vc + ((tot + 8) >> 4), 0, 255));\0A}\0A\00"
+@.msl.me16 = private unnamed_addr constant [5649 x i8] c"#include <metal_stdlib>\0Ausing namespace metal;\0Akernel void av2_gpu_me_16x16(\0A  device const uchar* src [[buffer(0)]],\0A  device const uchar* ref [[buffer(1)]],\0A  device int* out_mv [[buffer(2)]],\0A  device const int* params [[buffer(3)]],\0A  uint gid [[thread_position_in_grid]],\0A  uint tid [[thread_index_in_threadgroup]])\0A{\0A  int w = params[0], h = params[1], bw = params[2], bh = params[3];\0A  int idx = int(gid >> 5);\0A  uint lane = gid & 31u;\0A  uint sg = tid >> 5;\0A  if (idx >= bw * bh) return;\0A  int x0 = (idx % bw) * 16, y0 = (idx / bw) * 16;\0A  int wm1 = w - 1, hm1 = h - 1;\0A  threadgroup uchar s_blk[8][64];\0A  { int p0 = int(lane), p1 = int(lane + 32u);\0A    s_blk[sg][p0] = src[min(y0 + (p0 >> 3) * 2, hm1) * w + min(x0 + (p0 & 7) * 2, wm1)];\0A    s_blk[sg][p1] = src[min(y0 + (p1 >> 3) * 2, hm1) * w + min(x0 + (p1 & 7) * 2, wm1)];\0A  }\0A  simdgroup_barrier(mem_flags::mem_threadgroup);\0A  uint bkey = 0xFFFFFFFFu;\0A  for (int c = int(lane); c < 77; c += 32) {\0A    int cy = c / 11, cx = c - cy * 11;\0A    int dy = cy * 8 - 24, dx = cx * 8 - 40;\0A    int y_lo = y0 + dy, x_lo = x0 + dx;\0A    uint sad = 0;\0A    if (y_lo >= 0 && y_lo + 14 <= hm1 && x_lo >= 0 && x_lo + 14 <= wm1) {\0A      device const uchar* rp = ref + y_lo * w + x_lo;\0A      int w2 = w * 2;\0A      for (int py = 0; py < 8; py++) {\0A        int o = py * 8;\0A        uchar4 d0 = absdiff(uchar4(s_blk[sg][o+0],s_blk[sg][o+1],s_blk[sg][o+2],s_blk[sg][o+3]), uchar4(rp[0],rp[2],rp[4],rp[6]));\0A        uchar4 d1 = absdiff(uchar4(s_blk[sg][o+4],s_blk[sg][o+5],s_blk[sg][o+6],s_blk[sg][o+7]), uchar4(rp[8],rp[10],rp[12],rp[14]));\0A        sad += uint(d0.x)+uint(d0.y)+uint(d0.z)+uint(d0.w)+uint(d1.x)+uint(d1.y)+uint(d1.z)+uint(d1.w);\0A        rp += w2;\0A      }\0A    } else {\0A      for (int py = 0; py < 8; py++) {\0A        int rr = clamp(min(y0 + py * 2, hm1) + dy, 0, hm1) * w;\0A        int o = py * 8;\0A        for (int px = 0; px < 8; px++) sad += uint(abs(int(s_blk[sg][o + px]) - int(ref[rr + clamp(min(x0 + px * 2, wm1) + dx, 0, wm1)])));\0A      }\0A    }\0A    uint k = (sad << 16) | uint(c);\0A    bkey = min(bkey, k);\0A  }\0A  bkey = simd_min(bkey);\0A  int bc = int(bkey & 0xFFFFu);\0A  int bdy4 = (bc / 11) * 8 - 24, bdx4 = (bc % 11) * 8 - 40;\0A  uint ckey = 0xFFFFFFFFu;\0A  if (lane < 9u) {\0A    int oy = int(lane / 3u) * 4 - 4, ox = int(lane % 3u) * 4 - 4;\0A    int dy = bdy4 + oy, dx = bdx4 + ox;\0A    uint sad = 0;\0A    for (int py = 0; py < 8; py++) {\0A      int rr = clamp(min(y0 + py * 2, hm1) + dy, 0, hm1) * w;\0A      int o = py * 8;\0A      for (int px = 0; px < 8; px++) sad += uint(abs(int(s_blk[sg][o + px]) - int(ref[rr + clamp(min(x0 + px * 2, wm1) + dx, 0, wm1)])));\0A    }\0A    ckey = (sad << 8) | lane;\0A  }\0A  ckey = simd_min(ckey);\0A  uint cl = ckey & 0xFFu;\0A  int bdy = bdy4 + int(cl / 3u) * 4 - 4, bdx = bdx4 + int(cl % 3u) * 4 - 4;\0A  uint mkey = 0xFFFFFFFFu;\0A  if (lane < 9u) {\0A    int oy = int(lane / 3u) * 2 - 2, ox = int(lane % 3u) * 2 - 2;\0A    int dy = bdy + oy, dx = bdx + ox;\0A    uint sad = 0;\0A    for (int py = 0; py < 8; py++) {\0A      int rr = clamp(min(y0 + py * 2, hm1) + dy, 0, hm1) * w;\0A      int o = py * 8;\0A      for (int px = 0; px < 8; px++) sad += uint(abs(int(s_blk[sg][o + px]) - int(ref[rr + clamp(min(x0 + px * 2, wm1) + dx, 0, wm1)])));\0A    }\0A    mkey = (sad << 8) | lane;\0A  }\0A  mkey = simd_min(mkey);\0A  uint ml = mkey & 0xFFu;\0A  int mdy = bdy + int(ml / 3u) * 2 - 2, mdx = bdx + int(ml % 3u) * 2 - 2;\0A  uint fkey = 0xFFFFFFFFu;\0A  if (lane < 9u) {\0A    int oy = int(lane / 3u) - 1, ox = int(lane % 3u) - 1;\0A    int dy = mdy + oy, dx = mdx + ox;\0A    uint sad = 0;\0A    for (int py = 0; py < 16; py++) {\0A      int sy = min(y0 + py, hm1);\0A      int ry = clamp(sy + dy, 0, hm1);\0A      int sr = sy * w, rr = ry * w;\0A      for (int px = 0; px < 16; px++) {\0A        int sx = min(x0 + px, wm1);\0A        int rx = clamp(sx + dx, 0, wm1);\0A        sad += uint(abs(int(src[sr + sx]) - int(ref[rr + rx])));\0A      }\0A    }\0A    fkey = (sad << 8) | lane;\0A  }\0A  fkey = simd_min(fkey);\0A  if (lane == 0u) {\0A    uint fl = fkey & 0xFFu;\0A    int fdy = mdy + int(fl / 3u) - 1, fdx = mdx + int(fl % 3u) - 1;\0A    out_mv[idx * 2]     = fdx * 4;\0A    out_mv[idx * 2 + 1] = fdy * 4;\0A  }\0A}\0Astatic inline int cdef_tap(int d, int s) {\0A  int ad = abs(d);\0A  int r = max(0, s - (ad >> 2));\0A  int m = min(ad, r);\0A  return d < 0 ? -m : m;\0A}\0Akernel void av2_gpu_cdef_u8(\0A  device const uchar* in [[buffer(0)]],\0A  device uchar* out [[buffer(1)]],\0A  device const int* params [[buffer(2)]],\0A  uint2 gid [[thread_position_in_grid]])\0A{\0A  int w = params[0], h = params[1], s = params[2];\0A  int x = int(gid.x), y = int(gid.y);\0A  if (x >= w || y >= h) return;\0A  int idx = y * w + x;\0A  if (x == 0 || y == 0 || x == w - 1 || y == h - 1) { out[idx] = in[idx]; return; }\0A  int vc = int(in[idx]);\0A  int dl = int(in[idx - 1]) - vc, dr = int(in[idx + 1]) - vc;\0A  int du = int(in[idx - w]) - vc, dd = int(in[idx + w]) - vc;\0A  int dul = int(in[idx - w - 1]) - vc, dur = int(in[idx - w + 1]) - vc;\0A  int ddl = int(in[idx + w - 1]) - vc, ddr = int(in[idx + w + 1]) - vc;\0A  int gh = abs(dl) + abs(dr), gv = abs(du) + abs(dd);\0A  int gd1 = abs(dul) + abs(ddr), gd2 = abs(dur) + abs(ddl);\0A  int sp = s + (s >> 1), tot;\0A  if (min(gh, gv) <= min(gd1, gd2)) {\0A    int p0 = (gh <= gv) ? dl : du, p1 = (gh <= gv) ? dr : dd;\0A    tot = ((cdef_tap(p0, sp) + cdef_tap(p1, sp)) << 2) + ((cdef_tap(dul, s) + cdef_tap(dur, s) + cdef_tap(ddl, s) + cdef_tap(ddr, s)) << 1);\0A  } else {\0A    int p0 = (gd1 <= gd2) ? dul : dur, p1 = (gd1 <= gd2) ? ddr : ddl;\0A    tot = ((cdef_tap(p0, sp) + cdef_tap(p1, sp)) << 2) + ((cdef_tap(dl, s) + cdef_tap(dr, s) + cdef_tap(du, s) + cdef_tap(dd, s)) << 1);\0A  }\0A  out[idx] = uchar(clamp(vc + ((tot + 8) >> 4), 0, 255));\0A}\0A\00"
 
 ; Persistent Metal runtime state (0 = uninit, 1 = ready, -1 = unavailable)
 @g_mtl_mtx     = internal global { i64, [56 x i8] } { i64 850045863, [56 x i8] zeroinitializer }, align 8
 @g_mtl_state   = internal global i32 0, align 4
+@g_mtl_dispatches = internal global i64 0, align 8
 @g_mtl_dev     = internal global ptr null, align 8
 @g_mtl_queue   = internal global ptr null, align 8
 @g_mtl_pso_me  = internal global ptr null, align 8
@@ -96,14 +97,14 @@ chk_fail:
   %is_fail = icmp slt i32 %st, 0
   br i1 %is_fail, label %fail, label %do_init
 do_init:
-  ; Allow explicit opt-out via IRONAV2_NO_GPU=1
-  %env = call ptr @getenv(ptr @.env.nogpu)
+  ; Opt-in via IRONAV2_GPU_ME=1 (preserves default CPU NEON speed while keeping real Metal GPU ME selectable)
+  %env = call ptr @getenv(ptr @.env.gpume)
   %has_env = icmp ne ptr %env, null
-  br i1 %has_env, label %chk_env, label %try_dev
+  br i1 %has_env, label %chk_env, label %mark_fail
 chk_env:
   %ec0 = load i8, ptr %env, align 1
   %is_1 = icmp eq i8 %ec0, 49
-  br i1 %is_1, label %mark_fail, label %try_dev
+  br i1 %is_1, label %try_dev, label %mark_fail
 try_dev:
   %dev = call ptr @MTLCreateSystemDefaultDevice()
   %dev_null = icmp eq ptr %dev, null
@@ -242,19 +243,38 @@ done:
   ret i32 1
 }
 
+define i64 @ironav2_metal_get_dispatches() {
+entry:
+  %d = load i64, ptr @g_mtl_dispatches, align 8
+  ret i64 %d
+}
+
+define void @ironav2_metal_warmup() {
+entry:
+  %_lk = call i32 @pthread_mutex_lock(ptr @g_mtl_mtx)
+  %_ok = call i32 @metal_init_once()
+  %_ul = call i32 @pthread_mutex_unlock(ptr @g_mtl_mtx)
+  ret void
+}
+
 ; Run whole-frame 16x16 Motion Estimation on Apple Metal GPU for ref0 (and ref1 if non-null)
 define i32 @ironav2_metal_me_prepare(ptr %src, ptr %ref0, ptr %ref1, i32 %w, i32 %h) {
 entry:
-  store i32 0, ptr @g_me_valid, align 4
   ; Only offload frames >= 256x256 (avoids GPU dispatch overhead on tiny unit test frames)
   %small_w = icmp slt i32 %w, 256
   %small_h = icmp slt i32 %h, 256
   %is_small = or i1 %small_w, %small_h
-  br i1 %is_small, label %ret0, label %chk_init
+  br i1 %is_small, label %ret0, label %do_lock
+do_lock:
+  %_lk = call i32 @pthread_mutex_lock(ptr @g_mtl_mtx)
+  %cur_v = load i32, ptr @g_me_valid, align 4
+  %is_pair = icmp eq i32 %cur_v, 2
+  br i1 %is_pair, label %unlock_ret0, label %chk_init
 chk_init:
+  store i32 0, ptr @g_me_valid, align 4
   %ok = call i32 @metal_init_once()
   %ok_b = icmp ne i32 %ok, 0
-  br i1 %ok_b, label %prep, label %ret0
+  br i1 %ok_b, label %prep, label %unlock_ret0
 prep:
   %w15 = add i32 %w, 15
   %bw = sdiv i32 %w15, 16
@@ -339,12 +359,21 @@ finish_cb:
   call void (ptr, ptr) @objc_msgSend(ptr %cbuf, ptr %sel_comm)
   call void (ptr, ptr) @objc_msgSend(ptr %cbuf, ptr %sel_wait)
 
+  %dc0 = load i64, ptr @g_mtl_dispatches, align 8
+  %dc1 = add i64 %dc0, 1
+  store i64 %dc1, ptr @g_mtl_dispatches, align 8
+
   store i32 %bw,   ptr @g_me_bw,    align 4
   store i32 %bh,   ptr @g_me_bh,    align 4
+  store ptr %src,  ptr @g_me_src0,  align 8
   store ptr %ref0, ptr @g_me_ref0,  align 8
   store ptr %ref1, ptr @g_me_ref1,  align 8
   store i32 1,     ptr @g_me_valid, align 4
+  %_ul1 = call i32 @pthread_mutex_unlock(ptr @g_mtl_mtx)
   ret i32 1
+unlock_ret0:
+  %_ul0 = call i32 @pthread_mutex_unlock(ptr @g_mtl_mtx)
+  br label %ret0
 ret0:
   ret i32 0
 }
@@ -416,9 +445,15 @@ define i32 @ironav2_metal_me_prepare_pair(
     ptr %src1, ptr %r1a, ptr %r1b,
     i32 %w, i32 %h) {
 entry:
+  %small_w = icmp slt i32 %w, 256
+  %small_h = icmp slt i32 %h, 256
+  %is_small = or i1 %small_w, %small_h
+  br i1 %is_small, label %ret0, label %do_lock
+do_lock:
+  %_lk = call i32 @pthread_mutex_lock(ptr @g_mtl_mtx)
   %ok = call i32 @metal_init_once()
   %ok_b = icmp ne i32 %ok, 0
-  br i1 %ok_b, label %run, label %ret0
+  br i1 %ok_b, label %run, label %unlock_ret0
 run:
   %w64 = zext i32 %w to i64
   %h64 = zext i32 %h to i64
@@ -527,6 +562,10 @@ fin_cb:
   call void (ptr, ptr) @objc_msgSend(ptr %cbuf, ptr %sel_comm)
   call void (ptr, ptr) @objc_msgSend(ptr %cbuf, ptr %sel_wait)
 
+  %dc0 = load i64, ptr @g_mtl_dispatches, align 8
+  %dc1 = add i64 %dc0, 1
+  store i64 %dc1, ptr @g_mtl_dispatches, align 8
+
   store i32 %bw,        ptr @g_me_bw,     align 4
   store i32 %bh,        ptr @g_me_bh,     align 4
   store ptr %src0,      ptr @g_me_src0,   align 8
@@ -537,7 +576,11 @@ fin_cb:
   store ptr %r1b,       ptr @g_me_ref3,   align 8
   store i64 %mv_bytes,  ptr @g_me_mv_off, align 8
   store i32 2,          ptr @g_me_valid,  align 4
+  %_ul1 = call i32 @pthread_mutex_unlock(ptr @g_mtl_mtx)
   ret i32 1
+unlock_ret0:
+  %_ul0 = call i32 @pthread_mutex_unlock(ptr @g_mtl_mtx)
+  br label %ret0
 ret0:
   ret i32 0
 }
@@ -549,6 +592,10 @@ entry:
   %is1 = icmp eq i32 %v, 1
   br i1 %is1, label %one_frame, label %chk2
 one_frame:
+  %s0_1 = load ptr, ptr @g_me_src0, align 8
+  %ms0_1 = icmp eq ptr %src_ptr, %s0_1
+  br i1 %ms0_1, label %one_frame_hit, label %miss
+one_frame_hit:
   %r1 = call i32 @ironav2_metal_me_lookup(ptr %ref_ptr, i32 %x, i32 %y, ptr %out_mvx, ptr %out_mvy)
   ret i32 %r1
 chk2:

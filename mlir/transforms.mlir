@@ -1739,12 +1739,14 @@ module {
     %c0 = arith.constant 0 : index
     %c1 = arith.constant 1 : index
     %c2 = arith.constant 2 : index
+    %c4 = arith.constant 4 : index
     %c16 = arith.constant 16 : index
     %c31 = arith.constant 31 : index
     %c32 = arith.constant 32 : index
     %c1024 = arith.constant 1024 : index
     %c0_i32 = arith.constant 0 : i32
     %c1_i32 = arith.constant 1 : i32
+    %z4 = arith.constant dense<0> : vector<4xi32>
 
     scf.for %z = %c0 to %c1024 step %c1 {
       memref.store %c0_i32, %out[%z] : memref<1024xi32>
@@ -1781,27 +1783,29 @@ module {
       }
       scf.for %k = %c0 to %c16 step %c2 {
         %kb16 = arith.muli %k, %c16 : index
-        %s_e = scf.for %n = %c0 to %c16 step %c1 iter_args(%acc = %c0_i32) -> (i32) {
-          %v = memref.load %ev[%n] : memref<16xi32>
+        %vs_e = scf.for %n = %c0 to %c16 step %c4 iter_args(%vacc = %z4) -> (vector<4xi32>) {
+          %vv = vector.load %ev[%n] : memref<16xi32>, vector<4xi32>
           %cidx = arith.addi %kb16, %n : index
-          %w = memref.load %cmat[%cidx] : memref<256xi32>
-          %p = arith.muli %v, %w : i32
-          %na = arith.addi %acc, %p : i32
-          scf.yield %na : i32
+          %vw = vector.load %cmat[%cidx] : memref<256xi32>, vector<4xi32>
+          %vp = arith.muli %vv, %vw : vector<4xi32>
+          %vna = arith.addi %vacc, %vp : vector<4xi32>
+          scf.yield %vna : vector<4xi32>
         }
+        %s_e = vector.reduction <add>, %vs_e : vector<4xi32> into i32
         %ye = func.call @round_shift12(%s_e) : (i32) -> i32
         %te = arith.addi %rb16, %k : index
         memref.store %ye, %tmp[%te] : memref<512xi32>
         %kp1 = arith.addi %k, %c1 : index
         %kb16_o = arith.muli %kp1, %c16 : index
-        %s_o = scf.for %n = %c0 to %c16 step %c1 iter_args(%acc = %c0_i32) -> (i32) {
-          %v = memref.load %od[%n] : memref<16xi32>
+        %vs_o = scf.for %n = %c0 to %c16 step %c4 iter_args(%vacc = %z4) -> (vector<4xi32>) {
+          %vv = vector.load %od[%n] : memref<16xi32>, vector<4xi32>
           %cidx = arith.addi %kb16_o, %n : index
-          %w = memref.load %cmat[%cidx] : memref<256xi32>
-          %p = arith.muli %v, %w : i32
-          %na = arith.addi %acc, %p : i32
-          scf.yield %na : i32
+          %vw = vector.load %cmat[%cidx] : memref<256xi32>, vector<4xi32>
+          %vp = arith.muli %vv, %vw : vector<4xi32>
+          %vna = arith.addi %vacc, %vp : vector<4xi32>
+          scf.yield %vna : vector<4xi32>
         }
+        %s_o = vector.reduction <add>, %vs_o : vector<4xi32> into i32
         %yo = func.call @round_shift12(%s_o) : (i32) -> i32
         %to = arith.addi %rb16, %kp1 : index
         memref.store %yo, %tmp[%to] : memref<512xi32>
@@ -1825,28 +1829,30 @@ module {
       }
       scf.for %k = %c0 to %c16 step %c2 {
         %kb16 = arith.muli %k, %c16 : index
-        %s_e = scf.for %n = %c0 to %c16 step %c1 iter_args(%acc = %c0_i32) -> (i32) {
-          %v = memref.load %ev[%n] : memref<16xi32>
+        %vs_e = scf.for %n = %c0 to %c16 step %c4 iter_args(%vacc = %z4) -> (vector<4xi32>) {
+          %vv = vector.load %ev[%n] : memref<16xi32>, vector<4xi32>
           %cidx = arith.addi %kb16, %n : index
-          %w = memref.load %cmat[%cidx] : memref<256xi32>
-          %p = arith.muli %v, %w : i32
-          %na = arith.addi %acc, %p : i32
-          scf.yield %na : i32
+          %vw = vector.load %cmat[%cidx] : memref<256xi32>, vector<4xi32>
+          %vp = arith.muli %vv, %vw : vector<4xi32>
+          %vna = arith.addi %vacc, %vp : vector<4xi32>
+          scf.yield %vna : vector<4xi32>
         }
+        %s_e = vector.reduction <add>, %vs_e : vector<4xi32> into i32
         %ye = func.call @round_shift12(%s_e) : (i32) -> i32
         %kb32 = arith.muli %k, %c32 : index
         %oe = arith.addi %kb32, %c : index
         memref.store %ye, %out[%oe] : memref<1024xi32>
         %kp1 = arith.addi %k, %c1 : index
         %kb16_o = arith.muli %kp1, %c16 : index
-        %s_o = scf.for %n = %c0 to %c16 step %c1 iter_args(%acc = %c0_i32) -> (i32) {
-          %v = memref.load %od[%n] : memref<16xi32>
+        %vs_o = scf.for %n = %c0 to %c16 step %c4 iter_args(%vacc = %z4) -> (vector<4xi32>) {
+          %vv = vector.load %od[%n] : memref<16xi32>, vector<4xi32>
           %cidx = arith.addi %kb16_o, %n : index
-          %w = memref.load %cmat[%cidx] : memref<256xi32>
-          %p = arith.muli %v, %w : i32
-          %na = arith.addi %acc, %p : i32
-          scf.yield %na : i32
+          %vw = vector.load %cmat[%cidx] : memref<256xi32>, vector<4xi32>
+          %vp = arith.muli %vv, %vw : vector<4xi32>
+          %vna = arith.addi %vacc, %vp : vector<4xi32>
+          scf.yield %vna : vector<4xi32>
         }
+        %s_o = vector.reduction <add>, %vs_o : vector<4xi32> into i32
         %yo = func.call @round_shift12(%s_o) : (i32) -> i32
         %kb32_o = arith.muli %kp1, %c32 : index
         %oo = arith.addi %kb32_o, %c : index

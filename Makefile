@@ -86,9 +86,9 @@ $(OBJ_DIR)/ir_%.o: $(IR_GEN_DIR)/ir_%.bc | dirs
 	@$(LLC) -O3 -mcpu=native -relocation-model=pic -filetype=obj $(IR_GEN_DIR)/ir_$*.opt.bc -o $@
 
 # Whole-library LLVM IR + MLIR LTO object (-O3 -mcpu=native: cross-module inlining across IR and MLIR)
-$(OBJ_DIR)/libironav2_ir.lto.o: $(LIB_IR_BCS) | dirs
-	@echo "[LTO] Linking $(words $(LIB_IR_BCS)) LLVM IR modules -> $@"
-	@$(LLVM_LINK) $(LIB_IR_BCS) -o $(IR_GEN_DIR)/libironav2_ir.bc
+$(OBJ_DIR)/libironav2_ir.lto.o: $(LIB_IR_BCS) $(MLIR_KERNEL_BCS) | dirs
+	@echo "[LTO] Linking $(words $(LIB_IR_BCS)) LLVM IR + $(words $(MLIR_KERNEL_BCS)) MLIR modules -> $@"
+	@$(LLVM_LINK) $(LIB_IR_BCS) $(MLIR_KERNEL_BCS) -o $(IR_GEN_DIR)/libironav2_ir.bc
 	@$(OPT) -mcpu=native -passes='default<O3>' $(IR_GEN_DIR)/libironav2_ir.bc -o $(IR_GEN_DIR)/libironav2_ir.opt.bc
 	@$(LLC) -O3 -mcpu=native -relocation-model=pic -filetype=obj $(IR_GEN_DIR)/libironav2_ir.opt.bc -o $@
 
@@ -128,34 +128,34 @@ test: dirs $(LIB_IR_OBJS) $(MLIR_KERNEL_OBJS) $(OBJ_DIR)/gst_ironav2.o
 	@echo "=== All native tests passed ==="
 
 # Build and run pure LLVM IR + MLIR benchmark suite (with LLVM IR LTO -O2 -mcpu=native)
-bench: dirs $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS)
+bench: dirs $(OBJ_DIR)/libironav2_ir.lto.o
 	@$(LLVM_AS) $(BENCH_IR_SRC) -o $(IR_GEN_DIR)/bench_ironav2.bc
 	@$(OPT) -passes='verify,default<O2>' $(IR_GEN_DIR)/bench_ironav2.bc -o $(IR_GEN_DIR)/bench_ironav2.opt.bc
 	@$(LLC) -O2 -mcpu=native -filetype=obj $(IR_GEN_DIR)/bench_ironav2.opt.bc -o $(OBJ_DIR)/bench_ironav2.o
-	@$(CLANG) $(OBJ_DIR)/bench_ironav2.o $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS) $(METAL_LDFLAGS) -o $(BIN_DIR)/bench_ironav2
+	@$(CLANG) $(OBJ_DIR)/bench_ironav2.o $(OBJ_DIR)/libironav2_ir.lto.o $(METAL_LDFLAGS) -o $(BIN_DIR)/bench_ironav2
 	@bash scripts/benchmark.sh
 
 # Build and run pure LLVM IR CPU + Apple Metal GPU benchmark (with LLVM IR LTO -O2 -mcpu=native)
-bench-gpu: dirs $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS)
+bench-gpu: dirs $(OBJ_DIR)/libironav2_ir.lto.o
 	@$(LLVM_AS) ir/bench_metal_gpu.ll -o $(IR_GEN_DIR)/bench_metal_gpu.bc
 	@$(OPT) -passes='verify,default<O2>' $(IR_GEN_DIR)/bench_metal_gpu.bc -o $(IR_GEN_DIR)/bench_metal_gpu.opt.bc
 	@$(LLC) -O2 -mcpu=native -filetype=obj $(IR_GEN_DIR)/bench_metal_gpu.opt.bc -o $(OBJ_DIR)/bench_metal_gpu.o
-	@$(CLANG) $(OBJ_DIR)/bench_metal_gpu.o $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS) -framework Metal -framework Foundation -lobjc -o $(BIN_DIR)/bench_metal_gpu
+	@$(CLANG) $(OBJ_DIR)/bench_metal_gpu.o $(OBJ_DIR)/libironav2_ir.lto.o -framework Metal -framework Foundation -lobjc -o $(BIN_DIR)/bench_metal_gpu
 	@$(BIN_DIR)/bench_metal_gpu
 
 # Build pure LLVM IR multi-frame YUV 4:2:0 -> AVM v15.0.0 AV2 OBU encoder CLI
-encoder: dirs $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS)
+encoder: dirs $(OBJ_DIR)/libironav2_ir.lto.o
 	@$(LLVM_AS) ir/bench_avm_v15_codec.ll -o $(IR_GEN_DIR)/bench_avm_v15_codec.bc
 	@$(OPT) -passes='verify,default<O3>' $(IR_GEN_DIR)/bench_avm_v15_codec.bc -o $(IR_GEN_DIR)/bench_avm_v15_codec.opt.bc
 	@$(LLC) -O3 -mcpu=native -filetype=obj $(IR_GEN_DIR)/bench_avm_v15_codec.opt.bc -o $(OBJ_DIR)/bench_avm_v15_codec.o
-	@$(CLANG) $(OBJ_DIR)/bench_avm_v15_codec.o $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS) $(METAL_LDFLAGS) -lpthread -lm -o $(BIN_DIR)/ironav2_enc
+	@$(CLANG) $(OBJ_DIR)/bench_avm_v15_codec.o $(OBJ_DIR)/libironav2_ir.lto.o $(METAL_LDFLAGS) -lpthread -lm -o $(BIN_DIR)/ironav2_enc
 
 # Build pure LLVM IR standalone AV2 (AVM v15.0.0) decoder CLI
-decoder: dirs $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS)
+decoder: dirs $(OBJ_DIR)/libironav2_ir.lto.o
 	@$(LLVM_AS) ir/ironav2_dec_cli.ll -o $(IR_GEN_DIR)/ironav2_dec_cli.bc
 	@$(OPT) -passes='verify,default<O3>' $(IR_GEN_DIR)/ironav2_dec_cli.bc -o $(IR_GEN_DIR)/ironav2_dec_cli.opt.bc
 	@$(LLC) -O3 -mcpu=native -filetype=obj $(IR_GEN_DIR)/ironav2_dec_cli.opt.bc -o $(OBJ_DIR)/ironav2_dec_cli.o
-	@$(CLANG) $(OBJ_DIR)/ironav2_dec_cli.o $(OBJ_DIR)/libironav2_ir.lto.o $(MLIR_KERNEL_OBJS) $(METAL_LDFLAGS) -lpthread -lm -o $(BIN_DIR)/ironav2_dec
+	@$(CLANG) $(OBJ_DIR)/ironav2_dec_cli.o $(OBJ_DIR)/libironav2_ir.lto.o $(METAL_LDFLAGS) -lpthread -lm -o $(BIN_DIR)/ironav2_dec
 
 # Build pure LLVM IR IVF (AVM/AV2) -> ISOBMFF MP4 (av02 + av2C) muxer CLI
 mp4mux: dirs $(OBJ_DIR)/ir_mp4_av2.o

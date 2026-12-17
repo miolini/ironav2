@@ -34,3 +34,13 @@ define i32 @ironav2_metal_me_lookup_sr(ptr %src_ptr, ptr %ref_ptr, i32 %x, i32 %
 entry:
   ret i32 0
 }
+
+define i64 @ironav2_metal_get_dispatches() {
+entry:
+  ret i64 0
+}
+
+define void @ironav2_metal_warmup() {
+entry:
+  ret void
+}

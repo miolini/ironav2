@@ -48,12 +48,19 @@ declare void @avm_enc_frame_ctx_save(ptr)
 declare void @avm_enc_frame_ctx_load(ptr)
 declare void @avm_v15_enc_mfmv_clone(ptr, ptr)
 declare void @avm_v15_enc_bind_mfmv(ptr)
+declare ptr @getenv(ptr)
+declare i32 @ironav2_metal_me_prepare_pair(ptr, ptr, ptr, ptr, ptr, ptr, i32, i32)
+declare void @ironav2_metal_me_clear()
+declare i64 @ironav2_metal_get_dispatches()
+declare void @ironav2_metal_warmup()
 
 @.str_rb  = private unnamed_addr constant [3 x i8] c"rb\00"
 @.str_wb  = private unnamed_addr constant [3 x i8] c"wb\00"
 @.str_use = private unnamed_addr constant [80 x i8] c"Usage: bench_avm_v15_codec <in.yuv> <w> <h> <nframes> <qp> <out.obu> <dec.yuv>\0A\00"
 @.str_res = private unnamed_addr constant [98 x i8] c"IronAV2 AVM-v15 (%dx%d, %df, q=%d): %lld bytes | Enc=%.1f fps | Dec=%.1f fps | BitExactDiff=%lld\0A\00"
 @.str_err = private unnamed_addr constant [29 x i8] c"ERROR: decode rc=%d at f=%d\0A\00"
+@.env_gpu_stats = private unnamed_addr constant [18 x i8] c"IRONAV2_GPU_STATS\00"
+@.str_gpu_stats = private unnamed_addr constant [32 x i8] c"[GPU] metal_me_dispatches=%lld\0A\00"
 
 define internal i32 @clamp_q(i32 %q) alwaysinline {
 entry:
@@ -408,6 +415,23 @@ entry:
   store ptr %l5_cdf_b, ptr %t19, align 8
   store i64 0,         ptr %t20, align 8
 
+  %h_m7 = and i32 %h, 7
+  %h_al8 = icmp eq i32 %h_m7, 0
+  br i1 %h_al8, label %prep_gpu_pair, label %skip_gpu_pair
+prep_gpu_pair:
+  %fA64 = sext i32 %fA to i64
+  %offA = mul i64 %fA64, %f_sz
+  %syA  = getelementptr inbounds i8, ptr %in_buf, i64 %offA
+  %fB64 = sext i32 %fB to i64
+  %offB = mul i64 %fB64, %f_sz
+  %syB  = getelementptr inbounds i8, ptr %in_buf, i64 %offB
+  %gp_r = call i32 @ironav2_metal_me_prepare_pair(ptr %syA, ptr %r0A, ptr %r1A, ptr %syB, ptr %r0B, ptr %r1B, i32 %w, i32 %h)
+  br label %go_l5_pair
+skip_gpu_pair:
+  br label %go_l5_pair
+go_l5_pair:
+  %gpu_pair = phi i32 [ %gp_r, %prep_gpu_pair ], [ 0, %skip_gpu_pair ]
+
   %_pc = call i32 @pthread_create(ptr %tid, ptr null, ptr @l5_worker, ptr %task)
 
   call void @avm_v15_enc_set_explicit_refs(i32 %exA)
@@ -420,6 +444,12 @@ entry:
 
   %tid_v = load ptr, ptr %tid, align 8
   %_pj = call i32 @pthread_join(ptr %tid_v, ptr null)
+  %has_gp_clr = icmp ne i32 %gpu_pair, 0
+  br i1 %has_gp_clr, label %do_gp_clr, label %after_gp_clr
+do_gp_clr:
+  call void @ironav2_metal_me_clear()
+  br label %after_gp_clr
+after_gp_clr:
 
   %nbB = load i64, ptr %t20, align 8
   %ob_cur = load i64, ptr %p_ob, align 8
@@ -578,6 +608,7 @@ parse_args:
   %etmv_b = call ptr @malloc(i64 4718592)
   %tpl_dq = call ptr @malloc(i64 16384)
   call void @avm_v15_enc_set_tmv_buf(ptr %etmv_b, i64 524288)
+  call void @ironav2_metal_warmup()
   %t_enc0 = call double @now_sec()
 
   ; Encode Keyframe F0 -> slot 0 (s0_buf) with true unfiltered original + spatial VAQ delta_q!
@@ -1090,6 +1121,18 @@ dec_done:
 
   %diffs = call i64 @count_diffs(ptr %rec_all, ptr %dec_all, i64 %in_tot)
   %_pr = call i32 (ptr, ...) @printf(ptr @.str_res, i32 %w, i32 %h, i32 %nf, i32 %qp, i64 %ob_tot, double %enc_fps, double %dec_fps, i64 %diffs)
+  %gs_env = call ptr @getenv(ptr @.env_gpu_stats)
+  %gs_has = icmp ne ptr %gs_env, null
+  br i1 %gs_has, label %chk_gs_1, label %after_gs
+chk_gs_1:
+  %gs_c0 = load i8, ptr %gs_env, align 1
+  %gs_is1 = icmp eq i8 %gs_c0, 49
+  br i1 %gs_is1, label %pr_gs, label %after_gs
+pr_gs:
+  %ndisp = call i64 @ironav2_metal_get_dispatches()
+  %_pgs = call i32 (ptr, ...) @printf(ptr @.str_gpu_stats, i64 %ndisp)
+  br label %after_gs
+after_gs:
 
   call void @free(ptr %in_buf)
   call void @free(ptr %rec_all)

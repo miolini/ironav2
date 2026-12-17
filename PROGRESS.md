@@ -2314,3 +2314,24 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=build/bin/ironav2_enc bash scripts/verify_conformance.sh --quick`: **6/6 PASS** with 100% bit-identical MD5s (`t320_16f` `245.8 fps` vs `201.0 fps` `ce73f8d447c3`, `t640_4f` `f27d76981d2a`, `t640_16f` `96.3 fps` vs `79.7 fps` `115a1206ff30`, `t640_mandel_16f` `76.7 fps` vs `70.0 fps` `ec6069ac82a1`, `t1080_4f` `a3490b53954d`, `t1080_16f` `3b5b35188db3`).
   - Determinism check (`t640_16f` x2): `115a1206ff30606724916cee7beb3a38` identical across runs.
 - **Next**: M208 (Proposal 2) — MLIR vectorization + real Apple Metal GPU offload wired into `avm_v15`.
+
+
+### M208 — Unified IR+MLIR LTO, Vectorized MLIR `av2_fdct32x32` & Apple Metal GPU Motion Estimation (Proposal 2)
+- **Date**: 2026-12-17
+- **Status**: Complete (**Live Verified** across CLI, GStreamer, WASM, 7-target backends, and `dav2d --strict 1`)
+- **Files**: `Makefile`, `mlir/transforms.mlir`, `ir/metal_gpu_runtime.ll`, `ir/metal_gpu_stub.ll`, `ir/avm_v15_enc_inter.ll`, `ir/bench_avm_v15_codec.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Unified IR + MLIR Whole-Program LTO (`Makefile`)**: Linked all 9 `MLIR_KERNEL_BCS` directly into `build/obj/libironav2_ir.lto.o` alongside all 32 `LIB_IR_BCS` (`-O3 -mcpu=native`), enabling cross-module inlining between LLVM IR codec modules and MLIR-lowered kernels for `encoder`, `decoder`, `bench`, and `bench-gpu` (matching `gst`).
+  - **Vectorized MLIR `av2_fdct32x32` (`mlir/transforms.mlir`)**: Vectorized all 4 inner 16-tap dot-product loops in `@av2_fdct32x32` (row even/odd, col even/odd) with `vector<4xi32>` `vector.load`, `arith.muli`, `arith.addi`, and `vector.reduction <add>` (bit-exact integer arithmetic, lowering cleanly across all 7 targets).
+  - **Thread-Safe Apple Metal GPU Motion Estimation (`ir/metal_gpu_runtime.ll`, `ir/avm_v15_enc_inter.ll`, `ir/bench_avm_v15_codec.ll`)**:
+    - Hardened `ironav2_metal_me_prepare` / `ironav2_metal_me_prepare_pair` with `@g_mtl_mtx` locking, `g_me_valid == 2` pair-batch protection, `src_ptr` matching in `ironav2_metal_me_lookup_sr`, `ironav2_metal_warmup()`, `@g_mtl_dispatches` instrumentation (`IRONAV2_GPU_STATS=1`), and a 77-candidate (`11x7` step-8 + 3-stage hierarchical) `av2_gpu_me_16x16` Metal kernel.
+    - Wired single-frame Metal ME (`avm_v15_encode_pframe_obu_2ref_pad` + `enc_me_search_rect`) and batched 2-frame L5 pair Metal ME (`emit_l5_pair`).
+    - Because synchronous `memcpy` + `waitUntilCompleted` Metal ME (`21.2 fps` vs `22.7 fps` under load, `23.4 fps` vs `38.3 fps` steady-state on `t1080_60`) traded encode speed for `-1.3%` smaller bitstreams (`1,626,615 B` vs `1,647,716 B` on `t1080_60`), Metal GPU ME is gated as opt-in via `IRONAV2_GPU_ME=1` so default encoding keeps full CPU NEON + LTO speed while real, deterministic Metal GPU ME remains live-verified and selectable.
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS** (all `.ll`/`.mlir` modules + all native tests).
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 424 KB, `libgstironav2.dylib` 888 KB).
+  - `scripts/build_targets.sh`: **7/7 PASS** (`arm64`, `x86_64`, `nvidia`, `amd`, `intel`, `metal`, `tenstorrent`).
+  - `BENCH_BIN=build/bin/ironav2_enc bash scripts/verify_conformance.sh --quick` (default): **6/6 PASS** (`t320_16f` `222.1 fps`, `t640_4f` `45.0 fps`, `t640_16f` `92.9 fps` `115a1206ff30`, `t640_mandel_16f` `70.0 fps`, `t1080_4f` `14.2 fps`, `t1080_16f` `24.5 fps`).
+  - `IRONAV2_GPU_ME=1 BENCH_BIN=build/bin/ironav2_enc bash scripts/verify_conformance.sh --quick`: **6/6 PASS** (`t320_16f` `217.0 fps`, `t640_4f` `36.0 fps` `20,831 B`, `t640_16f` `61.3 fps` `62,410 B`, `t640_mandel_16f` `60.3 fps` `65,200 B`, `t1080_4f` `14.3 fps` `126,210 B`, `t1080_16f` `19.3 fps` `396,893 B`).
+  - `IRONAV2_GPU_ME=1 IRONAV2_GPU_STATS=1` on `t640_16f`: `Enc=90.3 fps | Dec=746.7 fps | BitExactDiff=0`, `[GPU] metal_me_dispatches=13`.
+- **Next**: M209 (Proposal 1b) — triage and implement remaining normative AV2 Tier 2/3 tools to drive `scripts/verify_conformance.sh --external` toward `48/48`.

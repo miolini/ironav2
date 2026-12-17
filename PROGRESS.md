@@ -2350,3 +2350,20 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=build/bin/ironav2_enc bash scripts/verify_conformance.sh --quick`: **6/6 PASS** (`t320_16f`, `t640_4f`, `t640_16f`, `t640_mandel_16f`, `t1080_4f`, `t1080_16f` — all 100% triple bit-exact vs `dav2d --strict 1`).
   - `bash scripts/verify_conformance.sh --external`: **0 crashes (`dec_rc >= 128`: 0/48)** — eliminated all 3 previous `SIGSEGV`s (`layers-t1m2-kf4`, `layers-t1m2-sef`, `444.fg`); remaining breakdown: `6` clean `dec_rc=1` unsupported layout/header rejections, `13` `md5_mismatch`, `29` `sz_mismatch`.
 - **Next**: M210 — implement Tier 2/3 intra decoder tools triggered by `avm-v15.0.0-bus.64x64.l1.sdp0.obu`.
+
+
+### M210 — Multi-Threaded `ironav2_dec` CLI (8T) & Honest `README.md` Sync
+- **Date**: 2026-12-17
+- **Status**: Complete (**Live Verified** across `ironav2_dec` 8T, `dav2d --strict 1`, and 48 external vectors)
+- **Files**: `ir/ironav2_dec_cli.ll`, `README.md`, `PROGRESS.md`
+- **Summary**:
+  - **Multi-Threaded `ironav2_dec` CLI (`ir/ironav2_dec_cli.ll`)**: Wired `avm_mt_pool_create`, `avm_v15_dec_set_mt_pool`, and `avm_mt_pool_destroy` with an optional `[threads]` CLI argument (clamped `1..16`, default `8`).
+  - **`README.md` Sync**: Updated `Project Status & Honesty Note` and the `AV2 (AVM v15.0.0) Feature Matrix` to reflect the complete `AV2I` purge (M205), `h % 8 == 4` alignment + `ironav2_dec` CLI (M206), TLS + parallel L5 B-pyramid (M207), unified LTO + vectorized `fdct32x32` + opt-in `IRONAV2_GPU_ME=1` (M208), zero-crash decoder hardening (M209), and the exact `0/48` external vector gap.
+- **Verification**:
+  - `make verify && make test && make decoder` (single-threaded): **100% PASS**.
+  - `1920x1080`, 60 frames, `q=128` (MD5 `657a9d108337ef6434fb1f92b8ffc547` == `ironav2_enc` == `dav2d --strict 1`):
+    - `ironav2_dec CLI (1T)`: `59.3 fps` (`1011.5 ms/60f`)
+    - `ironav2_dec CLI (8T)`: **`168.3 fps`** (`356.6 ms/60f`, **1.47× faster** than `dav2d -t 8` at `114.5 fps` / `523.9 ms/60f`)
+  - `BENCH_BIN=build/bin/ironav2_enc bash scripts/verify_conformance.sh --quick`: **6/6 PASS** (`t320_16f` `255.3 fps`, `t640_4f` `56.0 fps`, `t640_16f` `101.2 fps`, `t640_mandel_16f` `86.6 fps`, `t1080_4f` `22.8 fps`, `t1080_16f` `30.5 fps`).
+  - `bash scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`).
+- **Next**: M211 — wire `sbsz=128` + `extpart` + `fsc` decoder support toward `avm-v15.0.0-bus.64x64.l1.sdp0.obu`.

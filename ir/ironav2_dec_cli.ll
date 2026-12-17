@@ -5,7 +5,7 @@
 
 @.str_rb   = private unnamed_addr constant [3 x i8] c"rb\00", align 1
 @.str_wb   = private unnamed_addr constant [3 x i8] c"wb\00", align 1
-@.str_usg  = private unnamed_addr constant [35 x i8] c"Usage: ironav2_dec <in.obu> <out>\0A\00", align 1
+@.str_usg  = private unnamed_addr constant [49 x i8] c"Usage: ironav2_dec <in.obu> <out.yuv> [threads]\0A\00", align 1
 @.str_oerr = private unnamed_addr constant [25 x i8] c"Error opening input/out\0A\00", align 1
 @.str_derr = private unnamed_addr constant [28 x i8] c"Decode error rc=%d pos=%ld\0A\00", align 1
 
@@ -16,6 +16,7 @@ declare i64 @ftell(ptr)
 declare i64 @fread(ptr, i64, i64, ptr)
 declare i64 @fwrite(ptr, i64, i64, ptr)
 declare i32 @printf(ptr, ...)
+declare i32 @atoi(ptr)
 declare ptr @malloc(i64)
 declare void @free(ptr)
 declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg)
@@ -25,6 +26,9 @@ declare i32 @av2_spec_read_obu_hdr(ptr, ptr, ptr, ptr)
 declare i32 @avm_v15_parse_seq_hdr_exact(ptr, ptr)
 declare void @avm_v15_dec_init(ptr, ptr, ptr, ptr, i64, i64)
 declare void @avm_v15_dec_set_tmv_buf(ptr, ptr, i64)
+declare void @avm_v15_dec_set_mt_pool(ptr, ptr)
+declare ptr @avm_mt_pool_create(i32)
+declare void @avm_mt_pool_destroy(ptr)
 declare i32 @avm_v15_dec_frame(ptr, ptr, i64, ptr, ptr, ptr, i32, i32, ptr, ptr)
 
 define internal void @write_plane(ptr %fo, ptr %buf, i32 %w, i32 %h, i32 %stride) {
@@ -109,6 +113,23 @@ init_dec:
 
   call void @avm_v15_dec_init(ptr %ictx, ptr %core, ptr %mig, ptr %dpb, i64 8912896, i64 2228224)
   call void @avm_v15_dec_set_tmv_buf(ptr %ictx, ptr %dtmv, i64 524288)
+  %has_th = icmp sge i32 %argc, 4
+  br i1 %has_th, label %parse_th, label %def_th
+parse_th:
+  %p_a3 = getelementptr inbounds ptr, ptr %argv, i64 3
+  %th_s = load ptr, ptr %p_a3, align 8
+  %th0  = call i32 @atoi(ptr %th_s)
+  %th_lo = icmp slt i32 %th0, 1
+  %th1   = select i1 %th_lo, i32 1, i32 %th0
+  %th_hi = icmp sgt i32 %th1, 16
+  %th_cl = select i1 %th_hi, i32 16, i32 %th1
+  br label %th_join
+def_th:
+  br label %th_join
+th_join:
+  %nth = phi i32 [ %th_cl, %parse_th ], [ 8, %def_th ]
+  %dpool = call ptr @avm_mt_pool_create(i32 %nth)
+  call void @avm_v15_dec_set_mt_pool(ptr %ictx, ptr %dpool)
 
   %dy = getelementptr inbounds i8, ptr %tmp, i64 0
   %du = getelementptr inbounds i8, ptr %tmp, i64 8912896
@@ -126,9 +147,9 @@ init_dec:
   br label %obu_loop
 
 obu_loop:
-  %pos = phi i64 [ 0, %init_dec ], [ %pos_n, %obu_next ]
-  %tu_start = phi i64 [ -1, %init_dec ], [ %tu_start_n, %obu_next ]
-  %cur_w = phi i32 [ 0, %init_dec ], [ %cur_w_n, %obu_next ]
+  %pos = phi i64 [ 0, %th_join ], [ %pos_n, %obu_next ]
+  %tu_start = phi i64 [ -1, %th_join ], [ %tu_start_n, %obu_next ]
+  %cur_w = phi i32 [ 0, %th_join ], [ %cur_w_n, %obu_next ]
   %done = icmp sge i64 %pos, %fsz
   br i1 %done, label %finish_ok, label %obu_read
 
@@ -244,6 +265,7 @@ finish_ok:
 
 cleanup_ok:
   %_co = call i32 @fclose(ptr %fo)
+  call void @avm_mt_pool_destroy(ptr %dpool)
   call void @free(ptr %tmp)
   call void @free(ptr %dpb)
   call void @free(ptr %dtmv)
@@ -255,6 +277,7 @@ cleanup_ok:
 
 cleanup_err:
   %_co2 = call i32 @fclose(ptr %fo)
+  call void @avm_mt_pool_destroy(ptr %dpool)
   call void @free(ptr %tmp)
   call void @free(ptr %dpb)
   call void @free(ptr %dtmv)

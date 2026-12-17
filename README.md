@@ -21,9 +21,9 @@
 
 IronAV2 is an active, work-in-progress clean-room **AV2 (AVM v15.0.0)** implementation in pure LLVM 23 IR and MLIR.
 
-- **Real AV2 Bitstream (`dav2d --strict 1` Verified)**: The active encoder ([`ir/avm_v15_enc.ll`](ir/avm_v15_enc.ll), [`ir/avm_v15_enc_inter.ll`](ir/avm_v15_enc_inter.ll)), decoder ([`ir/avm_v15_core_intra.ll`](ir/avm_v15_core_intra.ll), [`ir/avm_v15_core_inter.ll`](ir/avm_v15_core_inter.ll)), and GStreamer plugin ([`ir/gst_ironav2.ll`](ir/gst_ironav2.ll)) emit and decode **spec-compliant AVM v15.0.0 `.obu` bitstreams** verified **triple bit-exact** (identical YUV MD5 across IronAV2 encoder recon, IronAV2 decoder, and official VideoLAN `dav2d --strict 1`).
-- **Subset of AV2 Tools Currently Wired**: Like early-stage clean-room codecs, IronAV2 currently wires a **valid subset** of the AV2 (AVM v15.0.0) coding toolset into the live encoder/decoder (see exact table below). Full AV2 tool coverage (directional intra, compound B-frame pyramid, CDEF, Loop Restoration, Warp/OBMC, 10-bit HBD) is actively being wired up.
-- **Deprecation of Earlier `AV2I` Prototype**: Earlier commits (and GStreamer plugin builds prior to `191518c`) emitted an experimental custom quadtree bitstream tagged `AV2I` rather than spec-compliant AV2 OBUs. `AV2I` emission has been **removed from GStreamer `ironav2enc`** and replaced with the real `dav2d --strict 1`-verified AVM v15.0.0 encoder. Legacy `ir/quadtree_codec.ll` / `ir/bench_qt_*.ll` files remain in the tree only for historical reference and are **not** AV2.
+- **Real AV2 Bitstream (`dav2d --strict 1` Verified)**: The active encoder ([`ir/avm_v15_enc.ll`](ir/avm_v15_enc.ll), [`ir/avm_v15_enc_inter.ll`](ir/avm_v15_enc_inter.ll)), decoder ([`ir/avm_v15_core_intra.ll`](ir/avm_v15_core_intra.ll), [`ir/avm_v15_core_inter.ll`](ir/avm_v15_core_inter.ll)), CLI tools (`ironav2_enc`, multi-threaded `ironav2_dec`), GStreamer plugin ([`ir/gst_ironav2.ll`](ir/gst_ironav2.ll)), MP4 muxer (`av02`/`av2C`), and WebAssembly decoder ([`ir/wasm_webcodec.ll`](ir/wasm_webcodec.ll)) all share a single **spec-compliant AVM v15.0.0 `.obu` pipeline** verified **triple bit-exact** (`MD5(Enc) == MD5(Dec) == MD5(dav2d --strict 1)`) with zero `dav2d` stderr errors or warnings.
+- **Zero `AV2I` Code Paths**: The deprecated non-AV2 `AV2I` / `quadtree_codec` prototype has been **completely purged** from the repository, `Makefile`, GStreamer, and WebAssembly.
+- **External Conformance Status**: `6/6` internal conformance clips (`320×180` including `h % 8 == 4`, `640×360`, `1920×1080`) pass triple bit-exact vs `dav2d --strict 1`. On the 48 external `dav2d-test-data/avm/*.obu` conformance vectors (`scripts/verify_conformance.sh --external`), IronAV2 currently achieves **`0/48` PASS** with **`0` crashes** (`6` clean rejections for unsupported 4:2:2/4:4:4/layered headers, `13` `md5_mismatch`, `29` `sz_mismatch`), because several Tier 2/3 AV2 tools are not yet wired into the live decoder/encoder.
 
 ---
 
@@ -33,14 +33,14 @@ To avoid any ambiguity between standalone unit-tested kernels and the live bitst
 
 | Category | Wired End-to-End & `dav2d --strict 1` Bit-Exact | Standalone MLIR/IR Kernels (Not Yet Wired Into Live Bitstream) |
 |---|---|---|
-| **Bitstream & OBUs** | Section-5 OBU framing (`OBU_TD`, `OBU_SEQ_HDR`, `OBU_CLOSED_LOOP_KF`, `OBU_REGULAR_FRAME`, `OBU_SEF`), LEB128, `av02` framing | `OBU_QM`, `OBU_METADATA`, scalable / temporal layers |
-| **Entropy Coding** | AV2 15-bit MSAC encoder & decoder, real AVM v15.0.0 Q15 CDF tables, Cross-Frame CDF Inheritance (`(count * 3) >> 2`), Level-Map TXB | — |
-| **Partitioning & Tiles** | Binary-Tree partitioning (`64×64` down to `8×8`), `1×8` uniform multi-tile parallel encode & decode (`calc_uniform_tiles`) | `128×128` / `256×256` superblocks, 8-mode asymmetric splits (`HORZ_4`, `VERT_4`, `HORZ_A/B`, `VERT_A/B`) |
-| **Intra Prediction** | Non-directional modes (`DC`, `SMOOTH`, `SMOOTH_V`, `SMOOTH_H`, `PAETH`) with causal neighbor reference builder | 56-angle directional intra, MRL, FilterIntra, CfL, CCP, IntraBC, Palette (`mlir/intra_pred.mlir`, `mlir/scc.mlir`) |
-| **Inter Prediction** | Single-ref P-frames (`GLOBALMV`, `NEARMV`, `NEWMV`), 1/4-pel 8-tap luma / 6-tap chroma MC, AV2 shell-MVD, `skip_txfm`, multi-ref DPB tracking | Compound / hierarchical B-pyramid, OBMC, Wedge/DiffWtd, Warp LSQ, OPFL, DMVR, TIP (`mlir/inter_pred.mlir`) |
-| **Transforms & Quant** | `4×4`, `8×8`, `16×16` separable DCT-II / IDTX (`reduced_txtp_set=2`), AV2 dequant & closed-loop recon | `32×32` / `64×64` & rectangular transforms, ADST / FlipADST / DST-VII / IST / WHT (`mlir/transforms.mlir`, `mlir/quant.mlir`) |
-| **In-Loop Filters** | AV2 in-loop deblocking filter (multi-threaded band deblocking) | CDEF, Wiener / PC-Wiener / SGR Loop Restoration, GDF, CCSO, SuperRes, Film Grain (`mlir/loop_filter.mlir`, `mlir/superres.mlir`, `mlir/film_grain.mlir`) |
-| **Bit Depth** | 8-bit 4:2:0 (`I420`) | 10-bit / 12-bit HBD (`mlir/hbd.mlir`, `ir/yuv420_10bit.ll`) |
+| **Bitstream & OBUs** | Section-5 OBU framing (`OBU_TD`, `OBU_SEQ_HDR`, `OBU_CLOSED_LOOP_KF`, `OBU_REGULAR_FRAME`, `OBU_SEF`), LEB128, `av02` framing | `OBU_QM`, `OBU_METADATA`, `S-frame`, scalable / temporal layers |
+| **Entropy Coding** | AV2 15-bit MSAC encoder & decoder, real AVM v15.0.0 Q15 CDF tables, Cross-Frame CDF Inheritance (`(count * 3) >> 2`), Level-Map TXB, Chroma DC RDOQ | `TCQ` (Trellis Coded Quantization), parity hiding, `CCTX` |
+| **Partitioning & Tiles** | Binary-Tree partitioning (`64×64` down to `8×8`, `h % 8 == 4` aligned), `1×8` uniform multi-tile parallel encode & decode | `128×128` / `256×256` superblocks, `extpart`, `uneven_4way`, `SDP` |
+| **Intra Prediction** | Full 61-mode intra (`DC`, `SMOOTH`, `SMOOTH_V`, `SMOOTH_H`, `PAETH`, 56-angle directional), `CfL`, `MM_INTERINTRA` | `MRL`, `DIP`, `intra_edge_filter`, `MHCCP`, `CCP`, IntraBC, Palette (`mlir/intra_pred.mlir`, `mlir/scc.mlir`) |
+| **Inter Prediction** | Hierarchical B-pyramid (`L0..L5`, parallel L5 leaf pair encoding), `GLOBAL_MOTION` (`ROT_ZOOM`/`AFFINE`), `MFMV`, `SWITCHABLE` subpel, `RefineMV` Stage B, `OPFL`, `COMP_INTER_WEDGE` + `WEDGE_TMVP`, `COMP_INTER_SEG` (`DIFFWTD`), opt-in `IRONAV2_GPU_ME=1` Metal GPU ME | `OBMC`, `TIP`, `BAWP`, `CWP`, `LF_SUBPU` (`mlir/inter_pred.mlir`) |
+| **Transforms & Quant** | `4×4`, `8×8`, `16×16`, `32×32` DCT-II (vectorized MLIR `vector<4xi32>`) + `TX_MODE_SELECT`, `IDTX`, AV2 dequant & closed-loop recon | `64×64`, `ADST` / `FlipADST` / `DST-VII` / `IST` / `WHT` (`mlir/transforms.mlir`, `mlir/quant.mlir`) |
+| **In-Loop Filters** | AV2 in-loop Deblocking, `CDEF`, Luma + Chroma `NS_WIENER` Loop Restoration | `GDF`, `CCSO`, `PC-Wiener`, `SGR`, `SuperRes`/resize, `Film Grain` (`mlir/loop_filter.mlir`, `mlir/superres.mlir`, `mlir/film_grain.mlir`) |
+| **Format & Bit Depth** | 8-bit 4:2:0 (`I420`) | `4:2:2`, `4:4:4`, 10-bit / 12-bit HBD (`mlir/hbd.mlir`, `ir/yuv420_10bit.ll`) |
 
 ---
 

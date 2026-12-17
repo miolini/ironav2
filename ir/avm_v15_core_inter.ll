@@ -147,20 +147,24 @@
 @avm_wedge_ad2idx              = external constant [80 x i8]
 @avm_cdf_part_dir = external constant [264 x i16]
 
-@avm_inter_bt_split_grp = private constant [25 x i8] [
-  i8 0,  i8 0,  i8 10, i8 0,  i8 0,
-  i8 0,  i8 0,  i8 1,  i8 12, i8 0,
-  i8 11, i8 1,  i8 1,  i8 2,  i8 0,
-  i8 0,  i8 14, i8 2,  i8 2,  i8 3,
-  i8 0,  i8 0,  i8 15, i8 3,  i8 3
+@avm_inter_bt_split_grp = private constant [49 x i8] [
+  i8 0,  i8 0,  i8 10, i8 0,  i8 0,  i8 0,  i8 0,
+  i8 0,  i8 0,  i8 1,  i8 12, i8 0,  i8 0,  i8 0,
+  i8 11, i8 1,  i8 1,  i8 2,  i8 0,  i8 0,  i8 0,
+  i8 0,  i8 14, i8 2,  i8 2,  i8 3,  i8 0,  i8 0,
+  i8 0,  i8 0,  i8 15, i8 3,  i8 3,  i8 4,  i8 0,
+  i8 0,  i8 0,  i8 0,  i8 0,  i8 5,  i8 6,  i8 7,
+  i8 0,  i8 0,  i8 0,  i8 0,  i8 0,  i8 8,  i8 9
 ], align 1
 
-@avm_inter_bt_dir_grp = private constant [25 x i8] [
-  i8 0, i8 0, i8 0, i8 0, i8 0,
-  i8 0, i8 0, i8 1, i8 9, i8 0,
-  i8 0, i8 2, i8 0, i8 1, i8 0,
-  i8 0, i8 9, i8 2, i8 3, i8 4,
-  i8 0, i8 0, i8 10, i8 5, i8 6
+@avm_inter_bt_dir_grp = private constant [49 x i8] [
+  i8 0, i8 0, i8 0,  i8 0, i8 0, i8 0, i8 0,
+  i8 0, i8 0, i8 1,  i8 9, i8 0, i8 0, i8 0,
+  i8 0, i8 2, i8 0,  i8 1, i8 0, i8 0, i8 0,
+  i8 0, i8 9, i8 2,  i8 3, i8 4, i8 0, i8 0,
+  i8 0, i8 0, i8 10, i8 5, i8 6, i8 0, i8 0,
+  i8 0, i8 0, i8 0,  i8 0, i8 0, i8 7, i8 0,
+  i8 0, i8 0, i8 0,  i8 0, i8 0, i8 0, i8 8
 ], align 1
 
 ; AV2 temporal distance score lookup (pred_common.c:132)
@@ -6833,7 +6837,15 @@ entry:
   %mic = load i32, ptr %p_mic, align 4
   %oob_r = icmp sge i32 %mi_row, %mir
   %oob_c = icmp sge i32 %mi_col, %mic
-  %oob = or i1 %oob_r, %oob_c
+  %oob_bw0 = icmp slt i32 %bw_l, 0
+  %oob_bw1 = icmp sgt i32 %bw_l, 6
+  %oob_bh0 = icmp slt i32 %bh_l, 0
+  %oob_bh1 = icmp sgt i32 %bh_l, 6
+  %oob0 = or i1 %oob_r, %oob_c
+  %oob1 = or i1 %oob_bw0, %oob_bw1
+  %oob2 = or i1 %oob_bh0, %oob_bh1
+  %oob3 = or i1 %oob0, %oob1
+  %oob = or i1 %oob3, %oob2
   br i1 %oob, label %exit, label %in_b
 
 exit:
@@ -6881,7 +6893,7 @@ rd_split:
   %l2 = shl i32 %l1, 1
   %ctx1 = or i32 %l2, %a1
 
-  %tidx0 = mul i32 %bw_l, 5
+  %tidx0 = mul i32 %bw_l, 7
   %tidx  = add i32 %tidx0, %bh_l
   %tidx64 = zext i32 %tidx to i64
 
@@ -6889,7 +6901,7 @@ rd_split:
   br i1 %both_in, label %msac_split, label %forced_split
 
 msac_split:
-  %psg = getelementptr inbounds [25 x i8], ptr @avm_inter_bt_split_grp, i64 0, i64 %tidx64
+  %psg = getelementptr inbounds [49 x i8], ptr @avm_inter_bt_split_grp, i64 0, i64 %tidx64
   %sg8 = load i8, ptr %psg, align 1
   %sg  = zext i8 %sg8 to i32
   %sbase = shl i32 %sg, 2
@@ -6905,6 +6917,44 @@ forced_split:
   br label %rd_dir
 
 rd_dir:
+  %max_bl = call i32 @llvm.smax.i32(i32 %bw_l, i32 %bh_l)
+  %is_sq_bl = icmp eq i32 %bw_l, %bh_l
+  %is_big_sb = icmp sge i32 %max_bl, 5
+  br i1 %is_big_sb, label %big_sb_split, label %rd_dir_64
+
+big_sb_split:
+  br i1 %is_sq_bl, label %big_sq_chk, label %big_rect_split
+
+big_rect_split:
+  %big_w_gt = icmp sgt i32 %bw_l, %bh_l
+  br i1 %big_w_gt, label %do_vert, label %do_horz
+
+big_sq_chk:
+  br i1 %both_in, label %big_sq_msac, label %rd_dir_64
+
+big_sq_msac:
+  %is_256 = icmp eq i32 %bw_l, 6
+  %sq_base = select i1 %is_256, i32 4, i32 0
+  %sq_ctx = add i32 %ctx1, %sq_base
+  %sq_off = mul i32 %sq_ctx, 6
+  %sq_off64 = sext i32 %sq_off to i64
+  %sq_cdf = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 1, i64 %sq_off64
+  %is_sq = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %sq_cdf, i32 2, i32 %upd)
+  %sq_nz = icmp ne i32 %is_sq, 0
+  br i1 %sq_nz, label %do_quad, label %rd_dir_64
+
+do_quad:
+  %bw_sub_q = sub i32 %bw_l, 1
+  %bh_sub_q = sub i32 %bh_l, 1
+  %r_next_q = add i32 %mi_row, %hh_mi
+  %c_next_q = add i32 %mi_col, %hw_mi
+  call void @avm_v15_decode_bt_partition_inter(ptr %ictx, ptr %pdir_cdf, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bw_sub_q, i32 %bh_sub_q, i32 %is_inter_bt)
+  call void @avm_v15_decode_bt_partition_inter(ptr %ictx, ptr %pdir_cdf, ptr %m, i32 %mi_row, i32 %c_next_q, i32 %bw_sub_q, i32 %bh_sub_q, i32 %is_inter_bt)
+  call void @avm_v15_decode_bt_partition_inter(ptr %ictx, ptr %pdir_cdf, ptr %m, i32 %r_next_q, i32 %mi_col, i32 %bw_sub_q, i32 %bh_sub_q, i32 %is_inter_bt)
+  call void @avm_v15_decode_bt_partition_inter(ptr %ictx, ptr %pdir_cdf, ptr %m, i32 %r_next_q, i32 %c_next_q, i32 %bw_sub_q, i32 %bh_sub_q, i32 %is_inter_bt)
+  ret void
+
+rd_dir_64:
   %no_v = xor i1 %have_v, true
   %no_h = xor i1 %have_h, true
   %le_wh = icmp sle i32 %bw_l, %bh_l
@@ -6937,7 +6987,7 @@ chk_only_v:
   br i1 %only_v, label %do_vert, label %msac_dir
 
 msac_dir:
-  %pdg = getelementptr inbounds [25 x i8], ptr @avm_inter_bt_dir_grp, i64 0, i64 %tidx64
+  %pdg = getelementptr inbounds [49 x i8], ptr @avm_inter_bt_dir_grp, i64 0, i64 %tidx64
   %dg8 = load i8, ptr %pdg, align 1
   %dg  = zext i8 %dg8 to i32
   %dbase = shl i32 %dg, 2

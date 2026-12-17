@@ -2367,3 +2367,18 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=build/bin/ironav2_enc bash scripts/verify_conformance.sh --quick`: **6/6 PASS** (`t320_16f` `255.3 fps`, `t640_4f` `56.0 fps`, `t640_16f` `101.2 fps`, `t640_mandel_16f` `86.6 fps`, `t1080_4f` `22.8 fps`, `t1080_16f` `30.5 fps`).
   - `bash scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`).
 - **Next**: M211 — wire `sbsz=128` + `extpart` + `fsc` decoder support toward `avm-v15.0.0-bus.64x64.l1.sdp0.obu`.
+
+
+### M211 — Normative `128×128` / `256×256` Superblock Partitioning & `part_square` Decoder
+- **Date**: 2026-12-17
+- **Status**: Complete (**Decoder-Only Verified** for `128×128`/`256×256` `part_square` & `tidx` bounds fix; **Live Verified** on `6/6` internal clips & `0`-crash external gate)
+- **Files**: `ir/avm_v15_core_inter.ll`, `ir/avm_v15_core_intra.ll`, `PROGRESS.md`
+- **Summary**:
+  - **7×7 Partition Context Tables (`ir/avm_v15_core_inter.ll`)**: Expanded `@avm_inter_bt_split_grp` and `@avm_inter_bt_dir_grp` from `[25 x i8]` (`0..4` / `4..64`) to `[49 x i8]` (`0..6` / `4..256`), fixing out-of-bounds `tidx` reads when decoding `128×128` and `256×256` superblocks. Added `0..6` (`avm_v15_decode_bt_partition_inter`) and `0..4` (`avm_v15_decode_bt_partition`) block-size log2 guards.
+  - **Normative `part_square` & `>=128` Split (`ir/avm_v15_core_inter.ll`)**: Implemented `big_sb_split` in `avm_v15_decode_bt_partition_inter`: non-square `>=128` blocks force binary split (`HORZ` or `VERT`) without an MSAC bit read, and square `128×128`/`256×256` blocks decode `part_square` (`%AvmCoreCtx` field `1`, `do_sq_split_cdf`) to select 4-way quad split (`do_quad`) or binary split (`rd_dir_64`), matching `dav2d/src/decode.c:4156-4170`. Preserved 100% zero-libc WASM compatibility.
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 422 KB, `libgstironav2.dylib` 888 KB).
+  - `BENCH_BIN=build/bin/ironav2_enc bash scripts/verify_conformance.sh --quick`: **6/6 PASS** (`t320_16f`, `t640_4f`, `t640_16f`, `t640_mandel_16f`, `t1080_4f`, `t1080_16f` — all identical MD5s vs `dav2d --strict 1`).
+  - `bash scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
+- **Next**: M212 — wire `extpart` / `uneven_4way` (`H3/V3/H4A/H4B/V4A/V4B`) and `fsc` decoder support toward `avm-v15.0.0-bus.64x64.l1.sdp0.obu`.

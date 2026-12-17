@@ -5009,7 +5009,15 @@ entry:
   %upd = load i32, ptr %f39, align 4
   %oob_r = icmp sge i32 %mi_row, %mir
   %oob_c = icmp sge i32 %mi_col, %mic
-  %oob = or i1 %oob_r, %oob_c
+  %oob_bw0 = icmp slt i32 %bw_l, 0
+  %oob_bw1 = icmp sgt i32 %bw_l, 4
+  %oob_bh0 = icmp slt i32 %bh_l, 0
+  %oob_bh1 = icmp sgt i32 %bh_l, 4
+  %oob0 = or i1 %oob_r, %oob_c
+  %oob1 = or i1 %oob_bw0, %oob_bw1
+  %oob2 = or i1 %oob_bh0, %oob_bh1
+  %oob3 = or i1 %oob0, %oob1
+  %oob = or i1 %oob3, %oob2
   br i1 %oob, label %exit, label %chk_4x4
 
 exit:

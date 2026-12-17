@@ -2729,7 +2729,25 @@ entry:
   %cols = sub i32 %ec, %mi_col
   %ok_r = icmp sgt i32 %rows, 0
   %ok_c = icmp sgt i32 %cols, 0
-  %ok = and i1 %ok_r, %ok_c
+  %mig_ok = icmp ne ptr %mig, null
+  %r_nn = icmp sge i32 %mi_row, 0
+  %c_nn = icmp sge i32 %mi_col, 0
+  %mr_pos = icmp sgt i32 %mir, 0
+  %mc_pos = icmp sgt i32 %mic, 0
+  %r_lt = icmp slt i32 %mi_row, %mir
+  %c_lt = icmp slt i32 %mi_col, %mic
+  %bw_pos = icmp sgt i32 %bw_mi, 0
+  %bh_pos = icmp sgt i32 %bh_mi, 0
+  %ok0 = and i1 %ok_r, %ok_c
+  %ok1 = and i1 %mig_ok, %r_nn
+  %ok2 = and i1 %c_nn, %mr_pos
+  %ok3 = and i1 %mc_pos, %r_lt
+  %ok4 = and i1 %c_lt, %bw_pos
+  %ok5 = and i1 %ok0, %ok1
+  %ok6 = and i1 %ok2, %ok3
+  %ok7 = and i1 %ok4, %bh_pos
+  %ok8 = and i1 %ok5, %ok6
+  %ok = and i1 %ok8, %ok7
   br i1 %ok, label %prep, label %exit
 prep:
   %tot = mul i32 %fmir, %mic
@@ -2861,7 +2879,25 @@ entry:
   %cols = sub i32 %ec, %mi_col
   %ok_r = icmp sgt i32 %rows, 0
   %ok_c = icmp sgt i32 %cols, 0
-  %ok = and i1 %ok_r, %ok_c
+  %mig_ok = icmp ne ptr %mig, null
+  %r_nn = icmp sge i32 %mi_row, 0
+  %c_nn = icmp sge i32 %mi_col, 0
+  %mr_pos = icmp sgt i32 %mir, 0
+  %mc_pos = icmp sgt i32 %mic, 0
+  %r_lt = icmp slt i32 %mi_row, %mir
+  %c_lt = icmp slt i32 %mi_col, %mic
+  %bw_pos = icmp sgt i32 %bw_mi, 0
+  %bh_pos = icmp sgt i32 %bh_mi, 0
+  %ok0 = and i1 %ok_r, %ok_c
+  %ok1 = and i1 %mig_ok, %r_nn
+  %ok2 = and i1 %c_nn, %mr_pos
+  %ok3 = and i1 %mc_pos, %r_lt
+  %ok4 = and i1 %c_lt, %bw_pos
+  %ok5 = and i1 %ok0, %ok1
+  %ok6 = and i1 %ok2, %ok3
+  %ok7 = and i1 %ok4, %bh_pos
+  %ok8 = and i1 %ok5, %ok6
+  %ok = and i1 %ok8, %ok7
   br i1 %ok, label %prep, label %exit
 prep:
   %bw_s16 = shl i32 %bw_mi, 16
@@ -7241,6 +7277,9 @@ obu_chk:
 do_seq:
   call void @av2_br_init(ptr %br, ptr %pay, i64 %ps)
   %_sr = call i32 @avm_v15_parse_seq_hdr_exact(ptr %br, ptr %p_seq)
+  %sr_ok = icmp eq i32 %_sr, 0
+  br i1 %sr_ok, label %seq_ok, label %err_no_seq
+seq_ok:
   store i32 1, ptr %p_sv, align 4
   br label %obu_loop
 
@@ -7461,6 +7500,31 @@ setup_frame:
 
   store i32 %fw, ptr %w_out, align 4
   store i32 %fh_v, ptr %h_out, align 4
+
+  %p_slay = getelementptr inbounds i32, ptr %p_seq, i64 4
+  %p_sbd  = getelementptr inbounds i32, ptr %p_seq, i64 6
+  %slay   = load i32, ptr %p_slay, align 4
+  %sbd    = load i32, ptr %p_sbd, align 4
+  %u_lay  = icmp eq i32 %slay, 0
+  %u_bd   = icmp eq i32 %sbd, 8
+  %u_w0   = icmp sgt i32 %fw, 0
+  %u_w1   = icmp sle i32 %fw, 4096
+  %u_h0   = icmp sgt i32 %fh_v, 0
+  %u_h1   = icmp sle i32 %fh_v, 4096
+  %u_st   = icmp sge i32 %y_stride, %fw
+  %fw64_u = sext i32 %fw to i64
+  %fh64_u = sext i32 %fh_v to i64
+  %area_u = mul i64 %fw64_u, %fh64_u
+  %u_ar   = icmp sle i64 %area_u, 8912896
+  %uc0 = and i1 %u_lay, %u_bd
+  %uc1 = and i1 %u_w0, %u_w1
+  %uc2 = and i1 %u_h0, %u_h1
+  %uc3 = and i1 %u_st, %u_ar
+  %uc4 = and i1 %uc0, %uc1
+  %uc5 = and i1 %uc2, %uc3
+  %uc_ok = and i1 %uc4, %uc5
+  br i1 %uc_ok, label %dims_ok, label %err_unsup
+dims_ok:
 
   ; Unpack fh[11]: rff(0..7) | prf(8..10) | cfc(11) | mvp(12..14) | sig_prf(15) | ifilt(16..18) | oh(20..31)
   %rff = and i32 %packed, 255
@@ -8400,6 +8464,8 @@ ret_ok:
 err_no_frame:
   ret i32 -1
 err_no_seq:
+  ret i32 -2
+err_unsup:
   ret i32 -2
 err_fh:
   ret i32 -3

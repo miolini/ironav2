@@ -1495,17 +1495,34 @@ define void @avm_v15_intra_pred_8bit(ptr %dst, i32 %stride, ptr %above, ptr %lef
                                      i32 %top_left, i32 %n, i32 %mode_packed,
                                      i32 %have_top, i32 %have_left) {
 entry:
+  %n_pos = icmp sgt i32 %n, 0
+  %n_le64 = icmp sle i32 %n, 64
+  %n_ok = and i1 %n_pos, %n_le64
+  br i1 %n_ok, label %mode_chk, label %bad_n
+bad_n:
+  ret void
+mode_chk:
   %mode = and i32 %mode_packed, 255
   %d_raw0 = lshr i32 %mode_packed, 8
   %d_raw = and i32 %d_raw0, 255
-  %has_d = icmp ne i32 %d_raw, 0
-  %d_sub = sub i32 %d_raw, 4
+  %d_ok = icmp ule i32 %d_raw, 7
+  %d_cl = select i1 %d_ok, i32 %d_raw, i32 0
+  %has_d = icmp ne i32 %d_cl, 0
+  %d_sub = sub i32 %d_cl, 4
   %ang_delta = select i1 %has_d, i32 %d_sub, i32 0
   %ad3 = mul i32 %ang_delta, 3
   %idif_bit = lshr i32 %mode_packed, 16
   %use_idif = icmp ne i32 %idif_bit, 0
-  switch i32 %mode, label %do_dir [
+  switch i32 %mode, label %do_dc [
     i32 0,  label %do_dc
+    i32 1,  label %do_dir
+    i32 2,  label %do_dir
+    i32 3,  label %do_dir
+    i32 4,  label %do_dir
+    i32 5,  label %do_dir
+    i32 6,  label %do_dir
+    i32 7,  label %do_dir
+    i32 8,  label %do_dir
     i32 9,  label %do_smooth
     i32 10, label %do_smooth_v
     i32 11, label %do_smooth_h

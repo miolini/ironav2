@@ -2335,3 +2335,18 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `IRONAV2_GPU_ME=1 BENCH_BIN=build/bin/ironav2_enc bash scripts/verify_conformance.sh --quick`: **6/6 PASS** (`t320_16f` `217.0 fps`, `t640_4f` `36.0 fps` `20,831 B`, `t640_16f` `61.3 fps` `62,410 B`, `t640_mandel_16f` `60.3 fps` `65,200 B`, `t1080_4f` `14.3 fps` `126,210 B`, `t1080_16f` `19.3 fps` `396,893 B`).
   - `IRONAV2_GPU_ME=1 IRONAV2_GPU_STATS=1` on `t640_16f`: `Enc=90.3 fps | Dec=746.7 fps | BitExactDiff=0`, `[GPU] metal_me_dispatches=13`.
 - **Next**: M209 (Proposal 1b) — triage and implement remaining normative AV2 Tier 2/3 tools to drive `scripts/verify_conformance.sh --external` toward `48/48`.
+
+
+### M209 — Zero-Crash Decoder Hardening & External Vector Header Validation (Proposal 1b)
+- **Date**: 2026-12-17
+- **Status**: Complete (**Live Verified** across CLI, GStreamer, WASM, and `dav2d --strict 1`; **0 crashes** across all 48 external vectors)
+- **Files**: `ir/avm_v15_core_inter.ll`, `ir/avm_v15_recon_txfm.ll`, `ir/ironav2_dec_cli.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Bounds & Sequence Header Hardening (`ir/avm_v15_core_inter.ll`, `ir/ironav2_dec_cli.ll`)**: Guarded `avm_mi_fill_rect` against null `mig`, negative/out-of-range coordinates, and non-positive block sizes; checked `avm_v15_parse_seq_hdr_exact` return status and rejected unsupported chroma layouts (`layout != 0` such as 4:2:2/4:4:4), unsupported bit depths (`bd != 8`), and out-of-bounds dimensions (`w/h > 4096` or `w * h > 8912896` or `y_stride < w`) cleanly with `rc = -2` / exit `1` while keeping `ir/avm_v15_core_inter.ll` 100% zero-libc for WASM.
+  - **Intra Mode & Angle Guard (`ir/avm_v15_recon_txfm.ll`)**: Validated `n` in `1..64`, clamped `ang_delta` index `d_raw <= 7`, and routed unknown intra mode IDs safely to `do_dc` while keeping `ir/avm_v15_recon_txfm.ll` 100% zero-libc.
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 422 KB, `libgstironav2.dylib` 888 KB).
+  - `BENCH_BIN=build/bin/ironav2_enc bash scripts/verify_conformance.sh --quick`: **6/6 PASS** (`t320_16f`, `t640_4f`, `t640_16f`, `t640_mandel_16f`, `t1080_4f`, `t1080_16f` — all 100% triple bit-exact vs `dav2d --strict 1`).
+  - `bash scripts/verify_conformance.sh --external`: **0 crashes (`dec_rc >= 128`: 0/48)** — eliminated all 3 previous `SIGSEGV`s (`layers-t1m2-kf4`, `layers-t1m2-sef`, `444.fg`); remaining breakdown: `6` clean `dec_rc=1` unsupported layout/header rejections, `13` `md5_mismatch`, `29` `sz_mismatch`.
+- **Next**: M210 — implement Tier 2/3 intra decoder tools triggered by `avm-v15.0.0-bus.64x64.l1.sdp0.obu`.

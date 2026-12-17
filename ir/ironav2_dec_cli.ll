@@ -160,9 +160,25 @@ obu_dispatch:
 on_seq:
   %seq_pay = getelementptr inbounds i8, ptr %p_cur, i64 %hdr_b
   call void @av2_br_init(ptr %br, ptr %seq_pay, i64 %pl)
-  %_sr = call i32 @avm_v15_parse_seq_hdr_exact(ptr %br, ptr %seq_tmp)
-  %p_mw = getelementptr inbounds [64 x i32], ptr %seq_tmp, i64 0, i64 7
-  %mw_v = load i32, ptr %p_mw, align 4
+  %sr = call i32 @avm_v15_parse_seq_hdr_exact(ptr %br, ptr %seq_tmp)
+  %sr_ok = icmp eq i32 %sr, 0
+  %p_slay = getelementptr inbounds [64 x i32], ptr %seq_tmp, i64 0, i64 4
+  %p_sbd  = getelementptr inbounds [64 x i32], ptr %seq_tmp, i64 0, i64 6
+  %p_mw   = getelementptr inbounds [64 x i32], ptr %seq_tmp, i64 0, i64 7
+  %slay   = load i32, ptr %p_slay, align 4
+  %sbd    = load i32, ptr %p_sbd, align 4
+  %mw_v   = load i32, ptr %p_mw, align 4
+  %s_lay  = icmp eq i32 %slay, 0
+  %s_bd   = icmp eq i32 %sbd, 8
+  %s_mw0  = icmp sgt i32 %mw_v, 0
+  %s_mw1  = icmp sle i32 %mw_v, 4096
+  %s_ok0  = and i1 %sr_ok, %s_lay
+  %s_ok1  = and i1 %s_bd, %s_mw0
+  %s_ok2  = and i1 %s_ok0, %s_ok1
+  %s_ok   = and i1 %s_ok2, %s_mw1
+  br i1 %s_ok, label %on_seq_ok, label %cleanup_err
+
+on_seq_ok:
   %no_pend = icmp slt i64 %tu_start, 0
   %ts_seq = select i1 %no_pend, i64 %pos, i64 %tu_start
   br label %obu_next
@@ -214,9 +230,9 @@ on_other:
   br label %obu_next
 
 obu_next:
-  %pos_n = phi i64 [ %end_pos, %on_seq ], [ %end_pos, %obu_next_reset ], [ %end_pos, %on_other ]
-  %tu_start_n = phi i64 [ %ts_seq, %on_seq ], [ -1, %obu_next_reset ], [ %tu_start, %on_other ]
-  %cur_w_n = phi i32 [ %mw_v, %on_seq ], [ %cur_w, %obu_next_reset ], [ %cur_w, %on_other ]
+  %pos_n = phi i64 [ %end_pos, %on_seq_ok ], [ %end_pos, %obu_next_reset ], [ %end_pos, %on_other ]
+  %tu_start_n = phi i64 [ %ts_seq, %on_seq_ok ], [ -1, %obu_next_reset ], [ %tu_start, %on_other ]
+  %cur_w_n = phi i32 [ %mw_v, %on_seq_ok ], [ %cur_w, %obu_next_reset ], [ %cur_w, %on_other ]
   br label %obu_loop
 
 dec_fail:

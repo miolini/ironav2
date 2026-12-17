@@ -1030,7 +1030,7 @@ enc_done:
 
   ; 2. DECODE PASS (timed)
   %ictx = call ptr @malloc(i64 262144)
-  %core = call ptr @malloc(i64 36864)
+  %core = call ptr @malloc(i64 40960)
   %wp7  = add i32 %w, 7
   %mic0 = lshr i32 %wp7, 3
   %mic  = shl i32 %mic0, 1

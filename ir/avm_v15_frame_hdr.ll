@@ -653,6 +653,7 @@ r_idtx_i:
   %_idtxi = call i32 @av2_br_read_bit(ptr %br)
   br label %r_tx_rest
 r_tx_rest:
+  %idtx_i = phi i32 [ 1, %r_tx_grp ], [ %_idtxi, %r_idtx_i ]
   %_ist2 = call i64 @av2_br_read_bits(ptr %br, i32 2) ; enable_ist, enable_inter_ist
   %_cdct = call i32 @av2_br_read_bit(ptr %br)         ; enable_chroma_dctonly
   br i1 %nred, label %r_iddt, label %r_tx_tail
@@ -862,7 +863,16 @@ r_fg_ext:
   store i32 %imv_pk, ptr %p16, align 4
   store i32 %tcq, ptr %p17, align 4
   %p18 = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 18
-  store i32 %reuse_tile, ptr %p18, align 4
+  %idtx_sh = shl i32 %idtx_i, 8
+  %fsc_sh  = shl i32 %fsc, 9
+  %ist_32  = trunc i64 %_ist2 to i32
+  %ist_sh  = shl i32 %ist_32, 10
+  %cctx_sh = shl i32 %_cctx, 12
+  %p18_0   = or i32 %reuse_tile, %idtx_sh
+  %p18_1   = or i32 %p18_0, %fsc_sh
+  %p18_2   = or i32 %p18_1, %ist_sh
+  %p18_pk  = or i32 %p18_2, %cctx_sh
+  store i32 %p18_pk, ptr %p18, align 4
   store i32 %sepuv, ptr %p19, align 4
   store i32 %aceqdc, ptr %p20, align 4
   store i32 %ydcdq, ptr %p21, align 4
@@ -1159,7 +1169,8 @@ ibc_done:
 
   ; 4. tile_info (skip if seq_tile_info_present_flag && !allow_tile_info_change)
   %p_rti = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 18
-  %rti_v = load i32, ptr %p_rti, align 4
+  %rti_pk = load i32, ptr %p_rti, align 4
+  %rti_v  = and i32 %rti_pk, 1
   %skip_ti = icmp ne i32 %rti_v, 0
   br i1 %skip_ti, label %t_done, label %t_read_unif
 t_read_unif:

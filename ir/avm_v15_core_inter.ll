@@ -23,7 +23,8 @@
   i32, i32, i32, i32, [12 x i16],
   i32, [18 x i16], [6 x i16], [12 x i16], [72 x i16], [1024 x i8], [64 x i8], i32,
   i32, [18 x i16], [33 x i16], i32, [6 x i16], i32, i32,
-  i32, [108 x i16], [308 x i16], [24 x i16]
+  i32, [108 x i16], [308 x i16], [24 x i16],
+  i32, [144 x i16], [24 x i16], [18 x i16], [1024 x i8], [64 x i8], i32
 }
 
 ; %AvmInterCtx layout (~10 KB, caller-allocated or static in WASM):
@@ -255,6 +256,7 @@ declare void @avm_v15_reset_tile_q(ptr)
 declare void @avm_v15_decode_delta_q(ptr, ptr, i32, i32, i32)
 declare void @avm_v15_set_cfl(ptr, i32)
 declare void @avm_v15_set_red_txtp(ptr, i32)
+declare void @avm_v15_set_intra_tools_ext(ptr, i32)
 declare void @avm_v15_set_tx_mode(ptr, i32)
 declare i32  @avm_v15_read_tx_part(ptr, ptr, i32, i32, i32)
 declare void @avm_v15_set_uv_dq(ptr, i32)
@@ -7241,7 +7243,12 @@ do_leaf:
   %is_wide = icmp sgt i32 %bw_l, %bh_l
   %is_tall = icmp slt i32 %bw_l, %bh_l
   %rc0 = select i1 %is_wide, i32 1, i32 0
-  %rc  = select i1 %is_tall, i32 2, i32 %rc0
+  %rc1 = select i1 %is_tall, i32 2, i32 %rc0
+  %d_wb = sub i32 %bw_l, %bh_l
+  %is_w4 = icmp eq i32 %d_wb, 2
+  %is_t4 = icmp eq i32 %d_wb, -2
+  %rc2 = select i1 %is_w4, i32 3, i32 %rc1
+  %rc  = select i1 %is_t4, i32 4, i32 %rc2
   %bsl_max = select i1 %is_tall, i32 %bh_l, i32 %bw_l
   %rc_sh = shl i32 %rc, 8
   %bsl_pk = or i32 %bsl_max, %rc_sh
@@ -7276,6 +7283,8 @@ entry:
   call void @llvm.memset.p0.i64(ptr align 1 %pa_e, i8 0, i64 3072, i1 false)
   %pa_cfl = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 61
   call void @llvm.memset.p0.i64(ptr align 1 %pa_cfl, i8 0, i64 1024, i1 false)
+  %pa_fm = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 79
+  call void @llvm.memset.p0.i64(ptr align 1 %pa_fm, i8 0, i64 1024, i1 false)
 
   %f35 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 35
   %f36 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 36
@@ -7950,6 +7959,19 @@ dims_ok:
   %uv_dq_s0 = shl i32 %s23_uv_v, 16
   %seq_uvdq = ashr i32 %uv_dq_s0, 24
   call void @avm_v15_set_uv_dq(ptr %core, i32 %seq_uvdq)
+  %p_s18_ite = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 35, i64 18
+  %s18_ite = load i32, ptr %p_s18_ite, align 4
+  %ite_idtx0 = lshr i32 %s18_ite, 8
+  %ite_idtx  = and i32 %ite_idtx0, 1
+  %ite_fsc0  = lshr i32 %s18_ite, 9
+  %ite_fsc1  = and i32 %ite_fsc0, 1
+  %ite_fsc   = shl i32 %ite_fsc1, 2
+  %ite_mrl0  = lshr i32 %s16_cfl_v, 21
+  %ite_mrl1  = and i32 %ite_mrl0, 1
+  %ite_mrl   = shl i32 %ite_mrl1, 1
+  %ite_pk0   = or i32 %ite_idtx, %ite_mrl
+  %ite_pk    = or i32 %ite_pk0, %ite_fsc
+  call void @avm_v15_set_intra_tools_ext(ptr %core, i32 %ite_pk)
   call void @avm_inter_reset_cdfs(ptr %ictx)
   %p_cpd = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 50, i64 0
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_cpd, ptr align 2 @avm_cdf_part_dir, i64 528, i1 false)
@@ -8247,6 +8269,19 @@ seq_t_rst:
   call void @avm_v15_set_cfl(ptr %core, i32 %seq_cfl_f)
   call void @avm_v15_set_red_txtp(ptr %core, i32 %f30_tx_v)
   call void @avm_v15_set_uv_dq(ptr %core, i32 %seq_uvdq)
+  %p_s18_ite2 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 35, i64 18
+  %s18_ite2 = load i32, ptr %p_s18_ite2, align 4
+  %ite_idtx0_2 = lshr i32 %s18_ite2, 8
+  %ite_idtx_2  = and i32 %ite_idtx0_2, 1
+  %ite_fsc0_2  = lshr i32 %s18_ite2, 9
+  %ite_fsc1_2  = and i32 %ite_fsc0_2, 1
+  %ite_fsc_2   = shl i32 %ite_fsc1_2, 2
+  %ite_mrl0_2  = lshr i32 %s16_cfl_v, 21
+  %ite_mrl1_2  = and i32 %ite_mrl0_2, 1
+  %ite_mrl_2   = shl i32 %ite_mrl1_2, 1
+  %ite_pk0_2   = or i32 %ite_idtx_2, %ite_mrl_2
+  %ite_pk_2    = or i32 %ite_pk0_2, %ite_fsc_2
+  call void @avm_v15_set_intra_tools_ext(ptr %core, i32 %ite_pk_2)
   call void @avm_inter_reset_cdfs(ptr %ictx)
   %p_cpd2 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 50, i64 0
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_cpd2, ptr align 2 @avm_cdf_part_dir, i64 528, i1 false)

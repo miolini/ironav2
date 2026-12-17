@@ -85,7 +85,14 @@
   i32,           ; 71: tx_mode
   [108 x i16],   ; 72: tx_split_cdf [2][9][6]
   [308 x i16],   ; 73: tx_part_2d_cdf [2][14][11]
-  [24 x i16]     ; 74: tx_part_1d_cdf [2][2][6]
+  [24 x i16],    ; 74: tx_part_1d_cdf [2][2][6]
+  i32,           ; 75: intra_tools_ext (bit0=idtx_intra, bit1=mrl, bit2=fsc)
+  [144 x i16],   ; 76: fsc_cdf
+  [24 x i16],    ; 77: mrl_index_cdf
+  [18 x i16],    ; 78: multi_mrl_cdf
+  [1024 x i8],   ; 79: above_fm
+  [64 x i8],     ; 80: left_fm
+  i32            ; 81: last_fsc_mrl
 }
 
 declare i32 @pthread_create(ptr, ptr, ptr, ptr)

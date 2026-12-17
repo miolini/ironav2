@@ -100,13 +100,13 @@ err_out:
 
 init_dec:
   %ictx = call ptr @malloc(i64 262144)
-  %core = call ptr @malloc(i64 36864)
+  %core = call ptr @malloc(i64 40960)
   %mig  = call ptr @malloc(i64 8912896)
   %dtmv = call ptr @malloc(i64 4718592)
   %dpb  = call ptr @malloc(i64 187170816)
   %tmp  = call ptr @malloc(i64 13369344)
   call void @llvm.memset.p0.i64(ptr align 8 %ictx, i8 0, i64 262144, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 8 %core, i8 0, i64 36864, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 8 %core, i8 0, i64 40960, i1 false)
   call void @llvm.memset.p0.i64(ptr align 8 %mig,  i8 0, i64 8912896, i1 false)
   call void @llvm.memset.p0.i64(ptr align 8 %dtmv, i8 0, i64 4718592, i1 false)
   call void @llvm.memset.p0.i64(ptr align 1 %tmp,  i8 0, i64 13369344, i1 false)

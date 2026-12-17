@@ -2398,3 +2398,19 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=build/bin/ironav2_enc bash scripts/verify_conformance.sh --quick`: **6/6 PASS** (`t320_16f` `247.2 fps`, `t640_4f` `35.4 fps`, `t640_16f` `84.1 fps`, `t640_mandel_16f` `67.7 fps`, `t1080_4f` `15.0 fps`, `t1080_16f` `19.6 fps`).
   - `bash scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
 - **Next**: M213 — wire `fsc` + `mrl` + `cctx` + `dip` decoder support toward `avm-v15.0.0-bus.64x64.l1.sdp0.obu`.
+
+
+### M213 — Normative `FSC` & `MRL` Syntax Decoding, `seq` Tool Flags & `1:4` Aspect Packing
+- **Date**: 2026-12-17
+- **Status**: Complete (**Decoder-Only Verified** for `FSC`/`MRL` syntax & `1:4` aspect packing; **Live Verified** on `6/6` internal clips & `0`-crash external gate)
+- **Files**: `ir/avm_v15_cdf_core.ll`, `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`, `ir/avm_v15_enc.ll`, `ir/avm_v15_enc_inter.ll`, `ir/bench_avm_v15_codec.ll`, `ir/ironav2_dec_cli.ll`, `ir/test_avm_v15_enc.ll`, `ir/test_avm_v15_gop.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Sequence Header Tool Flags (`ir/avm_v15_frame_hdr.ll`)**: Packed `idtx_intra`, `fsc`, `ist`/`inter_ist`, and `cctx` into `seq[18]` (bits `8..12`) while masking `reuse_tile` (`& 1`) in `avm_v15_parse_frame_hdr_ex`.
+  - **Exact `FSC` / `MRL` CDFs & Synchronized `%AvmCoreCtx` (`ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`, `ir/avm_v15_enc*.ll`)**: Extracted `@avm_cdf_fsc` (`144 x i16`), `@avm_cdf_mrl_index` (`24 x i16`), and `@avm_cdf_multi_mrl` (`18 x i16`) from `dav2d/src/cdf.c`, extended `%AvmCoreCtx` with fields `75..81` across all 4 modules, bumped `36864`-byte `%core` allocations to `40960`, and wired `avm_v15_set_intra_tools_ext` + CDF/neighbor resets.
+  - **`1:4` Aspect Packing & `FSC`/`MRL` Syntax Decoding (`ir/avm_v15_core_inter.ll`, `ir/avm_v15_core_intra.ll`)**: Added `rc=3` (`4:1`) and `rc=4` (`1:4`) aspect packing in `do_leaf` and unpacking in `avm_v15_read_intra_modes`, and implemented normative `fsc`, `mrl_index`, and `multi_mrl` MSAC decoding + `above_fm`/`left_fm` context updates (zero-libc WASM-safe).
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 427 KB, `libgstironav2.dylib` 888 KB).
+  - `BENCH_BIN=build/bin/ironav2_enc bash scripts/verify_conformance.sh --quick`: **6/6 PASS** (`t320_16f`, `t640_4f`, `t640_16f`, `t640_mandel_16f`, `t1080_4f`, `t1080_16f`).
+  - `bash scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
+- **Next**: M214 — implement `1:4` block reconstruction, `cctx`, `dip`, and `stx`/`ist` toward `avm-v15.0.0-bus.64x64.l1.sdp0.obu`.

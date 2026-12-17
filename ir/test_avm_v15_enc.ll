@@ -46,7 +46,7 @@ entry:
   %dec_u = call ptr @malloc(i64 %uv_sz)
   %dec_v = call ptr @malloc(i64 %uv_sz)
   %obu   = call ptr @malloc(i64 262144)
-  %ctx   = call ptr @malloc(i64 36864)
+  %ctx   = call ptr @malloc(i64 40960)
   %dw_p  = alloca i32, align 4
   %dh_p  = alloca i32, align 4
 

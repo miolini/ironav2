@@ -2334,9 +2334,12 @@ read_fsc_mrl:
   br i1 %do_fsc, label %dec_fsc, label %after_fsc
 
 dec_fsc:
-  %fsc_av  = and i32 %nb0_fm, 1
-  %fsc_lv  = and i32 %nb1_fm, 1
-  %fsc_ctx = add i32 %fsc_av, %fsc_lv
+  %fsc_av   = and i32 %nb0_fm, 1
+  %fsc_lv   = and i32 %nb1_fm, 1
+  %fsc_ctx0 = add i32 %fsc_av, %fsc_lv
+  %fsc_ir_i = and i32 %ite, 65536
+  %fsc_ir_b = icmp ne i32 %fsc_ir_i, 0
+  %fsc_ctx  = select i1 %fsc_ir_b, i32 3, i32 %fsc_ctx0
   %fsc_b4  = shl i32 %bw_sh, 2
   %fsc_bi  = add i32 %fsc_b4, %bh_sh
   %fsc_bi6 = zext i32 %fsc_bi to i64

@@ -5513,6 +5513,41 @@ wdone:
   ret void
 }
 
+define internal void @avm_v15_clear_fm_rect(ptr %core, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi) {
+entry:
+  br label %a_lp
+a_lp:
+  %ai = phi i32 [ 0, %entry ], [ %ai_n, %a_step ]
+  %a_done = icmp sge i32 %ai, %bw_mi
+  br i1 %a_done, label %l_lp, label %a_body
+a_body:
+  %ac = add i32 %mi_col, %ai
+  %ac_ok = icmp slt i32 %ac, 1024
+  br i1 %ac_ok, label %a_st, label %a_step
+a_st:
+  %ac64 = zext i32 %ac to i64
+  %pa = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 79, i64 %ac64
+  store i8 0, ptr %pa, align 1
+  br label %a_step
+a_step:
+  %ai_n = add i32 %ai, 1
+  br label %a_lp
+l_lp:
+  %li = phi i32 [ 0, %a_lp ], [ %li_n, %l_body ]
+  %l_done = icmp sge i32 %li, %bh_mi
+  br i1 %l_done, label %exit, label %l_body
+l_body:
+  %lr0 = add i32 %mi_row, %li
+  %lr  = and i32 %lr0, 63
+  %lr64 = zext i32 %lr to i64
+  %pl = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 80, i64 %lr64
+  store i8 0, ptr %pl, align 1
+  %li_n = add i32 %li, 1
+  br label %l_lp
+exit:
+  ret void
+}
+
 define internal void @avm_v15_set_motion_ctx_119(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi, i8 %val) {
 entry:
   br label %a_lp
@@ -5937,7 +5972,12 @@ rd_ii_sym:
 do_intra:
   ; Always use full sync avm_v15_decode_block_intra (supports CfL uv_mode=13, ADST/FlipADST, rect!)
   call void @avm_mt_try_flush(ptr %ictx)
+  %p_ite_ii = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 75
+  %ite_orig_ii = load i32, ptr %p_ite_ii, align 4
+  %ite_inter_ii = or i32 %ite_orig_ii, 65536
+  store i32 %ite_inter_ii, ptr %p_ite_ii, align 4
   call void @avm_v15_decode_block_intra(ptr %core, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bsl)
+  store i32 %ite_orig_ii, ptr %p_ite_ii, align 4
   call void @avm_v15_set_motion_ctx_119(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi, i8 0)
   call void @avm_v15_mark_coded_rect(ptr %core, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi, i32 0)
   ; flags = mode=3(<<6) | ref=15(<<2) = 252 | tx_fl_bits
@@ -8102,6 +8142,7 @@ idct_v_full:
 
 write_out:
   call void @avm_v15_mark_coded_rect(ptr %core, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi, i32 1)
+  call void @avm_v15_clear_fm_rect(ptr %core, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi)
   br i1 %sy_inb, label %wo_uv, label %wo_y_slow
 wo_y_slow:
   call void @avm_inter_copy_clipped(ptr %cy, i32 %ys, ptr %blk_y, i32 %bw_s, i32 %bw_s, i32 %bh_s, i32 %bx, i32 %by, i32 %fw, i32 %fh)

@@ -3048,3 +3048,22 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, 0 crashes.
   - `avm.bus.64x64.l3.kf-refresh-slot0.obu`: frame 0 `0/6144` diffs, frame 1 `4786/6144` diffs (`y_diffs=3502/4096`), frame 2 `5339/6144` diffs; frame 1 MSAC aligned bit-for-bit through `TXB #1..#24` (`54768`).
 - **Next**: M250 — bisect frame 1 of `kf-refresh-slot0.obu` past `TXB #24` (`rng=54768`), implement `MM_WARP_DELTA` affine recon and `PC_WIENER` LR filter, and expand `--external` (`3/48` -> `48/48`).
+
+
+### M250 — Normative `fsc` Context 3 in Inter Frames (`!intra_region`) & `above_fm`/`left_fm` Clearing on Inter Blocks
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS; **Decoder-Only Verified** `avm.bus.64x64.l3.kf-refresh-slot0.obu` frame 0 `0/6144` diffs and frame 1 MSAC `rng`/`dif` aligned bit-for-bit past `TXB #24` through `TXB #25..#29+` (`48512 -> 47480 -> ... -> 42752`) vs `dav2d --strict 1`)
+- **Files**: `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Inter-frame `!intra_region` `fsc` Context (`ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`)**:
+    - Per `dav2d/src/decode.c:2284-2289`, when decoding an intra block in an inter/switch frame outside an intra region (`IS_INTER_OR_SWITCH && !t->intra_region`), the `fsc` CDF context is forced to `3` instead of `nb[0]->fsc + nb[1]->fsc` (`0..2`).
+    - Signaled this state via bit 16 (`65536`) of `core->75` (`intra_tools_ext`) around the `@avm_v15_decode_block_intra` call in `do_intra:` (`ir/avm_v15_core_inter.ll`) without altering `%AvmCoreCtx` layout, and selected `fsc_ctx = 3` in `dec_fsc:` (`ir/avm_v15_core_intra.ll`).
+  - **Inter-block `above_fm`/`left_fm` Clearing (`ir/avm_v15_core_inter.ll`)**:
+    - Added `@avm_v15_clear_fm_rect` and called it from `write_out:` of `@avm_v15_decode_block_inter` to clear `core->79` (`above_fm`) and `core->80` (`left_fm`) to `0` for inter blocks per `dav2d/src/decode.c:3529,3535-3537`.
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 560 KB, `libgstironav2.dylib` 1.0 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, 0 crashes.
+  - `avm.bus.64x64.l3.kf-refresh-slot0.obu`: frame 0 `0/6144` diffs, frame 1 `4636/6144` diffs (`y=3439/4096`, down from `4786/6144`), frame 2 `5533/6144` diffs; `lldb` MSAC trace confirmed all 80 traced events from `rng=52448` through `TXB #24+` (`rng=42752`) match `dav2d --strict 1` bit-for-bit.
+- **Next**: M251 — continue tracing `kf-refresh-slot0.obu` frame 1/2 past `TXB #29` (`rng=42752`) to reach `0/6144` diffs (`3/48`), implement `MM_WARP_DELTA` affine recon and `PC_WIENER` LR filter, and expand `--external` toward `48/48`.

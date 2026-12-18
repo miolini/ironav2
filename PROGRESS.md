@@ -3343,3 +3343,22 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
 - **Next**: M266 — bisect remaining `kf-refresh-slot0.obu` F1 diffs (`deblock` / `CDEF` / `Wiener LR` / `y=24..56`) and `opfl0-refinemv0.obu` F1.
+
+
+### M266 — Normative Same-Ref Compound Spatial Pairing & `BACP` (`imp_msk_bld`)
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** `kf-refresh-slot0.obu` F1 pre-deblock `Y_diff` dropped `2235 -> 1286/4096` with the entire top `64x16` and `56x16` rows `y=0..31, x=0..55` now `0/64` bit-exact vs `dav2d`, final F1 `Y_diff` `2826 -> 2098/4096`, `U_diff` `300 -> 103/1024`, `V_diff` `460 -> 259/1024`)
+- **Files**: `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **`enable_imp_msk_bld` (`ir/avm_v15_frame_hdr.ll`)**:
+    - Persisted `seq_hdr->imp_msk_bld` in bit 31 of `%AvmV15SeqExact` field 18.
+  - **Same-Ref Compound Pairing (`ir/avm_v15_core_inter.ll`)**:
+    - Fixed `@avm_scan_comp_mv_pos` (`is_sngl_nb:` / `sngl_match:`) so `n_refs <= 1` sets `ref1 = 0` and `other_ref = 0`, allowing `(0)` single-ref neighbors to pair into `(0,0)` compound candidates.
+    - Fixed `@avm_setup_comp_ref_mv_list_cwp` `gm1` ref (`n_refs <= 1 ? 0 : 1`), left-top `(0,-1)` gate (`bh_mi > 1`), and non-adjacent left offset (`3 - (mi_col & (bw_mi == 1))`).
+  - **Normative `BACP` (`imp_msk_bld`, `ir/avm_v15_core_inter.ll`)**:
+    - Implemented `@avm_bacp_get_mask` (`dav2d/src/bacp.c:32-46`, `dav2d/src/recon_tmpl.c:2056-2081`) and wired boundary-aware compound prediction into `small_comp_wtd:` for Y (`sp_sh=3`) and 4:2:0 UV (`sp_sh=4`) when `imp_msk_bld && wt == 8 && !cp_is_gm && mm_f != 2`.
+- **Verification**:
+  - `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst` (single-threaded): **100% PASS** (`ironav2.wasm` 659 KB, `libgstironav2.dylib` 1.1 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
+- **Next**: M267 — bisect remaining `kf-refresh-slot0.obu` F1 pre-deblock blocks (`(56,16)`, `(56,24)`, `(8..40,32..40)`, `(0..56,48..56)`) (`MM_WARP_CAUSAL` / `MM_WARP_EXTEND` / `warp[1..3]` bank / `OBMC` / `CWP`).

@@ -693,6 +693,7 @@ r_tx_grp:
   %seq_trmv_v  = phi i32 [ 0, %r_bawp_r ], [ %trmv_v, %r_imv_chk ], [ %trmv_v, %r_imv ], [ %trmv_v, %r_imv_f ]
   %seq_tipqp_v = phi i32 [ 0, %r_bawp_r ], [ %tipqp_v, %r_imv_chk ], [ %tipqp_v, %r_imv ], [ %tipqp_v, %r_imv_f ]
   %seq_rmvb    = phi i32 [ %_rmvb_r, %r_bawp_r ], [ %_rmvb, %r_imv_chk ], [ %_rmvb, %r_imv ], [ %_rmvb, %r_imv_f ]
+  %seq_imb     = phi i32 [ 0, %r_bawp_r ], [ %_imb, %r_imv_chk ], [ %_imb, %r_imv ], [ %_imb, %r_imv_f ]
   ; Exact read_sequence_transform_quant_entropy_group_tool_flags (decodeframe.c:6297)
   %fsc = call i32 @av2_br_read_bit(ptr %br)
   %no_fsc = icmp eq i32 %fsc, 0
@@ -960,7 +961,9 @@ r_fg_ext:
   %siddt_sh = shl i32 %seq_iddt, 29
   %p18_19  = or i32 %p18_18, %siddt_sh
   %srmvb_sh = shl i32 %seq_rmvb, 30
-  %p18_pk  = or i32 %p18_19, %srmvb_sh
+  %p18_20  = or i32 %p18_19, %srmvb_sh
+  %simb_sh = shl i32 %seq_imb, 31
+  %p18_pk  = or i32 %p18_20, %simb_sh
   store i32 %p18_pk, ptr %p18, align 4
   store i32 %sepuv, ptr %p19, align 4
   store i32 %aceqdc, ptr %p20, align 4

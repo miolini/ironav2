@@ -5301,18 +5301,23 @@ is_comp_nb:
   store i32 %cnt_n, ptr %p_cnt, align 4
   ret void
 is_sngl_nb:
-  %nref0 = lshr i32 %fl, 2
-  %nref  = and i32 %nref0, 15
-  %is_r0 = icmp eq i32 %nref, 0
-  %is_r1 = icmp eq i32 %nref, 1
-  %m_ok  = or i1 %is_r0, %is_r1
+  %nref0   = lshr i32 %fl, 2
+  %nref    = and i32 %nref0, 15
+  %p_nr_cs = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 15
+  %nr_cs   = load i32, ptr %p_nr_cs, align 4
+  %sr_cs   = icmp sle i32 %nr_cs, 1
+  %cp_r1cs = select i1 %sr_cs, i32 0, i32 1
+  %is_r0   = icmp eq i32 %nref, 0
+  %is_r1   = icmp eq i32 %nref, %cp_r1cs
+  %m_ok    = or i1 %is_r0, %is_r1
   br i1 %m_ok, label %sngl_match, label %exit
 sngl_match:
   %sg_gmr = select i1 %is_r0, i32 %gm0r, i32 %gm1r
   %sg_gmc = select i1 %is_r0, i32 %gm0c, i32 %gm1c
   %sm0r   = select i1 %nc_is_gmv, i32 %sg_gmr, i32 %m0r
   %sm0c   = select i1 %nc_is_gmv, i32 %sg_gmc, i32 %m0c
-  %other_ref = xor i32 %nref, 1
+  %xor_ref   = xor i32 %nref, 1
+  %other_ref = select i1 %sr_cs, i32 0, i32 %xor_ref
   %scnt = load i32, ptr %p_scnt, align 4
   br label %find_o
 find_o:
@@ -5383,7 +5388,11 @@ entry:
   store i32 0, ptr %p_dpr, align 4
   store i32 0, ptr %p_spr, align 4
   call void @avm_cur_gmv_2d(ptr %ictx, i32 0, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi, ptr %p_gm0r, ptr %p_gm0c)
-  call void @avm_cur_gmv_2d(ptr %ictx, i32 1, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi, ptr %p_gm1r, ptr %p_gm1c)
+  %p_nr_g1 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 15
+  %nr_g1   = load i32, ptr %p_nr_g1, align 4
+  %sr_g1   = icmp sle i32 %nr_g1, 1
+  %cp_rg1  = select i1 %sr_g1, i32 0, i32 1
+  call void @avm_cur_gmv_2d(ptr %ictx, i32 %cp_rg1, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi, ptr %p_gm1r, ptr %p_gm1c)
   %gm0r = load i32, ptr %p_gm0r, align 4
   %gm0c = load i32, ptr %p_gm0c, align 4
   %gm1r = load i32, ptr %p_gm1r, align 4
@@ -5433,7 +5442,8 @@ cw_init_done:
 
   call void @avm_scan_comp_mv_pos(ptr %ictx, i32 %r_bot, i32 %cm1, i32 %gm0r, i32 %gm0c, i32 %gm1r, i32 %gm1c, ptr %s0r, ptr %s0c, ptr %s1r, ptr %s1c, ptr %p_cnt, ptr %d0r, ptr %d0c, ptr %d1r, ptr %d1c, ptr %p_dcnt, ptr %c_ref, ptr %c_r, ptr %c_c, ptr %p_scnt, ptr %p_pr, ptr %p_dpr, ptr %p_spr, ptr %scwp)
   call void @avm_scan_comp_mv_pos(ptr %ictx, i32 %rm1, i32 %r0_col, i32 %gm0r, i32 %gm0c, i32 %gm1r, i32 %gm1c, ptr %s0r, ptr %s0c, ptr %s1r, ptr %s1c, ptr %p_cnt, ptr %d0r, ptr %d0c, ptr %d1r, ptr %d1c, ptr %p_dcnt, ptr %c_ref, ptr %c_r, ptr %c_c, ptr %p_scnt, ptr %p_pr, ptr %p_dpr, ptr %p_spr, ptr %scwp)
-  br i1 %gt1, label %s_lt, label %chk_r1
+  %bh_gt1_c = icmp sgt i32 %bh_mi, 1
+  br i1 %bh_gt1_c, label %s_lt, label %chk_r1
 s_lt:
   call void @avm_scan_comp_mv_pos(ptr %ictx, i32 %mi_row, i32 %cm1, i32 %gm0r, i32 %gm0c, i32 %gm1r, i32 %gm1c, ptr %s0r, ptr %s0c, ptr %s1r, ptr %s1c, ptr %p_cnt, ptr %d0r, ptr %d0c, ptr %d1r, ptr %d1c, ptr %p_dcnt, ptr %c_ref, ptr %c_r, ptr %c_c, ptr %p_scnt, ptr %p_pr, ptr %p_dpr, ptr %p_spr, ptr %scwp)
   br label %chk_r1
@@ -5484,7 +5494,11 @@ s_tl:
   ; Compound TMVP (right after TR, before TL)
   call void @avm_add_tmvp_comp(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi, ptr %s0r, ptr %s0c, ptr %s1r, ptr %s1c, ptr %p_cnt, ptr %p_pr)
   call void @avm_scan_comp_mv_pos(ptr %ictx, i32 %rm1, i32 %r3_col, i32 %gm0r, i32 %gm0c, i32 %gm1r, i32 %gm1c, ptr %s0r, ptr %s0c, ptr %s1r, ptr %s1c, ptr %p_cnt, ptr %d0r, ptr %d0c, ptr %d1r, ptr %d1c, ptr %p_dcnt, ptr %c_ref, ptr %c_r, ptr %c_c, ptr %p_scnt, ptr %p_pr, ptr %p_dpr, ptr %p_spr, ptr %scwp)
-  %cm3 = sub i32 %mi_col, 3
+  %bw_eq1_ca = icmp eq i32 %bw_mi, 1
+  %bw_eq1_ci = zext i1 %bw_eq1_ca to i32
+  %adj_b_ca  = and i32 %mi_col, %bw_eq1_ci
+  %adj_v_ca  = sub i32 3, %adj_b_ca
+  %cm3       = sub i32 %mi_col, %adj_v_ca
   %cm3_ok = icmp sge i32 %cm3, 0
   br i1 %cm3_ok, label %chk_na_bot, label %merge_der
 chk_na_bot:
@@ -6341,6 +6355,82 @@ entry:
   %ext_sh = shl i32 %ext_i, 8
   %res = or i32 %wctx, %ext_sh
   ret i32 %res
+}
+
+define internal i1 @avm_bacp_get_mask(ptr %mask, i32 %bw, i32 %bh,
+                                      i32 %bx, i32 %by,
+                                      i32 %mv0c, i32 %mv0r, i32 %mv1c, i32 %mv1r,
+                                      i32 %sp_sh, i32 %iw, i32 %ih) {
+entry:
+  %dx0 = ashr i32 %mv0c, %sp_sh
+  %dy0 = ashr i32 %mv0r, %sp_sh
+  %dx1 = ashr i32 %mv1c, %sp_sh
+  %dy1 = ashr i32 %mv1r, %sp_sh
+  %x0  = add i32 %bx, %dx0
+  %y0  = add i32 %by, %dy0
+  %x1  = add i32 %bx, %dx1
+  %y1  = add i32 %by, %dy1
+  %x0e = add i32 %x0, %bw
+  %x1e = add i32 %x1, %bw
+  %y0e = add i32 %y0, %bh
+  %y1e = add i32 %y1, %bh
+  %c0  = icmp slt i32 %x0, 0
+  %c1  = icmp slt i32 %x1, 0
+  %c2  = icmp slt i32 %y0, 0
+  %c3  = icmp slt i32 %y1, 0
+  %c4  = icmp sge i32 %x0e, %iw
+  %c5  = icmp sge i32 %x1e, %iw
+  %c6  = icmp sge i32 %y0e, %ih
+  %c7  = icmp sge i32 %y1e, %ih
+  %c01 = or i1 %c0, %c1
+  %c23 = or i1 %c2, %c3
+  %c45 = or i1 %c4, %c5
+  %c67 = or i1 %c6, %c7
+  %ca  = or i1 %c01, %c23
+  %cb  = or i1 %c45, %c67
+  %oob = or i1 %ca, %cb
+  br i1 %oob, label %fill, label %ret_false
+fill:
+  %bw64 = zext i32 %bw to i64
+  br label %yl
+yl:
+  %y = phi i32 [ 0, %fill ], [ %yn, %ye ]
+  %y64 = zext i32 %y to i64
+  %ro  = mul i64 %y64, %bw64
+  %py0 = add i32 %y0, %y
+  %py1 = add i32 %y1, %y
+  %py0_ok = icmp ult i32 %py0, %ih
+  %py1_ok = icmp ult i32 %py1, %ih
+  br label %xl
+xl:
+  %x = phi i32 [ 0, %yl ], [ %xn, %xl ]
+  %x64 = zext i32 %x to i64
+  %px0 = add i32 %x0, %x
+  %px1 = add i32 %x1, %x
+  %px0_ok = icmp ult i32 %px0, %iw
+  %px1_ok = icmp ult i32 %px1, %iw
+  %ok0 = and i1 %px0_ok, %py0_ok
+  %ok1 = and i1 %px1_ok, %py1_ok
+  %p0  = zext i1 %ok0 to i32
+  %p1  = zext i1 %ok1 to i32
+  %df  = sub i32 %p0, %p1
+  %df1 = add i32 %df, 1
+  %w   = shl i32 %df1, 5
+  %w8  = trunc i32 %w to i8
+  %off = add i64 %ro, %x64
+  %pm  = getelementptr inbounds i8, ptr %mask, i64 %off
+  store i8 %w8, ptr %pm, align 1
+  %xn  = add nuw nsw i32 %x, 1
+  %xc  = icmp slt i32 %xn, %bw
+  br i1 %xc, label %xl, label %ye
+ye:
+  %yn = add nuw nsw i32 %y, 1
+  %yc = icmp slt i32 %yn, %bh
+  br i1 %yc, label %yl, label %ret_true
+ret_true:
+  ret i1 true
+ret_false:
+  ret i1 false
 }
 
 define internal i32 @avm_map_ddt_1d(i32 %t, i32 %tx_sh, i32 %inter_ddt) alwaysinline {
@@ -8946,7 +9036,45 @@ small_comp_seg:
   br label %small_txb_go
 
 small_comp_wtd:
+  %p_s18_bc = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 35, i64 18
+  %s18_bc   = load i32, ptr %p_s18_bc, align 4
+  %imb_on   = icmp slt i32 %s18_bc, 0
+  %wt_eq8   = icmp eq i32 %cwp_wt_f, 8
+  %not_gmbc = xor i1 %cp_is_gm, true
+  %not_wcbc = icmp ne i32 %mm_f, 2
+  %tb0      = and i1 %imb_on, %wt_eq8
+  %tb1      = and i1 %not_gmbc, %not_wcbc
+  %try_bacp = and i1 %tb0, %tb1
+  %fwp7_bc  = add i32 %fw, 7
+  %fhp7_bc  = add i32 %fh, 7
+  %iw_y_bc  = and i32 %fwp7_bc, -8
+  %ih_y_bc  = and i32 %fhp7_bc, -8
+  br i1 %try_bacp, label %wtd_chk_bacp_y, label %wtd_y_std
+wtd_chk_bacp_y:
+  %bacp_y = call i1 @avm_bacp_get_mask(ptr %wmask_y, i32 %bw_s, i32 %bh_s, i32 %bx, i32 %by, i32 %mv_c, i32 %mv_r, i32 %mv1_c, i32 %mv1_r, i32 3, i32 %iw_y_bc, i32 %ih_y_bc)
+  br i1 %bacp_y, label %wtd_y_bacp, label %wtd_y_std
+wtd_y_bacp:
+  call void @avm_v15_mask_blend_8bit(ptr %sy_dst, i32 %sy_str, ptr %cp_p0, ptr %cp_p1, i32 %bw_s, i32 %bh_s, ptr %wmask_y)
+  br label %wtd_uv_prep
+wtd_y_std:
   call void @avm_v15_wtd_avg_prep_8bit(ptr %sy_dst, i32 %sy_str, ptr %cp_p0, ptr %cp_p1, i32 %bw_s, i32 %bh_s, i32 %cwp_wt_f)
+  br label %wtd_uv_prep
+wtd_uv_prep:
+  br i1 %try_bacp, label %wtd_chk_bacp_uv, label %wtd_uv_std
+wtd_chk_bacp_uv:
+  %iw_uv_bc = lshr i32 %iw_y_bc, 1
+  %ih_uv_bc = lshr i32 %ih_y_bc, 1
+  %bacp_uv = call i1 @avm_bacp_get_mask(ptr %seg_mask, i32 %cbw, i32 %cbh, i32 %cbx, i32 %cby, i32 %mv_c, i32 %mv_r, i32 %mv1_c, i32 %mv1_r, i32 4, i32 %iw_uv_bc, i32 %ih_uv_bc)
+  br i1 %bacp_uv, label %wtd_uv_bacp, label %wtd_uv_std
+wtd_uv_bacp:
+  call void @avm_prep_comp_plane_16bit(ptr %ictx, i32 0, i1 %cp_uw0, ptr %ref_u, i32 %uvs, i32 %uv_w, i32 %uv_h, ptr %cp_p0, i32 %cbw,  i32 %cbh,  i32 %cbx, i32 %cby, i32 %mv_r,    i32 %mv_c,    i32 %ifilt, i32 %mi_col, i32 %mi_row, i32 %bw_mi, i32 %bh_mi, i32 1)
+  call void @avm_prep_comp_plane_16bit(ptr %ictx, i32 1, i1 %cp_uw1, ptr %r1_u,  i32 %uvs, i32 %uv_w, i32 %uv_h, ptr %cp_p1, i32 %cbw,  i32 %cbh,  i32 %cbx, i32 %cby, i32 %mv1_r,   i32 %mv1_c,   i32 %ifilt, i32 %mi_col, i32 %mi_row, i32 %bw_mi, i32 %bh_mi, i32 1)
+  call void @avm_v15_mask_blend_8bit(ptr %su_dst, i32 %suv_str, ptr %cp_p0, ptr %cp_p1, i32 %cbw, i32 %cbh, ptr %seg_mask)
+  call void @avm_prep_comp_plane_16bit(ptr %ictx, i32 0, i1 %cp_uw0, ptr %ref_v, i32 %uvs, i32 %uv_w, i32 %uv_h, ptr %cp_p0, i32 %cbw,  i32 %cbh,  i32 %cbx, i32 %cby, i32 %mv_r,    i32 %mv_c,    i32 %ifilt, i32 %mi_col, i32 %mi_row, i32 %bw_mi, i32 %bh_mi, i32 1)
+  call void @avm_prep_comp_plane_16bit(ptr %ictx, i32 1, i1 %cp_uw1, ptr %r1_v,  i32 %uvs, i32 %uv_w, i32 %uv_h, ptr %cp_p1, i32 %cbw,  i32 %cbh,  i32 %cbx, i32 %cby, i32 %mv1_r,   i32 %mv1_c,   i32 %ifilt, i32 %mi_col, i32 %mi_row, i32 %bw_mi, i32 %bh_mi, i32 1)
+  call void @avm_v15_mask_blend_8bit(ptr %sv_dst, i32 %suv_str, ptr %cp_p0, ptr %cp_p1, i32 %cbw, i32 %cbh, ptr %seg_mask)
+  br label %small_txb_go
+wtd_uv_std:
   call void @avm_prep_comp_plane_16bit(ptr %ictx, i32 0, i1 %cp_uw0, ptr %ref_u, i32 %uvs, i32 %uv_w, i32 %uv_h, ptr %cp_p0, i32 %cbw,  i32 %cbh,  i32 %cbx, i32 %cby, i32 %mv_r,    i32 %mv_c,    i32 %ifilt, i32 %mi_col, i32 %mi_row, i32 %bw_mi, i32 %bh_mi, i32 1)
   call void @avm_prep_comp_plane_16bit(ptr %ictx, i32 1, i1 %cp_uw1, ptr %r1_u,  i32 %uvs, i32 %uv_w, i32 %uv_h, ptr %cp_p1, i32 %cbw,  i32 %cbh,  i32 %cbx, i32 %cby, i32 %mv1_r,   i32 %mv1_c,   i32 %ifilt, i32 %mi_col, i32 %mi_row, i32 %bw_mi, i32 %bh_mi, i32 1)
   call void @avm_v15_wtd_avg_prep_8bit(ptr %su_dst, i32 %suv_str, ptr %cp_p0, ptr %cp_p1, i32 %cbw, i32 %cbh, i32 %cwp_wt_f)

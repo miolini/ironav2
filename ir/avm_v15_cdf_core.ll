@@ -2888,6 +2888,21 @@
   i16 16211, i16 8416, i16 3091, i16 0, i16 0, i16 3, i16 3, i16 4
 ], align 2
 
+; Exact AVM v15.0.0 rst_switchable[2] (0..11) and rst_pc_wiener (12..17) (dav2d/src/cdf.c:77-83)
+@avm_cdf_rst_sw_pc = constant [18 x i16] [
+  i16 7226,  i16 0, i16 0, i16 0, i16 1, i16 2,
+  i16 7218,  i16 0, i16 0, i16 1, i16 1, i16 2,
+  i16 19969, i16 0, i16 0, i16 1, i16 3, i16 4
+], align 2
+
+; Exact AVM v15.0.0 region_type[4] (dav2d/src/cdf.c:444-449)
+@avm_cdf_region_type = constant [24 x i16] [
+  i16 30133, i16 0, i16 0, i16 1, i16 3, i16 4,
+  i16 31885, i16 0, i16 0, i16 1, i16 3, i16 4,
+  i16 32265, i16 0, i16 0, i16 0, i16 3, i16 4,
+  i16 32489, i16 0, i16 0, i16 0, i16 2, i16 4
+], align 2
+
 ; Exact AVM v15.0.0 txtp_long32_dct[1] (dav2d/src/cdf.c:985)
 @avm_cdf_txtp_long32_dct1 = constant [6 x i16] [
   i16 32640, i16 0, i16 0, i16 1, i16 2, i16 3

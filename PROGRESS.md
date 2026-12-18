@@ -2863,3 +2863,25 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, 0 crashes.
   - `avm.bus.64x64.l3.kf-refresh-slot0.obu` frame 0 (`6144` bytes): `dav2d=44563af75f6a ironav2=44563af75f6a` (**0/6144 diffs** across Y, U, V).
 - **Next**: M241 — bisect frame 1 (inter) of `avm.bus.64x64.l3.kf-refresh-slot0.obu` and expand `--external` (`3/48` -> `48/48`).
+
+
+### M241 — `deblock.sub_pu`/`bawp`/`warp_motion` Header Parsing, `PC_WIENER`/`SWITCHABLE` LR MSAC, `ext_sdp` (`region_type`) & DPB CDF Persistence
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS; **Decoder-Only Verified** frame 0 of `avm.bus.64x64.l3.kf-refresh-slot0.obu` **100% bit-exact** `44563af75f6a` and frame 1 MSAC aligned through `decode_b(16x16)` first 5 symbols `rng=36784 -> 34712 -> 33000 -> 54784 -> 41840` vs `dav2d --strict 1`)
+- **Files**: `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Sequence & Frame Header (`ir/avm_v15_frame_hdr.ll`)**:
+    - Propagated `seq_lfs` (`seq[18]` bit 17), `seq_bawp` (`seq[18]` bit 18), and `ext_sdp` (`seq[18]` bit 19) from sequence header to `@avm_v15_parse_frame_hdr_ex`.
+    - Parsed `deblock.sub_pu` (`is_inter_fin && obu_type != 10 && s_lfs != 0`) and `bawp` (`s_bawp != 0`) + `warp_motion` (`fmm_fin & 8`, `MM_WARP_DELTA = 3`) in `r_inter_refmode:` (`dav2d/src/obu.c:1695-1696,2096-2101`), aligning frame 1 header `FH[17..32]` 100% with `dav2d`.
+  - **`PC_WIENER` / `SWITCHABLE` LR MSAC (`ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_inter.ll`)**:
+    - Added `@avm_cdf_rst_sw_pc` (`rst_switchable[2]` + `rst_pc_wiener`, `dav2d/src/cdf.c:77-83`) and `%AvmInterCtx` field `114` (`rst_sw_pc_cdf`), and updated `@avm_dec_sb_restoration` to decode `1=PC_WIENER`, `2=NS_WIENER`, `3=SWITCHABLE` (`dav2d/src/decode.c:3786-3802`).
+  - **`ext_sdp` (`region_type`) & `child_dir` Bit 24 (`ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_inter.ll`)**:
+    - Added `@avm_cdf_region_type` (`region_type[4]`, `dav2d/src/cdf.c:444-449`), `%AvmInterCtx` field `115` (`region_type_cdf`), and field `116` (`[8 x [136 x i8]]` DPB CDF snapshot for `f111`+`f114`+`f115` across init, reset, tile-worker clone, DPB save, and DPB restore).
+    - Added `@avm_v15_read_ext_sdp` and `core->102` bit-24 `child_dir` propagation/restoration in `@avm_v15_decode_bt_partition_inter` (`dav2d/src/decode.c:4276-4290,4315-4326`), supporting `intra_region` (`unmix`) Y-only + UV-only sub-partitioning on `H`/`V`/`H3`/`V3`.
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 548 KB, `libgstironav2.dylib` 1.0 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, 0 crashes.
+  - `avm.bus.64x64.l3.kf-refresh-slot0.obu`: frame 0 remains **0/6144 diffs** (`44563af75f6a`); frame 1 diffs reduced (`5442 -> 5281/6144`), and frame 1 MSAC `rng` matches `dav2d` bit-for-bit through `read_sb_restoration` (`32768 -> 40064`), `decode_sb` (`64x64 -> 64x32 -> 32x32 -> 32x16 -> 16x16`), and the first 5 symbols of `decode_b(16x16)` (`36784 -> 34712 -> 33000 -> 54784 -> 41840`), with exact next divergence at the 6th symbol in `avm_v15_decode_block_inter` (`ironav2_dec=55184` vs `dav2d=34208`).
+- **Next**: M242 — bisect the 6th symbol divergence in frame 1 `decode_b(16x16)` (`55184` vs `34208`) on `kf-refresh-slot0.obu` and expand `--external` (`3/48` -> `48/48`).

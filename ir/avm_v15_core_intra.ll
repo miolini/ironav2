@@ -3033,8 +3033,8 @@ entry:
 
 ; AV2 inter reduced_txtp_set=0 (setidx, idx) -> (tx_ver << 4) | tx_hor (0=DCT,1=ADST,2=FLIPADST,3=IDTX)
 @avm_inter_txtp_hv = private constant [32 x i8] [
-  i8 51, i8 3, i8 48, i8 19, i8 49, i8 35, i8 50, i8 0, i8 16, i8 1, i8 32, i8 2, i8 17, i8 34, i8 18, i8 33,
-  i8 51, i8 3, i8 48, i8 0, i8 16, i8 1, i8 32, i8 2, i8 17, i8 34, i8 18, i8 33, i8 0, i8 0, i8 0, i8 0
+  i8 51, i8 131, i8 112, i8 147, i8 113, i8 163, i8 114, i8 0, i8 16, i8 1, i8 32, i8 2, i8 17, i8 34, i8 18, i8 33,
+  i8 51, i8 131, i8 112, i8 0, i8 16, i8 1, i8 32, i8 2, i8 17, i8 34, i8 18, i8 33, i8 0, i8 0, i8 0, i8 0
 ], align 1
 
 ; txtp_long_tbl[long_dct][w_lt_h][short_idx] -> (tx_class<<6)|(ver_tx<<4)|hor_tx

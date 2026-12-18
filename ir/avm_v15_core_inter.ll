@@ -6763,7 +6763,8 @@ do_rnd:
 ; Returns (warp_ctx & 7) | ((has_cs_ext & 1) << 8)
 define internal i32 @avm_v15_get_warp_ctx_and_ext(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi,
                                                  i1 %has_a, i32 %afl, i1 %has_l, i32 %lfl,
-                                                 i1 %ok_ar, i32 %far, i1 %ok_lb, i32 %flb, i32 %ref_frame) {
+                                                 i1 %ok_ar, i32 %far, i1 %ok_lb, i32 %flb, i32 %ref_frame,
+                                                 i1 %has_top_sb) {
 entry:
   %a_rf0 = lshr i32 %afl, 2
   %a_rf  = and i32 %a_rf0, 15
@@ -6846,7 +6847,49 @@ entry:
   %has_ext = or i1 %e0, %e1
   %ext_i = zext i1 %has_ext to i32
   %ext_sh = shl i32 %ext_i, 8
-  %res = or i32 %wctx, %ext_sh
+  ; Compute ext_ctx (bits 9..10) and cs_ctx (bits 11..12) using exact AV2 nb[0..1] spatial neighbors
+  ; per dav2d/src/decode.c:1881-1907 & 3301-3318 (MM_WARP_CAUSAL=2, MM_WARP_DELTA=3, MM_WARP_EXTEND=4)
+  ; Priority: 1) left-bottom (ok_lb), 2) above-right (has_top_sb && ok_ar), 3) left-top (has_l), 4) above-left (has_top_sb)
+  %ht_ar = and i1 %has_top_sb, %ok_ar
+  %no_lb = xor i1 %ok_lb, true
+  %no_ar = xor i1 %ht_ar, true
+  %no_lt = xor i1 %has_l, true
+  %p0_ar = and i1 %no_lb, %ht_ar
+  %p0_lt0 = and i1 %no_lb, %no_ar
+  %p0_lt = and i1 %p0_lt0, %has_l
+  %x1_a = select i1 %has_top_sb, i32 %am_mm, i32 0
+  %x1_b = select i1 %p0_lt, i32 %lm_mm, i32 %x1_a
+  %x1_c = select i1 %p0_ar, i32 %arm_mm, i32 %x1_b
+  %x1_mm = select i1 %ok_lb, i32 %lbm_mm, i32 %x1_c
+  ; Slot 1: second available among lb, ar, lt, at
+  %s1a_lt = and i1 %no_ar, %has_l
+  %y_a0 = select i1 %has_top_sb, i32 %am_mm, i32 0
+  %y_a1 = select i1 %s1a_lt, i32 %lm_mm, i32 %y_a0
+  %y_a  = select i1 %ht_ar, i32 %arm_mm, i32 %y_a1
+  %y_b0 = select i1 %has_top_sb, i32 %am_mm, i32 0
+  %y_b  = select i1 %has_l, i32 %lm_mm, i32 %y_b0
+  %y_c  = select i1 %has_top_sb, i32 %am_mm, i32 0
+  %x2_0 = select i1 %p0_lt, i32 %y_c, i32 0
+  %x2_1 = select i1 %p0_ar, i32 %y_b, i32 %x2_0
+  %x2_mm = select i1 %ok_lb, i32 %y_a, i32 %x2_1
+  %x1_ge2 = icmp sge i32 %x1_mm, 2
+  %x2_ge2 = icmp sge i32 %x2_mm, 2
+  %e1_i = zext i1 %x1_ge2 to i32
+  %e2_i = zext i1 %x2_ge2 to i32
+  %ext_ctx = add i32 %e1_i, %e2_i
+  %ext_gt0 = icmp sgt i32 %ext_ctx, 0
+  %x1_eq2 = icmp eq i32 %x1_mm, 2
+  %x2_eq2 = icmp eq i32 %x2_mm, 2
+  %c0_i = zext i1 %ext_gt0 to i32
+  %c1_i = zext i1 %x1_eq2 to i32
+  %c2_i = zext i1 %x2_eq2 to i32
+  %cs_0 = add i32 %c0_i, %c1_i
+  %cs_ctx = add i32 %cs_0, %c2_i
+  %ectx_sh = shl i32 %ext_ctx, 9
+  %cctx_sh = shl i32 %cs_ctx, 11
+  %res0 = or i32 %wctx, %ext_sh
+  %res1 = or i32 %res0, %ectx_sh
+  %res = or i32 %res1, %cctx_sh
   ret i32 %res
 }
 
@@ -9341,7 +9384,11 @@ mctx_eval:
   %mode_ctx = call i32 @avm_calc_sngl_mode_ctx(i1 %has_a, i32 %afl, i1 %has_l, i32 %lfl, i32 %flb, i32 %far, i32 %ref_frame)
   %p_fmm_d  = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 82
   %fmm_d    = load i32, ptr %p_fmm_d, align 4
-  %w_pk     = call i32 @avm_v15_get_warp_ctx_and_ext(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi, i1 %has_a, i32 %afl, i1 %has_l, i32 %lfl, i1 %ok_ar, i32 %far, i1 %ok_lb, i32 %flb, i32 %ref_frame)
+  %p_sbm_w  = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 49
+  %sbm_w    = load i32, ptr %p_sbm_w, align 4
+  %mr_sbm_w = and i32 %mi_row, %sbm_w
+  %ht_sb_w  = icmp ne i32 %mr_sbm_w, 0
+  %w_pk     = call i32 @avm_v15_get_warp_ctx_and_ext(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi, i1 %has_a, i32 %afl, i1 %has_l, i32 %lfl, i1 %ok_ar, i32 %far, i1 %ok_lb, i32 %flb, i32 %ref_frame, i1 %ht_sb_w)
   %w_ctx    = and i32 %w_pk, 7
   %has_cs_ext_i = and i32 %w_pk, 256
   %has_cs_ext   = icmp ne i32 %has_cs_ext_i, 0
@@ -9497,7 +9544,12 @@ chk_w_extend:
   br i1 %has_wext, label %rd_w_extend, label %chk_w_causal
 
 rd_w_extend:
-  %p_wexc   = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 117, i64 60
+  %wext_c0  = lshr i32 %w_pk, 9
+  %wext_ctx = and i32 %wext_c0, 3
+  %wext_o0  = mul i32 %wext_ctx, 6
+  %wext_off = add i32 60, %wext_o0
+  %wext_o64 = zext i32 %wext_off to i64
+  %p_wexc   = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 117, i64 %wext_o64
   %wext_sym = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_wexc, i32 2, i32 %upd)
   %is_wext  = icmp ne i32 %wext_sym, 0
   br i1 %is_wext, label %after_warp_mm, label %chk_w_causal
@@ -9508,7 +9560,12 @@ chk_w_causal:
   br i1 %has_wcd, label %rd_w_causal, label %chk_w_c_only
 
 rd_w_causal:
-  %p_wcsc   = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 117, i64 78
+  %wcs_c0   = lshr i32 %w_pk, 11
+  %wcs_ctx  = and i32 %wcs_c0, 3
+  %wcs_o0   = mul i32 %wcs_ctx, 6
+  %wcs_off  = add i32 78, %wcs_o0
+  %wcs_o64  = zext i32 %wcs_off to i64
+  %p_wcsc   = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 117, i64 %wcs_o64
   %wcs_sym  = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_wcsc, i32 2, i32 %upd)
   %wcs_nz   = icmp ne i32 %wcs_sym, 0
   %wcs_mm   = select i1 %wcs_nz, i32 2, i32 3
@@ -9992,18 +10049,24 @@ rd_txp_do:
 rd_txp_done:
   %tx_part = phi i32 [ 0, %ifilt_done ], [ %txp_v, %rd_txp_do ]
   ; Derive tx_v_sh (0,1,2) and tx_h_sh (0,1,2) for deblocking & sub-TX loop:
-  ; tx_part: 0->(0,0), 1->(1,1), 2->(0,1), 3->(1,0), 4->(0,2), 5->(2,0)
+  ; tx_part: 0->(0,0), 1->(1,1), 2->(0,1), 3->(1,0), 4->(0,2), 5->(2,0), 6->(1,2) [H5], 7->(2,1) [V5]
   %tp_is1 = icmp eq i32 %tx_part, 1
   %tp_is2 = icmp eq i32 %tx_part, 2
   %tp_is3 = icmp eq i32 %tx_part, 3
   %tp_is4 = icmp eq i32 %tx_part, 4
   %tp_is5 = icmp eq i32 %tx_part, 5
-  %tv_1b  = or i1 %tp_is1, %tp_is3
+  %tp_is6 = icmp eq i32 %tx_part, 6
+  %tp_is7 = icmp eq i32 %tx_part, 7
+  %tv_1a  = or i1 %tp_is1, %tp_is3
+  %tv_1b  = or i1 %tv_1a, %tp_is6
+  %tv_2b  = or i1 %tp_is5, %tp_is7
   %tv_sh0 = select i1 %tv_1b, i32 1, i32 0
-  %tx_v_sh = select i1 %tp_is5, i32 2, i32 %tv_sh0
-  %th_1b  = or i1 %tp_is1, %tp_is2
+  %tx_v_sh = select i1 %tv_2b, i32 2, i32 %tv_sh0
+  %th_1a  = or i1 %tp_is1, %tp_is2
+  %th_1b  = or i1 %th_1a, %tp_is7
+  %th_2b  = or i1 %tp_is4, %tp_is6
   %th_sh0 = select i1 %th_1b, i32 1, i32 0
-  %tx_h_sh = select i1 %tp_is4, i32 2, i32 %th_sh0
+  %tx_h_sh = select i1 %th_2b, i32 2, i32 %th_sh0
   %tv_bits = shl i32 %tx_v_sh, 22
   %th_bits = shl i32 %tx_h_sh, 30
   %tx_fl_bits = or i32 %tv_bits, %th_bits

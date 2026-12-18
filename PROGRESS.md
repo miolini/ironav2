@@ -3591,3 +3591,18 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **`3/48 PASS`**, **0 crashes**.
   - Per-frame F0 diffs: `opfl-refine0.obu`, `lcr1.obu`, `tip-refinemv0.obu`, `cross-frame-cdf-init0.obu` all **`F0(0,0,0)`** (`cdef0.obu` still `F0(0,3,1)`).
 - **Next**: M281 — bisect `F1` of `avm-v15.0.0-bus.64x64.l5.opfl0-refinemv0.obu` / `avm.bus.64x64.l5.lcr1.obu` (first inter-frame divergence, `tcq:1` / `128x128` SB / `drlreorder:2` / `numsamerefcomp:2`) to unlock the `l5` vector cluster (`3/48 -> 9/48+`).
+
+
+### M281 — Chroma `is_sm_uv` Edge Filter, AV2 `nb[0..1]` `warp_extend`/`warp_causal` Contexts & `TX_PARTITION_H5/V5` (`tx_part = 6/7`)
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, & `3/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** `cdef0.obu` `F0(0,3,1) -> F0(0,0,0)` so **11/15** `64x64` vectors now have bit-exact `F0`, and dramatic `F1/F2` chroma error drops across `cdef0`, `lcr1`/`timing-info2`, `opfl-refine0`, `avm-v15.0.0-bus.64x64.l5.obu`)
+- **Files**: `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  1. **Chroma `is_sm_uv` Intra Edge Filter (`ir/avm_v15_core_intra.ll`)**: Per `dav2d/src/recon_tmpl.c:4177-4183` and `dav2d/src/decode.c:2487-2488`, packed per-neighbor chroma smooth flag (`9 <= uvm <= 11`) into bit 1 of existing `above_cfl`/`left_cfl` (`core->61`/`core->62`, masking `& 1` in `rd_cfl_flag`), saved top/left `is_sm_uv` into unused bits 5..6 of `core->81`, and forwarded them to bits 20..21 of `uv_mode_p`. Eliminated all 4 diffs in `avm.bus.64x64.l5.cdef0.obu` `F0` (`(0,3,1) -> (0,0,0)`). Zero `%AvmCoreCtx` size or DPB snapshot change.
+  2. **AV2 `nb[0..1]` `warp_extend` / `warp_causal` Contexts (`ir/avm_v15_core_inter.ll`)**: Replaced hardcoded context `0` in `rd_w_extend` and `rd_w_causal` with the exact AV2 `ext_ctx = (x1 >= 2) + (x2 >= 2)` and `cs_ctx = (ext_ctx > 0) + (x1 == 2) + (x2 == 2)` derived using `dav2d/src/decode.c:1881-1907` priority order (`left-bottom`, `above-right` within SB, `left-top`, `above-left` within SB) using `core->49` (`sb_mi_mask`). Fixed `opfl0-refinemv0.obu F1` blocks `(6,12)` and `(8,0)` mode headers (`rng=34240 == dav2d`).
+  3. **`TX_PARTITION_H5` (`6`) & `TX_PARTITION_V5` (`7`) (`ir/avm_v15_core_inter.ll`, `ir/avm_v15_core_intra.ll`)**: Per `dav2d_tx_part_tbl`, mapped `tx_part = 6 -> (tx_v_sh=1, tx_h_sh=2)` and `tx_part = 7 -> (tx_v_sh=2, tx_h_sh=1)` in inter `rd_txp_done`, intra `y_sub_init`, and `avm_v15_get_last_tx_fl`. Fixed `cdef0.obu` chroma errors (`F1: 866/814 -> 278/209`, `F2: 939/936 -> 383/291`) and `avm-v15.0.0-bus.64x64.l5.obu` (`F2: 698/570 -> 416/340`).
+- **Verification**:
+  - `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 697 KB, `libgstironav2.dylib` 1.1 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (decode: 1066.5 fps 320p, 715.7 fps 640p, 119.1 fps 1080p).
+  - `./scripts/verify_conformance.sh --external`: **`3/48 PASS`**, **0 crashes**.
+- **Next**: M282 — continue bisecting `opfl0-refinemv0.obu` `F1` past `TXB 63` (block `(8,0)` `16x8 -> 4x4` `V5` sub-TX blocks) and `cdef0.obu` `F1` (`278/209` UV diffs) to flip the `l5` vector cluster.

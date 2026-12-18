@@ -2792,8 +2792,10 @@ rd_cfl_flag:
   %plcf   = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 62, i64 %cu_r64
   %acf8   = load i8, ptr %pacf, align 1
   %lcf8   = load i8, ptr %plcf, align 1
-  %acf    = zext i8 %acf8 to i32
-  %lcf    = zext i8 %lcf8 to i32
+  %acf0   = zext i8 %acf8 to i32
+  %lcf0   = zext i8 %lcf8 to i32
+  %acf    = and i32 %acf0, 1
+  %lcf    = and i32 %lcf0, 1
   %cfl_ct = add i32 %acf, %lcf
   %cfl_co = mul i32 %cfl_ct, 6
   %cfl_c6 = sext i32 %cfl_co to i64
@@ -2990,9 +2992,41 @@ uv_done:
 
 upd_cfl_ctx:
   %uvm = phi i32 [ 13, %cfl_store_p ], [ %uvm_std, %uv_done ]
-  %cfl_b8 = select i1 false, i8 0, i8 0
+  ; Read top/left chroma SMOOTH neighbor flags (bit 1 of above_cfl/left_cfl) before overwriting
+  %f50_smu = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 50
+  %r0_smu  = load i32, ptr %f50_smu, align 4
+  %f107_smu = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 107
+  %c0_smu  = load i32, ptr %f107_smu, align 4
+  %has_au  = icmp sgt i32 %c_uv_r, %r0_smu
+  %has_lu  = icmp sgt i32 %c_uv_c, %c0_smu
+  %smu_c64 = sext i32 %c_uv_c to i64
+  %smu_rm  = and i32 %c_uv_r, 63
+  %smu_r64 = sext i32 %smu_rm to i64
+  %p_smua  = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 61, i64 %smu_c64
+  %p_smul  = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 62, i64 %smu_r64
+  %smua_8  = load i8, ptr %p_smua, align 1
+  %smul_8  = load i8, ptr %p_smul, align 1
+  %smua_b0 = and i8 %smua_8, 2
+  %smul_b0 = and i8 %smul_8, 2
+  %smua_i  = select i1 %has_au, i8 %smua_b0, i8 0
+  %smul_i  = select i1 %has_lu, i8 %smul_b0, i8 0
+  %smua_z  = zext i8 %smua_i to i32
+  %smul_z  = zext i8 %smul_i to i32
+  %smua_s5 = shl i32 %smua_z, 4
+  %smul_s6 = shl i32 %smul_z, 5
+  %f81_smu = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 81
+  %f81_suv = load i32, ptr %f81_smu, align 4
+  %f81_scl = and i32 %f81_suv, -97
+  %f81_sn0 = or i32 %f81_scl, %smua_s5
+  %f81_sn  = or i32 %f81_sn0, %smul_s6
+  store i32 %f81_sn, ptr %f81_smu, align 4
   %is_u_cfl = icmp eq i32 %uvm, 13
-  %cfl_st8  = zext i1 %is_u_cfl to i8
+  %uvm_ge9  = icmp uge i32 %uvm, 9
+  %uvm_le11 = icmp ule i32 %uvm, 11
+  %is_u_sm  = and i1 %uvm_ge9, %uvm_le11
+  %cfl_b0   = zext i1 %is_u_cfl to i8
+  %sm_b1    = select i1 %is_u_sm, i8 2, i8 0
+  %cfl_st8  = or i8 %cfl_b0, %sm_b1
   br label %ucfl_a
 ucfl_a:
   %uci = phi i32 [ 0, %upd_cfl_ctx ], [ %uci_n, %ucfl_a ]
@@ -6173,7 +6207,15 @@ db_modes:
   %uv_ief_bit = select i1 %ief_seq_b, i32 262144, i32 0
   %uv_mode_p1 = or i32 %uv_mode_p0, %uv_ibp_bit
   %uv_mode_p2 = or i32 %uv_mode_p1, %uv_ief_bit
-  %uv_mode_p  = or i32 %uv_mode_p2, %seq_ibp_b
+  %uv_mode_p3 = or i32 %uv_mode_p2, %seq_ibp_b
+  %smtu_f81_0 = and i32 %f81_vibp, 32
+  %smtu_f81_b = icmp ne i32 %smtu_f81_0, 0
+  %smtu_bit   = select i1 %smtu_f81_b, i32 1048576, i32 0
+  %smlu_f81_0 = and i32 %f81_vibp, 64
+  %smlu_f81_b = icmp ne i32 %smlu_f81_0, 0
+  %smlu_bit   = select i1 %smlu_f81_b, i32 2097152, i32 0
+  %uv_mode_p4 = or i32 %uv_mode_p3, %smtu_bit
+  %uv_mode_p  = or i32 %uv_mode_p4, %smlu_bit
 
   ; For 128x128/128x64/64x128 (bsl=5) and 256x256/256x128/128x256 (bsl=6), tile into 64x64 units
   %bsl_d = and i32 %bsl, 255
@@ -6461,18 +6503,24 @@ copy_y_clip:
   br label %chk_uv
 
 y_sub_init:
-  ; Sub-TX dimensions for rectangular (2:1/1:2/4:1/1:4) and/or split tx_part (1..5)
+  ; Sub-TX dimensions for rectangular (2:1/1:2/4:1/1:4) and/or split tx_part (1..7: H5=6, V5=7)
   %stp_1 = icmp eq i32 %ia_tp, 1
   %stp_2 = icmp eq i32 %ia_tp, 2
   %stp_3 = icmp eq i32 %ia_tp, 3
   %stp_4 = icmp eq i32 %ia_tp, 4
   %stp_5 = icmp eq i32 %ia_tp, 5
-  %tv_1b = or i1 %stp_1, %stp_3
+  %stp_6 = icmp eq i32 %ia_tp, 6
+  %stp_7 = icmp eq i32 %ia_tp, 7
+  %tv_1a = or i1 %stp_1, %stp_3
+  %tv_1b = or i1 %tv_1a, %stp_6
+  %tv_2b = or i1 %stp_5, %stp_7
   %tv_s0 = select i1 %tv_1b, i32 1, i32 0
-  %tp_v_sh = select i1 %stp_5, i32 2, i32 %tv_s0
-  %th_1b = or i1 %stp_1, %stp_2
+  %tp_v_sh = select i1 %tv_2b, i32 2, i32 %tv_s0
+  %th_1a = or i1 %stp_1, %stp_2
+  %th_1b = or i1 %th_1a, %stp_7
+  %th_2b = or i1 %stp_4, %stp_6
   %th_s0 = select i1 %th_1b, i32 1, i32 0
-  %tp_h_sh = select i1 %stp_4, i32 2, i32 %th_s0
+  %tp_h_sh = select i1 %th_2b, i32 2, i32 %th_s0
   %tw_sh0 = sub i32 %bw_sh, %tp_v_sh
   %tw_shn = icmp slt i32 %tw_sh0, 0
   %tw_sh  = select i1 %tw_shn, i32 0, i32 %tw_sh0
@@ -6867,12 +6915,18 @@ entry:
   %tp3 = icmp eq i32 %tp, 3
   %tp4 = icmp eq i32 %tp, 4
   %tp5 = icmp eq i32 %tp, 5
-  %tv1 = or i1 %tp1, %tp3
+  %tp6 = icmp eq i32 %tp, 6
+  %tp7 = icmp eq i32 %tp, 7
+  %tv1a = or i1 %tp1, %tp3
+  %tv1 = or i1 %tv1a, %tp6
+  %tv2 = or i1 %tp5, %tp7
   %tv0 = select i1 %tv1, i32 1, i32 0
-  %tv  = select i1 %tp5, i32 2, i32 %tv0
-  %th1 = or i1 %tp1, %tp2
+  %tv  = select i1 %tv2, i32 2, i32 %tv0
+  %th1a = or i1 %tp1, %tp2
+  %th1 = or i1 %th1a, %tp7
+  %th2 = or i1 %tp4, %tp6
   %th0 = select i1 %th1, i32 1, i32 0
-  %th  = select i1 %tp4, i32 2, i32 %th0
+  %th  = select i1 %th2, i32 2, i32 %th0
   %tvp = shl i32 %tv, 22
   %thp = shl i32 %th, 30
   %res = or i32 %tvp, %thp

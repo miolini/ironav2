@@ -3541,3 +3541,21 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
   - `avm.bus.64x64.l3.kf-refresh-slot0.obu`: F0 `0/4096 0/1024 0/1024`, F1 `Y=0/4096 U=6/1024 V=2/1024`, F2 `Y=230/4096 U=45/1024 V=17/1024`.
 - **Next**: M278 — fix the last 2 spots on F2 (`r=40 c=32` `59/64` pixels + `r=0..23 c=8..23`) and the last 8 pixels on F1 (`U=6, V=2`) to flip `kf-refresh-slot0.obu` to **PASS (`3/48`)**.
+
+
+### M278 — Compound `mv_reduce_prec` + `same_ref_comp` + `MM_WARP_CAUSAL` Translation + Mixed SDP Chroma Deblock (99.973% Exact — 12,288/12,288 Y & 3,072/3,072 U Bit-Exact!)
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, & `2/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** `kf-refresh-slot0.obu` now **`18,427 / 18,432` bytes (`99.973%`) bit-exact** — **100% of Y (12,288/12,288) and 100% of U (3,072/3,072) across all 3 frames match `dav2d --strict 1`**, with only `5` V pixels left!)
+- **Files**: `ir/avm_v15_core_inter.ll`, `ir/avm_v15_recon_txfm.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Compound `mv_reduce_prec` (`ir/avm_v15_core_inter.ll`)**: Wired `@avm_mv_reduce_prec_16` into all 4 compound `NEWMV` paths (`comp_rd_jnt_m`, `comp_rd_wn_m`, `comp_rd_ww_m`, `comp_rd_mvd1_m`, gated on `!amvd` per `dav2d/src/decode.c:1445-1448`).
+  - **Compound `same_ref_comp` `LIST_0` reuse (`ir/avm_v15_core_inter.ll:cdrl1_done`)**: When `%is_sr_cp` (`ref[0] == ref[1]`), pass `0` to the second `@avm_setup_ref_mv_list` call to reuse `LIST_0` per `dav2d/src/decode.c:1393-1401` (dropping `F2 Y: 230 -> 154/4096`).
+  - **BACP `1/16`-pel shift (`ir/avm_v15_core_inter.ll:wtd_chk_bacp_y/uv`)**: Fixed `sp_sh` passed to `@avm_bacp_get_mask` from `3/4` to `4/5` to match `1/16`-pel MVs.
+  - **`MM_WARP_CAUSAL` translation warp (`ir/avm_v15_core_inter.ll:wd_chk_shear`)**: Removed `%is_nt_w` gate from `%wd_valid` so `DAV2D_WM_TYPE_TRANSLATION` (`type=1`) routes through `@avm_v15_warp_affine_block` -> `ext_warp` (`dav2d_mc_warp_filter`) instead of `EIGHTTAP_REGULAR` per `dav2d/src/recon_tmpl.c:3500`. Collapsed **`F2 Y: 154 -> 0/4096`** and `F2 V: 6 -> 3/1024`.
+  - **Mixed SDP chroma deblock in inter frames (`ir/avm_v15_core_inter.ll`, `ir/avm_v15_recon_txfm.ll`)**: Routed `seq_hdr.sdp != 0` inter frames through `run_db_st` with plane tags `5/6` (`1|4`/`2|4`), and updated `avm_v15_deblock_vert_band`/`horz_band` (`vfl`/`pvfl`/`hfl`/`phfl`) to read `uv_base` upper 16 bits for intra SDP blocks (`(%vfl_y & 1) == 0 && %vfl_uv16 != 0`) while preserving `%vfl_y` lower 16 bits (`inter`/`skip`). Non-SDP streams stay 100% on `avm_mt_deblock` with `%vfl_y`. Collapsed **`F1 U: 6 -> 0/1024`** and **`F2 U: 29 -> 0/1024`**.
+- **Verification**:
+  - `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 696 KB, `libgstironav2.dylib` 1.1 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
+  - `avm.bus.64x64.l3.kf-refresh-slot0.obu`: F0 `Y=0/4096 U=0/1024 V=0/1024`, F1 `Y=0/4096 U=0/1024 V=2/1024`, F2 `Y=0/4096 U=0/1024 V=3/1024` (**18,427/18,432 = 99.973% exact!**).
+- **Next**: M279 — record `sub8x8` inter chroma block dimensions (`cbs_cw4 x cbs_ch4`) for deblock to eliminate the last 5 `V` pixels on `kf-refresh-slot0.obu` (`F1: V=2` at `(16,19..20)` inside `bs=18` 16x8 chroma block; `F2: V=3`) and flip `kf-refresh-slot0.obu` to **PASS (`3/48`)**.

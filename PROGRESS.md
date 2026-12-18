@@ -3606,3 +3606,17 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (decode: 1066.5 fps 320p, 715.7 fps 640p, 119.1 fps 1080p).
   - `./scripts/verify_conformance.sh --external`: **`3/48 PASS`**, **0 crashes**.
 - **Next**: M282 — continue bisecting `opfl0-refinemv0.obu` `F1` past `TXB 63` (block `(8,0)` `16x8 -> 4x4` `V5` sub-TX blocks) and `cdef0.obu` `F1` (`278/209` UV diffs) to flip the `l5` vector cluster.
+
+
+### M282 — 5-Sub-TX 1:2:1 `TX_PARTITION_H5/V5` Loop & Compound `flex_mvres` (`opfl0-refinemv0.obu` `F1` 112/112 MSAC Exact!)
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, & `3/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** `avm-v15.0.0-bus.64x64.l5.opfl0-refinemv0.obu` `F1` is now **100.000% MSAC bit-exact (`112/112` TXBs down to `rem=0, rng=33312`)** vs `dav2d --strict 1`)
+- **Files**: `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  1. **5-Sub-TX 1:2:1 Asymmetric `TX_PARTITION_H5` (`6`) / `TX_PARTITION_V5` (`7`) Loop (`ir/avm_v15_core_inter.ll:hv5_loop`)**: Per `dav2d/src/recon_tmpl.c:3745-3810`, implemented the exact 5-sub-TX layout (`H5`: `(0,0)`, `(sw,0)`, `(0,sh)[big]`, `(0,3sh)`, `(sw,3sh)`; `V5`: `(0,0)`, `(0,sh)`, `(sw,0)[big]`, `(3sw,0)`, `(3sw,sh)`). Jumped `opfl0-refinemv0.obu F1` MSAC match from `TXB 64 -> TXB 90`, cut `cdef0.obu` errors (`F1: (3822,278,209) -> (3435,218,199)`, `F2: (3927,383,291) -> (3702,267,223)`), and improved `avm-v15.0.0-bus.64x64.l5.obu` (`F1: (3890,554,503) -> (3803,454,377)`).
+  2. **Compound `NEWMV` `flex_mvres` (`ir/avm_v15_core_inter.ll:@avm_read_flex_mvres`)**: Per `dav2d/src/decode.c:2657, 2900-2920`, wired `flex_mvres` (`mvprec_def` + optional `mvprec_rem`) into all 4 compound `NEWMV` paths (`comp_rd_jnt_s`, `comp_rd_wn_s`, `comp_rd_ww_s`, `comp_rd_mvd1_s`) and kept `mvprec_def = 1` for non-`NEWMV` compound blocks (`comp_gm_mv`, `cdrl1_done`, `smdrl_done`). Brought `opfl0-refinemv0.obu F1` to **112/112 TXBs 100.000% MSAC bit-exact** (`rem=0, rng=33312 == dav2d`), while preserving `kf-refresh-slot0.obu` at `F0(0,0,0) F1(0,0,0) F2(0,0,0)`.
+- **Verification**:
+  - `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 699 KB, `libgstironav2.dylib` 1.1 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (decode: 2215.1 fps 320p, 675.4 fps 640p, 133.7 fps 1080p).
+  - `./scripts/verify_conformance.sh --external`: **`3/48 PASS`**, **0 crashes**.
+- **Next**: M283 — fix the remaining `F1` pixel reconstruction bug in `avm-v15.0.0-bus.64x64.l5.opfl0-refinemv0.obu` (now 112/112 MSAC exact, `MAX=222` in top-left block!) and `cdef0.obu F1` (`218/199` UV diffs) to flip the `l5` vector cluster (`3/48 -> 9/48+`).

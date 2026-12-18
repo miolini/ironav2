@@ -141,7 +141,10 @@
   i32,           ; 107: tile_mi_col_start
   [192 x i8],    ; 108: ccso_left [3][64]
   [6 x i16],     ; 109: gdf_cdf [6]
-  i32            ; 110: gdf_cfg (en[0..1] | sh[2..3] | qp_off[4..5] | sc[6..7])
+  i32,           ; 110: gdf_cfg (en[0..1] | sh[2..3] | qp_off[4..5] | sc[6..7])
+  ptr,           ; 111: ccso_map ([3 x [4096 x i8]])
+  ptr,           ; 112: gdf_map ([4096 x i8])
+  i32            ; 113: sb64_stride
 }
 
 ; External constant tables from ir/avm_v15_cdf_core.ll
@@ -1414,6 +1417,12 @@ entry:
   %f110 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 110
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %f109, ptr align 2 @avm_cdf_gdf, i64 12, i1 false)
   store i32 0, ptr %f110, align 4
+  %f111 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 111
+  %f112 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 112
+  %f113 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 113
+  store ptr null, ptr %f111, align 8
+  store ptr null, ptr %f112, align 8
+  store i32 0, ptr %f113, align 4
   ret void
 }
 
@@ -1679,7 +1688,59 @@ rd_gd:
   %f39 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 39
   %upd = load i32, ptr %f39, align 4
   %f109 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 109, i64 0
-  %_flg = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %f109, i32 2, i32 %upd)
+  %flg = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %f109, i32 2, i32 %upd)
+  %f112 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 112
+  %gmap = load ptr, ptr %f112, align 8
+  %has_gm = icmp ne ptr %gmap, null
+  br i1 %has_gm, label %gm_wr, label %ret_gd
+gm_wr:
+  %f113 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 113
+  %sbs = load i32, ptr %f113, align 4
+  %nu = shl i32 1, %sh
+  %by0 = lshr i32 %mi_row, 4
+  %bx0 = lshr i32 %mi_col, 4
+  %flg8 = trunc i32 %flg to i8
+  br label %gm_y
+gm_y:
+  %gy = phi i32 [ 0, %gm_wr ], [ %gyn, %gm_yn ]
+  %gyd = icmp sge i32 %gy, %nu
+  br i1 %gyd, label %ret_gd, label %gm_x_init
+gm_x_init:
+  %uy = add i32 %by0, %gy
+  %uy_s = mul i32 %uy, %sbs
+  br label %gm_x
+gm_x:
+  %gx = phi i32 [ 0, %gm_x_init ], [ %gxn, %gm_x_nx ]
+  %gxd = icmp sge i32 %gx, %nu
+  br i1 %gxd, label %gm_yn, label %gm_x_bd
+gm_x_bd:
+  %ux = add i32 %bx0, %gx
+  %ux_ok = icmp slt i32 %ux, %sbs
+  %uidx = add i32 %uy_s, %ux
+  %ui_ok = icmp slt i32 %uidx, 4096
+  %gm_ok = and i1 %ux_ok, %ui_ok
+  br i1 %gm_ok, label %gm_x_st, label %gm_x_nx
+gm_x_st:
+  %u64 = zext i32 %uidx to i64
+  %pg = getelementptr inbounds i8, ptr %gmap, i64 %u64
+  store i8 %flg8, ptr %pg, align 1
+  br label %gm_x_nx
+gm_x_nx:
+  %gxn = add nuw nsw i32 %gx, 1
+  br label %gm_x
+gm_yn:
+  %gyn = add nuw nsw i32 %gy, 1
+  br label %gm_y
+}
+
+define void @avm_v15_set_filter_maps(ptr %ctx, ptr %ccso_map, ptr %gdf_map, i32 %sb64_stride) {
+entry:
+  %f111 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 111
+  %f112 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 112
+  %f113 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 113
+  store ptr %ccso_map, ptr %f111, align 8
+  store ptr %gdf_map, ptr %f112, align 8
+  store i32 %sb64_stride, ptr %f113, align 4
   ret void
 }
 
@@ -1755,7 +1816,50 @@ pl_dec:
   %flg   = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %pcdf, i32 2, i32 %upd)
   %flg8  = trunc i32 %flg to i8
   store i8 %flg8, ptr %plft, align 1
-  br label %pl_nx
+  %f111 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 111
+  %cmap = load ptr, ptr %f111, align 8
+  %has_cm = icmp ne ptr %cmap, null
+  br i1 %has_cm, label %cm_wr, label %pl_nx
+cm_wr:
+  %f113c = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 113
+  %sbsc = load i32, ptr %f113c, align 4
+  %c_nu = shl i32 1, %b64
+  %c_by0 = lshr i32 %mi_row, 4
+  %c_bx0 = lshr i32 %mi_col, 4
+  %p_64 = zext i32 %p to i64
+  %cm_poff = mul i64 %p_64, 4096
+  %cmap_p = getelementptr inbounds i8, ptr %cmap, i64 %cm_poff
+  br label %cm_y
+cm_y:
+  %cy = phi i32 [ 0, %cm_wr ], [ %cyn, %cm_yn ]
+  %cyd = icmp sge i32 %cy, %c_nu
+  br i1 %cyd, label %pl_nx, label %cm_x_init
+cm_x_init:
+  %c_uy = add i32 %c_by0, %cy
+  %c_uys = mul i32 %c_uy, %sbsc
+  br label %cm_x
+cm_x:
+  %cx = phi i32 [ 0, %cm_x_init ], [ %cxn, %cm_x_nx ]
+  %cxd = icmp sge i32 %cx, %c_nu
+  br i1 %cxd, label %cm_yn, label %cm_x_bd
+cm_x_bd:
+  %c_ux = add i32 %c_bx0, %cx
+  %c_ux_ok = icmp slt i32 %c_ux, %sbsc
+  %c_uidx = add i32 %c_uys, %c_ux
+  %c_ui_ok = icmp slt i32 %c_uidx, 4096
+  %cm_ok = and i1 %c_ux_ok, %c_ui_ok
+  br i1 %cm_ok, label %cm_x_st, label %cm_x_nx
+cm_x_st:
+  %c_u64 = zext i32 %c_uidx to i64
+  %pc_m = getelementptr inbounds i8, ptr %cmap_p, i64 %c_u64
+  store i8 %flg8, ptr %pc_m, align 1
+  br label %cm_x_nx
+cm_x_nx:
+  %cxn = add nuw nsw i32 %cx, 1
+  br label %cm_x
+cm_yn:
+  %cyn = add nuw nsw i32 %cy, 1
+  br label %cm_y
 pl_nx:
   %pn = add i32 %p, 1
   br label %pl_lp

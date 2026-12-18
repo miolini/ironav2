@@ -3185,3 +3185,20 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 
 
 
+### M257 — CCSO & GDF Normative Pixel Filters + GDF Constant Tables
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** `cdef0.obu` Frame 0 `Y_diff` dropped from `1279/4096` to `30/4096` — all 30 remaining pixels lie on 4x4 deblock edges)
+- **Files**: `ir/avm_v15_gdf_tables.ll`, `ir/avm_v15_ccso_gdf.ll`, `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`, `ir/gst_ironav2.ll`, `ir/wasm_webcodec.ll`, `Makefile`, `PROGRESS.md`
+- **Summary**:
+  - **GDF Normative Constant Tables (`ir/avm_v15_gdf_tables.ll`)**:
+    - Embedded pure LLVM 23 IR zero-libc `@avm_gdf_intra_params` (`6 x 4216` bytes) and `@avm_gdf_inter_params` (`30 x 1120` bytes) matching `dav2d/src/gdf_tables.c` and `Dav2dGdfParams` layout (`60 x i16` + `4096/1000 x i8` `error_lut`).
+  - **CCSO & GDF Pure LLVM IR Pixel Filters (`ir/avm_v15_ccso_gdf.ll`)**:
+    - Implemented zero-libc `@avm_v15_ccso_frame_8bit` (pre-CDEF/pre-CCSO luma classifier, `avm_ccso_pos`, `avm_ccso_quant_sz`, `avm_ccso_offset`, nibble-packed `filter_off[64]`, `bo_only` + `edge_clf` modes) and `@avm_v15_gdf_frame_8bit` (10-bit normalized `gdf_prep` + `gdf_add` across LR stripes with `lpf` borders).
+  - **Pipeline, Header & DPB Integration (`ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`, `ir/gst_ironav2.ll`, `ir/wasm_webcodec.ll`, `Makefile`)**:
+    - Added `@avm_v15_parse_frame_hdr_v2` to persist per-plane CCSO params (`cur_ccso_params`), DPB `reuse`/`sb_reuse` bit-packed unit maps (`dpb_ccso_map`, `1536` B/slot), per-unit `ccso_map` / `gdf_map` recording with bounds guards, `gdf_params` QP/ref-distance selection, and bumped `gst_ironav2.ll` / `wasm_webcodec.ll` `%AvmInterCtx` allocations to 512 KB.
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS** (`test_avm_v15_gop` `DecDiff=0` on all 4 frames, `test_avm_v15_suite` `8/8`, `test_gst_ironav2` PASS).
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 647 KB, `libgstironav2.dylib` 1.1 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**; `cdef0.obu` Frame 0 `Y_diff` reduced `1279 -> 30/4096` (all 30 on 4x4 deblock edges).
+- **Next**: M258 — bisect `cdef0.obu` remaining 30-px 4x4 deblock edge diff + U/V diff and `tile-rows1.obu` / `tilecols2.obu` / `deblock-uv-bottom.obu` to unlock external vectors toward `48/48`.

@@ -641,8 +641,8 @@ get_smp:
   br i1 %has_f, label %alloc_dec, label %err_smp
 
 alloc_dec:
-  ; Allocate AvmInterCtx (200 KB) + AvmCoreCtx (400 KB) + mi_grid + 8-slot DPB slab
-  %ictx = call ptr @ironav2_wasm_alloc(i32 200000)
+  ; Allocate AvmInterCtx (512 KB) + AvmCoreCtx (400 KB) + mi_grid + 8-slot DPB slab
+  %ictx = call ptr @ironav2_wasm_alloc(i32 524288)
   %core = call ptr @ironav2_wasm_alloc(i32 400000)
   %w3   = add i32 %w, 3
   %mic  = ashr i32 %w3, 2

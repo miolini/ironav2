@@ -1064,6 +1064,20 @@ t_done:
 define i32 @avm_v15_parse_frame_hdr_ex(ptr %br, ptr %seq, i32 %obu_type, ptr %fh,
                                        i32 %ref_cnt_pk, ptr %out_lr_flt16, ptr %gmv_out) {
 entry:
+  %rc = call i32 @avm_v15_parse_frame_hdr_v2(ptr %br, ptr %seq, i32 %obu_type, ptr %fh,
+                                            i32 %ref_cnt_pk, ptr %out_lr_flt16, ptr %gmv_out, ptr null)
+  ret i32 %rc
+}
+
+define i32 @avm_v15_parse_frame_hdr_v2(ptr %br, ptr %seq, i32 %obu_type, ptr %fh,
+                                       i32 %ref_cnt_pk, ptr %out_lr_flt16, ptr %gmv_out, ptr %out_ccso) {
+entry:
+  %has_ccso_out = icmp ne ptr %out_ccso, null
+  br i1 %has_ccso_out, label %clr_ccso_out, label %entry_cont
+clr_ccso_out:
+  call void @llvm.memset.p0.i64(ptr align 1 %out_ccso, i8 0, i64 240, i1 false)
+  br label %entry_cont
+entry_cont:
   %ref_lr_cnt = and i32 %ref_cnt_pk, 65535
   %imp_nr0    = lshr i32 %ref_cnt_pk, 16
   %imp_nr_nz  = icmp ne i32 %imp_nr0, 0
@@ -1158,7 +1172,7 @@ r_fh_ft:
   %_ft = call i32 @av2_br_read_bit(ptr %br)
   br label %r_fh_ids
 r_fh_ids:
-  %first_tile = phi i32 [ 1, %entry ], [ %_ft, %r_fh_ft ]
+  %first_tile = phi i32 [ 1, %entry_cont ], [ %_ft, %r_fh_ft ]
   %mfh_id = call i32 @av2_br_read_uvlc(ptr %br)
   %sh_id = call i32 @av2_br_read_uvlc(ptr %br)
 
@@ -2258,6 +2272,15 @@ ccso_p_loop:
 ccso_p_body:
   %cc_p_bit = shl i32 1, %ccp
   %ccp_en = call i32 @av2_br_read_bit(ptr %br)
+  %ccp64 = zext i32 %ccp to i64
+  %ccp_off = mul i64 %ccp64, 80
+  br i1 %has_ccso_out, label %ccso_st_en, label %ccso_p_en_chk
+ccso_st_en:
+  %p_cc_p = getelementptr inbounds i8, ptr %out_ccso, i64 %ccp_off
+  %ccp_en8 = trunc i32 %ccp_en to i8
+  store i8 %ccp_en8, ptr %p_cc_p, align 1
+  br label %ccso_p_en_chk
+ccso_p_en_chk:
   %ccp_on = icmp ne i32 %ccp_en, 0
   br i1 %ccp_on, label %ccso_p_inter_chk, label %ccso_p_next
 
@@ -2267,6 +2290,17 @@ ccso_p_inter_chk:
 ccso_p_inter:
   %cc_ru = call i32 @av2_br_read_bit(ptr %br)
   %cc_sru = call i32 @av2_br_read_bit(ptr %br)
+  br i1 %has_ccso_out, label %ccso_st_ru, label %ccso_p_inter_c
+ccso_st_ru:
+  %p_cc_p1 = getelementptr inbounds i8, ptr %out_ccso, i64 %ccp_off
+  %p_cc_ru = getelementptr inbounds i8, ptr %p_cc_p1, i64 1
+  %p_cc_sru = getelementptr inbounds i8, ptr %p_cc_p1, i64 2
+  %cc_ru8 = trunc i32 %cc_ru to i8
+  %cc_sru8 = trunc i32 %cc_sru to i8
+  store i8 %cc_ru8, ptr %p_cc_ru, align 1
+  store i8 %cc_sru8, ptr %p_cc_sru, align 1
+  br label %ccso_p_inter_c
+ccso_p_inter_c:
   %cc_r_or = or i32 %cc_ru, %cc_sru
   %cc_r_nz = icmp ne i32 %cc_r_or, 0
   %cc_need_ref = and i1 %cc_r_nz, %cc_nb_pos
@@ -2274,6 +2308,12 @@ ccso_p_inter:
 
 ccso_p_ref:
   %_cc_ref = call i64 @av2_br_read_bits(ptr %br, i32 %cc_nb)
+  br i1 %has_ccso_out, label %ccso_st_ref, label %ccso_p_ru_chk
+ccso_st_ref:
+  %p_cc_p2 = getelementptr inbounds i8, ptr %out_ccso, i64 %ccp_off
+  %p_cc_ref = getelementptr inbounds i8, ptr %p_cc_p2, i64 3
+  %cc_ref8 = trunc i64 %_cc_ref to i8
+  store i8 %cc_ref8, ptr %p_cc_ref, align 1
   br label %ccso_p_ru_chk
 
 ccso_p_ru_chk:
@@ -2296,7 +2336,8 @@ ccso_bo_only:
 ccso_edge:
   %cc_qi64 = call i64 @av2_br_read_bits(ptr %br, i32 2)
   %cc_qi = trunc i64 %cc_qi64 to i32
-  %_cc_efs = call i64 @av2_br_read_bits(ptr %br, i32 3)
+  %_cc_efs64 = call i64 @av2_br_read_bits(ptr %br, i32 3)
+  %cc_efs = trunc i64 %_cc_efs64 to i32
   %cc_si0 = icmp eq i32 %cc_si, 0
   %cc_qi3 = icmp eq i32 %cc_qi, 3
   %cc_qzero = and i1 %cc_si0, %cc_qi3
@@ -2316,13 +2357,40 @@ ccso_mbl_e:
 ccso_off_prep:
   %cc_ne  = phi i32 [ 1, %ccso_bo_only ], [ %cc_ne_e, %ccso_mbl_e ]
   %cc_mbl = phi i32 [ %cc_mbl_bo, %ccso_bo_only ], [ %cc_mbl_e, %ccso_mbl_e ]
+  %cc_qi_f   = phi i32 [ 0, %ccso_bo_only ], [ %cc_qi, %ccso_mbl_e ]
+  %cc_efs_f  = phi i32 [ 0, %ccso_bo_only ], [ %cc_efs, %ccso_mbl_e ]
+  %cc_eclf_f = phi i32 [ 0, %ccso_bo_only ], [ %cc_eclf, %ccso_mbl_e ]
+  br i1 %has_ccso_out, label %ccso_st_hdr, label %ccso_off_prep2
+ccso_st_hdr:
+  %p_cc_p3   = getelementptr inbounds i8, ptr %out_ccso, i64 %ccp_off
+  %p_cc_bo   = getelementptr inbounds i8, ptr %p_cc_p3, i64 4
+  %p_cc_si   = getelementptr inbounds i8, ptr %p_cc_p3, i64 5
+  %p_cc_qi   = getelementptr inbounds i8, ptr %p_cc_p3, i64 6
+  %p_cc_efs  = getelementptr inbounds i8, ptr %p_cc_p3, i64 7
+  %p_cc_eclf = getelementptr inbounds i8, ptr %p_cc_p3, i64 8
+  %p_cc_mbl  = getelementptr inbounds i8, ptr %p_cc_p3, i64 9
+  %cc_bo8   = trunc i32 %cc_bo to i8
+  %cc_si8   = trunc i32 %cc_si to i8
+  %cc_qi8   = trunc i32 %cc_qi_f to i8
+  %cc_efs8  = trunc i32 %cc_efs_f to i8
+  %cc_eclf8 = trunc i32 %cc_eclf_f to i8
+  %cc_mbl8  = trunc i32 %cc_mbl to i8
+  store i8 %cc_bo8,   ptr %p_cc_bo, align 1
+  store i8 %cc_si8,   ptr %p_cc_si, align 1
+  store i8 %cc_qi8,   ptr %p_cc_qi, align 1
+  store i8 %cc_efs8,  ptr %p_cc_efs, align 1
+  store i8 %cc_eclf8, ptr %p_cc_eclf, align 1
+  store i8 %cc_mbl8,  ptr %p_cc_mbl, align 1
+  br label %ccso_off_prep2
+ccso_off_prep2:
   %cc_mb  = shl i32 1, %cc_mbl
+  %cc_mb_m1 = sub i32 %cc_mb, 1
   %cc_tot_o = mul i32 %cc_ne, %cc_ne
   %cc_tot   = mul i32 %cc_tot_o, %cc_mb
   br label %ccso_o_loop
 
 ccso_o_loop:
-  %cco = phi i32 [ 0, %ccso_off_prep ], [ %cco_n, %ccso_o_done ]
+  %cco = phi i32 [ 0, %ccso_off_prep2 ], [ %cco_n, %ccso_o_inc ]
   %cco_d = icmp sge i32 %cco, %cc_tot
   br i1 %cco_d, label %ccso_p_next, label %ccso_u_loop
 
@@ -2341,12 +2409,39 @@ ccso_u_next:
   br label %ccso_u_loop
 
 ccso_o_done:
+  %ccu_nz = icmp ne i32 %ccu, 0
+  %st_fo = and i1 %has_ccso_out, %ccu_nz
+  br i1 %st_fo, label %ccso_st_fo, label %ccso_o_inc
+ccso_st_fo:
+  %cco_o  = and i32 %cco, %cc_mb_m1
+  %cco_nm = lshr i32 %cco, %cc_mbl
+  %cco_n_i = udiv i32 %cco_nm, %cc_ne
+  %cco_m_i = urem i32 %cco_nm, %cc_ne
+  %fo_n16 = shl i32 %cco_n_i, 4
+  %fo_m4  = shl i32 %cco_m_i, 2
+  %fo_oh  = lshr i32 %cco_o, 1
+  %fo_b0  = add i32 16, %fo_n16
+  %fo_b1  = add i32 %fo_b0, %fo_m4
+  %fo_b   = add i32 %fo_b1, %fo_oh
+  %fo_b64 = zext i32 %fo_b to i64
+  %p_cc_p4 = getelementptr inbounds i8, ptr %out_ccso, i64 %ccp_off
+  %p_fo_b  = getelementptr inbounds i8, ptr %p_cc_p4, i64 %fo_b64
+  %fo_old8 = load i8, ptr %p_fo_b, align 1
+  %fo_old  = zext i8 %fo_old8 to i32
+  %fo_nib  = and i32 %cco_o, 1
+  %fo_sh   = shl i32 %fo_nib, 2
+  %fo_val  = shl i32 %ccu, %fo_sh
+  %fo_new  = or i32 %fo_old, %fo_val
+  %fo_new8 = trunc i32 %fo_new to i8
+  store i8 %fo_new8, ptr %p_fo_b, align 1
+  br label %ccso_o_inc
+ccso_o_inc:
   %cco_n = add nuw nsw i32 %cco, 1
   br label %ccso_o_loop
 
 ccso_p_next:
-  %cc_sru_p  = phi i32 [ 0, %ccso_p_body ], [ %cc_sru, %ccso_p_ru_chk ], [ %cc_sru_h, %ccso_o_loop ]
-  %cc_en_b   = phi i32 [ 0, %ccso_p_body ], [ %cc_p_bit, %ccso_p_ru_chk ], [ %cc_p_bit, %ccso_o_loop ]
+  %cc_sru_p  = phi i32 [ 0, %ccso_p_en_chk ], [ %cc_sru, %ccso_p_ru_chk ], [ %cc_sru_h, %ccso_o_loop ]
+  %cc_en_b   = phi i32 [ 0, %ccso_p_en_chk ], [ %cc_p_bit, %ccso_p_ru_chk ], [ %cc_p_bit, %ccso_o_loop ]
   %cc_sru_nz = icmp ne i32 %cc_sru_p, 0
   %cc_sru_b  = select i1 %cc_sru_nz, i32 %cc_p_bit, i32 0
   %cc_en_mn  = or i32 %cc_en_m, %cc_en_b

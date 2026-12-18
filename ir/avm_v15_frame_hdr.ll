@@ -541,6 +541,7 @@ r_6p:
   %_6p = call i32 @av2_br_read_bit(ptr %br)
   br label %r_mc
 r_mc:
+  %seq_6p_raw = phi i32 [ 0, %chk_wd ], [ %_6p, %r_6p ]
   %_mc = call i32 @av2_br_read_bit(ptr %br) ; enable_masked_compound
   %rfmv = call i32 @av2_br_read_bit(ptr %br) ; enable_ref_frame_mvs
   %has_rfmv = icmp ne i32 %rfmv, 0
@@ -666,6 +667,10 @@ r_tx_grp:
   %seq_srff  = phi i32 [ 0, %r_bawp_r ], [ %_srff, %r_imv_chk ], [ %_srff, %r_imv ], [ %_srff, %r_imv_f ]
   %seq_lfs   = phi i32 [ 0, %r_bawp_r ], [ %lfs, %r_imv_chk ], [ %lfs, %r_imv ], [ %lfs, %r_imv_f ]
   %seq_bawp  = phi i32 [ 0, %r_bawp_r ], [ %_bawp, %r_imv_chk ], [ %_bawp, %r_imv ], [ %_bawp, %r_imv_f ]
+  %seq_amvd  = phi i32 [ 0, %r_bawp_r ], [ %_amvd, %r_imv_chk ], [ %_amvd, %r_imv ], [ %_amvd, %r_imv_f ]
+  %seq_fmvr  = phi i32 [ 0, %r_bawp_r ], [ %_fmvr, %r_imv_chk ], [ %_fmvr, %r_imv ], [ %_fmvr, %r_imv_f ]
+  %seq_6pw   = phi i32 [ 0, %r_bawp_r ], [ %seq_6p_raw, %r_imv_chk ], [ %seq_6p_raw, %r_imv ], [ %seq_6p_raw, %r_imv_f ]
+  %seq_msd   = phi i32 [ 0, %r_bawp_r ], [ %_msd, %r_imv_chk ], [ %_msd, %r_imv ], [ %_msd, %r_imv_f ]
   %seq_sct = phi i32 [ 2, %r_bawp_r ], [ %sct_val, %r_imv_chk ], [ %sct_val, %r_imv ], [ %sct_val, %r_imv_f ]
   %seq_imv = phi i32 [ 2, %r_bawp_r ], [ 0, %r_imv_chk ], [ 2, %r_imv ], [ %_imvf, %r_imv_f ]
   %seq_rfmv  = phi i32 [ 0, %r_bawp_r ], [ %rfmv, %r_imv_chk ], [ %rfmv, %r_imv ], [ %rfmv, %r_imv_f ]
@@ -915,6 +920,10 @@ r_fg_ext:
   %lfs_sh  = shl i32 %seq_lfs, 17
   %bawp_sh = shl i32 %seq_bawp, 18
   %esdp_sh = shl i32 %ext_sdp_s, 19
+  %amvd_sh = shl i32 %seq_amvd, 20
+  %fmvr_sh = shl i32 %seq_fmvr, 21
+  %s6pw_sh = shl i32 %seq_6pw, 22
+  %msd_sh  = shl i32 %seq_msd, 23
   %p18_0   = or i32 %reuse_tile, %idtx_sh
   %p18_1   = or i32 %p18_0, %fsc_sh
   %p18_2   = or i32 %p18_1, %ist_sh
@@ -925,7 +934,11 @@ r_fg_ext:
   %p18_7   = or i32 %p18_6, %srff_sh
   %p18_8   = or i32 %p18_7, %lfs_sh
   %p18_9   = or i32 %p18_8, %bawp_sh
-  %p18_pk  = or i32 %p18_9, %esdp_sh
+  %p18_10  = or i32 %p18_9, %esdp_sh
+  %p18_11  = or i32 %p18_10, %amvd_sh
+  %p18_12  = or i32 %p18_11, %fmvr_sh
+  %p18_13  = or i32 %p18_12, %s6pw_sh
+  %p18_pk  = or i32 %p18_13, %msd_sh
   store i32 %p18_pk, ptr %p18, align 4
   store i32 %sepuv, ptr %p19, align 4
   store i32 %aceqdc, ptr %p20, align 4
@@ -2040,6 +2053,8 @@ r_rtx_bits_inter:
 r_rtx_bits:
   %ref_mode_fin = phi i32 [ 0, %mode_sec ], [ %ref_mode_b, %r_rtx_bits_inter ]
   %skm_fin      = phi i32 [ 0, %mode_sec ], [ %_skm_f, %r_rtx_bits_inter ]
+  %bawp_fin     = phi i32 [ 0, %mode_sec ], [ %mb_bawp_f, %r_rtx_bits_inter ]
+  %warp_fin     = phi i32 [ 0, %mode_sec ], [ %mb_warp_f, %r_rtx_bits_inter ]
   %rtx64 = call i64 @av2_br_read_bits(ptr %br, i32 2)
   %rtx = trunc i64 %rtx64 to i32
 
@@ -2264,8 +2279,12 @@ post_th_pos:
   store i32 %cdef_damp_f, ptr %f24, align 4
   %urfmv_sh = shl i32 %urfmv_fin, 24
   %opfl_fsh = shl i32 %opfl_fin, 25
+  %bawp_fsh = shl i32 %bawp_fin, 27
+  %warp_fsh = shl i32 %warp_fin, 28
   %f25_pk0  = or i32 %cdef_nstr_f, %urfmv_sh
-  %f25_pk   = or i32 %f25_pk0, %opfl_fsh
+  %f25_pk1  = or i32 %f25_pk0, %opfl_fsh
+  %f25_pk2  = or i32 %f25_pk1, %bawp_fsh
+  %f25_pk   = or i32 %f25_pk2, %warp_fsh
   store i32 %f25_pk, ptr %f25, align 4
   %ry_ff_sh = shl i32 %rst_yff_f, 4
   %ry_us_sh = shl i32 %rst_uy_fin, 8

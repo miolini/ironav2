@@ -113,7 +113,10 @@
   [240 x i8],    ; 113: wiener_bank (3 planes x 80B: filter[4][18] @ 0..71, size @ 72, idx @ 73)
   [18 x i16],    ; 114: rst_sw_pc_cdf (switchable[2], pc_wiener)
   [24 x i16],    ; 115: region_type_cdf (4x2)
-  [8 x [136 x i8]] ; 116: DPB CDF snapshot for f111(52B) + f114(36B) + f115(48B)
+  [8 x [136 x i8]], ; 116: DPB CDF snapshot for f111(52B) + f114(36B) + f115(48B)
+  [162 x i16],   ; 117: warp_mvp_cdf (warp[5], warp_newmv, warp_ref_idx[3], warpmv_with_mvd, warp_extend[3], warp_causal[4], mvprec_def[3], mvprec_rem[2][3])
+  [8 x [324 x i8]], ; 118: DPB CDF snapshot for f117
+  [2112 x i8]    ; 119: per-MI motion_mode(0..3) | mvprec_flag(4..5): above[2048] + left[64]
 }
 
 @avm_cwp_wt_tbl = private constant [10 x i8] [
@@ -149,6 +152,7 @@
 @avm_cdf_wiener_ns_all         = external constant [26 x i16]
 @avm_cdf_rst_sw_pc             = external constant [18 x i16]
 @avm_cdf_region_type           = external constant [24 x i16]
+@avm_cdf_warp_mvp              = external constant [162 x i16]
 @avm_ns_wiener_range_y         = external constant [32 x i8]
 @avm_ns_wiener_masks_y         = external constant [4 x i32]
 @avm_ns_wiener_range_uv        = external constant [36 x i8]
@@ -2516,6 +2520,8 @@ entry:
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %f114, ptr align 2 @avm_cdf_rst_sw_pc, i64 36, i1 false)
   %f115 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 115
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %f115, ptr align 2 @avm_cdf_region_type, i64 48, i1 false)
+  %f117 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 117
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %f117, ptr align 2 @avm_cdf_warp_mvp, i64 324, i1 false)
   ret void
 }
 
@@ -2566,6 +2572,10 @@ entry:
   call void @avm_v15_reset_cdf_arr(ptr %f114_r, i32 3, i32 2)
   %f115_r = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 115, i64 0
   call void @avm_v15_reset_cdf_arr(ptr %f115_r, i32 4, i32 2)
+  %f117_r0 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 117, i64 0
+  call void @avm_v15_reset_cdf_arr(ptr %f117_r0, i32 20, i32 2)
+  %f117_r1 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 117, i64 120
+  call void @avm_v15_reset_cdf_arr(ptr %f117_r1, i32 6, i32 3)
   %f52 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 52, i64 0
   call void @avm_v15_reset_cdf_arr(ptr %f52, i32 5, i32 2)
   %f53 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 53, i64 0
@@ -5400,6 +5410,134 @@ wdone:
   ret void
 }
 
+define internal void @avm_v15_set_motion_ctx_119(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi, i8 %val) {
+entry:
+  br label %a_lp
+a_lp:
+  %ai = phi i32 [ 0, %entry ], [ %ai_n, %a_step ]
+  %a_done = icmp sge i32 %ai, %bw_mi
+  br i1 %a_done, label %l_lp, label %a_body
+a_body:
+  %ac = add i32 %mi_col, %ai
+  %ac_ok = icmp slt i32 %ac, 2048
+  br i1 %ac_ok, label %a_st, label %a_step
+a_st:
+  %ac64 = zext i32 %ac to i64
+  %pa = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 119, i64 %ac64
+  store i8 %val, ptr %pa, align 1
+  br label %a_step
+a_step:
+  %ai_n = add i32 %ai, 1
+  br label %a_lp
+
+l_lp:
+  %li = phi i32 [ 0, %a_lp ], [ %li_n, %l_body ]
+  %l_done = icmp sge i32 %li, %bh_mi
+  br i1 %l_done, label %exit, label %l_body
+l_body:
+  %lr0 = add i32 %mi_row, %li
+  %lr  = and i32 %lr0, 63
+  %lr_o = add i32 %lr, 2048
+  %lr64 = zext i32 %lr_o to i64
+  %pl = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 119, i64 %lr64
+  store i8 %val, ptr %pl, align 1
+  %li_n = add i32 %li, 1
+  br label %l_lp
+
+exit:
+  ret void
+}
+
+; Returns (warp_ctx & 7) | ((has_cs_ext & 1) << 8)
+define internal i32 @avm_v15_get_warp_ctx_and_ext(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi,
+                                                 i1 %has_a, i32 %afl, i1 %has_l, i32 %lfl,
+                                                 i1 %ok_ar, i32 %far, i1 %ok_lb, i32 %flb, i32 %ref_frame) {
+entry:
+  %a_rf0 = lshr i32 %afl, 2
+  %a_rf  = and i32 %a_rf0, 15
+  %a_ok0 = and i32 %afl, 1
+  %a_ok1 = icmp ne i32 %a_ok0, 0
+  %a_ok2 = icmp eq i32 %a_rf, %ref_frame
+  %a_ok3 = and i1 %has_a, %a_ok1
+  %a_m   = and i1 %a_ok3, %a_ok2
+  %mc64  = zext i32 %mi_col to i64
+  %pa    = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 119, i64 %mc64
+  %am8   = load i8, ptr %pa, align 1
+  %am32  = zext i8 %am8 to i32
+  %am_mm = and i32 %am32, 15
+  %am_w  = icmp sge i32 %am_mm, 2
+  %a_wc  = and i1 %a_m, %am_w
+  %a_wi  = zext i1 %a_wc to i32
+
+  %ar_rf0 = lshr i32 %far, 2
+  %ar_rf  = and i32 %ar_rf0, 15
+  %ar_ok0 = and i32 %far, 1
+  %ar_ok1 = icmp ne i32 %ar_ok0, 0
+  %ar_ok2 = icmp eq i32 %ar_rf, %ref_frame
+  %ar_ok3 = and i1 %ok_ar, %ar_ok1
+  %ar_m   = and i1 %ar_ok3, %ar_ok2
+  %cr0    = add i32 %mi_col, %bw_mi
+  %cr     = sub i32 %cr0, 1
+  %cr64   = zext i32 %cr to i64
+  %par    = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 119, i64 %cr64
+  %arm8   = load i8, ptr %par, align 1
+  %arm32  = zext i8 %arm8 to i32
+  %arm_mm = and i32 %arm32, 15
+  %arm_w  = icmp sge i32 %arm_mm, 2
+  %ar_wc  = and i1 %ar_m, %arm_w
+  %ar_wi  = zext i1 %ar_wc to i32
+
+  %l_rf0 = lshr i32 %lfl, 2
+  %l_rf  = and i32 %l_rf0, 15
+  %l_ok0 = and i32 %lfl, 1
+  %l_ok1 = icmp ne i32 %l_ok0, 0
+  %l_ok2 = icmp eq i32 %l_rf, %ref_frame
+  %l_ok3 = and i1 %has_l, %l_ok1
+  %l_m   = and i1 %l_ok3, %l_ok2
+  %mr_0  = and i32 %mi_row, 63
+  %mr_o  = add i32 %mr_0, 2048
+  %mr64  = zext i32 %mr_o to i64
+  %pl    = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 119, i64 %mr64
+  %lm8   = load i8, ptr %pl, align 1
+  %lm32  = zext i8 %lm8 to i32
+  %lm_mm = and i32 %lm32, 15
+  %lm_w  = icmp sge i32 %lm_mm, 2
+  %l_wc  = and i1 %l_m, %lm_w
+  %l_wi  = zext i1 %l_wc to i32
+
+  %lb_rf0 = lshr i32 %flb, 2
+  %lb_rf  = and i32 %lb_rf0, 15
+  %lb_ok0 = and i32 %flb, 1
+  %lb_ok1 = icmp ne i32 %lb_ok0, 0
+  %lb_ok2 = icmp eq i32 %lb_rf, %ref_frame
+  %lb_ok3 = and i1 %ok_lb, %lb_ok1
+  %lb_m   = and i1 %lb_ok3, %lb_ok2
+  %rb0    = add i32 %mi_row, %bh_mi
+  %rb1    = sub i32 %rb0, 1
+  %rb     = and i32 %rb1, 63
+  %rb_o   = add i32 %rb, 2048
+  %rb64   = zext i32 %rb_o to i64
+  %plb    = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 119, i64 %rb64
+  %lbm8   = load i8, ptr %plb, align 1
+  %lbm32  = zext i8 %lbm8 to i32
+  %lbm_mm = and i32 %lbm32, 15
+  %lbm_w  = icmp sge i32 %lbm_mm, 2
+  %lb_wc  = and i1 %lb_m, %lbm_w
+  %lb_wi  = zext i1 %lb_wc to i32
+
+  %w0 = add i32 %a_wi, %ar_wi
+  %w1 = add i32 %l_wi, %lb_wi
+  %wctx = add i32 %w0, %w1
+
+  %e0 = or i1 %a_m, %ar_m
+  %e1 = or i1 %l_m, %lb_m
+  %has_ext = or i1 %e0, %e1
+  %ext_i = zext i1 %has_ext to i32
+  %ext_sh = shl i32 %ext_i, 8
+  %res = or i32 %wctx, %ext_sh
+  ret i32 %res
+}
+
 define void @avm_v15_decode_block_inter(ptr %ictx, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bsl) {
 entry:
   %blk_y = alloca [4096 x i8], align 16
@@ -5651,6 +5789,7 @@ do_intra:
   ; Always use full sync avm_v15_decode_block_intra (supports CfL uv_mode=13, ADST/FlipADST, rect!)
   call void @avm_mt_try_flush(ptr %ictx)
   call void @avm_v15_decode_block_intra(ptr %core, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bsl)
+  call void @avm_v15_set_motion_ctx_119(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi, i8 0)
   call void @avm_v15_mark_coded_rect(ptr %core, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi, i32 0)
   ; flags = mode=3(<<6) | ref=15(<<2) = 252 | tx_fl_bits
   %txfl_ii = call i32 @avm_v15_get_last_tx_fl(ptr %core)
@@ -6209,17 +6348,50 @@ sref_done:
   br label %mctx_eval
 mctx_eval:
   %mode_ctx = call i32 @avm_calc_sngl_mode_ctx(i1 %has_a, i32 %afl, i1 %has_l, i32 %lfl, i32 %flb, i32 %far, i32 %ref_frame)
+  %p_fmm_d  = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 82
+  %fmm_d    = load i32, ptr %p_fmm_d, align 4
+  %w_pk     = call i32 @avm_v15_get_warp_ctx_and_ext(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi, i1 %has_a, i32 %afl, i1 %has_l, i32 %lfl, i1 %ok_ar, i32 %far, i1 %ok_lb, i32 %flb, i32 %ref_frame)
+  %w_ctx    = and i32 %w_pk, 7
+  %has_cs_ext_i = and i32 %w_pk, 256
+  %has_cs_ext   = icmp ne i32 %has_cs_ext_i, 0
+  %w_min_mi = call i32 @llvm.smin.i32(i32 %bw_mi, i32 %bh_mi)
+  %w_ok0    = icmp sge i32 %w_min_mi, 2
+  %w_fmm    = and i32 %fmm_d, 512
+  %w_ok1    = icmp ne i32 %w_fmm, 0
+  %w_ok     = and i1 %w_ok0, %w_ok1
+  br i1 %w_ok, label %rd_allow_warp, label %rd_sngl_mode
 
+rd_allow_warp:
+  %w_co     = mul i32 %w_ctx, 6
+  %w_co64   = zext i32 %w_co to i64
+  %p_wc     = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 117, i64 %w_co64
+  %allow_w  = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_wc, i32 2, i32 %upd)
+  %is_aw    = icmp ne i32 %allow_w, 0
+  br i1 %is_aw, label %rd_warp_newmv, label %rd_sngl_mode
+
+rd_warp_newmv:
+  %p_wnc    = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 117, i64 30
+  %wn_sym   = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_wnc, i32 2, i32 %upd)
+  %is_wn    = icmp eq i32 %wn_sym, 0
+  %w_mode   = select i1 %is_wn, i32 4, i32 3
+  br label %mode_decided
+
+rd_sngl_mode:
   ; 4. read_inter_mode: 0=NEARMV, 1=GLOBALMV, 2=NEWMV
   %im_o = mul i32 %mode_ctx, 7
   %im_64 = zext i32 %im_o to i64
   %p_imc = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 3, i64 %im_64
-  %mode = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_imc, i32 3, i32 %upd)
+  %sngl_mode = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_imc, i32 3, i32 %upd)
+  br label %mode_decided
 
+mode_decided:
+  %mode = phi i32 [ %w_mode, %rd_warp_newmv ], [ %sngl_mode, %rd_sngl_mode ]
+  %is_le_new = icmp sle i32 %mode, 2
+  br i1 %is_le_new, label %chk_interintra, label %do_warp_mode
+
+chk_interintra:
   ; 4b. Normative AV2 MM_INTERINTRA (dav2d decode.c:3256-3280, BEFORE drl/mvd!)
   ; Enabled when (frame_hdr->motion_modes & 2) && bw4*bh4 > 2 && max(bw4,bh4) <= 16
-  %p_fmm_d  = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 82
-  %fmm_d    = load i32, ptr %p_fmm_d, align 4
   %fmm_ii   = and i32 %fmm_d, 2
   %ii_en0   = icmp ne i32 %fmm_ii, 0
   %ii_max4  = call i32 @llvm.smax.i32(i32 %bw_mi, i32 %bh_mi)
@@ -6254,8 +6426,88 @@ rd_ii_wedge:
   %_ii_w    = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_iiwc, i32 2, i32 %upd)
   br label %after_interintra
 
+do_warp_mode:
+  %is_wn_mm = icmp eq i32 %mode, 4
+  %do_w_ext = and i1 %is_wn_mm, %has_cs_ext
+  br i1 %do_w_ext, label %chk_w_extend, label %rd_w_ref_idx
+
+chk_w_extend:
+  %fmm_wext = and i32 %fmm_d, 16
+  %has_wext = icmp ne i32 %fmm_wext, 0
+  br i1 %has_wext, label %rd_w_extend, label %chk_w_causal
+
+rd_w_extend:
+  %p_wexc   = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 117, i64 60
+  %wext_sym = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_wexc, i32 2, i32 %upd)
+  %is_wext  = icmp ne i32 %wext_sym, 0
+  br i1 %is_wext, label %after_warp_mm, label %chk_w_causal
+
+chk_w_causal:
+  %fmm_wc   = and i32 %fmm_d, 12
+  %has_wcd  = icmp eq i32 %fmm_wc, 12
+  br i1 %has_wcd, label %rd_w_causal, label %chk_w_c_only
+
+rd_w_causal:
+  %p_wcsc   = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 117, i64 78
+  %wcs_sym  = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_wcsc, i32 2, i32 %upd)
+  %wcs_nz   = icmp ne i32 %wcs_sym, 0
+  %wcs_mm   = select i1 %wcs_nz, i32 2, i32 3
+  br label %after_warp_mm
+
+chk_w_c_only:
+  %fmm_wco  = and i32 %fmm_d, 4
+  %wcs_co   = icmp ne i32 %fmm_wco, 0
+  %wco_mm   = select i1 %wcs_co, i32 2, i32 3
+  br label %after_warp_mm
+
+after_warp_mm:
+  %w_mm_v   = phi i32 [ 4, %rd_w_extend ], [ %wcs_mm, %rd_w_causal ], [ %wco_mm, %chk_w_c_only ]
+  %is_w_dl  = icmp eq i32 %w_mm_v, 3
+  br i1 %is_w_dl, label %rd_w_ref_idx, label %warp_mm_done
+
+rd_w_ref_idx:
+  %w_mm_dl  = phi i32 [ 3, %do_warp_mode ], [ 3, %after_warp_mm ]
+  br label %wri_lp
+
+wri_lp:
+  %wri = phi i32 [ 0, %rd_w_ref_idx ], [ %wri_n, %wri_next ]
+  %wri_lt3 = icmp slt i32 %wri, 3
+  br i1 %wri_lt3, label %wri_body, label %wri_done
+
+wri_body:
+  %wri_o  = mul i32 %wri, 6
+  %wri_o2 = add i32 %wri_o, 36
+  %wri_64 = zext i32 %wri_o2 to i64
+  %p_wric = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 117, i64 %wri_64
+  %wri_b  = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_wric, i32 2, i32 %upd)
+  %wri_z  = icmp eq i32 %wri_b, 0
+  br i1 %wri_z, label %wri_done, label %wri_next
+
+wri_next:
+  %wri_n = add i32 %wri, 1
+  br label %wri_lp
+
+wri_done:
+  %warp_ref_idx = phi i32 [ %wri, %wri_lp ], [ %wri, %wri_body ]
+  br label %warp_mm_done
+
+warp_mm_done:
+  %w_mm_fin   = phi i32 [ %w_mm_v, %after_warp_mm ], [ %w_mm_dl, %wri_done ]
+  %w_ridx_fin = phi i32 [ 0, %after_warp_mm ], [ %warp_ref_idx, %wri_done ]
+  %is_wmv     = icmp eq i32 %mode, 3
+  %wri_lt2    = icmp slt i32 %w_ridx_fin, 2
+  %rd_wmvd    = and i1 %is_wmv, %wri_lt2
+  br i1 %rd_wmvd, label %rd_warpmv_mvd, label %after_interintra
+
+rd_warpmv_mvd:
+  %p_wmvd_c = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 117, i64 54
+  %wmvd_sym = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_wmvd_c, i32 2, i32 %upd)
+  br label %after_interintra
+
 after_interintra:
-  %ii_mode_s = phi i32 [ -1, %mctx_eval ], [ -1, %rd_interintra ], [ %ii_mv, %rd_ii_mode ], [ %ii_mv, %rd_ii_wedge ]
+  %ii_mode_s = phi i32 [ -1, %chk_interintra ], [ -1, %rd_interintra ], [ %ii_mv, %rd_ii_mode ], [ %ii_mv, %rd_ii_wedge ], [ -1, %warp_mm_done ], [ -1, %rd_warpmv_mvd ]
+  %mm_s      = phi i32 [ 0, %chk_interintra ], [ 0, %rd_interintra ], [ 1, %rd_ii_mode ], [ 1, %rd_ii_wedge ], [ %w_mm_fin, %warp_mm_done ], [ %w_mm_fin, %rd_warpmv_mvd ]
+  %wmvd_s    = phi i32 [ 0, %chk_interintra ], [ 0, %rd_interintra ], [ 0, %rd_ii_mode ], [ 0, %rd_ii_wedge ], [ 0, %warp_mm_done ], [ %wmvd_sym, %rd_warpmv_mvd ]
 
   ; 5. Build spatial MV reference stack + read DRL + decode MVD
   %is_gm = icmp eq i32 %mode, 1
@@ -6268,12 +6520,19 @@ sr_gm_mv:
 
 need_drl:
   call void @avm_setup_ref_mv_list(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi, i32 %ref_frame, ptr %stk_r, ptr %stk_c)
+  %is_warpmv_drl = icmp eq i32 %mode, 3
+  br i1 %is_warpmv_drl, label %drl_done_wmv, label %drl_start
+
+drl_done_wmv:
+  br label %drl_done
+
+drl_start:
   %p_mdrl = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 21
   %mdrl = load i32, ptr %p_mdrl, align 4
   br label %drl_loop
 drl_loop:
-  %di = phi i32 [ 0, %need_drl ], [ %di_n, %drl_cont ]
-  %drl_idx = phi i32 [ 0, %need_drl ], [ %drl_n, %drl_cont ]
+  %di = phi i32 [ 0, %drl_start ], [ %di_n, %drl_cont ]
+  %drl_idx = phi i32 [ 0, %drl_start ], [ %drl_n, %drl_cont ]
   %drl_d = icmp sge i32 %di, %mdrl
   br i1 %drl_d, label %drl_done, label %drl_body
 drl_body:
@@ -6292,19 +6551,89 @@ drl_cont:
   %di_n = add i32 %di, 1
   br label %drl_loop
 drl_done:
-  %ridx_f = phi i32 [ %drl_idx, %drl_loop ], [ %drl_n, %drl_body ]
+  %ridx_f = phi i32 [ 0, %drl_done_wmv ], [ %drl_idx, %drl_loop ], [ %drl_n, %drl_body ]
   %ridx64 = zext i32 %ridx_f to i64
   %p_rmr = getelementptr inbounds [8 x i32], ptr %stk_r, i64 0, i64 %ridx64
   %p_rmc = getelementptr inbounds [8 x i32], ptr %stk_c, i64 0, i64 %ridx64
   %rmv_r = load i32, ptr %p_rmr, align 4
   %rmv_c = load i32, ptr %p_rmc, align 4
-  %is_new = icmp eq i32 %mode, 2
+  %is_new0 = icmp eq i32 %mode, 2
+  %is_new1 = icmp eq i32 %mode, 4
+  %is_wmvd = icmp ne i32 %wmvd_s, 0
+  %is_new2 = or i1 %is_new0, %is_new1
+  %is_new  = or i1 %is_new2, %is_wmvd
   br i1 %is_new, label %rd_mvd, label %mv_done
 
 rd_mvd:
   %p_prec = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 17
   %prec = load i32, ptr %p_prec, align 4
-  call void @avm_read_shell_mvd(ptr %ictx, ptr %m, i32 %prec, i32 %upd, ptr %mvd_r, ptr %mvd_c)
+  %p_s18_fm = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 35, i64 18
+  %s18_fmv  = load i32, ptr %p_s18_fm, align 4
+  %fmv_bit  = and i32 %s18_fmv, 2097152
+  %fmv_en   = icmp ne i32 %fmv_bit, 0
+  %prec_gt3 = icmp sgt i32 %prec, 3
+  %fmv_m_ok = or i1 %is_new0, %is_new1
+  %fmv_g0   = and i1 %prec_gt3, %fmv_en
+  %fmv_go   = and i1 %fmv_g0, %fmv_m_ok
+  br i1 %fmv_go, label %rd_flex_mvres, label %do_shell_mvd
+
+rd_flex_mvres:
+  %p_sb_m  = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 49
+  %sb_m    = load i32, ptr %p_sb_m, align 4
+  %top_is_sb = and i32 %mi_row, %sb_m
+  %ht_in_sb  = icmp ne i32 %top_is_sb, 0
+  %mp_a_v0 = zext i32 %mi_col to i64
+  %p_mpa   = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 119, i64 %mp_a_v0
+  %mpa8    = load i8, ptr %p_mpa, align 1
+  %mpa32   = zext i8 %mpa8 to i32
+  %mpa_f0  = lshr i32 %mpa32, 4
+  %mpa_f   = select i1 %ht_in_sb, i32 %mpa_f0, i32 0
+  %mp_l_r  = and i32 %mi_row, 63
+  %mp_l_o  = add i32 %mp_l_r, 2048
+  %mp_l_64 = zext i32 %mp_l_o to i64
+  %p_mpl   = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 119, i64 %mp_l_64
+  %mpl8    = load i8, ptr %p_mpl, align 1
+  %mpl32   = zext i8 %mpl8 to i32
+  %mpl_f0  = lshr i32 %mpl32, 4
+  %mpl_f   = select i1 %has_l, i32 %mpl_f0, i32 0
+  %mp1_b   = and i32 %mpl_f, 1
+  %mp2_b   = and i32 %mpa_f, 1
+  %mp_ctx1 = add i32 %mp1_b, %mp2_b
+  %mp_c1_o = mul i32 %mp_ctx1, 6
+  %mp_c1_a = add i32 %mp_c1_o, 102
+  %mp_c1_64 = zext i32 %mp_c1_a to i64
+  %p_mpc1  = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 117, i64 %mp_c1_64
+  %mp_def  = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_mpc1, i32 2, i32 %upd)
+  %mp_is_d = icmp ne i32 %mp_def, 0
+  br i1 %mp_is_d, label %do_shell_mvd, label %rd_flex_rem
+
+rd_flex_rem:
+  %mp_or   = or i32 %mpl_f, %mpa_f
+  %mp_ctx2 = lshr i32 %mp_or, 1
+  %pm4     = sub i32 %prec, 4
+  %rem_i0  = mul i32 %mp_ctx2, 3
+  %rem_i1  = add i32 %rem_i0, %pm4
+  %rem_o0  = mul i32 %rem_i1, 7
+  %rem_o1  = add i32 %rem_o0, 120
+  %rem_64  = zext i32 %rem_o1 to i64
+  %p_remc  = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 117, i64 %rem_64
+  %rem_idx = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_remc, i32 3, i32 %upd)
+  %is_p6   = icmp eq i32 %prec, 6
+  %ri_0    = icmp eq i32 %rem_idx, 0
+  %ri_1    = icmp eq i32 %rem_idx, 1
+  %t0_v    = select i1 %ri_0, i32 3, i32 1
+  %t0_v2   = select i1 %ri_1, i32 1, i32 0
+  %t0_res  = select i1 %ri_0, i32 %t0_v, i32 %t0_v2
+  %t1_v    = select i1 %ri_0, i32 4, i32 3
+  %t1_v2   = select i1 %ri_1, i32 3, i32 1
+  %t1_res  = select i1 %ri_0, i32 %t1_v, i32 %t1_v2
+  %blk_p_r = select i1 %is_p6, i32 %t1_res, i32 %t0_res
+  br label %do_shell_mvd
+
+do_shell_mvd:
+  %blk_prec = phi i32 [ %prec, %rd_mvd ], [ %prec, %rd_flex_mvres ], [ %blk_p_r, %rd_flex_rem ]
+  %mvpf_s   = phi i32 [ 1, %rd_mvd ], [ 1, %rd_flex_mvres ], [ 2, %rd_flex_rem ]
+  call void @avm_read_shell_mvd(ptr %ictx, ptr %m, i32 %blk_prec, i32 %upd, ptr %mvd_r, ptr %mvd_c)
   %dr_v = load i32, ptr %mvd_r, align 4
   %dc_v = load i32, ptr %mvd_c, align 4
   %nmv_r = add i32 %rmv_r, %dr_v
@@ -6312,8 +6641,9 @@ rd_mvd:
   br label %mv_done
 
 mv_done:
-  %mv_r_s = phi i32 [ %sgm_r, %sr_gm_mv ], [ %rmv_r, %drl_done ], [ %nmv_r, %rd_mvd ]
-  %mv_c_s = phi i32 [ %sgm_c, %sr_gm_mv ], [ %rmv_c, %drl_done ], [ %nmv_c, %rd_mvd ]
+  %mv_r_s = phi i32 [ %sgm_r, %sr_gm_mv ], [ %rmv_r, %drl_done ], [ %nmv_r, %do_shell_mvd ]
+  %mv_c_s = phi i32 [ %sgm_c, %sr_gm_mv ], [ %rmv_c, %drl_done ], [ %nmv_c, %do_shell_mvd ]
+  %mvpf_m = phi i32 [ 0, %sr_gm_mv ], [ 0, %drl_done ], [ %mvpf_s, %do_shell_mvd ]
 
   ; 6. read_mb_interp_filter (dav2d decode.c:3485-3506)
   ; has_subpel_filter = (mode != GLOBALMV(1)) || (min(bw4, bh4) == 1)
@@ -6354,6 +6684,8 @@ ifilt_done:
   %blk_ms_f  = phi i32 [ 0, %mv_done ], [ 0, %rd_ifilt ], [ %cm_ms_f, %cm_if_sharp ], [ %cm_ms_f, %cm_rd_ifilt ], [ %cm_ms_f, %cm_if_def ]
   %blk_widx  = phi i32 [ 0, %mv_done ], [ 0, %rd_ifilt ], [ %cm_widx_f, %cm_if_sharp ], [ %cm_widx_f, %cm_rd_ifilt ], [ %cm_widx_f, %cm_if_def ]
   %ii_mode_f = phi i32 [ %ii_mode_s, %mv_done ], [ %ii_mode_s, %rd_ifilt ], [ -1, %cm_if_sharp ], [ -1, %cm_rd_ifilt ], [ -1, %cm_if_def ]
+  %mm_f      = phi i32 [ %mm_s, %mv_done ], [ %mm_s, %rd_ifilt ], [ 0, %cm_if_sharp ], [ 0, %cm_rd_ifilt ], [ 0, %cm_if_def ]
+  %mvpf_f    = phi i32 [ %mvpf_m, %mv_done ], [ %mvpf_m, %rd_ifilt ], [ 0, %cm_if_sharp ], [ 0, %cm_rd_ifilt ], [ 0, %cm_if_def ]
 
   ; 6b. Normative AV2 read_tx_part (when !skip_txfm, right after subpel_filter, dav2d decode.c:3508)
   %tp_sk0 = icmp eq i32 %skip_tx_f, 0
@@ -6385,7 +6717,9 @@ rd_txp_done:
   %fl1 = or i32 %fl0, 1
   %fl2 = shl i32 %ref_f_fin, 2
   %fl3 = or i32 %fl1, %fl2
-  %fl4 = shl i32 %mode_fin, 6
+  %is_m4 = icmp eq i32 %mode_fin, 4
+  %mode_2b = select i1 %is_m4, i32 2, i32 %mode_fin
+  %fl4 = shl i32 %mode_2b, 6
   %fl5 = or i32 %fl3, %fl4
   %fl6 = shl i32 %ifilt, 8
   %fl7 = or i32 %fl5, %fl6
@@ -6409,6 +6743,10 @@ store_mv1:
   call void @avm_mi_fill_cwp(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi, i32 %cwp_wt_f)
   br label %store_mv1_done
 store_mv1_done:
+  %mvpf_sh  = shl i32 %mvpf_f, 4
+  %m119_pk  = or i32 %mm_f, %mvpf_sh
+  %m119_b   = trunc i32 %m119_pk to i8
+  call void @avm_v15_set_motion_ctx_119(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi, i8 %m119_b)
 
   ; 8. Motion Compensation for Y, U, V from DPB slot remapped_ref_idx[ref_f_fin]
   %rf64 = zext i32 %ref_f_fin to i64
@@ -7310,9 +7648,10 @@ exit:
   ret void
 }
 
-define internal i32 @avm_v15_read_ext_sdp(ptr %ictx, ptr %core, ptr %m, i32 %bw_l, i32 %bh_l, i32 %is_inter_bt, i32 %sdp_pm, i32 %upd) {
+define internal i32 @avm_v15_read_ext_sdp(ptr %ictx, ptr %core, ptr %m, i32 %bw_l, i32 %bh_l, i32 %is_inter_bt, i32 %sdp_pm, i32 %saved_cbs, i32 %upd) {
 entry:
   %ibt_ok = icmp ne i32 %is_inter_bt, 0
+  %cbs_ok = icmp ne i32 %saved_cbs, -1
   %p_s18  = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 35, i64 18
   %s18_v  = load i32, ptr %p_s18, align 4
   %es_bit = and i32 %s18_v, 524288
@@ -7341,7 +7680,8 @@ entry:
   %g01 = and i1 %g0, %g1
   %g23 = and i1 %g2, %g3
   %g0123 = and i1 %g01, %g23
-  %go = and i1 %g0123, %not_rt
+  %g_cb  = and i1 %g0123, %cbs_ok
+  %go = and i1 %g_cb, %not_rt
   br i1 %go, label %do_read, label %ret0
 
 do_read:
@@ -7658,7 +7998,7 @@ after_sdp_dir:
   br i1 %try_ext, label %eval_ext_cond, label %fallback_bin
 
 fallback_bin:
-  %fb_unmix = call i32 @avm_v15_read_ext_sdp(ptr %ictx, ptr %core, ptr %m, i32 %bw_l, i32 %bh_l, i32 %is_inter_bt, i32 %sdp_pm, i32 %upd)
+  %fb_unmix = call i32 @avm_v15_read_ext_sdp(ptr %ictx, ptr %core, ptr %m, i32 %bw_l, i32 %bh_l, i32 %is_inter_bt, i32 %sdp_pm, i32 %saved_cbs, i32 %upd)
   br i1 %dir_b, label %do_vert_bin, label %do_horz_bin
 
 eval_ext_cond:
@@ -7907,7 +8247,7 @@ v4_done:
   ret void
 
 do_3way:
-  %w3_unmix = call i32 @avm_v15_read_ext_sdp(ptr %ictx, ptr %core, ptr %m, i32 %bw_l, i32 %bh_l, i32 %is_inter_bt, i32 %sdp_pm, i32 %upd)
+  %w3_unmix = call i32 @avm_v15_read_ext_sdp(ptr %ictx, ptr %core, ptr %m, i32 %bw_l, i32 %bh_l, i32 %is_inter_bt, i32 %sdp_pm, i32 %saved_cbs, i32 %upd)
   %w3_is_unmix = icmp ne i32 %w3_unmix, 0
   %w3_ch_ibt = select i1 %w3_is_unmix, i32 0, i32 %is_inter_bt
   %w3_eff_eq = select i1 %w3_is_unmix, i1 false, i1 %cbs_is_eq
@@ -8274,6 +8614,8 @@ entry:
   call void @avm_v15_reset_tile_q(ptr %core)
   %p_wb_tr = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 113
   call void @llvm.memset.p0.i64(ptr align 1 %p_wb_tr, i8 0, i64 240, i1 false)
+  %p_wm_tr = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 119
+  call void @llvm.memset.p0.i64(ptr align 1 %p_wm_tr, i8 0, i64 2112, i1 false)
 
   %is_inter_b = icmp ne i32 %is_inter, 0
   %use_bt_b   = icmp ne i32 %use_bt, 0
@@ -8488,6 +8830,11 @@ entry:
   %s115 = getelementptr inbounds %AvmInterCtx, ptr %src_ictx, i32 0, i32 115
   %d115 = getelementptr inbounds %AvmInterCtx, ptr %dst_ictx, i32 0, i32 115
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %d115, ptr align 2 %s115, i64 48, i1 false)
+  %s117 = getelementptr inbounds %AvmInterCtx, ptr %src_ictx, i32 0, i32 117
+  %d117 = getelementptr inbounds %AvmInterCtx, ptr %dst_ictx, i32 0, i32 117
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %d117, ptr align 2 %s117, i64 324, i1 false)
+  %d119 = getelementptr inbounds %AvmInterCtx, ptr %dst_ictx, i32 0, i32 119
+  call void @llvm.memset.p0.i64(ptr align 1 %d119, i8 0, i64 2112, i1 false)
   %s112 = getelementptr inbounds %AvmInterCtx, ptr %src_ictx, i32 0, i32 112
   %v112 = load ptr, ptr %s112, align 8
   %d112 = getelementptr inbounds %AvmInterCtx, ptr %dst_ictx, i32 0, i32 112
@@ -8970,8 +9317,18 @@ dims_ok:
   call void @avm_v15_set_red_txtp(ptr %core, i32 %f30_tx_v)
   %fh_txm_v = and i32 %f29_v, 255
   call void @avm_v15_set_tx_mode(ptr %core, i32 %fh_txm_v)
+  %p_f25_fw = getelementptr inbounds i32, ptr %fh, i64 25
+  %f25_fwv  = load i32, ptr %p_f25_fw, align 4
+  %fh_bw0   = lshr i32 %f25_fwv, 27
+  %fh_bw1   = and i32 %fh_bw0, 1
+  %fh_bw_s  = shl i32 %fh_bw1, 8
+  %fh_wp0   = lshr i32 %f25_fwv, 28
+  %fh_wp1   = and i32 %fh_wp0, 1
+  %fh_wp_s  = shl i32 %fh_wp1, 9
   %fh_fmm_0 = lshr i32 %f29_v, 16
-  %fh_fmm_v = and i32 %fh_fmm_0, 31
+  %fh_fmm_1 = and i32 %fh_fmm_0, 31
+  %fh_fmm_2 = or i32 %fh_fmm_1, %fh_bw_s
+  %fh_fmm_v = or i32 %fh_fmm_2, %fh_wp_s
   %p_fmm_st = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 82
   store i32 %fh_fmm_v, ptr %p_fmm_st, align 4
   %p_s23_uv = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 35, i64 23
@@ -9118,6 +9475,9 @@ restore_cdfs:
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dr111, ptr align 2 %p_sr111, i64 52, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dr114, ptr align 2 %p_sr114, i64 36, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dr115, ptr align 2 %p_sr115, i64 48, i1 false)
+  %p_sr117 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 118, i64 %psl64, i64 0
+  %p_dr117 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 117
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dr117, ptr align 2 %p_sr117, i64 324, i1 false)
   %p_scp0 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 58, i64 %psl64, i64 0
   %p_scp1 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 58, i64 %psl64, i64 174
   %p_dcp0 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 52, i64 0
@@ -9429,6 +9789,8 @@ restore_frame_dims:
 dec_sb_loop:
   %p_wb_st = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 113
   call void @llvm.memset.p0.i64(ptr align 1 %p_wb_st, i8 0, i64 240, i1 false)
+  %p_wm_st = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 119
+  call void @llvm.memset.p0.i64(ptr align 1 %p_wm_st, i8 0, i64 2112, i1 false)
   br label %dec_sb_row_lp
 dec_sb_row_lp:
   %sb_r = phi i32 [ 0, %dec_sb_loop ], [ %sb_r_n, %sb_rn ]
@@ -9881,6 +10243,9 @@ dpb_cp:
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dc111, ptr align 2 %p_sc111, i64 52, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dc114, ptr align 2 %p_sc114, i64 36, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dc115, ptr align 2 %p_sc115, i64 48, i1 false)
+  %p_dc117 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 118, i64 %ds64, i64 0
+  %p_sc117 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 117
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dc117, ptr align 2 %p_sc117, i64 324, i1 false)
   %p_dccp0 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 58, i64 %ds64, i64 0
   %p_dccp1 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 58, i64 %ds64, i64 174
   %p_sccp0 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 52, i64 0

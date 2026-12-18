@@ -2885,3 +2885,26 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, 0 crashes.
   - `avm.bus.64x64.l3.kf-refresh-slot0.obu`: frame 0 remains **0/6144 diffs** (`44563af75f6a`); frame 1 diffs reduced (`5442 -> 5281/6144`), and frame 1 MSAC `rng` matches `dav2d` bit-for-bit through `read_sb_restoration` (`32768 -> 40064`), `decode_sb` (`64x64 -> 64x32 -> 32x32 -> 32x16 -> 16x16`), and the first 5 symbols of `decode_b(16x16)` (`36784 -> 34712 -> 33000 -> 54784 -> 41840`), with exact next divergence at the 6th symbol in `avm_v15_decode_block_inter` (`ironav2_dec=55184` vs `dav2d=34208`).
 - **Next**: M242 — bisect the 6th symbol divergence in frame 1 `decode_b(16x16)` (`55184` vs `34208`) on `kf-refresh-slot0.obu` and expand `--external` (`3/48` -> `48/48`).
+
+
+### M242 — `warp`/`warp_newmv`/`warp_ref_idx`/`flex_mvres` MSAC, Header Flags & `ext_sdp` `saved_cbs` Fix
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS; **Decoder-Only Verified** frame 0 of `avm.bus.64x64.l3.kf-refresh-slot0.obu` **100% bit-exact** `44563af75f6a` and frame 1 MSAC aligned through all 15 initial symbols of `decode_b(16x16)` including `warp`, `warp_newmv`, `warp_ref_idx`, `drl_idx`, `mvprec_def`, and `read_mv_residual` `rng=36784 -> ... -> 45824` vs `dav2d --strict 1`)
+- **Files**: `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Sequence & Frame Header (`ir/avm_v15_frame_hdr.ll`)**:
+    - Propagated `seq_amvd` (`seq[18]` bit 20), `seq_fmvr` (bit 21), `seq_6pw` (bit 22), and `seq_msd` (bit 23).
+    - Packed `bawp` (`fh[25]` bit 27) and `warp_motion` (`fh[25]` bit 28) in `@avm_v15_parse_frame_hdr_ex`.
+  - **Warp & Flex MVRes CDFs (`ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_inter.ll`)**:
+    - Added `@avm_cdf_warp_mvp` (`162` `i16`: `warp[5]`, `warp_newmv`, `warp_ref_idx[3]`, `warpmv_with_mvd`, `warp_extend[3]`, `warp_causal[4]`, `mvprec_def[3]`, `mvprec_rem[2][3]`).
+    - Extended `%AvmInterCtx` with fields `117` (`warp_mvp_cdf`), `118` (`8x324B` DPB CDF snapshot), and `119` (`2112B` per-MI `motion_mode`/`mvprec_flag` above+left contexts) across init, reset, tile-worker clone, DPB save/restore, and tile/frame start zeroing.
+    - Wired `bawp` (bit 8) and `warp` (bit 9) into `ictx->82`.
+    - Fixed `@avm_v15_read_ext_sdp` to check `saved_cbs != -1` (matching `(cbs | lbs) != BS_INVALID`).
+    - Wired single-ref `warp`, `warp_newmv`, `warp_extend`/`warp_causal`, `warp_ref_idx`, `warpmv_with_mvd`, `WARPMV` DRL skip, and `flex_mvres` (`mvprec_def`/`mvprec_rem`) in `@avm_v15_decode_block_inter`.
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 551 KB, `libgstironav2.dylib` 1.0 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, 0 crashes.
+  - `avm.bus.64x64.l3.kf-refresh-slot0.obu` frame 1 `decode_b(16x16)` MSAC `rng` matches `dav2d` bit-for-bit across all 15 symbols through `read_mv_residual` (`36784 -> 34712 -> 33000 -> 54784 -> 41840 -> 34208 -> 63168 -> 53376 -> 39960 -> 38272 -> 56320 -> 54232 -> 49952 -> 55568 -> 45824`), with next divergence at `45824` (`warp_delta_prec` / `warp_delta_param`).
+- **Next**: M243 — wire `warp_delta_prec` / `warp_delta_param` / `warp_delta_sign`, `bawp`, and `mvd_sign_derive` on `kf-refresh-slot0.obu` frame 1 and expand `--external` (`3/48` -> `48/48`).

@@ -3575,3 +3575,19 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **`3/48 PASS`**, **0 crashes** (`sdp0.obu`, `sdp1.obu`, `kf-refresh-slot0.obu`).
   - `avm.bus.64x64.l3.kf-refresh-slot0.obu`: F0 `Y=0/4096 U=0/1024 V=0/1024`, F1 `Y=0/4096 U=0/1024 V=0/1024`, F2 `Y=0/4096 U=0/1024 V=0/1024`.
 - **Next**: M280 — bisect the next smallest external AV2 vectors (`avm.bus.64x64.l5.cdef0.obu` / `avm.bus.64x64.l5.opfl-refine0.obu` / `avm.bus.64x64.l5.lcr1.obu` / `avm.bus.64x64.l5.timing-info2.obu` — note `lcr1` and `timing-info2` share the exact same MD5 `6d05b4549b94`, so fixing one flips **two**!) to advance `3/48 -> 5/48+`.
+
+
+### M280 — Fix GDF Stripe-Boundary `lpf_y == y_out` Alias Bug (5 `64x64 l5` Vectors Now `F0(0,0,0)`!)
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, & `3/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** `F0(0,0,0)` 100% bit-exact keyframe on **5** `l5` vectors: `opfl-refine0.obu`, `lcr1.obu`, `timing-info2.obu`, `tip-refinemv0.obu`, `cross-frame-cdf-init0.obu`)
+- **Files**: `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - In `ir/avm_v15_core_inter.ll:gdf_p_call`, when `cdef == 0` (`%lpf_y_use == %y_out`), stripe 0 (`y=0..55`) of `@avm_v15_gdf_frame_8bit` wrote in-place to `%y_out`, overwriting rows `54..55` before stripe 1 (`y=56..63`) read them through `%lpf_y_use`.
+  - Selected `%lpf_gdf_y = (lpf_y_use == y_out) ? pre_lr_y : lpf_y_use`, keeping the immutable pre-CDEF/post-DBF `%lpf_buf` when `cdef == 1` and the immutable `%pre_lr_y` snapshot when `cdef == 0`.
+  - Eliminated the shared `F0 Y(56,8): ir=47 dv=48` 1-LSB keyframe diff across all 5 affected `64x64 l5` vectors (`F0(1,0,0) -> F0(0,0,0)`).
+- **Verification**:
+  - `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 697 KB, `libgstironav2.dylib` 1.1 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`3/48 PASS`**, **0 crashes**.
+  - Per-frame F0 diffs: `opfl-refine0.obu`, `lcr1.obu`, `tip-refinemv0.obu`, `cross-frame-cdf-init0.obu` all **`F0(0,0,0)`** (`cdef0.obu` still `F0(0,3,1)`).
+- **Next**: M281 — bisect `F1` of `avm-v15.0.0-bus.64x64.l5.opfl0-refinemv0.obu` / `avm.bus.64x64.l5.lcr1.obu` (first inter-frame divergence, `tcq:1` / `128x128` SB / `drlreorder:2` / `numsamerefcomp:2`) to unlock the `l5` vector cluster (`3/48 -> 9/48+`).

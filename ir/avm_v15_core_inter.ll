@@ -15087,7 +15087,9 @@ gdf_rd_done:
 gdf_p_call:
   %gd_par = phi ptr [ %p_gd_intra, %gdf_p_intra ], [ %p_gd_inter, %gdf_rd_done ]
   %p_gm_r = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 134, i64 0
-  call void @avm_v15_gdf_frame_8bit(ptr %pre_lr_y, ptr %lpf_y_use, ptr %y_out, i32 %y_stride, i32 %fw, i32 %fh_pad_d, ptr %gd_par, ptr %p_gm_r, i32 %sb64_st_pf, i32 %gd_sc)
+  %lpf_eq_dst = icmp eq ptr %lpf_y_use, %y_out
+  %lpf_gdf_y = select i1 %lpf_eq_dst, ptr %pre_lr_y, ptr %lpf_y_use
+  call void @avm_v15_gdf_frame_8bit(ptr %pre_lr_y, ptr %lpf_gdf_y, ptr %y_out, i32 %y_stride, i32 %fw, i32 %fh_pad_d, ptr %gd_par, ptr %p_gm_r, i32 %sb64_st_pf, i32 %gd_sc)
   br label %update_dpb
 
   ; Reset CDF symbol counters & copy decoded frame ONCE into a free DPB pool buffer, sharing pointers across all rff slots

@@ -3219,3 +3219,20 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**; `cdef0.obu` Frame 0 `Y_diff=0/4096`, `U_diff=3/1024`, `V_diff=1/1024`.
 - **Next**: M259 — scan remaining small external vectors (`cdef0.obu` F1+, `avm.bus.64x64.l5.obu`, `opfl0-refinemv0`, `kf-refresh-slot0`, `deblock-uv-bottom`, `deblock-y-right`, `tile-rows1`, `tilecols2`) and fix the highest-leverage root cause.
+
+
+### M259 — Inter `tmvp_sample_step` & `TIP_FRAME_AS_REF` Frame Header Conformance
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** `opfl0-refinemv0.obu` F0–F4 and `avm-v15.0.0-bus.64x64.l5.obu` F0–F4 frame header bit-offsets match `dav2d --strict 1` bit-for-bit)
+- **Files**: `ir/avm_v15_frame_hdr.ll`, `PROGRESS.md`
+- **Summary**:
+  - **`tmvp_sample_step` Frame Header Bit (`ir/avm_v15_frame_hdr.ll`)**:
+    - Fixed `r_opfl_chk` / `r_opfl_norm` to read `tmvp_sample_step` (1 bit) for all `IS_INTER_OR_SWITCH` frames when `seq->enable_tmvp` is set, matching `dav2d/src/obu.c:1350-1352` (previously gated behind `OBU_TIP`).
+  - **`TIP_FRAME_AS_REF` Regular Frame Header Syntax (`ir/avm_v15_frame_hdr.ll`)**:
+    - Implemented normative `TIP_FRAME_AS_REF` parsing (`tip.frame_mode` 1 bit, `tip.hole_fill`, `tip.global_wtd_idx`) in regular `OBU_FRAME` headers when `s_tip && eff_nr > 1 && urfmv_i`, matching `dav2d/src/obu.c:1360-1382`.
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS** (`test_avm_v15_gop` `DecDiff=0` on all 4 frames, `test_avm_v15_suite` `8/8`, `test_gst_ironav2` PASS).
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 648 KB, `libgstironav2.dylib` 1.1 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**; `avm-v15.0.0-bus.64x64.l5.obu` F0–F4 frame headers match `dav2d` (`83->11B`, `62->8B`, `83->11B`, `71->9B`).
+- **Next**: M260 — bisect Track A (`F0: 758/975/857` shared across 5 external clips) and Track B (`opfl0-refinemv0.obu` / `kf-refresh-slot0.obu` / `bus.64x64.l5.obu` F1 divergence).

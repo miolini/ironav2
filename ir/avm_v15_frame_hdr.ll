@@ -1138,6 +1138,8 @@ entry_cont:
   %s_lfs    = and i32 %s_lfs0, 1
   %s_bawp0  = lshr i32 %s18_ph_v, 18
   %s_bawp   = and i32 %s_bawp0, 1
+  %s_tip0   = lshr i32 %s18_ph_v, 24
+  %s_tip    = and i32 %s_tip0, 3
   %s_thf0   = lshr i32 %s18_ph_v, 26
   %s_thf    = and i32 %s_thf0, 1
   %s_trmv0  = lshr i32 %s18_ph_v, 27
@@ -1316,21 +1318,26 @@ r_use_rfmv:
 
 r_opfl_chk:
   %urfmv_i = phi i32 [ 0, %r_erf_done ], [ %urfmv_b, %r_use_rfmv ]
+  %eff_nr0 = and i32 %ex_pack_f, 7
+  %eff_nr_z = icmp ne i32 %eff_nr0, 0
+  %eff_nr = select i1 %eff_nr_z, i32 %eff_nr0, i32 %imp_nr
+  %tmvp_c0 = icmp ne i32 %urfmv_i, 0
+  %tmvp_c1 = icmp sgt i32 %eff_nr, 1
+  %tmvp_c2 = icmp ne i32 %sbsi, 0
+  %tmvp_c01 = and i1 %tmvp_c0, %tmvp_c1
+  %tmvp_go  = and i1 %tmvp_c01, %tmvp_c2
+  br i1 %tmvp_go, label %r_all_tmvp, label %r_tip_disp
+r_all_tmvp:
+  %tmvp_sb = call i32 @av2_br_read_bit(ptr %br)
+  br label %r_tip_disp
+r_tip_disp:
+  %tmvp_step_m1 = phi i32 [ 0, %r_opfl_chk ], [ %tmvp_sb, %r_all_tmvp ]
   br i1 %is_tip_obu, label %r_tip_hdr, label %r_opfl_norm
 
 r_tip_hdr:
   ; Normative OBU_TIP / OBU_LEADING_TIP header (dav2d/src/obu.c:1350-1464)
-  %tmvp_c0 = icmp ne i32 %urfmv_i, 0
-  %tmvp_c1 = icmp sgt i32 %imp_nr, 1
-  %tmvp_c2 = icmp ne i32 %sbsi, 0
-  %tmvp_c01 = and i1 %tmvp_c0, %tmvp_c1
-  %tmvp_go  = and i1 %tmvp_c01, %tmvp_c2
-  br i1 %tmvp_go, label %r_tip_tmvp, label %r_tip_hf_chk
-r_tip_tmvp:
-  %tmvp_sb = call i32 @av2_br_read_bit(ptr %br)
   br label %r_tip_hf_chk
 r_tip_hf_chk:
-  %tmvp_step_m1 = phi i32 [ 0, %r_tip_hdr ], [ %tmvp_sb, %r_tip_tmvp ]
   %thf_go = icmp ne i32 %s_thf, 0
   br i1 %thf_go, label %r_tip_hf, label %r_tip_wtd_chk
 r_tip_hf:
@@ -1459,30 +1466,101 @@ r_tip_ti:
   br label %tip_finish_fh
 
 r_opfl_norm:
+  %has_stip = icmp ne i32 %s_tip, 0
+  %tip_rf_c = and i1 %has_stip, %tmvp_c01
+  br i1 %tip_rf_c, label %r_norm_tip_fm, label %r_norm_opfl
+r_norm_tip_fm:
+  %norm_tip_fm_b = call i32 @av2_br_read_bit(ptr %br)
+  br label %r_norm_opfl
+r_norm_opfl:
+  %norm_tip_fm = phi i32 [ 0, %r_opfl_norm ], [ %norm_tip_fm_b, %r_norm_tip_fm ]
   %opfl_auto = icmp eq i32 %s_opfl, 3
-  br i1 %opfl_auto, label %r_opfl_b0, label %r_sct_chk
+  br i1 %opfl_auto, label %r_opfl_b0, label %r_norm_tip_rest
 r_opfl_b0:
   %op_b0 = call i32 @av2_br_read_bit(ptr %br)
   %op_sw = icmp ne i32 %op_b0, 0
-  br i1 %op_sw, label %r_sct_chk, label %r_opfl_b1
+  br i1 %op_sw, label %r_norm_tip_rest, label %r_opfl_b1
 r_opfl_b1:
   %op_b1 = call i32 @av2_br_read_bit(ptr %br)
   %op_al = icmp ne i32 %op_b1, 0
   %op_v1 = select i1 %op_al, i32 2, i32 0
+  br label %r_norm_tip_rest
+r_norm_tip_rest:
+  %opfl_norm_v = phi i32 [ %s_opfl, %r_norm_opfl ], [ 1, %r_opfl_b0 ], [ %op_v1, %r_opfl_b1 ]
+  %is_tip_ref = icmp ne i32 %norm_tip_fm, 0
+  br i1 %is_tip_ref, label %r_tref_hf_chk, label %r_sct_chk
+r_tref_hf_chk:
+  %tref_thf_go = icmp ne i32 %s_thf, 0
+  br i1 %tref_thf_go, label %r_tref_hf, label %r_tref_wtd_chk
+r_tref_hf:
+  %_tref_hf_b = call i32 @av2_br_read_bit(ptr %br)
+  br label %r_tref_wtd_chk
+r_tref_wtd_chk:
+  %tref_wtd_no_tr = icmp eq i32 %s_trmv, 0
+  %tref_wtd_no_op = icmp eq i32 %s_opfl, 0
+  %tref_wtd_no_rm = icmp eq i32 %s_rmv, 0
+  %tref_wtd_no_or = and i1 %tref_wtd_no_op, %tref_wtd_no_rm
+  %tref_wtd_c0    = or i1 %tref_wtd_no_tr, %tref_wtd_no_or
+  br i1 %tref_wtd_c0, label %r_tref_wtd, label %r_tref_chk_bs
+r_tref_chk_bs:
+  %tref_has_gout = icmp ne ptr %gmv_out, null
+  br i1 %tref_has_gout, label %r_tref_bs_lp_init, label %r_sct_chk
+r_tref_bs_lp_init:
+  %tgt_tag = load i32, ptr %gmv_out, align 4
+  %tgt_hi  = and i32 %tgt_tag, -256
+  %tgt_is  = icmp eq i32 %tgt_hi, 1414090752
+  br i1 %tgt_is, label %r_tref_bs_lp, label %r_sct_chk
+r_tref_bs_lp:
+  %tbs_i    = phi i32 [ 0, %r_tref_bs_lp_init ], [ %tbs_in, %r_tref_bs_nxt ]
+  %tbs_past = phi i1 [ false, %r_tref_bs_lp_init ], [ %tbs_pn, %r_tref_bs_nxt ]
+  %tbs_fut  = phi i1 [ false, %r_tref_bs_lp_init ], [ %tbs_fn, %r_tref_bs_nxt ]
+  %tbs_done = icmp sge i32 %tbs_i, 8
+  br i1 %tbs_done, label %r_tref_bs_done, label %r_tref_bs_bd
+r_tref_bs_bd:
+  %tbs_bit = shl i32 1, %tbs_i
+  %tbs_vld = and i32 %tgt_tag, %tbs_bit
+  %tbs_on  = icmp ne i32 %tbs_vld, 0
+  br i1 %tbs_on, label %r_tref_bs_oh, label %r_tref_bs_nxt
+r_tref_bs_oh:
+  %tbs_ip1 = add i32 %tbs_i, 1
+  %tbs_i64 = zext i32 %tbs_ip1 to i64
+  %p_tbsoh = getelementptr inbounds i32, ptr %gmv_out, i64 %tbs_i64
+  %tbsoh   = load i32, ptr %p_tbsoh, align 4
+  %tbs_d0  = sub i32 %fh_oh, %tbsoh
+  %tbs_oh_ok = icmp sgt i32 %ohnb, 0
+  %tbs_oh_cl = select i1 %tbs_oh_ok, i32 %ohnb, i32 8
+  %tbs_sh    = sub i32 32, %tbs_oh_cl
+  %tbs_d1    = shl i32 %tbs_d0, %tbs_sh
+  %tbs_d     = ashr i32 %tbs_d1, %tbs_sh
+  %tbs_is_p  = icmp sgt i32 %tbs_d, 0
+  %tbs_is_f  = icmp slt i32 %tbs_d, 0
+  %tbs_p1    = or i1 %tbs_past, %tbs_is_p
+  %tbs_f1    = or i1 %tbs_fut, %tbs_is_f
+  br label %r_tref_bs_nxt
+r_tref_bs_nxt:
+  %tbs_pn = phi i1 [ %tbs_past, %r_tref_bs_bd ], [ %tbs_p1, %r_tref_bs_oh ]
+  %tbs_fn = phi i1 [ %tbs_fut, %r_tref_bs_bd ], [ %tbs_f1, %r_tref_bs_oh ]
+  %tbs_in = add i32 %tbs_i, 1
+  br label %r_tref_bs_lp
+r_tref_bs_done:
+  %t_has_both = and i1 %tbs_past, %tbs_fut
+  br i1 %t_has_both, label %r_sct_chk, label %r_tref_wtd
+r_tref_wtd:
+  %_tref_wtd64 = call i64 @av2_br_read_bits(ptr %br, i32 3)
   br label %r_sct_chk
 
 r_sct_chk:
-  %is_inter_fin = phi i1 [ false, %r_fh_ids ], [ %is_inter_fh, %r_inter_hdr_chk ], [ true, %r_opfl_norm ], [ true, %r_opfl_b0 ], [ true, %r_opfl_b1 ]
-  %imm_fin = phi i32 [ 1, %r_fh_ids ], [ %_imm, %r_inter_hdr_chk ], [ %_imm, %r_opfl_norm ], [ %_imm, %r_opfl_b0 ], [ %_imm, %r_opfl_b1 ]
-  %shimp_fin = phi i32 [ 0, %r_fh_ids ], [ %shimp_v, %r_inter_hdr_chk ], [ %shimp_v, %r_opfl_norm ], [ %shimp_v, %r_opfl_b0 ], [ %shimp_v, %r_opfl_b1 ]
-  %oh_fin  = phi i32 [ 0, %r_fh_ids ], [ %fh_oh, %r_inter_hdr_chk ], [ %fh_oh, %r_opfl_norm ], [ %fh_oh, %r_opfl_b0 ], [ %fh_oh, %r_opfl_b1 ]
-  %sig_prf_fin = phi i32 [ 0, %r_fh_ids ], [ 0, %r_inter_hdr_chk ], [ %sig_prf, %r_opfl_norm ], [ %sig_prf, %r_opfl_b0 ], [ %sig_prf, %r_opfl_b1 ]
-  %prf_fin = phi i32 [ 7, %r_fh_ids ], [ 7, %r_inter_hdr_chk ], [ %prf_v, %r_opfl_norm ], [ %prf_v, %r_opfl_b0 ], [ %prf_v, %r_opfl_b1 ]
-  %cfc_fin = phi i32 [ 0, %r_fh_ids ], [ 0, %r_inter_hdr_chk ], [ %cfc_fin_i, %r_opfl_norm ], [ %cfc_fin_i, %r_opfl_b0 ], [ %cfc_fin_i, %r_opfl_b1 ]
-  %rff_fin = phi i32 [ 255, %r_fh_ids ], [ 255, %r_inter_hdr_chk ], [ %rff32, %r_opfl_norm ], [ %rff32, %r_opfl_b0 ], [ %rff32, %r_opfl_b1 ]
-  %urfmv_fin = phi i32 [ 0, %r_fh_ids ], [ 0, %r_inter_hdr_chk ], [ %urfmv_i, %r_opfl_norm ], [ %urfmv_i, %r_opfl_b0 ], [ %urfmv_i, %r_opfl_b1 ]
-  %opfl_fin = phi i32 [ 0, %r_fh_ids ], [ 0, %r_inter_hdr_chk ], [ %s_opfl, %r_opfl_norm ], [ 1, %r_opfl_b0 ], [ %op_v1, %r_opfl_b1 ]
-  %ex_pack_fin = phi i32 [ 0, %r_fh_ids ], [ 0, %r_inter_hdr_chk ], [ %ex_pack_f, %r_opfl_norm ], [ %ex_pack_f, %r_opfl_b0 ], [ %ex_pack_f, %r_opfl_b1 ]
+  %is_inter_fin = phi i1 [ false, %r_fh_ids ], [ %is_inter_fh, %r_inter_hdr_chk ], [ true, %r_norm_tip_rest ], [ true, %r_tref_chk_bs ], [ true, %r_tref_bs_lp_init ], [ true, %r_tref_bs_done ], [ true, %r_tref_wtd ]
+  %imm_fin = phi i32 [ 1, %r_fh_ids ], [ %_imm, %r_inter_hdr_chk ], [ %_imm, %r_norm_tip_rest ], [ %_imm, %r_tref_chk_bs ], [ %_imm, %r_tref_bs_lp_init ], [ %_imm, %r_tref_bs_done ], [ %_imm, %r_tref_wtd ]
+  %shimp_fin = phi i32 [ 0, %r_fh_ids ], [ %shimp_v, %r_inter_hdr_chk ], [ %shimp_v, %r_norm_tip_rest ], [ %shimp_v, %r_tref_chk_bs ], [ %shimp_v, %r_tref_bs_lp_init ], [ %shimp_v, %r_tref_bs_done ], [ %shimp_v, %r_tref_wtd ]
+  %oh_fin  = phi i32 [ 0, %r_fh_ids ], [ %fh_oh, %r_inter_hdr_chk ], [ %fh_oh, %r_norm_tip_rest ], [ %fh_oh, %r_tref_chk_bs ], [ %fh_oh, %r_tref_bs_lp_init ], [ %fh_oh, %r_tref_bs_done ], [ %fh_oh, %r_tref_wtd ]
+  %sig_prf_fin = phi i32 [ 0, %r_fh_ids ], [ 0, %r_inter_hdr_chk ], [ %sig_prf, %r_norm_tip_rest ], [ %sig_prf, %r_tref_chk_bs ], [ %sig_prf, %r_tref_bs_lp_init ], [ %sig_prf, %r_tref_bs_done ], [ %sig_prf, %r_tref_wtd ]
+  %prf_fin = phi i32 [ 7, %r_fh_ids ], [ 7, %r_inter_hdr_chk ], [ %prf_v, %r_norm_tip_rest ], [ %prf_v, %r_tref_chk_bs ], [ %prf_v, %r_tref_bs_lp_init ], [ %prf_v, %r_tref_bs_done ], [ %prf_v, %r_tref_wtd ]
+  %cfc_fin = phi i32 [ 0, %r_fh_ids ], [ 0, %r_inter_hdr_chk ], [ %cfc_fin_i, %r_norm_tip_rest ], [ %cfc_fin_i, %r_tref_chk_bs ], [ %cfc_fin_i, %r_tref_bs_lp_init ], [ %cfc_fin_i, %r_tref_bs_done ], [ %cfc_fin_i, %r_tref_wtd ]
+  %rff_fin = phi i32 [ 255, %r_fh_ids ], [ 255, %r_inter_hdr_chk ], [ %rff32, %r_norm_tip_rest ], [ %rff32, %r_tref_chk_bs ], [ %rff32, %r_tref_bs_lp_init ], [ %rff32, %r_tref_bs_done ], [ %rff32, %r_tref_wtd ]
+  %urfmv_fin = phi i32 [ 0, %r_fh_ids ], [ 0, %r_inter_hdr_chk ], [ %urfmv_i, %r_norm_tip_rest ], [ %urfmv_i, %r_tref_chk_bs ], [ %urfmv_i, %r_tref_bs_lp_init ], [ %urfmv_i, %r_tref_bs_done ], [ %urfmv_i, %r_tref_wtd ]
+  %opfl_fin = phi i32 [ 0, %r_fh_ids ], [ 0, %r_inter_hdr_chk ], [ %opfl_norm_v, %r_norm_tip_rest ], [ %opfl_norm_v, %r_tref_chk_bs ], [ %opfl_norm_v, %r_tref_bs_lp_init ], [ %opfl_norm_v, %r_tref_bs_done ], [ %opfl_norm_v, %r_tref_wtd ]
+  %ex_pack_fin = phi i32 [ 0, %r_fh_ids ], [ 0, %r_inter_hdr_chk ], [ %ex_pack_f, %r_norm_tip_rest ], [ %ex_pack_f, %r_tref_chk_bs ], [ %ex_pack_f, %r_tref_bs_lp_init ], [ %ex_pack_f, %r_tref_bs_done ], [ %ex_pack_f, %r_tref_wtd ]
   ; 2. screen_content_tools & intrabc
   %sct_adp = icmp eq i32 %sct, 2
   br i1 %sct_adp, label %r_sct, label %sct_done

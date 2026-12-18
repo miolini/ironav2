@@ -264,6 +264,7 @@ declare i32 @avm_v15_parse_frame_hdr_exact(ptr, ptr, i32, ptr)
 declare void @avm_v15_intra_pred_8bit(ptr, i32, ptr, ptr, i32, i32, i32, i32, i32)
 declare void @avm_v15_cfl_pred_8bit(ptr, i32, ptr, ptr, i32, ptr, ptr, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32)
 declare void @avm_v15_intra_pred_rect_8bit(ptr, i32, ptr, ptr, i32, i32, i32, i32, i32, i32)
+declare void @avm_v15_dip_pred_wh_8bit(ptr, i32, ptr, ptr, i32, i32, i32, i32)
 declare void @avm_v15_idct2d_add_8bit(ptr, ptr, i32, i32)
 declare void @avm_v15_idct2d_wh_add_8bit(ptr, ptr, i32, i32, i32)
 declare void @avm_v15_itx2d_wh_add_8bit(ptr, ptr, i32, i32, i32, i32, i32)
@@ -5103,6 +5104,15 @@ entry:
 
 std_path:
   %tl_s = call i32 @build_intra_refs_wh(ptr %buf, i32 %stride, i32 %bw, i32 %bh, i32 %px, i32 %py, i32 %tw, i32 %th, i32 %px_tr, i32 %px_bl, ptr %above, ptr %left)
+  %dip0 = lshr i32 %mode_p, 26
+  %dip_f = and i32 %dip0, 63
+  %is_dip = icmp ne i32 %dip_f, 0
+  br i1 %is_dip, label %std_dip, label %chk_std_sq
+std_dip:
+  %dip_m = sub i32 %dip_f, 1
+  call void @avm_v15_dip_pred_wh_8bit(ptr %dst, i32 %dst_str, ptr %above, ptr %left, i32 %tl_s, i32 %tw, i32 %th, i32 %dip_m)
+  ret void
+chk_std_sq:
   br i1 %is_sq, label %std_sq, label %std_rc
 std_sq:
   call void @avm_v15_intra_pred_8bit(ptr %dst, i32 %dst_str, ptr %above, ptr %left, i32 %tl_s, i32 %tw, i32 %mode_p, i32 %ht, i32 %hl)
@@ -5426,13 +5436,24 @@ entry:
   %mmrl_f0   = lshr i32 %f81_vibp, 8
   %mmrl_f1   = and i32 %mmrl_f0, 1
   %mmrl_sh24 = shl i32 %mmrl_f1, 24
+  %dip_v0    = lshr i32 %f81_vibp, 24
+  %dip_v     = and i32 %dip_v0, 255
+  %dip_nz    = icmp ne i32 %dip_v, 0
+  %dip_m_0   = and i32 %dip_v, 7
+  %dip_m_1   = sub i32 %dip_m_0, 1
+  %dip_tp_0  = and i32 %dip_v, 16
+  %dip_pk_0  = or i32 %dip_tp_0, %dip_m_1
+  %dip_pk_1  = add i32 %dip_pk_0, 1
+  %dip_f_v   = select i1 %dip_nz, i32 %dip_pk_1, i32 0
+  %dip_sh26  = shl i32 %dip_f_v, 26
   %y_mode_p2 = or i32 %y_mode_p1, %y_ibp_bit
   %y_mode_p3 = or i32 %y_mode_p2, %y_ief_bit
   %y_mode_p4 = or i32 %y_mode_p3, %seq_ibp_b
   %y_mode_p5 = or i32 %y_mode_p4, %smt_bit
   %y_mode_p6 = or i32 %y_mode_p5, %sml_bit
   %y_mode_p7 = or i32 %y_mode_p6, %mrl_sh22
-  %y_mode_p  = or i32 %y_mode_p7, %mmrl_sh24
+  %y_mode_p8 = or i32 %y_mode_p7, %mmrl_sh24
+  %y_mode_p  = or i32 %y_mode_p8, %dip_sh26
   %same_uv = icmp eq i32 %uv_mode, %y_mode
   %uv_ad_sh = select i1 %same_uv, i32 %yad_sh8, i32 0
   %uv_mode_p0 = or i32 %uv_mode, %uv_ad_sh

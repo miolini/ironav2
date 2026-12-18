@@ -2714,3 +2714,19 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
   - `sdp0.obu` pixel check vs `dav2d --strict 1 --inloopfilters none`: `y=4, x=12` (`16x4`, `mrl=1`, `multi_line_mrl=1`) is **100% bit-exact (`maxd=0`)**, the entire top `64x40` (`y=0..39`) now has **zero `abs > 1` diffs**, and `Y` `PSNR` jumped **`20.73 -> 41.85 dB`** (`+21.12 dB`, `ndiff 2219 -> 496`, `maxd 94 -> 15`). First remaining Y diff is `Y(40, 44)` (`mi=(10, 11)`).
 - **Next**: M233 — bisect `Y(40, 44)` (`mi=(10, 11)`, likely `dip=1`), then `cctx`, `mhccp`, chroma intra `txtp`, and CDEF/deblock on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` toward `1/48` PASS.
+
+
+### M233 — Normative Data-driven Intra Prediction (`DIP`)
+- **Date**: 2026-12-18
+- **Status**: Complete (**Decoder-Only Verified** on `sdp0.obu` entire 64x64 `Y` plane `0` `abs > 1` diffs, `Y PSNR = 70.83 dB`, `DIP` block `0` diffs; **Live Verified** on `6/6` internal clips & `0`-crash external gate)
+- **Files**: `ir/avm_v15_recon_txfm.ll`, `ir/avm_v15_core_intra.ll`, `PROGRESS.md`
+- **Summary**:
+  - **DIP Weights & Kernel (`ir/avm_v15_recon_txfm.ll`)**: Embedded exact `4224 x i16` `@avm_dip_weights` (`dav2d_dip_weights[6][64][11]`) and implemented `@avm_v15_dip_pred_wh_8bit` (zero-libc WASM-safe).
+  - **DIP Dispatch (`ir/avm_v15_core_intra.ll`)**: Declared `@avm_v15_dip_pred_wh_8bit`, packed `dip` (`1 + (tp << 4 | dip_m)`) into `y_mode_p` bits `26..31`, and wired the `std_dip` branch in `@avm_v15_intra_pred_luma_mrl`.
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 524 KB, `libgstironav2.dylib` 986 KB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`).
+  - `sdp0.obu` pixel check vs `dav2d --strict 1 --inloopfilters none`: DIP block `Y(40..47, 44..59)` (`mi=(10, 11)`) dropped to **`0` diffs (`maxd=0`)**, and the entire `64x64` Y plane now has **zero `abs > 1` diffs** (`Y: ndiff=22, maxd=1, PSNR=70.83 dB`).
+- **Next**: M234 — implement `cctx`, `mhccp`, chroma intra `txtp`, and CDEF/deblock parity on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` toward `1/48` PASS.

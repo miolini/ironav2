@@ -3397,3 +3397,20 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
 - **Next**: M269 — bisect remaining post-deblock F1 diffs (`1388/4096` in `kf-refresh-slot0.obu`: deblock / GDF / Wiener LR).
+
+
+### M269 — Inter `CCTX` Wiring & `@avm_mi_splat_warpmv` Full Block Size Fix
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** `kf-refresh-slot0.obu` F1 post-deblock Y and post-CDEF Y both dropped to **`0/4096`** (**100% bit-exact** through CDEF vs `dav2d`), final F1 `U_diff` `69 -> 55/1024`, `V_diff` `198 -> 154/1024`)
+- **Files**: `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Inter `CCTX` Wiring (`ir/avm_v15_core_inter.ll`)**:
+    - Declared `@avm_v15_cctx_8bit`, added `%dq_v` stack buffer in `@avm_v15_decode_block_inter`, and gated `small_async` on `!enable_cctx`.
+    - Updated `txb_u_go:` / `txb_v:` to decode both U (`%dq`) and V (`%dq_v`) before inverse transform (preserving `%AvmCoreCtx` field `67` `hv_su0`/`hv_sv0` across both decodes), apply `@avm_v15_cctx_8bit` when `enable_cctx && eob_u > 0 && cctx_type != 0`, and run U/V inverse transforms on `%dq` / `%dq_v` up to `max(eob_u, eob_v)`.
+  - **`@avm_mi_splat_warpmv` Full Block Size Fix (`ir/avm_v15_core_inter.ll`)**:
+    - Replaced inner 2x2 `@avm_mi_fill_rect(..., 2, 2, ...)` calls (which overwrote `bw_mi, bh_mi` in `mi_grid` bits `16..29` with `2x2` and triggered spurious interior deblocking) with one full-block `@avm_mi_fill_rect(by, bx, bw4, bh4, flags, 0, 0)` followed by per-8x8 `word 1` MV updates.
+- **Verification**:
+  - `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst` (single-threaded): **100% PASS** (`ironav2.wasm` 668 KB, `libgstironav2.dylib` 1.1 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
+- **Next**: M270 — implement `PC_WIENER` (for the remaining `1386/4096` Y diff in `kf-refresh-slot0.obu` F1) and bisect the remaining `U=55, V=154` diff in `kf-refresh-slot0.obu` F1.

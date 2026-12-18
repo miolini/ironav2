@@ -312,6 +312,7 @@ declare void @avm_v15_clear_txb_ent(ptr, i32, i32, i32, i32)
 declare void @avm_v15_clear_txb_ent_wh(ptr, i32, i32, i32, i32, i32)
 declare void @avm_v15_idct2d_wh_add_8bit(ptr, ptr, i32, i32, i32)
 declare void @avm_v15_itx2d_wh_add_8bit(ptr, ptr, i32, i32, i32, i32, i32)
+declare void @avm_v15_cctx_8bit(ptr, ptr, i32, i32)
 declare void @avm_v15_idct2d_add_8bit(ptr, ptr, i32, i32)
 declare void @avm_v15_idct2d_dc_add_8bit(i32, ptr, i32, i32)
 declare void @avm_v15_idct2d_rect_add_8bit(ptr, ptr, i32, i32)
@@ -6806,6 +6807,11 @@ entry:
   %dy_x = shl i32 %m4, 1
   %dx_y = shl i32 %m3, 1
   %dy_y = shl i32 %dm5, 1
+  call void @avm_mi_fill_rect(ptr %ictx, i32 %by, i32 %bx, i32 %bw4, i32 %bh4, i32 %flags, i32 0, i32 0)
+  %p_mir_w = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 24
+  %p_mic_w = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 25
+  %mir_w = load i32, ptr %p_mir_w, align 4
+  %mic_w = load i32, ptr %p_mic_w, align 4
   br label %y_lp
 
 y_lp:
@@ -6816,9 +6822,9 @@ y_lp:
   br i1 %y_d, label %done, label %x_lp
 
 x_lp:
-  %x    = phi i32 [ 0, %y_lp ], [ %x_n, %x_body ]
-  %mvxi = phi i32 [ %mvx, %y_lp ], [ %mvxi_n, %x_body ]
-  %mvyi = phi i32 [ %mvy, %y_lp ], [ %mvyi_n, %x_body ]
+  %x    = phi i32 [ 0, %y_lp ], [ %x_n, %splat_done ]
+  %mvxi = phi i32 [ %mvx, %y_lp ], [ %mvxi_n, %splat_done ]
+  %mvyi = phi i32 [ %mvy, %y_lp ], [ %mvyi_n, %splat_done ]
   %x_d  = icmp sge i32 %x, %bw4
   br i1 %x_d, label %y_next, label %x_body
 
@@ -6843,7 +6849,38 @@ x_body:
   %wx    = call i32 @llvm.smin.i32(i32 %wx0, i32 65535)
   %mr_a  = add i32 %by, %y
   %mc_a  = add i32 %bx, %x
-  call void @avm_mi_fill_rect(ptr %ictx, i32 %mr_a, i32 %mc_a, i32 2, i32 2, i32 %flags, i32 %wy, i32 %wx)
+  %wy16  = and i32 %wy, 65535
+  %wx16  = shl i32 %wx, 16
+  %w1_v  = or i32 %wy16, %wx16
+  br label %splat_r_lp
+splat_r_lp:
+  %sr_i = phi i32 [ 0, %x_body ], [ %sr_n, %splat_r_next ]
+  %sr_d = icmp slt i32 %sr_i, 2
+  br i1 %sr_d, label %splat_r_chk, label %splat_done
+splat_r_chk:
+  %sr_r = add i32 %mr_a, %sr_i
+  %sr_ok = icmp slt i32 %sr_r, %mir_w
+  br i1 %sr_ok, label %splat_c_lp, label %splat_r_next
+splat_c_lp:
+  %sc_i = phi i32 [ 0, %splat_r_chk ], [ %sc_n, %splat_c_next ]
+  %sc_d = icmp slt i32 %sc_i, 2
+  br i1 %sc_d, label %splat_c_chk, label %splat_r_next
+splat_c_chk:
+  %sc_c = add i32 %mc_a, %sc_i
+  %sc_ok = icmp slt i32 %sc_c, %mic_w
+  br i1 %sc_ok, label %splat_st, label %splat_c_next
+splat_st:
+  %pm_sp = call ptr @avm_mi_ptr(ptr %ictx, i32 %sr_r, i32 %sc_c)
+  %pw1_sp = getelementptr inbounds i32, ptr %pm_sp, i64 1
+  store i32 %w1_v, ptr %pw1_sp, align 4
+  br label %splat_c_next
+splat_c_next:
+  %sc_n = add nuw nsw i32 %sc_i, 1
+  br label %splat_c_lp
+splat_r_next:
+  %sr_n = add nuw nsw i32 %sr_i, 1
+  br label %splat_r_lp
+splat_done:
   %mvxi_n = add i32 %mvxi, %dx_x
   %mvyi_n = add i32 %mvyi, %dy_x
   %x_n    = add nuw nsw i32 %x, 2
@@ -8018,6 +8055,7 @@ entry:
   %wmask_y  = alloca [4096 x i8], align 16
   %wtmvp    = alloca [64 x i8], align 16
   %dq = alloca [4096 x i32], align 16
+  %dq_v = alloca [1024 x i32], align 16
   %stk_r = alloca [8 x i32], align 4
   %stk_c = alloca [8 x i32], align 4
   %stk1_r = alloca [8 x i32], align 4
@@ -10211,7 +10249,12 @@ small_inter:
   %mt_s_ok5 = and i1 %mt_s_ok4, %not_ii_f
   %mt_s_ok6 = and i1 %mt_s_ok5, %not_gm_w
   %mt_s_ok7 = and i1 %mt_s_ok6, %cbs_si_is0
-  %mt_s_ok  = and i1 %mt_s_ok7, %not_bw_s
+  %p_f75_sa = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 75
+  %f75_sa   = load i32, ptr %p_f75_sa, align 4
+  %cc_sa_b  = and i32 %f75_sa, 64
+  %not_cc_sa = icmp eq i32 %cc_sa_b, 0
+  %mt_s_ok8 = and i1 %mt_s_ok7, %not_bw_s
+  %mt_s_ok  = and i1 %mt_s_ok8, %not_cc_sa
   br i1 %mt_s_ok, label %small_async, label %small_sync
 
 small_async:
@@ -10690,25 +10733,58 @@ txb_u:
   br i1 %has_chroma, label %txb_u_go, label %write_out
 txb_u_go:
   %eu = call i32 @avm_v15_decode_txb_ex(ptr %core, ptr %m, i32 1, i32 %cr, i32 %cc, i32 %ctx_i, ptr %dq, i32 1, ptr null)
-  %hu = icmp sgt i32 %eu, 0
+  %p_hv_su = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 67
+  %hv_su0  = load i32, ptr %p_hv_su, align 4
+  %f88_u = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 88
+  %cctx_raw = load i32, ptr %f88_u, align 4
+  %p_f75_cc = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 75
+  %f75_cc   = load i32, ptr %p_f75_cc, align 4
+  %cc_en_b  = and i32 %f75_cc, 64
+  %cc_en    = icmp ne i32 %cc_en_b, 0
+  %eu_cnt0  = and i32 %eu, 65535
+  %eu_idtx  = lshr i32 %eu, 16
+  %eu_pos0  = icmp sgt i32 %eu_cnt0, 0
+  %cc_ok0   = and i1 %cc_en, %eu_pos0
+  %cctx_type = select i1 %cc_ok0, i32 %cctx_raw, i32 0
+  %ev = call i32 @avm_v15_decode_txb_ex(ptr %core, ptr %m, i32 2, i32 %cr, i32 %cc, i32 %ctx_i, ptr %dq_v, i32 1, ptr null)
+  %p_hv_sv = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 67
+  %hv_sv0  = load i32, ptr %p_hv_sv, align 4
+  %ev_cnt0  = and i32 %ev, 65535
+  %ev_idtx  = lshr i32 %ev, 16
+  %has_cctx_uv = icmp ne i32 %cctx_type, 0
+  br i1 %has_cctx_uv, label %do_cctx_uv, label %after_cctx_uv
+do_cctx_uv:
+  %cc_sw = call i32 @llvm.smin.i32(i32 %cbw, i32 32)
+  %cc_sh = call i32 @llvm.smin.i32(i32 %cbh, i32 32)
+  %cc_sz = mul i32 %cc_sw, %cc_sh
+  %ev_ez = icmp eq i32 %ev_cnt0, 0
+  br i1 %ev_ez, label %zero_dqv_uv, label %call_cctx_uv
+zero_dqv_uv:
+  %cc_sz_b = shl i32 %cc_sz, 2
+  %cc_sz_b64 = zext i32 %cc_sz_b to i64
+  call void @llvm.memset.p0.i64(ptr align 4 %dq_v, i8 0, i64 %cc_sz_b64, i1 false)
+  br label %call_cctx_uv
+call_cctx_uv:
+  call void @avm_v15_cctx_8bit(ptr %dq, ptr %dq_v, i32 %cctx_type, i32 %cc_sz)
+  %uv_max_eob = call i32 @llvm.smax.i32(i32 %eu_cnt0, i32 %ev_cnt0)
+  br label %after_cctx_uv
+after_cctx_uv:
+  %eu_nz_cnt = phi i32 [ %eu_cnt0, %txb_u_go ], [ %uv_max_eob, %call_cctx_uv ]
+  %ev_nz_cnt = phi i32 [ %ev_cnt0, %txb_u_go ], [ %uv_max_eob, %call_cctx_uv ]
+  %hu = icmp sgt i32 %eu_nz_cnt, 0
   br i1 %hu, label %idct_u_chk, label %txb_v
 idct_u_chk:
   br i1 %c_is_rect, label %idct_u_rect, label %idct_u
 idct_u_rect:
-  %eu_idr = lshr i32 %eu, 16
-  call void @avm_inter_itx2d_wh_add_8bit(ptr %ictx, ptr %core, ptr %dq, ptr %su_dst, i32 %suv_str, i32 %c_bwsh, i32 %c_bhsh, i32 %eu_idr)
+  call void @avm_inter_itx2d_wh_add_8bit(ptr %ictx, ptr %core, ptr %dq, ptr %su_dst, i32 %suv_str, i32 %c_bwsh, i32 %c_bhsh, i32 %eu_idtx)
   br label %txb_v
 idct_u:
-  %eu_idtx = lshr i32 %eu, 16
-  %eu_nz_cnt = and i32 %eu, 65535
   %eu_is_idtx = icmp ne i32 %eu_idtx, 0
   br i1 %eu_is_idtx, label %idtx_u, label %idct_u_chk_hv
 idtx_u:
   call void @avm_v15_idtx2d_add_8bit(ptr %dq, ptr %su_dst, i32 %suv_str, i32 %c_bwsh)
   br label %txb_v
 idct_u_chk_hv:
-  %p_hv_su = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 67
-  %hv_su0  = load i32, ptr %p_hv_su, align 4
   %hv_su   = and i32 %hv_su0, 63
   %hv_sunz = icmp ne i32 %hv_su, 0
   br i1 %hv_sunz, label %idct_u_hv, label %idct_u_dct
@@ -10734,26 +10810,20 @@ idct_u_full:
   call void @avm_v15_idct2d_add_8bit(ptr %dq, ptr %su_dst, i32 %suv_str, i32 %c_bwsh)
   br label %txb_v
 txb_v:
-  %ev = call i32 @avm_v15_decode_txb_ex(ptr %core, ptr %m, i32 2, i32 %cr, i32 %cc, i32 %ctx_i, ptr %dq, i32 1, ptr null)
-  %hv = icmp sgt i32 %ev, 0
+  %hv = icmp sgt i32 %ev_nz_cnt, 0
   br i1 %hv, label %idct_v_chk, label %write_out
 idct_v_chk:
   br i1 %c_is_rect, label %idct_v_rect, label %idct_v
 idct_v_rect:
-  %ev_idr = lshr i32 %ev, 16
-  call void @avm_inter_itx2d_wh_add_8bit(ptr %ictx, ptr %core, ptr %dq, ptr %sv_dst, i32 %suv_str, i32 %c_bwsh, i32 %c_bhsh, i32 %ev_idr)
+  call void @avm_inter_itx2d_wh_add_8bit(ptr %ictx, ptr %core, ptr %dq_v, ptr %sv_dst, i32 %suv_str, i32 %c_bwsh, i32 %c_bhsh, i32 %ev_idtx)
   br label %write_out
 idct_v:
-  %ev_idtx = lshr i32 %ev, 16
-  %ev_nz_cnt = and i32 %ev, 65535
   %ev_is_idtx = icmp ne i32 %ev_idtx, 0
   br i1 %ev_is_idtx, label %idtx_v, label %idct_v_chk_hv
 idtx_v:
-  call void @avm_v15_idtx2d_add_8bit(ptr %dq, ptr %sv_dst, i32 %suv_str, i32 %c_bwsh)
+  call void @avm_v15_idtx2d_add_8bit(ptr %dq_v, ptr %sv_dst, i32 %suv_str, i32 %c_bwsh)
   br label %write_out
 idct_v_chk_hv:
-  %p_hv_sv = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 67
-  %hv_sv0  = load i32, ptr %p_hv_sv, align 4
   %hv_sv   = and i32 %hv_sv0, 63
   %hv_svnz = icmp ne i32 %hv_sv, 0
   br i1 %hv_svnz, label %idct_v_hv, label %idct_v_dct
@@ -10766,17 +10836,17 @@ idct_v_hv:
   %iddt_3   = and i32 %iddt_3a, 1
   %sv_th    = call i32 @avm_map_ddt_1d(i32 %sv_th0, i32 %c_bwsh, i32 %iddt_3)
   %sv_tv    = call i32 @avm_map_ddt_1d(i32 %sv_tv0, i32 %c_bwsh, i32 %iddt_3)
-  call void @avm_v15_itx2d_add_8bit(ptr %dq, ptr %sv_dst, i32 %suv_str, i32 %c_bwsh, i32 %sv_th, i32 %sv_tv)
+  call void @avm_v15_itx2d_add_8bit(ptr %dq_v, ptr %sv_dst, i32 %suv_str, i32 %c_bwsh, i32 %sv_th, i32 %sv_tv)
   br label %write_out
 idct_v_dct:
   %ev_dc = icmp eq i32 %ev_nz_cnt, 1
   br i1 %ev_dc, label %idct_v_dc, label %idct_v_full
 idct_v_dc:
-  %vdc0 = load i32, ptr %dq, align 16
+  %vdc0 = load i32, ptr %dq_v, align 16
   call void @avm_v15_idct2d_dc_add_8bit(i32 %vdc0, ptr %sv_dst, i32 %suv_str, i32 %c_bwsh)
   br label %write_out
 idct_v_full:
-  call void @avm_v15_idct2d_add_8bit(ptr %dq, ptr %sv_dst, i32 %suv_str, i32 %c_bwsh)
+  call void @avm_v15_idct2d_add_8bit(ptr %dq_v, ptr %sv_dst, i32 %suv_str, i32 %c_bwsh)
   br label %write_out
 
 write_out:

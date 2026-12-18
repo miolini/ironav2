@@ -1696,7 +1696,9 @@ dc_y:
 dc_chk_ibp:
   %sq_ibp_m = and i32 %mode_packed, 131072
   %sq_ibp_b = icmp ne i32 %sq_ibp_m, 0
-  br i1 %sq_ibp_b, label %dc_do_ibp, label %exit
+  %sq_n4_b  = icmp ne i32 %n, 4
+  %sq_ibp_ok = and i1 %sq_ibp_b, %sq_n4_b
+  br i1 %sq_ibp_ok, label %dc_do_ibp, label %exit
 
 dc_do_ibp:
   call void @avm_v15_dc_ibp_8bit(ptr %dst, i32 %stride, ptr %above, ptr %left, i32 %n, i32 %n, i32 %dcv, i32 %have_top, i32 %have_left)
@@ -1920,308 +1922,8 @@ pa_yl:
 
 ; --- DIRECTIONAL MODES (V, H, D45, D135, D113, D157, D203, D67 + angle_delta) ---
 do_dir:
-  %m64 = sext i32 %mode to i64
-  %p_ang = getelementptr inbounds [13 x i32], ptr @avm_mode_to_angle, i64 0, i64 %m64
-  %nom_angle = load i32, ptr %p_ang, align 4
-  %angle = add i32 %nom_angle, %ad3
-  %is_90 = icmp eq i32 %angle, 90
-  br i1 %is_90, label %do_v, label %chk_180
-chk_180:
-  %is_180 = icmp eq i32 %angle, 180
-  br i1 %is_180, label %do_h, label %chk_z1
-chk_z1:
-  %is_z1 = icmp slt i32 %angle, 90
-  br i1 %is_z1, label %dir_z1, label %chk_z2
-
-dir_z1:
-  ; Zone 1 (0 < angle < 90): dx = dr_deriv[angle]
-  %a1_64 = sext i32 %angle to i64
-  %p_dx1 = getelementptr inbounds [90 x i16], ptr @avm_dr_deriv, i64 0, i64 %a1_64
-  %dx1_16 = load i16, ptr %p_dx1, align 2
-  %dx1 = zext i16 %dx1_16 to i32
-  %max_bx1 = sub i32 %n, 1
-  %max_bx1_2 = add i32 %max_bx1, %n
-  br label %z1_y
-
-z1_y:
-  %z1y = phi i32 [ 0, %dir_z1 ], [ %z1y_n, %z1_yl ]
-  %z1y_done = icmp sge i32 %z1y, %n
-  br i1 %z1y_done, label %exit, label %z1_yi
-
-z1_yi:
-  %yp1 = add i32 %z1y, 1
-  %y_dx = mul i32 %yp1, %dx1
-  %bx1 = ashr i32 %y_dx, 6
-  %sh1 = lshr i32 %y_dx, 1
-  %sh1_m = and i32 %sh1, 31
-  %sh1_inv = sub i32 32, %sh1_m
-  br label %z1_x
-
-z1_x:
-  %z1x = phi i32 [ 0, %z1_yi ], [ %z1x_n, %z1_store ]
-  %z1x_done = icmp sge i32 %z1x, %n
-  br i1 %z1x_done, label %z1_yl, label %z1_xb
-
-z1_xb:
-  %idx1 = add i32 %z1x, %bx1
-  %oob1_gt = icmp sgt i32 %idx1, %max_bx1_2
-  br i1 %use_idif, label %z1_idif, label %z1_lin
-
-z1_idif:
-  br i1 %oob1_gt, label %z1_idif_oob, label %z1_idif_ok
-
-z1_idif_oob:
-  %mb1_64 = sext i32 %max_bx1_2 to i64
-  %pmb1 = getelementptr inbounds i8, ptr %above, i64 %mb1_64
-  %mb1_8 = load i8, ptr %pmb1, align 1
-  %v1_idif_oob = zext i8 %mb1_8 to i32
-  br label %z1_store
-
-z1_idif_ok:
-  %v1_idif_ok = call i32 @dr_idif_sample(ptr %above, i32 %top_left, i32 %max_bx1_2, i32 %idx1, i32 %sh1_m)
-  br label %z1_store
-
-z1_lin:
-  %oob1 = icmp sge i32 %idx1, %max_bx1_2
-  %cidx1 = select i1 %oob1, i32 %max_bx1_2, i32 %idx1
-  %cidx1_64 = sext i32 %cidx1 to i64
-  %pa10 = getelementptr inbounds i8, ptr %above, i64 %cidx1_64
-  %a10_8 = load i8, ptr %pa10, align 1
-  %a10 = zext i8 %a10_8 to i32
-  %idx1p1 = add i32 %cidx1, 1
-  %oob1p = icmp sge i32 %idx1p1, %max_bx1_2
-  %cidx1p = select i1 %oob1p, i32 %max_bx1_2, i32 %idx1p1
-  %cidx1p_64 = sext i32 %cidx1p to i64
-  %pa11 = getelementptr inbounds i8, ptr %above, i64 %cidx1p_64
-  %a11_8 = load i8, ptr %pa11, align 1
-  %a11 = zext i8 %a11_8 to i32
-  %w10 = mul i32 %a10, %sh1_inv
-  %w11 = mul i32 %a11, %sh1_m
-  %ws1 = add i32 %w10, %w11
-  %wr1 = add i32 %ws1, 16
-  %vo1 = ashr i32 %wr1, 5
-  %v1_lin = select i1 %oob1, i32 %a10, i32 %vo1
-  br label %z1_store
-
-z1_store:
-  %v1_fin = phi i32 [ %v1_idif_oob, %z1_idif_oob ], [ %v1_idif_ok, %z1_idif_ok ], [ %v1_lin, %z1_lin ]
-  %v1_8 = trunc i32 %v1_fin to i8
-  %z1off = mul i32 %z1y, %stride
-  %z1offx = add i32 %z1off, %z1x
-  %z1offx64 = sext i32 %z1offx to i64
-  %pz1d = getelementptr inbounds i8, ptr %dst, i64 %z1offx64
-  store i8 %v1_8, ptr %pz1d, align 1
-  %z1x_n = add i32 %z1x, 1
-  br label %z1_x
-
-z1_yl:
-  %z1y_n = add i32 %z1y, 1
-  br label %z1_y
-
-chk_z2:
-  %is_z2 = icmp slt i32 %angle, 180
-  br i1 %is_z2, label %dir_z2, label %dir_z3
-
-dir_z2:
-  ; Zone 2 (90 < angle < 180): dx = dr_deriv[180 - angle], dy = dr_deriv[angle - 90]
-  %a2x = sub i32 180, %angle
-  %a2y = sub i32 %angle, 90
-  %a2x64 = sext i32 %a2x to i64
-  %a2y64 = sext i32 %a2y to i64
-  %pdx2 = getelementptr inbounds [90 x i16], ptr @avm_dr_deriv, i64 0, i64 %a2x64
-  %pdy2 = getelementptr inbounds [90 x i16], ptr @avm_dr_deriv, i64 0, i64 %a2y64
-  %dx2_16 = load i16, ptr %pdx2, align 2
-  %dy2_16 = load i16, ptr %pdy2, align 2
-  %dx2 = zext i16 %dx2_16 to i32
-  %dy2 = zext i16 %dy2_16 to i32
-  br label %z2_y
-
-z2_y:
-  %z2y = phi i32 [ 0, %dir_z2 ], [ %z2y_n, %z2_yl ]
-  %z2y_done = icmp sge i32 %z2y, %n
-  br i1 %z2y_done, label %exit, label %z2_x
-
-z2_x:
-  %z2x = phi i32 [ 0, %z2_y ], [ %z2x_n, %z2_store ]
-  %z2x_done = icmp sge i32 %z2x, %n
-  br i1 %z2x_done, label %z2_yl, label %z2_xb
-
-z2_xb:
-  %z2yp1 = add i32 %z2y, 1
-  %z2ydx = mul i32 %z2yp1, %dx2
-  %z2x64 = shl i32 %z2x, 6
-  %x_pos = sub i32 %z2x64, %z2ydx
-  %bx2 = ashr i32 %x_pos, 6
-  %use_above = icmp sge i32 %bx2, -1
-  br i1 %use_above, label %z2_above, label %z2_left
-
-z2_above:
-  %sh2a = lshr i32 %x_pos, 1
-  %sh2a_m = and i32 %sh2a, 31
-  br i1 %use_idif, label %z2_above_idif, label %z2_above_lin
-
-z2_above_idif:
-  %nm1_a = sub i32 %n, 1
-  %va_idif = call i32 @dr_idif_sample(ptr %above, i32 %top_left, i32 %nm1_a, i32 %bx2, i32 %sh2a_m)
-  br label %z2_store
-
-z2_above_lin:
-  %sh2a_i = sub i32 32, %sh2a_m
-  %is_tl_a = icmp eq i32 %bx2, -1
-  %bx2_s = select i1 %is_tl_a, i32 0, i32 %bx2
-  %bx2_64 = sext i32 %bx2_s to i64
-  %pa20 = getelementptr inbounds i8, ptr %above, i64 %bx2_64
-  %a20_l = load i8, ptr %pa20, align 1
-  %a20_z = zext i8 %a20_l to i32
-  %a20 = select i1 %is_tl_a, i32 %top_left, i32 %a20_z
-  %bx2p1 = add i32 %bx2, 1
-  %bx2p1_64 = sext i32 %bx2p1 to i64
-  %pa21 = getelementptr inbounds i8, ptr %above, i64 %bx2p1_64
-  %a21_l = load i8, ptr %pa21, align 1
-  %a21 = zext i8 %a21_l to i32
-  %wa0 = mul i32 %a20, %sh2a_i
-  %wa1 = mul i32 %a21, %sh2a_m
-  %was = add i32 %wa0, %wa1
-  %war = add i32 %was, 16
-  %va_o = ashr i32 %war, 5
-  br label %z2_store
-
-z2_left:
-  %z2xp1 = add i32 %z2x, 1
-  %z2xdy = mul i32 %z2xp1, %dy2
-  %z2y64 = shl i32 %z2y, 6
-  %y_pos = sub i32 %z2y64, %z2xdy
-  %by2 = ashr i32 %y_pos, 6
-  %sh2l = lshr i32 %y_pos, 1
-  %sh2l_m = and i32 %sh2l, 31
-  br i1 %use_idif, label %z2_left_idif, label %z2_left_lin
-
-z2_left_idif:
-  %nm1_l = sub i32 %n, 1
-  %vl_idif = call i32 @dr_idif_sample(ptr %left, i32 %top_left, i32 %nm1_l, i32 %by2, i32 %sh2l_m)
-  br label %z2_store
-
-z2_left_lin:
-  %sh2l_i = sub i32 32, %sh2l_m
-  %is_tl_l = icmp eq i32 %by2, -1
-  %by2_s = select i1 %is_tl_l, i32 0, i32 %by2
-  %by2_64 = sext i32 %by2_s to i64
-  %pl20 = getelementptr inbounds i8, ptr %left, i64 %by2_64
-  %l20_l = load i8, ptr %pl20, align 1
-  %l20_z = zext i8 %l20_l to i32
-  %l20 = select i1 %is_tl_l, i32 %top_left, i32 %l20_z
-  %by2p1 = add i32 %by2, 1
-  %by2p1_64 = sext i32 %by2p1 to i64
-  %pl21 = getelementptr inbounds i8, ptr %left, i64 %by2p1_64
-  %l21_l = load i8, ptr %pl21, align 1
-  %l21 = zext i8 %l21_l to i32
-  %wl0 = mul i32 %l20, %sh2l_i
-  %wl1 = mul i32 %l21, %sh2l_m
-  %wls = add i32 %wl0, %wl1
-  %wlr = add i32 %wls, 16
-  %vl_o = ashr i32 %wlr, 5
-  br label %z2_store
-
-z2_store:
-  %v2_o = phi i32 [ %va_idif, %z2_above_idif ], [ %va_o, %z2_above_lin ], [ %vl_idif, %z2_left_idif ], [ %vl_o, %z2_left_lin ]
-  %v2_8 = trunc i32 %v2_o to i8
-  %z2off = mul i32 %z2y, %stride
-  %z2offx = add i32 %z2off, %z2x
-  %z2offx64 = sext i32 %z2offx to i64
-  %pz2d = getelementptr inbounds i8, ptr %dst, i64 %z2offx64
-  store i8 %v2_8, ptr %pz2d, align 1
-  %z2x_n = add i32 %z2x, 1
-  br label %z2_x
-
-z2_yl:
-  %z2y_n = add i32 %z2y, 1
-  br label %z2_y
-
-dir_z3:
-  ; Zone 3 (180 < angle < 270): dy = dr_deriv[270 - angle]
-  %a3 = sub i32 270, %angle
-  %a3_64 = sext i32 %a3 to i64
-  %pdy3 = getelementptr inbounds [90 x i16], ptr @avm_dr_deriv, i64 0, i64 %a3_64
-  %dy3_16 = load i16, ptr %pdy3, align 2
-  %dy3 = zext i16 %dy3_16 to i32
-  %max_by3 = sub i32 %n, 1
-  %max_by3_2 = add i32 %max_by3, %n
-  br label %z3_x
-
-z3_x:
-  %z3x = phi i32 [ 0, %dir_z3 ], [ %z3x_n, %z3_xl ]
-  %z3x_done = icmp sge i32 %z3x, %n
-  br i1 %z3x_done, label %exit, label %z3_xi
-
-z3_xi:
-  %z3xp1 = add i32 %z3x, 1
-  %x_dy = mul i32 %z3xp1, %dy3
-  %by3 = ashr i32 %x_dy, 6
-  %sh3 = lshr i32 %x_dy, 1
-  %sh3_m = and i32 %sh3, 31
-  %sh3_i = sub i32 32, %sh3_m
-  br label %z3_y
-
-z3_y:
-  %z3y = phi i32 [ 0, %z3_xi ], [ %z3y_n, %z3_store ]
-  %z3y_done = icmp sge i32 %z3y, %n
-  br i1 %z3y_done, label %z3_xl, label %z3_yb
-
-z3_yb:
-  %idx3 = add i32 %z3y, %by3
-  %oob3_gt = icmp sgt i32 %idx3, %max_by3_2
-  br i1 %use_idif, label %z3_idif, label %z3_lin
-
-z3_idif:
-  br i1 %oob3_gt, label %z3_idif_oob, label %z3_idif_ok
-
-z3_idif_oob:
-  %mb3_64 = sext i32 %max_by3_2 to i64
-  %pmb3 = getelementptr inbounds i8, ptr %left, i64 %mb3_64
-  %mb3_8 = load i8, ptr %pmb3, align 1
-  %v3_idif_oob = zext i8 %mb3_8 to i32
-  br label %z3_store
-
-z3_idif_ok:
-  %v3_idif_ok = call i32 @dr_idif_sample(ptr %left, i32 %top_left, i32 %max_by3_2, i32 %idx3, i32 %sh3_m)
-  br label %z3_store
-
-z3_lin:
-  %oob3 = icmp sge i32 %idx3, %max_by3_2
-  %cidx3 = select i1 %oob3, i32 %max_by3_2, i32 %idx3
-  %cidx3_64 = sext i32 %cidx3 to i64
-  %pl30 = getelementptr inbounds i8, ptr %left, i64 %cidx3_64
-  %l30_8 = load i8, ptr %pl30, align 1
-  %l30 = zext i8 %l30_8 to i32
-  %idx3p1 = add i32 %cidx3, 1
-  %oob3p = icmp sge i32 %idx3p1, %max_by3_2
-  %cidx3p = select i1 %oob3p, i32 %max_by3_2, i32 %idx3p1
-  %cidx3p_64 = sext i32 %cidx3p to i64
-  %pl31 = getelementptr inbounds i8, ptr %left, i64 %cidx3p_64
-  %l31_8 = load i8, ptr %pl31, align 1
-  %l31 = zext i8 %l31_8 to i32
-  %w30 = mul i32 %l30, %sh3_i
-  %w31 = mul i32 %l31, %sh3_m
-  %ws3 = add i32 %w30, %w31
-  %wr3 = add i32 %ws3, 16
-  %vo3 = ashr i32 %wr3, 5
-  %v3_lin = select i1 %oob3, i32 %l30, i32 %vo3
-  br label %z3_store
-
-z3_store:
-  %v3_fin = phi i32 [ %v3_idif_oob, %z3_idif_oob ], [ %v3_idif_ok, %z3_idif_ok ], [ %v3_lin, %z3_lin ]
-  %v3_8 = trunc i32 %v3_fin to i8
-  %z3off = mul i32 %z3y, %stride
-  %z3offx = add i32 %z3off, %z3x
-  %z3offx64 = sext i32 %z3offx to i64
-  %pz3d = getelementptr inbounds i8, ptr %dst, i64 %z3offx64
-  store i8 %v3_8, ptr %pz3d, align 1
-  %z3y_n = add i32 %z3y, 1
-  br label %z3_y
-
-z3_xl:
-  %z3x_n = add i32 %z3x, 1
-  br label %z3_x
+  call void @avm_v15_dir_pred_wh_8bit(ptr %dst, i32 %stride, ptr %above, ptr %left, i32 %top_left, i32 %n, i32 %n, i32 %mode_packed, i32 %have_top, i32 %have_left)
+  br label %exit
 
 exit:
   ret void
@@ -5153,6 +4855,885 @@ done:
   ret void
 }
 
+@avm_ibp_weights = private constant [1792 x i8] [
+  i8 117, i8 122, i8 124, i8 125, i8 126, i8 126, i8 126, i8 126, i8 127, i8 127, i8 127, i8 127, i8 127, i8 127, i8 127, i8 127,
+  i8 108, i8 117, i8 120, i8 122, i8 124, i8 124, i8 125, i8 125, i8 125, i8 126, i8 126, i8 126, i8 126, i8 126, i8 126, i8 126,
+  i8 100, i8 112, i8 117, i8 119, i8 121, i8 122, i8 123, i8 123, i8 124, i8 124, i8 125, i8 125, i8 125, i8 126, i8 126, i8 126,
+  i8 93, i8 108, i8 114, i8 117, i8 119, i8 120, i8 122, i8 122, i8 123, i8 124, i8 124, i8 124, i8 124, i8 125, i8 125, i8 125,
+  i8 87, i8 104, i8 111, i8 114, i8 117, i8 119, i8 120, i8 121, i8 121, i8 122, i8 123, i8 123, i8 123, i8 124, i8 124, i8 124,
+  i8 82, i8 100, i8 108, i8 112, i8 115, i8 117, i8 119, i8 119, i8 120, i8 121, i8 122, i8 122, i8 122, i8 123, i8 123, i8 123,
+  i8 77, i8 96, i8 105, i8 110, i8 113, i8 115, i8 117, i8 118, i8 119, i8 120, i8 121, i8 121, i8 121, i8 122, i8 122, i8 123,
+  i8 73, i8 93, i8 102, i8 108, i8 111, i8 114, i8 116, i8 117, i8 118, i8 119, i8 120, i8 120, i8 121, i8 122, i8 122, i8 122,
+  i8 69, i8 90, i8 100, i8 106, i8 109, i8 112, i8 114, i8 116, i8 117, i8 118, i8 119, i8 119, i8 120, i8 121, i8 121, i8 121,
+  i8 66, i8 87, i8 97, i8 104, i8 108, i8 111, i8 113, i8 114, i8 116, i8 117, i8 118, i8 119, i8 119, i8 120, i8 121, i8 121,
+  i8 63, i8 85, i8 95, i8 102, i8 106, i8 109, i8 112, i8 113, i8 115, i8 116, i8 117, i8 118, i8 118, i8 119, i8 120, i8 120,
+  i8 60, i8 82, i8 93, i8 100, i8 104, i8 108, i8 110, i8 112, i8 114, i8 115, i8 116, i8 117, i8 117, i8 119, i8 119, i8 119,
+  i8 58, i8 80, i8 91, i8 98, i8 103, i8 106, i8 109, i8 111, i8 113, i8 114, i8 115, i8 116, i8 117, i8 118, i8 118, i8 119,
+  i8 55, i8 77, i8 89, i8 96, i8 101, i8 105, i8 108, i8 110, i8 112, i8 113, i8 114, i8 115, i8 116, i8 117, i8 118, i8 118,
+  i8 53, i8 75, i8 87, i8 95, i8 99, i8 104, i8 107, i8 109, i8 111, i8 112, i8 114, i8 114, i8 115, i8 117, i8 117, i8 117,
+  i8 51, i8 73, i8 85, i8 93, i8 98, i8 102, i8 105, i8 108, i8 110, i8 111, i8 113, i8 114, i8 114, i8 116, i8 116, i8 117,
+  i8 103, i8 114, i8 118, i8 121, i8 122, i8 123, i8 123, i8 124, i8 125, i8 125, i8 125, i8 125, i8 126, i8 126, i8 126, i8 126,
+  i8 85, i8 103, i8 110, i8 114, i8 116, i8 118, i8 119, i8 121, i8 121, i8 122, i8 122, i8 123, i8 123, i8 123, i8 124, i8 124,
+  i8 73, i8 93, i8 102, i8 108, i8 111, i8 114, i8 116, i8 117, i8 118, i8 119, i8 120, i8 120, i8 121, i8 122, i8 122, i8 122,
+  i8 64, i8 85, i8 96, i8 103, i8 107, i8 110, i8 112, i8 114, i8 115, i8 116, i8 117, i8 118, i8 119, i8 119, i8 120, i8 121,
+  i8 57, i8 79, i8 90, i8 98, i8 103, i8 106, i8 109, i8 111, i8 113, i8 114, i8 115, i8 116, i8 117, i8 118, i8 118, i8 119,
+  i8 51, i8 73, i8 85, i8 93, i8 98, i8 102, i8 105, i8 108, i8 110, i8 111, i8 113, i8 114, i8 115, i8 116, i8 116, i8 117,
+  i8 47, i8 68, i8 81, i8 89, i8 95, i8 99, i8 102, i8 105, i8 107, i8 109, i8 110, i8 112, i8 113, i8 114, i8 115, i8 116,
+  i8 43, i8 64, i8 77, i8 85, i8 92, i8 96, i8 100, i8 103, i8 105, i8 107, i8 108, i8 110, i8 111, i8 112, i8 113, i8 114,
+  i8 39, i8 60, i8 73, i8 82, i8 88, i8 93, i8 97, i8 100, i8 102, i8 104, i8 106, i8 108, i8 109, i8 110, i8 111, i8 112,
+  i8 37, i8 57, i8 70, i8 79, i8 85, i8 90, i8 94, i8 98, i8 100, i8 103, i8 104, i8 106, i8 107, i8 109, i8 110, i8 111,
+  i8 34, i8 54, i8 67, i8 76, i8 83, i8 88, i8 92, i8 95, i8 98, i8 100, i8 102, i8 104, i8 106, i8 107, i8 108, i8 109,
+  i8 32, i8 51, i8 64, i8 73, i8 80, i8 85, i8 90, i8 93, i8 96, i8 98, i8 101, i8 102, i8 104, i8 105, i8 107, i8 108,
+  i8 30, i8 49, i8 62, i8 71, i8 78, i8 83, i8 88, i8 91, i8 94, i8 97, i8 99, i8 101, i8 102, i8 104, i8 105, i8 107,
+  i8 28, i8 47, i8 59, i8 68, i8 75, i8 81, i8 85, i8 89, i8 92, i8 95, i8 97, i8 99, i8 101, i8 102, i8 104, i8 105,
+  i8 27, i8 45, i8 57, i8 66, i8 73, i8 79, i8 83, i8 87, i8 90, i8 93, i8 96, i8 98, i8 99, i8 101, i8 102, i8 104,
+  i8 26, i8 43, i8 55, i8 64, i8 71, i8 77, i8 81, i8 85, i8 89, i8 92, i8 94, i8 96, i8 98, i8 100, i8 101, i8 103,
+  i8 93, i8 108, i8 113, i8 117, i8 119, i8 120, i8 121, i8 122, i8 123, i8 123, i8 124, i8 124, i8 125, i8 124, i8 125, i8 125,
+  i8 73, i8 93, i8 102, i8 108, i8 111, i8 113, i8 115, i8 117, i8 118, i8 119, i8 120, i8 120, i8 121, i8 121, i8 122, i8 122,
+  i8 60, i8 82, i8 93, i8 100, i8 105, i8 107, i8 110, i8 112, i8 114, i8 115, i8 116, i8 117, i8 118, i8 118, i8 119, i8 120,
+  i8 51, i8 73, i8 85, i8 93, i8 99, i8 102, i8 105, i8 108, i8 110, i8 111, i8 113, i8 113, i8 115, i8 115, i8 116, i8 117,
+  i8 44, i8 66, i8 78, i8 87, i8 93, i8 97, i8 101, i8 104, i8 106, i8 107, i8 109, i8 110, i8 112, i8 113, i8 114, i8 115,
+  i8 39, i8 60, i8 73, i8 82, i8 88, i8 93, i8 97, i8 100, i8 102, i8 105, i8 106, i8 107, i8 109, i8 110, i8 111, i8 112,
+  i8 35, i8 55, i8 68, i8 77, i8 84, i8 89, i8 93, i8 96, i8 99, i8 101, i8 103, i8 105, i8 107, i8 107, i8 109, i8 110,
+  i8 32, i8 51, i8 64, i8 73, i8 80, i8 85, i8 89, i8 93, i8 96, i8 99, i8 100, i8 102, i8 104, i8 105, i8 107, i8 108,
+  i8 29, i8 47, i8 60, i8 69, i8 76, i8 82, i8 86, i8 90, i8 93, i8 96, i8 98, i8 100, i8 102, i8 103, i8 105, i8 106,
+  i8 27, i8 44, i8 57, i8 66, i8 73, i8 78, i8 83, i8 87, i8 90, i8 93, i8 95, i8 97, i8 99, i8 101, i8 102, i8 104,
+  i8 25, i8 42, i8 54, i8 63, i8 70, i8 75, i8 80, i8 84, i8 87, i8 91, i8 93, i8 95, i8 97, i8 99, i8 101, i8 102,
+  i8 23, i8 39, i8 51, i8 60, i8 67, i8 73, i8 78, i8 82, i8 85, i8 88, i8 91, i8 93, i8 95, i8 97, i8 99, i8 100,
+  i8 22, i8 37, i8 49, i8 58, i8 65, i8 70, i8 75, i8 79, i8 83, i8 86, i8 89, i8 91, i8 93, i8 95, i8 97, i8 98,
+  i8 20, i8 35, i8 46, i8 55, i8 62, i8 68, i8 73, i8 77, i8 80, i8 84, i8 87, i8 89, i8 91, i8 93, i8 95, i8 96,
+  i8 19, i8 33, i8 44, i8 53, i8 60, i8 66, i8 71, i8 75, i8 78, i8 82, i8 84, i8 87, i8 89, i8 91, i8 93, i8 95,
+  i8 18, i8 32, i8 42, i8 51, i8 58, i8 64, i8 69, i8 73, i8 77, i8 80, i8 83, i8 85, i8 87, i8 89, i8 92, i8 93,
+  i8 85, i8 103, i8 110, i8 114, i8 116, i8 118, i8 119, i8 121, i8 121, i8 122, i8 122, i8 123, i8 123, i8 123, i8 124, i8 124,
+  i8 64, i8 85, i8 96, i8 103, i8 107, i8 110, i8 112, i8 114, i8 115, i8 116, i8 117, i8 118, i8 119, i8 119, i8 120, i8 121,
+  i8 51, i8 73, i8 85, i8 93, i8 98, i8 102, i8 105, i8 108, i8 110, i8 111, i8 113, i8 114, i8 115, i8 116, i8 116, i8 117,
+  i8 43, i8 64, i8 77, i8 85, i8 92, i8 96, i8 100, i8 103, i8 105, i8 107, i8 108, i8 110, i8 111, i8 112, i8 113, i8 114,
+  i8 37, i8 57, i8 70, i8 79, i8 85, i8 90, i8 94, i8 98, i8 100, i8 103, i8 104, i8 106, i8 107, i8 109, i8 110, i8 111,
+  i8 32, i8 51, i8 64, i8 73, i8 80, i8 85, i8 90, i8 93, i8 96, i8 98, i8 101, i8 102, i8 104, i8 105, i8 107, i8 108,
+  i8 28, i8 47, i8 59, i8 68, i8 75, i8 81, i8 85, i8 89, i8 92, i8 95, i8 97, i8 99, i8 101, i8 102, i8 104, i8 105,
+  i8 26, i8 43, i8 55, i8 64, i8 71, i8 77, i8 81, i8 85, i8 89, i8 92, i8 94, i8 96, i8 98, i8 100, i8 101, i8 103,
+  i8 23, i8 39, i8 51, i8 60, i8 67, i8 73, i8 78, i8 82, i8 85, i8 88, i8 91, i8 93, i8 95, i8 97, i8 98, i8 100,
+  i8 21, i8 37, i8 48, i8 57, i8 64, i8 70, i8 75, i8 79, i8 82, i8 85, i8 88, i8 90, i8 92, i8 94, i8 96, i8 98,
+  i8 20, i8 34, i8 45, i8 54, i8 61, i8 67, i8 72, i8 76, i8 79, i8 83, i8 85, i8 88, i8 90, i8 92, i8 94, i8 95,
+  i8 18, i8 32, i8 43, i8 51, i8 58, i8 64, i8 69, i8 73, i8 77, i8 80, i8 83, i8 85, i8 88, i8 90, i8 91, i8 93,
+  i8 17, i8 30, i8 40, i8 49, i8 56, i8 62, i8 66, i8 71, i8 74, i8 78, i8 80, i8 83, i8 85, i8 88, i8 89, i8 91,
+  i8 16, i8 28, i8 38, i8 47, i8 53, i8 59, i8 64, i8 68, i8 72, i8 75, i8 78, i8 81, i8 83, i8 85, i8 87, i8 89,
+  i8 15, i8 27, i8 37, i8 45, i8 51, i8 57, i8 62, i8 66, i8 70, i8 73, i8 76, i8 79, i8 81, i8 83, i8 85, i8 87,
+  i8 14, i8 26, i8 35, i8 43, i8 49, i8 55, i8 60, i8 64, i8 68, i8 71, i8 74, i8 77, i8 79, i8 81, i8 83, i8 85,
+  i8 72, i8 92, i8 101, i8 107, i8 110, i8 113, i8 115, i8 116, i8 118, i8 118, i8 119, i8 120, i8 120, i8 121, i8 122, i8 122,
+  i8 50, i8 72, i8 84, i8 92, i8 97, i8 101, i8 104, i8 107, i8 109, i8 110, i8 112, i8 113, i8 114, i8 115, i8 116, i8 116,
+  i8 38, i8 59, i8 71, i8 80, i8 87, i8 92, i8 96, i8 99, i8 101, i8 103, i8 106, i8 107, i8 108, i8 109, i8 110, i8 111,
+  i8 31, i8 50, i8 62, i8 72, i8 79, i8 84, i8 88, i8 92, i8 95, i8 97, i8 100, i8 101, i8 103, i8 104, i8 106, i8 107,
+  i8 26, i8 43, i8 55, i8 64, i8 72, i8 77, i8 82, i8 86, i8 89, i8 92, i8 94, i8 96, i8 98, i8 100, i8 101, i8 103,
+  i8 22, i8 38, i8 49, i8 59, i8 66, i8 71, i8 76, i8 80, i8 84, i8 87, i8 90, i8 92, i8 94, i8 96, i8 97, i8 99,
+  i8 20, i8 34, i8 45, i8 54, i8 61, i8 66, i8 71, i8 76, i8 79, i8 82, i8 85, i8 87, i8 90, i8 92, i8 93, i8 95,
+  i8 18, i8 31, i8 41, i8 50, i8 57, i8 62, i8 67, i8 72, i8 75, i8 79, i8 81, i8 84, i8 86, i8 88, i8 90, i8 92,
+  i8 16, i8 28, i8 38, i8 46, i8 53, i8 58, i8 63, i8 68, i8 72, i8 75, i8 78, i8 80, i8 83, i8 85, i8 87, i8 89,
+  i8 14, i8 26, i8 35, i8 43, i8 49, i8 55, i8 60, i8 64, i8 68, i8 72, i8 75, i8 77, i8 79, i8 82, i8 84, i8 86,
+  i8 13, i8 24, i8 33, i8 40, i8 47, i8 52, i8 57, i8 61, i8 65, i8 69, i8 72, i8 74, i8 77, i8 79, i8 81, i8 83,
+  i8 12, i8 22, i8 31, i8 38, i8 44, i8 49, i8 54, i8 59, i8 62, i8 66, i8 69, i8 71, i8 74, i8 76, i8 78, i8 80,
+  i8 11, i8 21, i8 29, i8 36, i8 42, i8 47, i8 52, i8 56, i8 60, i8 63, i8 66, i8 69, i8 71, i8 74, i8 76, i8 78,
+  i8 11, i8 20, i8 27, i8 34, i8 40, i8 45, i8 50, i8 54, i8 57, i8 61, i8 64, i8 66, i8 69, i8 71, i8 74, i8 76,
+  i8 10, i8 19, i8 26, i8 32, i8 38, i8 43, i8 47, i8 52, i8 55, i8 59, i8 62, i8 64, i8 67, i8 69, i8 71, i8 74,
+  i8 9, i8 18, i8 25, i8 31, i8 36, i8 41, i8 46, i8 50, i8 53, i8 57, i8 60, i8 62, i8 65, i8 67, i8 69, i8 72,
+  i8 64, i8 85, i8 96, i8 103, i8 107, i8 110, i8 112, i8 114, i8 115, i8 116, i8 117, i8 118, i8 119, i8 119, i8 120, i8 121,
+  i8 43, i8 64, i8 77, i8 85, i8 92, i8 96, i8 100, i8 103, i8 105, i8 107, i8 108, i8 110, i8 111, i8 112, i8 113, i8 114,
+  i8 32, i8 51, i8 64, i8 73, i8 80, i8 85, i8 90, i8 93, i8 96, i8 98, i8 101, i8 102, i8 104, i8 105, i8 107, i8 108,
+  i8 26, i8 43, i8 55, i8 64, i8 71, i8 77, i8 81, i8 85, i8 89, i8 92, i8 94, i8 96, i8 98, i8 100, i8 101, i8 103,
+  i8 21, i8 37, i8 48, i8 57, i8 64, i8 70, i8 75, i8 79, i8 82, i8 85, i8 88, i8 90, i8 92, i8 94, i8 96, i8 98,
+  i8 18, i8 32, i8 43, i8 51, i8 58, i8 64, i8 69, i8 73, i8 77, i8 80, i8 83, i8 85, i8 88, i8 90, i8 91, i8 93,
+  i8 16, i8 28, i8 38, i8 47, i8 53, i8 59, i8 64, i8 68, i8 72, i8 75, i8 78, i8 81, i8 83, i8 85, i8 87, i8 89,
+  i8 14, i8 26, i8 35, i8 43, i8 49, i8 55, i8 60, i8 64, i8 68, i8 71, i8 74, i8 77, i8 79, i8 81, i8 83, i8 85,
+  i8 13, i8 23, i8 32, i8 39, i8 46, i8 51, i8 56, i8 60, i8 64, i8 67, i8 70, i8 73, i8 76, i8 78, i8 80, i8 82,
+  i8 12, i8 21, i8 30, i8 37, i8 43, i8 48, i8 53, i8 57, i8 61, i8 64, i8 67, i8 70, i8 72, i8 75, i8 77, i8 79,
+  i8 11, i8 20, i8 27, i8 34, i8 40, i8 45, i8 50, i8 54, i8 58, i8 61, i8 64, i8 67, i8 69, i8 72, i8 74, i8 76,
+  i8 10, i8 18, i8 26, i8 32, i8 38, i8 43, i8 47, i8 51, i8 55, i8 58, i8 61, i8 64, i8 67, i8 69, i8 71, i8 73,
+  i8 9, i8 17, i8 24, i8 30, i8 36, i8 40, i8 45, i8 49, i8 52, i8 56, i8 59, i8 62, i8 64, i8 66, i8 69, i8 71,
+  i8 9, i8 16, i8 23, i8 28, i8 34, i8 38, i8 43, i8 47, i8 50, i8 53, i8 56, i8 59, i8 62, i8 64, i8 66, i8 68,
+  i8 8, i8 15, i8 21, i8 27, i8 32, i8 37, i8 41, i8 45, i8 48, i8 51, i8 54, i8 57, i8 60, i8 62, i8 64, i8 66,
+  i8 8, i8 14, i8 20, i8 26, i8 30, i8 35, i8 39, i8 43, i8 46, i8 49, i8 52, i8 55, i8 57, i8 60, i8 62, i8 64,
+  i8 56, i8 78, i8 90, i8 97, i8 102, i8 105, i8 108, i8 110, i8 112, i8 114, i8 114, i8 116, i8 116, i8 117, i8 118, i8 118,
+  i8 36, i8 56, i8 69, i8 78, i8 85, i8 90, i8 94, i8 97, i8 99, i8 102, i8 104, i8 105, i8 107, i8 108, i8 109, i8 110,
+  i8 26, i8 44, i8 56, i8 65, i8 73, i8 78, i8 82, i8 87, i8 89, i8 93, i8 95, i8 97, i8 99, i8 100, i8 102, i8 103,
+  i8 21, i8 36, i8 47, i8 56, i8 63, i8 69, i8 74, i8 78, i8 81, i8 85, i8 87, i8 90, i8 92, i8 94, i8 95, i8 97,
+  i8 17, i8 30, i8 41, i8 49, i8 56, i8 62, i8 67, i8 71, i8 75, i8 78, i8 81, i8 83, i8 86, i8 88, i8 90, i8 91,
+  i8 15, i8 26, i8 36, i8 44, i8 50, i8 56, i8 61, i8 65, i8 69, i8 73, i8 75, i8 78, i8 81, i8 82, i8 85, i8 87,
+  i8 13, i8 23, i8 32, i8 40, i8 46, i8 51, i8 56, i8 60, i8 64, i8 68, i8 70, i8 73, i8 76, i8 78, i8 80, i8 82,
+  i8 11, i8 21, i8 29, i8 36, i8 42, i8 47, i8 52, i8 56, i8 60, i8 63, i8 66, i8 69, i8 72, i8 74, i8 76, i8 78,
+  i8 10, i8 19, i8 26, i8 33, i8 39, i8 44, i8 48, i8 53, i8 56, i8 59, i8 62, i8 65, i8 68, i8 70, i8 72, i8 74,
+  i8 9, i8 17, i8 24, i8 30, i8 36, i8 41, i8 45, i8 49, i8 53, i8 56, i8 59, i8 62, i8 65, i8 67, i8 69, i8 71,
+  i8 8, i8 16, i8 22, i8 28, i8 33, i8 38, i8 42, i8 46, i8 50, i8 53, i8 56, i8 59, i8 62, i8 64, i8 66, i8 68,
+  i8 8, i8 15, i8 21, i8 26, i8 31, i8 36, i8 40, i8 44, i8 47, i8 50, i8 53, i8 56, i8 59, i8 61, i8 63, i8 65,
+  i8 7, i8 14, i8 19, i8 25, i8 30, i8 34, i8 38, i8 42, i8 45, i8 48, i8 51, i8 54, i8 56, i8 58, i8 61, i8 63,
+  i8 7, i8 13, i8 18, i8 23, i8 28, i8 32, i8 36, i8 40, i8 43, i8 46, i8 49, i8 51, i8 54, i8 56, i8 58, i8 60,
+  i8 6, i8 12, i8 17, i8 22, i8 26, i8 30, i8 34, i8 38, i8 41, i8 44, i8 47, i8 49, i8 52, i8 54, i8 56, i8 58,
+  i8 6, i8 11, i8 16, i8 21, i8 25, i8 29, i8 33, i8 36, i8 39, i8 42, i8 45, i8 47, i8 50, i8 52, i8 54, i8 56
+], align 16
+
+@avm_edge_filt_k = private constant [15 x i8] [
+  i8 0, i8 4, i8 8, i8 4, i8 0,
+  i8 0, i8 5, i8 6, i8 5, i8 0,
+  i8 2, i8 4, i8 4, i8 4, i8 2
+], align 1
+
+@avm_wa_thresh = private constant [4 x i32] [i32 61, i32 73, i32 82, i32 86], align 4
+
+define internal i32 @avm_v15_get_edge_filter_str(i32 %wh, i32 %ang_diff, i32 %is_sm) {
+entry:
+  %sm_b = icmp ne i32 %is_sm, 0
+  br i1 %sm_b, label %sm_path, label %ns_path
+
+sm_path:
+  %s_le8 = icmp sle i32 %wh, 8
+  br i1 %s_le8, label %s8, label %s_c16
+s8:
+  %s8_64 = icmp sge i32 %ang_diff, 64
+  %s8_40 = icmp sge i32 %ang_diff, 40
+  %s8_r0 = select i1 %s8_40, i32 1, i32 0
+  %s8_r  = select i1 %s8_64, i32 2, i32 %s8_r0
+  ret i32 %s8_r
+s_c16:
+  %s_le16 = icmp sle i32 %wh, 16
+  br i1 %s_le16, label %s16, label %s_c24
+s16:
+  %s16_48 = icmp sge i32 %ang_diff, 48
+  %s16_20 = icmp sge i32 %ang_diff, 20
+  %s16_r0 = select i1 %s16_20, i32 1, i32 0
+  %s16_r  = select i1 %s16_48, i32 2, i32 %s16_r0
+  ret i32 %s16_r
+s_c24:
+  %s_le24 = icmp sle i32 %wh, 24
+  br i1 %s_le24, label %s24, label %ret3
+s24:
+  %s24_4 = icmp sge i32 %ang_diff, 4
+  %s24_r = select i1 %s24_4, i32 3, i32 0
+  ret i32 %s24_r
+
+ns_path:
+  %n_le8 = icmp sle i32 %wh, 8
+  br i1 %n_le8, label %n8, label %n_c16
+n8:
+  %n8_56 = icmp sge i32 %ang_diff, 56
+  %n8_r  = select i1 %n8_56, i32 1, i32 0
+  ret i32 %n8_r
+n_c16:
+  %n_le16 = icmp sle i32 %wh, 16
+  br i1 %n_le16, label %n16, label %n_c24
+n16:
+  %n16_40 = icmp sge i32 %ang_diff, 40
+  %n16_r  = select i1 %n16_40, i32 1, i32 0
+  ret i32 %n16_r
+n_c24:
+  %n_le24 = icmp sle i32 %wh, 24
+  br i1 %n_le24, label %n24, label %n_c32
+n24:
+  %n24_32 = icmp sge i32 %ang_diff, 32
+  %n24_16 = icmp sge i32 %ang_diff, 16
+  %n24_8  = icmp sge i32 %ang_diff, 8
+  %n24_r0 = select i1 %n24_8,  i32 1, i32 0
+  %n24_r1 = select i1 %n24_16, i32 2, i32 %n24_r0
+  %n24_r  = select i1 %n24_32, i32 3, i32 %n24_r1
+  ret i32 %n24_r
+n_c32:
+  %n_le32 = icmp sle i32 %wh, 32
+  br i1 %n_le32, label %n32, label %ret3
+n32:
+  %n32_32 = icmp sge i32 %ang_diff, 32
+  %n32_4  = icmp sge i32 %ang_diff, 4
+  %n32_r0 = select i1 %n32_4,  i32 2, i32 1
+  %n32_r  = select i1 %n32_32, i32 3, i32 %n32_r0
+  ret i32 %n32_r
+
+ret3:
+  ret i32 3
+}
+
+define internal void @avm_v15_filter_edge_8bit(ptr %out, ptr %in_ref, i32 %tl, i32 %sz, i32 %str) {
+entry:
+  %tl8 = trunc i32 %tl to i8
+  store i8 %tl8, ptr %out, align 1
+  %out1 = getelementptr inbounds i8, ptr %out, i64 1
+  %no_f = icmp sle i32 %str, 0
+  br i1 %no_f, label %copy_only, label %do_filt
+
+copy_only:
+  %sz64 = sext i32 %sz to i64
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %out1, ptr align 1 %in_ref, i64 %sz64, i1 false)
+  ret void
+
+do_filt:
+  %sm1 = sub i32 %str, 1
+  %kbase = mul i32 %sm1, 5
+  br label %floop
+
+floop:
+  %i = phi i32 [ 1, %do_filt ], [ %i_n, %fstore ]
+  %done = icmp sgt i32 %i, %sz
+  br i1 %done, label %ret, label %jloop_init
+
+jloop_init:
+  br label %jloop
+
+jloop:
+  %j = phi i32 [ 0, %jloop_init ], [ %j_n, %jbody ]
+  %acc = phi i32 [ 0, %jloop_init ], [ %acc_n, %jbody ]
+  %jd = icmp sge i32 %j, 5
+  br i1 %jd, label %fstore, label %jbody
+
+jbody:
+  %im2 = sub i32 %i, 2
+  %idx0 = add i32 %im2, %j
+  %idx1 = call i32 @llvm.smax.i32(i32 %idx0, i32 0)
+  %idx  = call i32 @llvm.smin.i32(i32 %idx1, i32 %sz)
+  %is0  = icmp eq i32 %idx, 0
+  %im1  = sub i32 %idx, 1
+  %im1s = select i1 %is0, i32 0, i32 %im1
+  %im1_64 = sext i32 %im1s to i64
+  %pr   = getelementptr inbounds i8, ptr %in_ref, i64 %im1_64
+  %rv8  = load i8, ptr %pr, align 1
+  %rv32 = zext i8 %rv8 to i32
+  %val  = select i1 %is0, i32 %tl, i32 %rv32
+  %ki   = add i32 %kbase, %j
+  %ki64 = sext i32 %ki to i64
+  %pk   = getelementptr inbounds [15 x i8], ptr @avm_edge_filt_k, i64 0, i64 %ki64
+  %kv8  = load i8, ptr %pk, align 1
+  %kv   = zext i8 %kv8 to i32
+  %prod = mul i32 %val, %kv
+  %acc_n = add i32 %acc, %prod
+  %j_n  = add nuw nsw i32 %j, 1
+  br label %jloop
+
+fstore:
+  %s8   = add i32 %acc, 8
+  %res  = ashr i32 %s8, 4
+  %res8 = trunc i32 %res to i8
+  %i64  = sext i32 %i to i64
+  %po   = getelementptr inbounds i8, ptr %out, i64 %i64
+  store i8 %res8, ptr %po, align 1
+  %i_n  = add nuw nsw i32 %i, 1
+  br label %floop
+
+ret:
+  ret void
+}
+
+define internal void @avm_v15_ibp_blend_8bit(ptr %dst, i32 %stride, ptr %tmp64, i32 %bw, i32 %bh, i32 %inv, i32 %mode_idx) {
+entry:
+  %xs = lshr i32 %bw, 5
+  %ys = lshr i32 %bh, 5
+  %inv_b = icmp ne i32 %inv, 0
+  %mb = mul i32 %mode_idx, 256
+  br label %yl
+
+yl:
+  %y = phi i32 [ 0, %entry ], [ %y_n, %ye ]
+  %yd = icmp sge i32 %y, %bh
+  br i1 %yd, label %ret, label %yi
+
+yi:
+  %wy = lshr i32 %y, %ys
+  %doff = mul i32 %y, %stride
+  %toff = shl i32 %y, 6
+  br label %xl
+
+xl:
+  %x = phi i32 [ 0, %yi ], [ %x_n, %xb ]
+  %xd = icmp sge i32 %x, %bw
+  br i1 %xd, label %ye, label %xb
+
+xb:
+  %wx = lshr i32 %x, %xs
+  %ri = select i1 %inv_b, i32 %wx, i32 %wy
+  %ci = select i1 %inv_b, i32 %wy, i32 %wx
+  %ri16 = shl i32 %ri, 4
+  %wi0 = add i32 %mb, %ri16
+  %wi  = add i32 %wi0, %ci
+  %wi64 = sext i32 %wi to i64
+  %pw  = getelementptr inbounds [1792 x i8], ptr @avm_ibp_weights, i64 0, i64 %wi64
+  %w8  = load i8, ptr %pw, align 1
+  %w   = zext i8 %w8 to i32
+  %wi_c = sub i32 128, %w
+  %ti  = add i32 %toff, %x
+  %ti64 = sext i32 %ti to i64
+  %pt  = getelementptr inbounds i8, ptr %tmp64, i64 %ti64
+  %t8  = load i8, ptr %pt, align 1
+  %tv  = zext i8 %t8 to i32
+  %di  = add i32 %doff, %x
+  %di64 = sext i32 %di to i64
+  %pd  = getelementptr inbounds i8, ptr %dst, i64 %di64
+  %d8  = load i8, ptr %pd, align 1
+  %dv  = zext i8 %d8 to i32
+  %p0  = mul i32 %tv, %wi_c
+  %p1  = mul i32 %dv, %w
+  %ps  = add i32 %p0, %p1
+  %pr  = add i32 %ps, 64
+  %bv  = ashr i32 %pr, 7
+  %b8  = trunc i32 %bv to i8
+  store i8 %b8, ptr %pd, align 1
+  %x_n = add nuw nsw i32 %x, 1
+  br label %xl
+
+ye:
+  %y_n = add nuw nsw i32 %y, 1
+  br label %yl
+
+ret:
+  ret void
+}
+
+define internal void @avm_v15_dir_z1_core(ptr %dst, i32 %stride, ptr %above, i32 %tl, i32 %bw, i32 %bh, i32 %angle, i32 %use_idif, i32 %use_ief, i32 %ht, i32 %sm_t) {
+entry:
+  %filt = alloca [136 x i8], align 16
+  %sz = add i32 %bw, %bh
+  %max_bx = sub i32 %sz, 1
+  %ief_b = icmp ne i32 %use_ief, 0
+  %ht_b  = icmp ne i32 %ht, 0
+  %do_f  = and i1 %ief_b, %ht_b
+  br i1 %do_f, label %get_str, label %run_f
+
+get_str:
+  %adiff = sub i32 90, %angle
+  %str_v = call i32 @avm_v15_get_edge_filter_str(i32 %sz, i32 %adiff, i32 %sm_t)
+  br label %run_f
+
+run_f:
+  %str = phi i32 [ 0, %entry ], [ %str_v, %get_str ]
+  call void @avm_v15_filter_edge_8bit(ptr %filt, ptr %above, i32 %tl, i32 %sz, i32 %str)
+  %top = getelementptr inbounds i8, ptr %filt, i64 1
+  %tl_8 = load i8, ptr %filt, align 1
+  %tl_f = zext i8 %tl_8 to i32
+  %a64 = sext i32 %angle to i64
+  %pdx = getelementptr inbounds [90 x i16], ptr @avm_dr_deriv, i64 0, i64 %a64
+  %dx16 = load i16, ptr %pdx, align 2
+  %dx = zext i16 %dx16 to i32
+  %idif_b = icmp ne i32 %use_idif, 0
+  br label %z1_y
+
+z1_y:
+  %y = phi i32 [ 0, %run_f ], [ %y_n, %z1_yl ]
+  %yd = icmp sge i32 %y, %bh
+  br i1 %yd, label %ret, label %z1_yi
+
+z1_yi:
+  %yp1 = add i32 %y, 1
+  %y_dx = mul i32 %yp1, %dx
+  %bx = ashr i32 %y_dx, 6
+  %sh = lshr i32 %y_dx, 1
+  %sh_m = and i32 %sh, 31
+  %sh_i = sub i32 32, %sh_m
+  br label %z1_x
+
+z1_x:
+  %x = phi i32 [ 0, %z1_yi ], [ %x_n, %z1_store ]
+  %xd = icmp sge i32 %x, %bw
+  br i1 %xd, label %z1_yl, label %z1_xb
+
+z1_xb:
+  %idx = add i32 %x, %bx
+  %oob_gt = icmp sgt i32 %idx, %max_bx
+  br i1 %idif_b, label %z1_idif, label %z1_lin
+
+z1_idif:
+  br i1 %oob_gt, label %z1_idif_oob, label %z1_idif_ok
+
+z1_idif_oob:
+  %mb64 = sext i32 %max_bx to i64
+  %pmb = getelementptr inbounds i8, ptr %top, i64 %mb64
+  %mb8 = load i8, ptr %pmb, align 1
+  %v_ioob = zext i8 %mb8 to i32
+  br label %z1_store
+
+z1_idif_ok:
+  %v_iok = call i32 @dr_idif_sample(ptr %top, i32 %tl_f, i32 %max_bx, i32 %idx, i32 %sh_m)
+  br label %z1_store
+
+z1_lin:
+  %oob = icmp sge i32 %idx, %max_bx
+  %cidx = select i1 %oob, i32 %max_bx, i32 %idx
+  %cidx64 = sext i32 %cidx to i64
+  %pa0 = getelementptr inbounds i8, ptr %top, i64 %cidx64
+  %a08 = load i8, ptr %pa0, align 1
+  %a0 = zext i8 %a08 to i32
+  %idxp1 = add i32 %cidx, 1
+  %oobp = icmp sge i32 %idxp1, %max_bx
+  %cidxp = select i1 %oobp, i32 %max_bx, i32 %idxp1
+  %cidxp64 = sext i32 %cidxp to i64
+  %pa1 = getelementptr inbounds i8, ptr %top, i64 %cidxp64
+  %a18 = load i8, ptr %pa1, align 1
+  %a1 = zext i8 %a18 to i32
+  %w0 = mul i32 %a0, %sh_i
+  %w1 = mul i32 %a1, %sh_m
+  %ws = add i32 %w0, %w1
+  %wr = add i32 %ws, 16
+  %vo = ashr i32 %wr, 5
+  %v_lin = select i1 %oob, i32 %a0, i32 %vo
+  br label %z1_store
+
+z1_store:
+  %vf = phi i32 [ %v_ioob, %z1_idif_oob ], [ %v_iok, %z1_idif_ok ], [ %v_lin, %z1_lin ]
+  %v8 = trunc i32 %vf to i8
+  %doff = mul i32 %y, %stride
+  %doffx = add i32 %doff, %x
+  %doffx64 = sext i32 %doffx to i64
+  %pd = getelementptr inbounds i8, ptr %dst, i64 %doffx64
+  store i8 %v8, ptr %pd, align 1
+  %x_n = add nuw nsw i32 %x, 1
+  br label %z1_x
+
+z1_yl:
+  %y_n = add nuw nsw i32 %y, 1
+  br label %z1_y
+
+ret:
+  ret void
+}
+
+define internal void @avm_v15_dir_z3_core(ptr %dst, i32 %stride, ptr %left, i32 %tl, i32 %bw, i32 %bh, i32 %angle, i32 %use_idif, i32 %use_ief, i32 %hl, i32 %sm_l) {
+entry:
+  %filt = alloca [136 x i8], align 16
+  %sz = add i32 %bw, %bh
+  %max_by = sub i32 %sz, 1
+  %ief_b = icmp ne i32 %use_ief, 0
+  %hl_b  = icmp ne i32 %hl, 0
+  %do_f  = and i1 %ief_b, %hl_b
+  br i1 %do_f, label %get_str, label %run_f
+
+get_str:
+  %adiff = sub i32 %angle, 180
+  %str_v = call i32 @avm_v15_get_edge_filter_str(i32 %sz, i32 %adiff, i32 %sm_l)
+  br label %run_f
+
+run_f:
+  %str = phi i32 [ 0, %entry ], [ %str_v, %get_str ]
+  call void @avm_v15_filter_edge_8bit(ptr %filt, ptr %left, i32 %tl, i32 %sz, i32 %str)
+  %lref = getelementptr inbounds i8, ptr %filt, i64 1
+  %tl_8 = load i8, ptr %filt, align 1
+  %tl_f = zext i8 %tl_8 to i32
+  %a3 = sub i32 270, %angle
+  %a3_64 = sext i32 %a3 to i64
+  %pdy = getelementptr inbounds [90 x i16], ptr @avm_dr_deriv, i64 0, i64 %a3_64
+  %dy16 = load i16, ptr %pdy, align 2
+  %dy = zext i16 %dy16 to i32
+  %idif_b = icmp ne i32 %use_idif, 0
+  br label %z3_x
+
+z3_x:
+  %x = phi i32 [ 0, %run_f ], [ %x_n, %z3_xl ]
+  %xd = icmp sge i32 %x, %bw
+  br i1 %xd, label %ret, label %z3_xi
+
+z3_xi:
+  %xp1 = add i32 %x, 1
+  %x_dy = mul i32 %xp1, %dy
+  %by = ashr i32 %x_dy, 6
+  %sh = lshr i32 %x_dy, 1
+  %sh_m = and i32 %sh, 31
+  %sh_i = sub i32 32, %sh_m
+  br label %z3_y
+
+z3_y:
+  %y = phi i32 [ 0, %z3_xi ], [ %y_n, %z3_store ]
+  %yd = icmp sge i32 %y, %bh
+  br i1 %yd, label %z3_xl, label %z3_yb
+
+z3_yb:
+  %idx = add i32 %y, %by
+  %oob_gt = icmp sgt i32 %idx, %max_by
+  br i1 %idif_b, label %z3_idif, label %z3_lin
+
+z3_idif:
+  br i1 %oob_gt, label %z3_idif_oob, label %z3_idif_ok
+
+z3_idif_oob:
+  %mb64 = sext i32 %max_by to i64
+  %pmb = getelementptr inbounds i8, ptr %lref, i64 %mb64
+  %mb8 = load i8, ptr %pmb, align 1
+  %v_ioob = zext i8 %mb8 to i32
+  br label %z3_store
+
+z3_idif_ok:
+  %v_iok = call i32 @dr_idif_sample(ptr %lref, i32 %tl_f, i32 %max_by, i32 %idx, i32 %sh_m)
+  br label %z3_store
+
+z3_lin:
+  %oob = icmp sge i32 %idx, %max_by
+  %cidx = select i1 %oob, i32 %max_by, i32 %idx
+  %cidx64 = sext i32 %cidx to i64
+  %pl0 = getelementptr inbounds i8, ptr %lref, i64 %cidx64
+  %l08 = load i8, ptr %pl0, align 1
+  %l0 = zext i8 %l08 to i32
+  %idxp1 = add i32 %cidx, 1
+  %oobp = icmp sge i32 %idxp1, %max_by
+  %cidxp = select i1 %oobp, i32 %max_by, i32 %idxp1
+  %cidxp64 = sext i32 %cidxp to i64
+  %pl1 = getelementptr inbounds i8, ptr %lref, i64 %cidxp64
+  %l18 = load i8, ptr %pl1, align 1
+  %l1 = zext i8 %l18 to i32
+  %w0 = mul i32 %l0, %sh_i
+  %w1 = mul i32 %l1, %sh_m
+  %ws = add i32 %w0, %w1
+  %wr = add i32 %ws, 16
+  %vo = ashr i32 %wr, 5
+  %v_lin = select i1 %oob, i32 %l0, i32 %vo
+  br label %z3_store
+
+z3_store:
+  %vf = phi i32 [ %v_ioob, %z3_idif_oob ], [ %v_iok, %z3_idif_ok ], [ %v_lin, %z3_lin ]
+  %v8 = trunc i32 %vf to i8
+  %doff = mul i32 %y, %stride
+  %doffx = add i32 %doff, %x
+  %doffx64 = sext i32 %doffx to i64
+  %pd = getelementptr inbounds i8, ptr %dst, i64 %doffx64
+  store i8 %v8, ptr %pd, align 1
+  %y_n = add nuw nsw i32 %y, 1
+  br label %z3_y
+
+z3_xl:
+  %x_n = add nuw nsw i32 %x, 1
+  br label %z3_x
+
+ret:
+  ret void
+}
+
+define internal void @avm_v15_dir_pred_wh_8bit(ptr %dst, i32 %stride, ptr %above, ptr %left, i32 %tl_in, i32 %bw, i32 %bh, i32 %mode_p, i32 %ht, i32 %hl) {
+entry:
+  %tmp64 = alloca [4096 x i8], align 16
+  %filt_t = alloca [72 x i8], align 16
+  %filt_l = alloca [72 x i8], align 16
+  %mode = and i32 %mode_p, 255
+  %d_raw0 = lshr i32 %mode_p, 8
+  %d_raw = and i32 %d_raw0, 255
+  %d_ok = icmp ule i32 %d_raw, 7
+  %d_cl = select i1 %d_ok, i32 %d_raw, i32 0
+  %has_d = icmp ne i32 %d_cl, 0
+  %d_sub = sub i32 %d_cl, 4
+  %ang_delta = select i1 %has_d, i32 %d_sub, i32 0
+  %ad3 = mul i32 %ang_delta, 3
+  %m64 = sext i32 %mode to i64
+  %p_ang = getelementptr inbounds [13 x i32], ptr @avm_mode_to_angle, i64 0, i64 %m64
+  %nom_angle = load i32, ptr %p_ang, align 4
+  %angle0 = add i32 %nom_angle, %ad3
+
+  ; Unpack flags
+  %idif0 = lshr i32 %mode_p, 16
+  %use_idif = and i32 %idif0, 1
+  %ibp0 = lshr i32 %mode_p, 17
+  %ibp1 = and i32 %ibp0, 1
+  %bw4 = icmp eq i32 %bw, 4
+  %bh4 = icmp eq i32 %bh, 4
+  %is_4x4 = and i1 %bw4, %bh4
+  %ibp_b0 = icmp ne i32 %ibp1, 0
+  %not_4x4 = xor i1 %is_4x4, true
+  %ibp_b = and i1 %ibp_b0, %not_4x4
+  %apply_ibp = zext i1 %ibp_b to i32
+  %ief0 = lshr i32 %mode_p, 18
+  %use_ief = and i32 %ief0, 1
+  %sibp0 = lshr i32 %mode_p, 19
+  %seq_ibp = and i32 %sibp0, 1
+  %smt0 = lshr i32 %mode_p, 20
+  %sm_top = and i32 %smt0, 1
+  %sml0 = lshr i32 %mode_p, 21
+  %sm_left = and i32 %sml0, 1
+
+  ; Wide-angle remap (recon_tmpl.c:1180-1196)
+  %bw_tz = call i32 @llvm.cttz.i32(i32 %bw, i1 true)
+  %bh_tz = call i32 @llvm.cttz.i32(i32 %bh, i1 true)
+  %lw = sub i32 %bw_tz, 2
+  %lh = sub i32 %bh_tz, 2
+  %rect = sub i32 %lw, %lh
+  %r_gt0 = icmp sgt i32 %rect, 0
+  br i1 %r_gt0, label %wa_gt, label %wa_chk_lt
+
+wa_gt:
+  %rm1 = sub i32 %rect, 1
+  %rm1_c = call i32 @llvm.smin.i32(i32 %rm1, i32 3)
+  %rm1_64 = sext i32 %rm1_c to i64
+  %pth_gt = getelementptr inbounds [4 x i32], ptr @avm_wa_thresh, i64 0, i64 %rm1_64
+  %th_gt = load i32, ptr %pth_gt, align 4
+  %lim_gt = sub i32 270, %th_gt
+  %do_wa_gt = icmp sgt i32 %angle0, %lim_gt
+  %ang_wa_gt = sub i32 %angle0, 180
+  %ang_gt = select i1 %do_wa_gt, i32 %ang_wa_gt, i32 %angle0
+  br label %wa_done
+
+wa_chk_lt:
+  %r_lt0 = icmp slt i32 %rect, 0
+  br i1 %r_lt0, label %wa_lt, label %wa_done
+
+wa_lt:
+  %m1mr = sub i32 -1, %rect
+  %m1mr_c = call i32 @llvm.smin.i32(i32 %m1mr, i32 3)
+  %m1mr_64 = sext i32 %m1mr_c to i64
+  %pth_lt = getelementptr inbounds [4 x i32], ptr @avm_wa_thresh, i64 0, i64 %m1mr_64
+  %th_lt = load i32, ptr %pth_lt, align 4
+  %do_wa_lt = icmp slt i32 %angle0, %th_lt
+  %ang_wa_lt = add i32 %angle0, 180
+  %ang_lt = select i1 %do_wa_lt, i32 %ang_wa_lt, i32 %angle0
+  br label %wa_done
+
+wa_done:
+  %angle = phi i32 [ %ang_gt, %wa_gt ], [ %angle0, %wa_chk_lt ], [ %ang_lt, %wa_lt ]
+
+  ; Check V_PRED / H_PRED or missing edge without IBP (ipred_prepare_tmpl.c:113-118)
+  %ht_z = icmp eq i32 %ht, 0
+  %hl_z = icmp eq i32 %hl, 0
+  %ibp_z = icmp eq i32 %apply_ibp, 0
+  %is_90 = icmp eq i32 %angle, 90
+  %lt_90 = icmp slt i32 %angle, 90
+  %v_fb0 = and i1 %lt_90, %ht_z
+  %v_fb  = and i1 %v_fb0, %ibp_z
+  %use_v = or i1 %is_90, %v_fb
+  br i1 %use_v, label %do_v, label %chk_h
+
+do_v:
+  %vy = phi i32 [ 0, %wa_done ], [ %vy_n, %do_v_b ]
+  %vyd = icmp sge i32 %vy, %bh
+  br i1 %vyd, label %exit, label %do_v_b
+do_v_b:
+  %voff = mul i32 %vy, %stride
+  %voff64 = sext i32 %voff to i64
+  %pvd = getelementptr inbounds i8, ptr %dst, i64 %voff64
+  %bw64 = sext i32 %bw to i64
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %pvd, ptr align 1 %above, i64 %bw64, i1 false)
+  %vy_n = add nuw nsw i32 %vy, 1
+  br label %do_v
+
+chk_h:
+  %is_180 = icmp eq i32 %angle, 180
+  %gt_180 = icmp sgt i32 %angle, 180
+  %h_fb0 = and i1 %gt_180, %hl_z
+  %h_fb  = and i1 %h_fb0, %ibp_z
+  %use_h = or i1 %is_180, %h_fb
+  br i1 %use_h, label %do_h, label %chk_tlf
+
+do_h:
+  %hy = phi i32 [ 0, %chk_h ], [ %hy_n, %do_h_b ]
+  %hyd = icmp sge i32 %hy, %bh
+  br i1 %hyd, label %exit, label %do_h_b
+do_h_b:
+  %hy64 = sext i32 %hy to i64
+  %phl = getelementptr inbounds i8, ptr %left, i64 %hy64
+  %hv = load i8, ptr %phl, align 1
+  %hoff = mul i32 %hy, %stride
+  %hoff64 = sext i32 %hoff to i64
+  %phd = getelementptr inbounds i8, ptr %dst, i64 %hoff64
+  %hbw64 = sext i32 %bw to i64
+  call void @llvm.memset.p0.i64(ptr align 1 %phd, i8 %hv, i64 %hbw64, i1 false)
+  %hy_n = add nuw nsw i32 %hy, 1
+  br label %do_h
+
+chk_tlf:
+  ; Top-left filter (ipred_prepare_tmpl.c:119-121, 308-312)
+  %ht_nz = icmp ne i32 %ht, 0
+  %hl_nz = icmp ne i32 %hl, 0
+  %ief_nz = icmp ne i32 %use_ief, 0
+  %tw4 = lshr i32 %bw, 2
+  %th4 = lshr i32 %bh, 2
+  %twth4 = add i32 %tw4, %th4
+  %sz_ge6 = icmp sge i32 %twth4, 6
+  %sibp_nz = icmp ne i32 %seq_ibp, 0
+  %gt90 = icmp sgt i32 %angle, 90
+  %lt180 = icmp slt i32 %angle, 180
+  %is_z2 = and i1 %gt90, %lt180
+  %tlf_m = or i1 %sibp_nz, %is_z2
+  %tlf_0 = and i1 %ht_nz, %hl_nz
+  %tlf_1 = and i1 %tlf_0, %ief_nz
+  %tlf_2 = and i1 %tlf_1, %sz_ge6
+  %do_tlf = and i1 %tlf_2, %tlf_m
+  br i1 %do_tlf, label %calc_tlf, label %after_tlf
+
+calc_tlf:
+  %l0_8 = load i8, ptr %left, align 1
+  %l0_32 = zext i8 %l0_8 to i32
+  %a0_8 = load i8, ptr %above, align 1
+  %a0_32 = zext i8 %a0_8 to i32
+  %sum3_0 = add i32 %l0_32, %tl_in
+  %sum3 = add i32 %sum3_0, %a0_32
+  %mul5 = mul i32 %sum3, 5
+  %c_tl0 = add i32 %tl_in, %mul5
+  %c_tl1 = add i32 %c_tl0, 8
+  %tl_filt = ashr i32 %c_tl1, 4
+  br label %after_tlf
+
+after_tlf:
+  %tl = phi i32 [ %tl_in, %chk_tlf ], [ %tl_filt, %calc_tlf ]
+  %sm_or = or i32 %sm_top, %sm_left
+  %sm_t = select i1 %ibp_b, i32 %sm_top, i32 %sm_or
+  %sm_l = select i1 %ibp_b, i32 %sm_left, i32 %sm_or
+  br i1 %lt_90, label %do_z1, label %chk_z2
+
+do_z1:
+  call void @avm_v15_dir_z1_core(ptr %dst, i32 %stride, ptr %above, i32 %tl, i32 %bw, i32 %bh, i32 %angle, i32 %use_idif, i32 %use_ief, i32 %ht, i32 %sm_t)
+  br i1 %ibp_b, label %z1_ibp, label %exit
+
+z1_ibp:
+  %z1_a3 = add i32 %angle, 180
+  call void @avm_v15_dir_z3_core(ptr %tmp64, i32 64, ptr %left, i32 %tl, i32 %bw, i32 %bh, i32 %z1_a3, i32 %use_idif, i32 %use_ief, i32 %hl, i32 %sm_l)
+  %z1_ash = ashr i32 %angle, 3
+  %z1_m0 = sub i32 10, %z1_ash
+  %z1_m1 = call i32 @llvm.smax.i32(i32 %z1_m0, i32 0)
+  %z1_mi = call i32 @llvm.smin.i32(i32 %z1_m1, i32 6)
+  call void @avm_v15_ibp_blend_8bit(ptr %dst, i32 %stride, ptr %tmp64, i32 %bw, i32 %bh, i32 0, i32 %z1_mi)
+  br label %exit
+
+chk_z2:
+  br i1 %is_z2, label %do_z2, label %do_z3
+
+do_z3:
+  call void @avm_v15_dir_z3_core(ptr %dst, i32 %stride, ptr %left, i32 %tl, i32 %bw, i32 %bh, i32 %angle, i32 %use_idif, i32 %use_ief, i32 %hl, i32 %sm_l)
+  br i1 %ibp_b, label %z3_ibp, label %exit
+
+z3_ibp:
+  %z3_a1 = sub i32 %angle, 180
+  call void @avm_v15_dir_z1_core(ptr %tmp64, i32 64, ptr %above, i32 %tl, i32 %bw, i32 %bh, i32 %z3_a1, i32 %use_idif, i32 %use_ief, i32 %ht, i32 %sm_t)
+  %z3_m00 = sub i32 %angle, 183
+  %z3_m0  = ashr i32 %z3_m00, 3
+  %z3_m1  = call i32 @llvm.smax.i32(i32 %z3_m0, i32 0)
+  %z3_mi  = call i32 @llvm.smin.i32(i32 %z3_m1, i32 6)
+  call void @avm_v15_ibp_blend_8bit(ptr %dst, i32 %stride, ptr %tmp64, i32 %bw, i32 %bh, i32 1, i32 %z3_mi)
+  br label %exit
+
+do_z2:
+  %z2_wh = add i32 %bw, %bh
+  %z2_ft = and i1 %ief_nz, %ht_nz
+  br i1 %z2_ft, label %z2_get_st, label %z2_run_ft
+z2_get_st:
+  %z2_at = sub i32 %angle, 90
+  %z2_st_v = call i32 @avm_v15_get_edge_filter_str(i32 %z2_wh, i32 %z2_at, i32 %sm_t)
+  br label %z2_run_ft
+z2_run_ft:
+  %z2_st = phi i32 [ 0, %do_z2 ], [ %z2_st_v, %z2_get_st ]
+  call void @avm_v15_filter_edge_8bit(ptr %filt_t, ptr %above, i32 %tl, i32 %bw, i32 %z2_st)
+  %z2_fl = and i1 %ief_nz, %hl_nz
+  br i1 %z2_fl, label %z2_get_sl, label %z2_run_fl
+z2_get_sl:
+  %z2_al = sub i32 180, %angle
+  %z2_sl_v = call i32 @avm_v15_get_edge_filter_str(i32 %z2_wh, i32 %z2_al, i32 %sm_l)
+  br label %z2_run_fl
+z2_run_fl:
+  %z2_sl = phi i32 [ 0, %z2_run_ft ], [ %z2_sl_v, %z2_get_sl ]
+  call void @avm_v15_filter_edge_8bit(ptr %filt_l, ptr %left, i32 %tl, i32 %bh, i32 %z2_sl)
+  %top_z2 = getelementptr inbounds i8, ptr %filt_t, i64 1
+  %left_z2 = getelementptr inbounds i8, ptr %filt_l, i64 1
+  %a2x = sub i32 180, %angle
+  %a2y = sub i32 %angle, 90
+  %a2x64 = sext i32 %a2x to i64
+  %a2y64 = sext i32 %a2y to i64
+  %pdx2 = getelementptr inbounds [90 x i16], ptr @avm_dr_deriv, i64 0, i64 %a2x64
+  %pdy2 = getelementptr inbounds [90 x i16], ptr @avm_dr_deriv, i64 0, i64 %a2y64
+  %dx2_16 = load i16, ptr %pdx2, align 2
+  %dy2_16 = load i16, ptr %pdy2, align 2
+  %dx2 = zext i16 %dx2_16 to i32
+  %dy2 = zext i16 %dy2_16 to i32
+  %idif_z2 = icmp ne i32 %use_idif, 0
+  %nm1_a = sub i32 %bw, 1
+  %nm1_l = sub i32 %bh, 1
+  br label %z2_y
+
+z2_y:
+  %z2y = phi i32 [ 0, %z2_run_fl ], [ %z2y_n, %z2_yl ]
+  %z2y_done = icmp sge i32 %z2y, %bh
+  br i1 %z2y_done, label %exit, label %z2_x
+
+z2_x:
+  %z2x = phi i32 [ 0, %z2_y ], [ %z2x_n, %z2_store ]
+  %z2x_done = icmp sge i32 %z2x, %bw
+  br i1 %z2x_done, label %z2_yl, label %z2_xb
+
+z2_xb:
+  %z2yp1 = add i32 %z2y, 1
+  %z2ydx = mul i32 %z2yp1, %dx2
+  %z2x64 = shl i32 %z2x, 6
+  %x_pos = sub i32 %z2x64, %z2ydx
+  %bx2 = ashr i32 %x_pos, 6
+  %use_above = icmp sge i32 %bx2, -1
+  br i1 %use_above, label %z2_above, label %z2_left
+
+z2_above:
+  %sh2a = lshr i32 %x_pos, 1
+  %sh2a_m = and i32 %sh2a, 31
+  br i1 %idif_z2, label %z2_above_idif, label %z2_above_lin
+
+z2_above_idif:
+  %va_idif = call i32 @dr_idif_sample(ptr %top_z2, i32 %tl, i32 %nm1_a, i32 %bx2, i32 %sh2a_m)
+  br label %z2_store
+
+z2_above_lin:
+  %sh2a_i = sub i32 32, %sh2a_m
+  %is_tl_a = icmp eq i32 %bx2, -1
+  %bx2_s = select i1 %is_tl_a, i32 0, i32 %bx2
+  %bx2_64 = sext i32 %bx2_s to i64
+  %pa20 = getelementptr inbounds i8, ptr %top_z2, i64 %bx2_64
+  %a20_l = load i8, ptr %pa20, align 1
+  %a20_z = zext i8 %a20_l to i32
+  %a20 = select i1 %is_tl_a, i32 %tl, i32 %a20_z
+  %bx2p1 = add i32 %bx2, 1
+  %bx2p1_64 = sext i32 %bx2p1 to i64
+  %pa21 = getelementptr inbounds i8, ptr %top_z2, i64 %bx2p1_64
+  %a21_l = load i8, ptr %pa21, align 1
+  %a21 = zext i8 %a21_l to i32
+  %wa0 = mul i32 %a20, %sh2a_i
+  %wa1 = mul i32 %a21, %sh2a_m
+  %was = add i32 %wa0, %wa1
+  %war = add i32 %was, 16
+  %va_o = ashr i32 %war, 5
+  br label %z2_store
+
+z2_left:
+  %z2xp1 = add i32 %z2x, 1
+  %z2xdy = mul i32 %z2xp1, %dy2
+  %z2y64 = shl i32 %z2y, 6
+  %y_pos = sub i32 %z2y64, %z2xdy
+  %by2 = ashr i32 %y_pos, 6
+  %sh2l = lshr i32 %y_pos, 1
+  %sh2l_m = and i32 %sh2l, 31
+  br i1 %idif_z2, label %z2_left_idif, label %z2_left_lin
+
+z2_left_idif:
+  %vl_idif = call i32 @dr_idif_sample(ptr %left_z2, i32 %tl, i32 %nm1_l, i32 %by2, i32 %sh2l_m)
+  br label %z2_store
+
+z2_left_lin:
+  %sh2l_i = sub i32 32, %sh2l_m
+  %is_tl_l = icmp eq i32 %by2, -1
+  %by2_s = select i1 %is_tl_l, i32 0, i32 %by2
+  %by2_64 = sext i32 %by2_s to i64
+  %pl20 = getelementptr inbounds i8, ptr %left_z2, i64 %by2_64
+  %l20_l = load i8, ptr %pl20, align 1
+  %l20_z = zext i8 %l20_l to i32
+  %l20 = select i1 %is_tl_l, i32 %tl, i32 %l20_z
+  %by2p1 = add i32 %by2, 1
+  %by2p1_64 = sext i32 %by2p1 to i64
+  %pl21 = getelementptr inbounds i8, ptr %left_z2, i64 %by2p1_64
+  %l21_l = load i8, ptr %pl21, align 1
+  %l21 = zext i8 %l21_l to i32
+  %wl0 = mul i32 %l20, %sh2l_i
+  %wl1 = mul i32 %l21, %sh2l_m
+  %wls = add i32 %wl0, %wl1
+  %wlr = add i32 %wls, 16
+  %vl_o = ashr i32 %wlr, 5
+  br label %z2_store
+
+z2_store:
+  %v2_o = phi i32 [ %va_idif, %z2_above_idif ], [ %va_o, %z2_above_lin ], [ %vl_idif, %z2_left_idif ], [ %vl_o, %z2_left_lin ]
+  %v2_8 = trunc i32 %v2_o to i8
+  %z2off = mul i32 %z2y, %stride
+  %z2offx = add i32 %z2off, %z2x
+  %z2offx64 = sext i32 %z2offx to i64
+  %pz2d = getelementptr inbounds i8, ptr %dst, i64 %z2offx64
+  store i8 %v2_8, ptr %pz2d, align 1
+  %z2x_n = add nuw nsw i32 %z2x, 1
+  br label %z2_x
+
+z2_yl:
+  %z2y_n = add nuw nsw i32 %z2y, 1
+  br label %z2_y
+
+exit:
+  ret void
+}
+
 ; Exact AVM v15.0.0 Rectangular 64x32 / 32x64 Intra Prediction (DC/V/H/Paeth/Smooth/Directional)
 define void @avm_v15_intra_pred_rect_8bit(ptr %dst, i32 %stride, ptr %above, ptr %left,
                                           i32 %tl, i32 %bw, i32 %bh, i32 %mode_p, i32 %ht, i32 %hl) {
@@ -5380,13 +5961,21 @@ sm_yl:
   br label %sm_y
 
 do_dir:
-  ; Non-DC/non-Smooth modes: run exact max(bw,bh) intra predictor into tmp64 and copy top-left bw x bh
+  %dir_ge1 = icmp sge i32 %mode, 1
+  %dir_le8 = icmp sle i32 %mode, 8
+  %is_dir_m = and i1 %dir_ge1, %dir_le8
+  br i1 %is_dir_m, label %do_dir_wh, label %do_dir_fb
+do_dir_wh:
+  call void @avm_v15_dir_pred_wh_8bit(ptr %dst, i32 %stride, ptr %above, ptr %left, i32 %tl, i32 %bw, i32 %bh, i32 %mode_p, i32 %ht, i32 %hl)
+  br label %exit
+do_dir_fb:
+  ; Non-DC/non-Smooth/non-Directional (PAETH_PRED=12): run exact max(bw,bh) intra predictor into tmp64 and copy top-left bw x bh
   %dir_wgt = icmp sgt i32 %bw, %bh
   %n_dir   = select i1 %dir_wgt, i32 %bw, i32 %bh
   call void @avm_v15_intra_pred_8bit(ptr %tmp64, i32 64, ptr %above, ptr %left, i32 %tl, i32 %n_dir, i32 %mode_p, i32 %ht, i32 %hl)
   br label %cp_y
 cp_y:
-  %cy = phi i32 [ 0, %do_dir ], [ %cy_n, %cp_yl ]
+  %cy = phi i32 [ 0, %do_dir_fb ], [ %cy_n, %cp_yl ]
   %cyd = icmp sge i32 %cy, %bh
   br i1 %cyd, label %exit, label %cp_x
 cp_x:

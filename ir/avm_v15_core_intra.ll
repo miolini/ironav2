@@ -1893,6 +1893,30 @@ entry:
   %lj_z = zext i8 %lj_l to i32
   %lj = select i1 %has_l, i32 %lj_z, i32 0
 
+  ; Check top/left SMOOTH neighbor flags (1<=v<=3 in above_ymode[mi_col]/left_ymode[mi_row&63]) before upd_ym overwrites them
+  %smt_in = icmp slt i32 %mi_col, %mic_m
+  %has_smt = and i1 %has_a0, %smt_in
+  %smt_c = select i1 %smt_in, i32 %mi_col, i32 0
+  %smt_c64 = sext i32 %smt_c to i64
+  %pa_smt = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 30, i64 %smt_c64
+  %smt_l8 = load i8, ptr %pa_smt, align 1
+  %smt_lz = zext i8 %smt_l8 to i32
+  %smt_v  = select i1 %has_smt, i32 %smt_lz, i32 0
+  %smt_ge = icmp sge i32 %smt_v, 1
+  %smt_le = icmp sle i32 %smt_v, 3
+  %smt_b  = and i1 %smt_ge, %smt_le
+  %sm_top_i = zext i1 %smt_b to i32
+  %sml_r  = and i32 %mi_row, 63
+  %sml_r64 = sext i32 %sml_r to i64
+  %pl_sml = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 31, i64 %sml_r64
+  %sml_l8 = load i8, ptr %pl_sml, align 1
+  %sml_lz = zext i8 %sml_l8 to i32
+  %sml_v  = select i1 %has_l0, i32 %sml_lz, i32 0
+  %sml_ge = icmp sge i32 %sml_v, 1
+  %sml_le = icmp sle i32 %sml_v, 3
+  %sml_b  = and i1 %sml_ge, %sml_le
+  %sm_left_i = zext i1 %sml_b to i32
+
   %a_dir = icmp sge i32 %aj, 5
   %l_dir = icmp sge i32 %lj, 5
   %a_di = zext i1 %a_dir to i32
@@ -2281,9 +2305,13 @@ after_mrl:
   %fm_pk8   = trunc i32 %fm_pk to i8
   %f81_lfm  = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 81
   %mrl_st1  = shl i32 %mrl_v, 1
+  %smt_sh3  = shl i32 %sm_top_i, 3
+  %sml_sh4  = shl i32 %sm_left_i, 4
   %mm_st8   = shl i32 %mmrl_v, 8
   %st_fm0   = or i32 %fsc_v, %mrl_st1
-  %st_fm    = or i32 %st_fm0, %mm_st8
+  %st_fm1   = or i32 %st_fm0, %smt_sh3
+  %st_fm2   = or i32 %st_fm1, %sml_sh4
+  %st_fm    = or i32 %st_fm2, %mm_st8
   store i32 %st_fm, ptr %f81_lfm, align 4
   br label %upd_fm_a
 
@@ -5052,6 +5080,8 @@ entry:
   %ite_ibp   = load i32, ptr %f75_ibp, align 4
   %ibp_seq0  = and i32 %ite_ibp, 512
   %ibp_seq_b = icmp ne i32 %ibp_seq0, 0
+  %ief_seq0  = and i32 %ite_ibp, 1024
+  %ief_seq_b = icmp ne i32 %ief_seq0, 0
   %f81_ibp   = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 81
   %f81_vibp  = load i32, ptr %f81_ibp, align 4
   %mrl_ibp0  = lshr i32 %f81_vibp, 1
@@ -5062,12 +5092,30 @@ entry:
   %y_ibp_0   = and i1 %ibp_seq_b, %mrl_z_b
   %y_ibp_b   = and i1 %y_ibp_0, %yad_ev_b
   %y_ibp_bit = select i1 %y_ibp_b, i32 131072, i32 0
-  %y_mode_p  = or i32 %y_mode_p1, %y_ibp_bit
+  %y_ief_b   = and i1 %ief_seq_b, %mrl_z_b
+  %y_ief_bit = select i1 %y_ief_b, i32 262144, i32 0
+  %seq_ibp_b = select i1 %ibp_seq_b, i32 524288, i32 0
+  %smt_f81_0 = and i32 %f81_vibp, 8
+  %smt_f81_b = icmp ne i32 %smt_f81_0, 0
+  %smt_bit   = select i1 %smt_f81_b, i32 1048576, i32 0
+  %sml_f81_0 = and i32 %f81_vibp, 16
+  %sml_f81_b = icmp ne i32 %sml_f81_0, 0
+  %sml_bit   = select i1 %sml_f81_b, i32 2097152, i32 0
+  %y_mode_p2 = or i32 %y_mode_p1, %y_ibp_bit
+  %y_mode_p3 = or i32 %y_mode_p2, %y_ief_bit
+  %y_mode_p4 = or i32 %y_mode_p3, %seq_ibp_b
+  %y_mode_p5 = or i32 %y_mode_p4, %smt_bit
+  %y_mode_p  = or i32 %y_mode_p5, %sml_bit
   %same_uv = icmp eq i32 %uv_mode, %y_mode
   %uv_ad_sh = select i1 %same_uv, i32 %yad_sh8, i32 0
   %uv_mode_p0 = or i32 %uv_mode, %uv_ad_sh
-  %uv_ibp_bit = select i1 %ibp_seq_b, i32 131072, i32 0
-  %uv_mode_p  = or i32 %uv_mode_p0, %uv_ibp_bit
+  %uv_dc_b    = icmp eq i32 %uv_mode, 0
+  %uv_ibp_b   = and i1 %ibp_seq_b, %uv_dc_b
+  %uv_ibp_bit = select i1 %uv_ibp_b, i32 131072, i32 0
+  %uv_ief_bit = select i1 %ief_seq_b, i32 262144, i32 0
+  %uv_mode_p1 = or i32 %uv_mode_p0, %uv_ibp_bit
+  %uv_mode_p2 = or i32 %uv_mode_p1, %uv_ief_bit
+  %uv_mode_p  = or i32 %uv_mode_p2, %seq_ibp_b
 
   ; For 128x128/128x64/64x128 (bsl=5) and 256x256/256x128/128x256 (bsl=6), tile into 64x64 units
   %bsl_d = and i32 %bsl, 255

@@ -2651,3 +2651,19 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
   - `sdp0.obu` pixel check vs `dav2d --strict 1`: Blk 5 (`4x8`, `D45_PRED`) dropped `maxd 46 -> 24`, Blk 6 `23 -> 6`, Blk 9 `22 -> 11`; overall `Y` `19.62 dB`, `U` `33.53 dB` (`+10.95 dB`), `V` `32.12 dB` (`+11.02 dB`).
 - **Next**: M229 — bisect Blk 5 (`4x8`, `D45_PRED`, `maxd=24`) and Blk 8 (`4x4`, `maxd=19`) on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` toward `1/48` PASS.
+
+
+### M229 — Normative Wide-Angle Remap, Directional IBP (Z1/Z3), and Intra Edge Filter
+- **Date**: 2026-12-18
+- **Status**: Complete (**Decoder-Only Verified** on `sdp0.obu` Blk 5 & Blk 6 100% bit-exact recon; **Live Verified** on `6/6` internal clips & `0`-crash external gate)
+- **Files**: `ir/avm_v15_core_inter.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_recon_txfm.ll`, `PROGRESS.md`
+- **Summary**:
+  - **`seq.intra_edge_filter` & Neighbor Smooth Flags (`ir/avm_v15_core_inter.ll`, `ir/avm_v15_core_intra.ll`)**: Forwarded `seq.intra_edge_filter` (bit 22 of `%s16_cfl_v`) into `intra_tools_ext` bit 10 at both `avm_v15_set_intra_tools_ext` call sites; recorded `sm_top`/`sm_left` neighbor smooth flags (`1 <= above_ymode/left_ymode <= 3`) into field 81 bits 3..4 before `upd_ym` overwrites them; packed `enable_edge_filter` (bit 18), `seq_ibp` (bit 19), `sm_top` (bit 20), and `sm_left` (bit 21) into `mode_p`, and restricted chroma `apply_ibp` to `uv_mode == DC_PRED` (`dav2d/src/recon_tmpl.c:4184`).
+  - **Wide-Angle Remap, Edge Filter & Directional IBP (`ir/avm_v15_recon_txfm.ll`)**: Embedded exact `1792`-byte `@avm_ibp_weights` (`dav2d/src/ibp.c`), `@avm_edge_filt_k`, and `@avm_wa_thresh`; added `@avm_v15_get_edge_filter_str`, `@avm_v15_filter_edge_8bit`, `@avm_v15_ibp_blend_8bit`, `@avm_v15_dir_z1_core`, `@avm_v15_dir_z3_core`, and `@avm_v15_dir_pred_wh_8bit` (wide-angle remap, top-left filter, Z1/Z2/Z3 directional prediction with edge filtering, and Z1/Z3 IBP blending); gated `TX_4X4` out of `dc_chk_ibp` and wired both `@avm_v15_intra_pred_8bit` and `@avm_v15_intra_pred_rect_8bit` (keeping `PAETH_PRED=12` on the `tmp64` path; zero-libc WASM-safe).
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 454 KB, `libgstironav2.dylib` 922 KB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
+  - `sdp0.obu` pixel check vs `dav2d --strict 1 --inloopfilters none`: **Blk 5 (`4x8`, `D45_PRED`) and Blk 6 (`4x8`) are now 100% bit-exact (`0/32` diffs, down from `maxd=24` and `6`)**; Blk 0, 1, 3, 5, 6, 7 are all `0` diffs, Blk 2 & 4 are `maxd=1` (deblock), and the first remaining Y diff is Blk 8 (`4x4`, `Post-stx[type=1,set=11]`, `maxd=19`).
+- **Next**: M230 — wire IST/STX secondary inverse transform (`Blk 8`), chroma intra `txtp`/`cctx`, `mrl`, `mhccp`, and `dip` on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` toward `1/48` PASS.

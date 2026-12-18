@@ -2765,3 +2765,18 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
     - `--inloopfilters none`: `Y: (22, 0, 1, 70.83 dB)`, `U: (122, 0, 1, 57.37 dB)`, `V: (95, 0, 1, 58.46 dB)` — **zero `abs > 1` diffs across all 3 planes!**
     - Full in-loop filters: **`U: 0 diffs (99.99 dB)`, `V: 0 diffs (99.99 dB)`**, `CDEF` 100% bit-exact, `Y: 12 diffs (all ±1, PSNR=73.46 dB)` at two 4-px deblock edges (`x=55|56` at `y=16,19`, `y=51|52` at `x=24..27`).
 - **Next**: M236 — fix the final 12 Y deblock diffs on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` to reach **`1/48` PASS**, then expand `--external`.
+
+
+### M236 — Intra `tx_part` Deblocking Grid Wiring (`avm-v15.0.0-bus.64x64.l1.sdp0.obu` **100% BIT-EXACT PASS**)
+- **Date**: 2026-12-18
+- **Status**: Complete (**Decoder-Only Verified** on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` **100% bit-exact MD5 `15c9e34e1df4` (`1/48 PASS`)** vs `dav2d --strict 1`; **Live Verified** on `6/6` internal clips & `0`-crash external gate)
+- **Files**: `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Intra `tx_part` Export (`ir/avm_v15_core_intra.ll`)**: Stored `ia_tp` into `%AvmCoreCtx` field `81` bits `28..30` inside `avm_v15_decode_block_intra` (zero-init on every `avm_v15_read_intra_modes` call) and added `@avm_v15_get_last_tx_fl(ptr %ctx)` mapping `tx_part` (`0..5`) to `(tx_v_sh << 22) | (tx_h_sh << 30)` (zero-libc WASM-safe).
+  - **Intra `mi_grid` Deblocking Flags (`ir/avm_v15_core_inter.ll`)**: Updated all 3 intra `avm_mi_fill_rect` call sites (`do_intra`, `avm_v15_decode_partition_key`, `avm_v15_decode_partition_key_ext`) to OR `252` with `@avm_v15_get_last_tx_fl(ptr %core)` instead of hardcoding `tx_v_sh = tx_h_sh = 0`.
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 530 KB, `libgstironav2.dylib` 1.0 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`1/48 PASS`** (`avm-v15.0.0-bus.64x64.l1.sdp0.obu` **100% bit-exact MD5 `15c9e34e1df4`**, 6144 bytes, 0 crashes).
+- **Next**: M237 — expand `--external` (`2/48` -> `48/48`) by bisecting the closest remaining `md5_mismatch` vectors (`sdp1`, `tile-rows1`, `deblock-uv-bottom`, `edge-split`, `cdef-on-skip-txfm0`, `ref-frame-mvs0`, `kf-refresh-slot0`).

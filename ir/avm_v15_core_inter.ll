@@ -225,6 +225,7 @@ declare i32 @avm_v15_msac_read_literal(ptr, i32)
 
 declare void @avm_v15_core_ctx_init(ptr, i32, i32, i32, i32, ptr, ptr, ptr)
 declare void @avm_v15_decode_block_intra(ptr, ptr, i32, i32, i32)
+declare i32 @avm_v15_get_last_tx_fl(ptr)
 declare void @avm_v15_decode_bt_partition(ptr, ptr, ptr, i32, i32, i32, i32)
 declare i32 @avm_v15_decode_txb_ex(ptr, ptr, i32, i32, i32, i32, ptr, i32, ptr)
 declare void @avm_v15_clear_txb_ent(ptr, i32, i32, i32, i32)
@@ -5188,8 +5189,10 @@ do_intra:
   call void @avm_mt_try_flush(ptr %ictx)
   call void @avm_v15_decode_block_intra(ptr %core, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bsl)
   call void @avm_v15_mark_coded_rect(ptr %core, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi, i32 0)
-  ; flags = mode=3(<<6) | ref=15(<<2) = 252
-  call void @avm_mi_fill_rect(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi, i32 252, i32 0, i32 0)
+  ; flags = mode=3(<<6) | ref=15(<<2) = 252 | tx_fl_bits
+  %txfl_ii = call i32 @avm_v15_get_last_tx_fl(ptr %core)
+  %mif_ii  = or i32 252, %txfl_ii
+  call void @avm_mi_fill_rect(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi, i32 %mif_ii, i32 0, i32 0)
   ret void
 
 ; --- Inter block ---
@@ -6780,7 +6783,9 @@ leaf:
   %bsl_pkk = or i32 %bsl, %rck_sh
   call void @avm_v15_decode_block_intra(ptr %core, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bsl_pkk)
   call void @avm_v15_mark_coded_rect(ptr %core, i32 %mi_row, i32 %mi_col, i32 %bw_nk, i32 %bh_nk, i32 0)
-  call void @avm_mi_fill_rect(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_nk, i32 %bh_nk, i32 252, i32 0, i32 0)
+  %txfl_k = call i32 @avm_v15_get_last_tx_fl(ptr %core)
+  %mif_k  = or i32 252, %txfl_k
+  call void @avm_mi_fill_rect(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_nk, i32 %bh_nk, i32 %mif_k, i32 0, i32 0)
   ret void
 
 exit:
@@ -7433,7 +7438,9 @@ leaf_inter:
 leaf_intra:
   call void @avm_v15_decode_block_intra(ptr %core, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bsl_pk)
   call void @avm_v15_mark_coded_rect(ptr %core, i32 %mi_row, i32 %mi_col, i32 %bw_n, i32 %bh_n, i32 0)
-  call void @avm_mi_fill_rect(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_n, i32 %bh_n, i32 252, i32 0, i32 0)
+  %txfl_ke = call i32 @avm_v15_get_last_tx_fl(ptr %core)
+  %mif_ke  = or i32 252, %txfl_ke
+  call void @avm_mi_fill_rect(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_n, i32 %bh_n, i32 %mif_ke, i32 0, i32 0)
   ret void
 }
 

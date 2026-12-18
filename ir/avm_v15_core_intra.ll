@@ -5593,6 +5593,12 @@ small_blk:
   %h_mi_px = and i32 %hp7_ir, -8
 
   %ia_tp = call i32 @avm_v15_read_tx_part(ptr %ctx, ptr %m, i32 %bw_sh, i32 %bh_sh, i32 0)
+  %f81_tp_s = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 81
+  %f81_tp_0 = load i32, ptr %f81_tp_s, align 4
+  %f81_tp_m = and i32 %f81_tp_0, 268435455
+  %tp_sh28  = shl i32 %ia_tp, 28
+  %f81_tp_n = or i32 %f81_tp_m, %tp_sh28
+  store i32 %f81_tp_n, ptr %f81_tp_s, align 4
   %is_rect0 = icmp eq i32 %rect_d, 0
   %is_tp0   = icmp eq i32 %ia_tp, 0
   %is_sq_fast = and i1 %is_rect0, %is_tp0
@@ -6020,6 +6026,29 @@ copy_v_clip:
 
 exit:
   ret void
+}
+
+define i32 @avm_v15_get_last_tx_fl(ptr %ctx) {
+entry:
+  %f81 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 81
+  %v   = load i32, ptr %f81, align 4
+  %tp0 = lshr i32 %v, 28
+  %tp  = and i32 %tp0, 7
+  %tp1 = icmp eq i32 %tp, 1
+  %tp2 = icmp eq i32 %tp, 2
+  %tp3 = icmp eq i32 %tp, 3
+  %tp4 = icmp eq i32 %tp, 4
+  %tp5 = icmp eq i32 %tp, 5
+  %tv1 = or i1 %tp1, %tp3
+  %tv0 = select i1 %tv1, i32 1, i32 0
+  %tv  = select i1 %tp5, i32 2, i32 %tv0
+  %th1 = or i1 %tp1, %tp2
+  %th0 = select i1 %th1, i32 1, i32 0
+  %th  = select i1 %tp4, i32 2, i32 %th0
+  %tvp = shl i32 %tv, 22
+  %thp = shl i32 %th, 30
+  %res = or i32 %tvp, %thp
+  ret i32 %res
 }
 
 ; Worker-side intra block reconstruction (called by MT pool kind=3 without stalling entropy!)

@@ -1596,6 +1596,7 @@ tip_finish_fh:
   %tf32 = getelementptr inbounds %AvmV15FrameHdrExact, ptr %fh, i32 0, i32 32
   %tf34 = getelementptr inbounds i32, ptr %fh, i64 34
   %tf35 = getelementptr inbounds i32, ptr %fh, i64 35
+  %tf36 = getelementptr inbounds i32, ptr %fh, i64 36
   store i32 %first_tile, ptr %tf0, align 4
   store i32 %mfh_id, ptr %tf1, align 4
   store i32 %sh_id, ptr %tf2, align 4
@@ -1653,6 +1654,7 @@ tip_finish_fh:
   store i32 %tt_off, ptr %tf32, align 4
   store i32 %shimp_v, ptr %tf34, align 4
   store i32 0, ptr %tf35, align 4
+  store i32 0, ptr %tf36, align 4
   ret i32 0
 
 t_done_quant:
@@ -1826,10 +1828,11 @@ gdf_bit:
   br i1 %g_on, label %gdf_read, label %cdef_sec
 
 gdf_read:
-  %g_is128 = icmp eq i32 %sbsi, 128
   %g_not_um = icmp eq i32 %sgdf_u, 0
-  %g_sh0 = select i1 %g_is128, i32 1, i32 0
-  %g_sh = select i1 %g_not_um, i32 1, i32 %g_sh0
+  %g_not_um_i = zext i1 %g_not_um to i32
+  %g_sb_cl = call i32 @llvm.smin.i32(i32 %sbsi, i32 1)
+  %g_sb_eff = select i1 %is_inter_fin, i32 %sbsi, i32 %g_sb_cl
+  %g_sh = call i32 @llvm.smax.i32(i32 %g_not_um_i, i32 %g_sb_eff)
   %gdf_bs = shl i32 64, %g_sh
   %g_mxwh = call i32 @llvm.smax.i32(i32 %mw, i32 %mh)
   %g_big = icmp sgt i32 %g_mxwh, %gdf_bs
@@ -1846,11 +1849,22 @@ gdf_extra_b:
   br label %gdf_qps
 
 gdf_qps:
-  %_g_qp = call i64 @av2_br_read_bits(ptr %br, i32 2)
-  %_g_sc = call i64 @av2_br_read_bits(ptr %br, i32 2)
+  %g_ex_v = phi i32 [ 0, %gdf_read ], [ %_g_ex, %gdf_extra_b ]
+  %g_en_v = add i32 1, %g_ex_v
+  %_g_qp64 = call i64 @av2_br_read_bits(ptr %br, i32 2)
+  %_g_sc64 = call i64 @av2_br_read_bits(ptr %br, i32 2)
+  %_g_qp = trunc i64 %_g_qp64 to i32
+  %_g_sc = trunc i64 %_g_sc64 to i32
+  %g_sh_pk = shl i32 %g_sh, 2
+  %g_qp_pk = shl i32 %_g_qp, 4
+  %g_sc_pk = shl i32 %_g_sc, 6
+  %g_pk0   = or i32 %g_en_v, %g_sh_pk
+  %g_pk1   = or i32 %g_pk0, %g_qp_pk
+  %g_pk_v  = or i32 %g_pk1, %g_sc_pk
   br label %cdef_sec
 
 cdef_sec:
+  %gdf_pk_fin = phi i32 [ 0, %gdf_sec ], [ 0, %gdf_bit ], [ %g_pk_v, %gdf_qps ]
   ; 8. CDEF -> off=42
   %has_cdef_seq = icmp ne i32 %scdf, 0
   br i1 %has_cdef_seq, label %cdef_en_chk, label %rst_sec
@@ -2656,6 +2670,8 @@ post_th_pos:
   store i32 %shimp_fin, ptr %f34, align 4
   %f35 = getelementptr inbounds i32, ptr %fh, i64 35
   store i32 %cc_pk_fin, ptr %f35, align 4
+  %f36 = getelementptr inbounds i32, ptr %fh, i64 36
+  store i32 %gdf_pk_fin, ptr %f36, align 4
   ret i32 0
 }
 

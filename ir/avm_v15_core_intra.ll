@@ -139,7 +139,9 @@
   [36 x i16],    ; 105: ccso_cdf [3][2][6]
   i32,           ; 106: ccso_cfg (en_mask[0..2] | sru_mask[3..5] | b64_l2[6..7] | enabled[8])
   i32,           ; 107: tile_mi_col_start
-  [192 x i8]     ; 108: ccso_left [3][64]
+  [192 x i8],    ; 108: ccso_left [3][64]
+  [6 x i16],     ; 109: gdf_cdf [6]
+  i32            ; 110: gdf_cfg (en[0..1] | sh[2..3] | qp_off[4..5] | sc[6..7])
 }
 
 ; External constant tables from ir/avm_v15_cdf_core.ll
@@ -148,6 +150,7 @@
 @avm_cdf_tx_part_1d       = external constant [24 x i16]
 @avm_cdf_fsc              = external constant [144 x i16]
 @avm_cdf_ccso             = external constant [36 x i16]
+@avm_cdf_gdf              = external constant [6 x i16]
 @avm_cdf_mrl_index        = external constant [24 x i16]
 @avm_cdf_multi_mrl        = external constant [18 x i16]
 @avm_cdf_dip              = external constant [18 x i16]
@@ -1407,6 +1410,10 @@ entry:
   store i32 0, ptr %f106, align 4
   store i32 0, ptr %f107, align 4
   call void @llvm.memset.p0.i64(ptr align 1 %f108, i8 0, i64 192, i1 false)
+  %f109 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 109
+  %f110 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 110
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %f109, ptr align 2 @avm_cdf_gdf, i64 12, i1 false)
+  store i32 0, ptr %f110, align 4
   ret void
 }
 
@@ -1642,6 +1649,40 @@ entry:
   ret void
 }
 
+define void @avm_v15_set_gdf(ptr %ctx, i32 %fh36) {
+entry:
+  %f110 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 110
+  store i32 %fh36, ptr %f110, align 4
+  ret void
+}
+
+define void @avm_v15_decode_gdf(ptr %ctx, ptr %m, i32 %mi_row, i32 %mi_col) {
+entry:
+  %f110 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 110
+  %cfg  = load i32, ptr %f110, align 4
+  %en   = and i32 %cfg, 3
+  %is_ad = icmp eq i32 %en, 2
+  br i1 %is_ad, label %chk_al, label %ret_gd
+ret_gd:
+  ret void
+chk_al:
+  %sh0   = lshr i32 %cfg, 2
+  %sh    = and i32 %sh0, 3
+  %sh_al = add i32 4, %sh
+  %step  = shl i32 1, %sh_al
+  %msk   = sub i32 %step, 1
+  %rc_or = or i32 %mi_row, %mi_col
+  %rc_m  = and i32 %rc_or, %msk
+  %at_al = icmp eq i32 %rc_m, 0
+  br i1 %at_al, label %rd_gd, label %ret_gd
+rd_gd:
+  %f39 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 39
+  %upd = load i32, ptr %f39, align 4
+  %f109 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 109, i64 0
+  %_flg = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %f109, i32 2, i32 %upd)
+  ret void
+}
+
 define void @avm_v15_set_ccso(ptr %ctx, i32 %fh35) {
 entry:
   %f106 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 106
@@ -1723,6 +1764,7 @@ pl_nx:
 ; Spec-exact AV2 per-SB delta_q decoder (dav2d/src/decode.c:2093-2117)
 define void @avm_v15_decode_delta_q(ptr %ctx, ptr %m, i32 %mi_row, i32 %mi_col, i32 %is_root_skip) {
 entry:
+  call void @avm_v15_decode_gdf(ptr %ctx, ptr %m, i32 %mi_row, i32 %mi_col)
   call void @avm_v15_decode_ccso(ptr %ctx, ptr %m, i32 %mi_row, i32 %mi_col)
   %f51 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 51
   %pres = load i32, ptr %f51, align 4

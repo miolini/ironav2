@@ -3166,3 +3166,22 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
 - **Next**: M256 — implement GDF (`31/48` external clips) + CCSO pixel filter (`ccso_tmpl.c`) and continue driving `--external` `PASS` toward `48/48`.
 
 
+### M256 — GDF Adaptive Entropy Decoding, CDF Persistence & Header `sbsi` Fix (`31/48` External Clips)
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** `cdef0.obu` Frame 0 `Y_diff` dropped from `4085/4096` (`129` vs `37`) to `1279/4096` (`38` vs `37`))
+- **Files**: `ir/avm_v15_cdf_core.ll`, `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **GDF Header `sbsi` Fix & Config Packing (`ir/avm_v15_frame_hdr.ll`)**:
+    - Fixed `gdf_sec:` superblock-size check (`%sbsi` is `0/1/2` log2-64, not `128`), computed `gdf.b64size = 1 << max(!gdf_unit_matches_sbsz, sbsz)`, and packed `gdf_en (0/1/2) | (g_sh << 2) | (qp_idx_offset << 4) | (scale_m1 << 6)` into `fh[36]`.
+  - **GDF Normative CDF & Block Entropy (`ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`)**:
+    - Added `@avm_cdf_gdf` (`[6 x i16]`, `CDF1(14593)`, `PARA(1,1,0)`) matching `dav2d/src/cdf.c:466`.
+    - Added `gdf_cdf` (`109`) and `gdf_cfg` (`110`) to `%AvmCoreCtx` (synced in `core_inter.ll`), wired `@avm_v15_set_gdf` + DPB snapshot field `129` (`[8 x [12 x i8]]`), and invoked `@avm_v15_decode_gdf` before `@avm_v15_decode_ccso` in `@avm_v15_decode_delta_q` (per `dav2d/src/decode.c:1983-1997`).
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 575 KB, `libgstironav2.dylib` 1.0 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**; `cdef0.obu` Frame 0 `Y_diff` reduced `4085 -> 1279/4096`.
+- **Next**: M257 — implement CCSO pixel filter (`ccso_tmpl.c`) + GDF pixel filter (`gdf_tables.c` / `dav2d`) to unlock bit-exact `PASS` on `cdef0.obu` and GDF/CCSO clips.
+
+
+

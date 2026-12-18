@@ -3811,3 +3811,8 @@
   i16  9854, i16 0, i16 0, i16 1, i16 1, i16 2,
   i16 25775, i16 0, i16 0, i16 1, i16 1, i16 2
 ], align 2
+
+; AV2 GDF adaptive CDF (dav2d/src/cdf.c:466)
+@avm_cdf_gdf = constant [6 x i16] [
+  i16 18175, i16 0, i16 0, i16 1, i16 2, i16 2
+], align 2

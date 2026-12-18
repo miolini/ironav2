@@ -2495,3 +2495,19 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
   - `lldb --batch` trace on `avm-v15.0.0-bus.64x64.l1.sdp0.obu`: Blk 1 `(0,0,4x16) r=60432`, Blk 2 `(0,1,8x16) r=64608`, and Blk 3 `(0,3,4x16) r=52280` match `dav2d --strict 1` bit-for-bit; next divergence isolated to `(y=0, x=4)` (`8x8` vs `dav2d` `8x4`).
 - **Next**: M219 — bisect `(y=0, x=4)` partition divergence on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` vs `dav2d --strict 1` toward `1/48` PASS.
+
+
+### M219 — Normative `md_idx2type[3][13][7]` Intra `txtp` Table & `TX_CLASS_H`/`TX_CLASS_V` 1D Luma TXB Decoder
+- **Date**: 2026-12-17
+- **Status**: Complete (**Decoder-Only Verified** on `sdp0.obu` blocks 1–10 MSAC sync; **Live Verified** on `6/6` internal clips & `0`-crash external gate)
+- **Files**: `ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_intra.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Normative `md_idx2type[3][13][7]` Table (`ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_intra.ll`)**: Extracted `@avm_intra_md_txtp` (`273 x i8`) from `dav2d/src/recon_tmpl.c:518-595` encoding `(tx_class << 6) | (ver_tx << 4) | hor_tx`, wired into `rd_tx_full7`, and masked `idct_y`/`y_sub_isq` to bits `0..5`.
+  - **`TX_CLASS_H` / `TX_CLASS_V` 1D Luma TXB Decoder (`ir/avm_v15_core_intra.ll`)**: Added `hv_init`/`hv_eob`/`hv_loop` in `avm_v15_decode_txb_ex` for 1D horizontal/vertical transforms (`H_DCT`/`H_ADST`/`H_FLIPADST`/`V_DCT`/`V_ADST`/`V_FLIPADST`), gated TCQ on `tx_cls == 0`, and wired row-0 `dc_sign` CDFs for `TX_CLASS_H`/`V` (zero-libc WASM-safe).
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 439 KB, `libgstironav2.dylib` 905 KB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
+  - `lldb --batch` trace on `avm-v15.0.0-bus.64x64.l1.sdp0.obu`: Blocks 1–10 (`(0,0)` through `(2,6)`, MSAC ranges `60432, 64608, 52280, 33664, 38480, 46744, 58960, 58912, 45808, 52704`) match `dav2d --strict 1` bit-for-bit; next divergence at Blk 11 `(0,7,4x16)` (`44656` vs `dav2d 45056`).
+- **Next**: M220 — bisect Blk 10 `(2,6,4x8)` -> Blk 11 `(0,7,4x16)` (`44656` vs `dav2d 45056`) on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` toward `1/48` PASS.

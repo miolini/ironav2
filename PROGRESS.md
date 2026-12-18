@@ -3087,3 +3087,23 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`** (note: `refs2-sef.obu` and `clk-kf70.obu` now hit `dec_rc=139` due to null-slot dereference after `dpb_clr:`, to be guarded in M252).
 - **Next**: M252 — guard null DPB slot dereferences exposed by `dpb_clr:` (`refs2-sef.obu`, `clk-kf70.obu`), bisect `kf-refresh-slot0.obu` past `k=802` (`rng=48000`), and expand `--external` toward `48/48`.
+
+
+### M252 — DPB Mask/OH Fixes (`dpb_oh` 10 vs 11, `show_existing_frame` `ref_frames_log2` & Null Guards) + `amvd` Bit-6 Storage
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** `l17.cdef-on-skip-txfm0`, `l17.cdf-update-mode2`, `l17.ibp0` now output all 17 frames (`2585088 B == dav2d`))
+- **Files**: `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **DPB Mask Clearing & `dpb_oh` Index Fix (`ir/avm_v15_core_inter.ll`)**:
+    - Cleared `dpb_lr_mask` (`ictx->72`) and `dpb_implicit_mask` (`ictx->108`) bit `ds` inside `dpb_clr:`, and added `dpb_valid[n] != 0` guard in `avm_v15_flush_implicit` (`scan_vld:`), eliminating the `dec_rc=139` SIGSEGV in `clk-kf70.obu`.
+    - Fixed `show_existing_frame`, `scan_oh:`, and `clr_chk:` to load `ictx->10` (`dpb_oh`) instead of `ictx->11` (`dpb_qindex`), unlocking exact full-frame output (`2585088 B`) on `l17.cdef-on-skip-txfm0.obu`, `l17.cdf-update-mode2.obu`, and `l17.ibp0.obu`.
+  - **`show_existing_frame` Bit Width & Null Guard (`ir/avm_v15_core_inter.ll`)**:
+    - Replaced hardcoded `3`-bit read with normative `ref_frames_log2` (`seq->33`, 0 bits when `ref_frames <= 1`) per `dav2d/src/obu.c:1130`, and guarded `dpb_valid`/`dpb_y/u/v != null` before `memcpy`, eliminating the `dec_rc=139` SIGSEGV in `refs2-sef.obu`.
+  - **`amvd` Neighbor Context Storage (`ir/avm_v15_core_inter.ll`)**:
+    - `avm_mi_fill_rect` (`and i32 %flags, -1061093377`) overwrote bit 29 (`amvd`) with `bh_mi << 24`; moved per-MI `amvd` to bit 6 of `ictx->119` (`above[2048] + left[64]`), updated `comp_rd_amvd:` and `rd_amvd_s:` to read `ictx->119` bit 6 with `%afl`/`%lfl`, and masked `mvprec_flag` readers (`lshr 4`) with `& 3`. Reduced `kf-refresh-slot0.obu` frame 2 diffs (`5270 -> 5143/6144`).
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 561 KB, `libgstironav2.dylib` 1.0 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes** (`0` `dec_rc=139`).
+- **Next**: M253 — classify and fix the remaining `sz_i != sz_d` frame-output/header blockers (`refs2-sef.obu`, `l5.cdef0`, `l5.lcr1`, `l5.timing-info2`, `l5.max-pb-aspect-ratio2`, `l8.sframe`, `resize*`, `l5.filmgrain`) and drive `--external` toward `48/48`.

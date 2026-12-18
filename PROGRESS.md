@@ -3362,3 +3362,22 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
 - **Next**: M267 — bisect remaining `kf-refresh-slot0.obu` F1 pre-deblock blocks (`(56,16)`, `(56,24)`, `(8..40,32..40)`, `(0..56,48..56)`) (`MM_WARP_CAUSAL` / `MM_WARP_EXTEND` / `warp[1..3]` bank / `OBMC` / `CWP`).
+
+
+### M267 — Normative `BAWP` & `rt->warp` Candidate Bank + `WARPMV` MV Derivation
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** `kf-refresh-slot0.obu` F1 pre-deblock `Y_diff` dropped `1286 -> 548/4096` with the entire top `64x48` (`y=0..47`) and `(0..15, 48..63)` now `0/64` bit-exact vs `dav2d`, final F1 `Y_diff` `2098 -> 1790/4096`, `U_diff` `103 -> 81/1024`, `V_diff` `259 -> 229/1024`)
+- **Files**: `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Normative `BAWP` (`ir/avm_v15_core_inter.ll`)**:
+    - Threaded `bawp_y_f` and `bawp_uv_f` through `@avm_v15_decode_block_inter` (gating `rd_bawp_uv` on `cbs_ii != -1` and async dispatch on `bawp_y_f == 0`).
+    - Implemented `@avm_v15_derive_alpha` (using `@avm_div_recip`), `@avm_bawp_edge_tbl`, and `@avm_v15_bawp_8bit` (8-bit 4:2:0 Y/U/V implicit boundary regression & explicit scaled `alpha`/`beta` pixel morph), and wired into `small_single_after:` (`small_bawp:`).
+  - **Normative `rt->warp` Bank, Spatial Warp Lookup & `WARPMV` MV Derivation (`ir/avm_v15_core_inter.ll`)**:
+    - Appended fields `137..140` (`warp_bank`, `warp_pool`, `warp_r`, `warp_ra`) to `%AvmInterCtx`, zeroed at all 4 reset/clone sites, and cleared `warp_r`/`warp_ra` inside `@avm_mi_fill_rect`.
+    - Implemented `@avm_warp_fill_slot`, `@avm_refmvs_warp_add`, `@avm_v15_get_warpmv_2d`, `@avm_add_warp_nb`, `@avm_setup_warp_list`, and SB-row above seeding in `@avm_refmvs_bank_reset_sb`.
+    - Wired `warp_list`, `WARPMV` 2D MV derivation, `build_wd_mat`, `wd_chk_shear`, and `do_warp_store` for `MM_WARP_DELTA`.
+- **Verification**:
+  - `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst` (single-threaded): **100% PASS** (`ironav2.wasm` 666 KB, `libgstironav2.dylib` 1.1 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
+- **Next**: M268 — bisect remaining `10` blocks (`548/4096`) in `kf-refresh-slot0.obu` F1 starting at `(16,48)` (`[66048, -512, -512, 65536]` vs `[66560, 0, 0, 66560]`).

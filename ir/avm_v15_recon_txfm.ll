@@ -5380,8 +5380,10 @@ sm_yl:
   br label %sm_y
 
 do_dir:
-  ; Non-DC/non-Smooth modes: run exact 64x64 intra predictor into tmp64 and copy top-left bw x bh
-  call void @avm_v15_intra_pred_8bit(ptr %tmp64, i32 64, ptr %above, ptr %left, i32 %tl, i32 64, i32 %mode_p, i32 %ht, i32 %hl)
+  ; Non-DC/non-Smooth modes: run exact max(bw,bh) intra predictor into tmp64 and copy top-left bw x bh
+  %dir_wgt = icmp sgt i32 %bw, %bh
+  %n_dir   = select i1 %dir_wgt, i32 %bw, i32 %bh
+  call void @avm_v15_intra_pred_8bit(ptr %tmp64, i32 64, ptr %above, ptr %left, i32 %tl, i32 %n_dir, i32 %mode_p, i32 %ht, i32 %hl)
   br label %cp_y
 cp_y:
   %cy = phi i32 [ 0, %do_dir ], [ %cy_n, %cp_yl ]

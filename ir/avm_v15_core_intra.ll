@@ -4567,7 +4567,9 @@ define private i32 @min_i32(i32 %a, i32 %b) {
 define i32 @calc_px_top_right(ptr %ctx, i32 %mi_row, i32 %mi_col, i32 %bw_mi,
                                       i32 %ss_x, i32 %px, i32 %bw, i32 %n) {
 entry:
-  %px_end = add i32 %px, %n
+  %tr_sh = sub i32 2, %ss_x
+  %tr_wpx = shl i32 %bw_mi, %tr_sh
+  %px_end = add i32 %px, %tr_wpx
   %rem_r = sub i32 %bw, %px_end
   %no_rem = icmp sle i32 %rem_r, 0
   br i1 %no_rem, label %ret0, label %chk_tr
@@ -4639,7 +4641,9 @@ ret0:
 define i32 @calc_px_bottom_left(ptr %ctx, i32 %mi_row, i32 %mi_col, i32 %bw_mi,
                                         i32 %ss_y, i32 %py, i32 %bh, i32 %n) {
 entry:
-  %py_end = add i32 %py, %n
+  %bl_sh = sub i32 2, %ss_y
+  %bl_hpx = shl i32 %bw_mi, %bl_sh
+  %py_end = add i32 %py, %bl_hpx
   %rem_b = sub i32 %bh, %py_end
   %no_rem = icmp sle i32 %rem_b, 0
   br i1 %no_rem, label %ret0, label %chk_bl
@@ -4722,6 +4726,15 @@ define private i32 @build_intra_refs(ptr %buf, i32 %stride, i32 %bw, i32 %bh,
                                       i32 %px, i32 %py, i32 %n, i32 %px_tr, i32 %px_bl,
                                       ptr %above, ptr %left) {
 entry:
+  %tl_w = tail call i32 @build_intra_refs_wh(ptr %buf, i32 %stride, i32 %bw, i32 %bh, i32 %px, i32 %py, i32 %n, i32 %n, i32 %px_tr, i32 %px_bl, ptr %above, ptr %left)
+  ret i32 %tl_w
+}
+
+define private i32 @build_intra_refs_wh(ptr %buf, i32 %stride, i32 %bw, i32 %bh,
+                                         i32 %px, i32 %py, i32 %tw, i32 %th, i32 %px_tr, i32 %px_bl,
+                                         ptr %above, ptr %left) {
+entry:
+  %n = call i32 @llvm.smax.i32(i32 %tw, i32 %th)
   %has_top  = icmp sgt i32 %py, 0
   %has_left = icmp sgt i32 %px, 0
   %n2 = shl i32 %n, 1
@@ -4732,7 +4745,7 @@ entry:
 
 load_left:
   %pxm1 = sub i32 %px, 1
-  %n_plus_bl = add i32 %n, %px_bl
+  %n_plus_bl = add i32 %th, %px_bl
   %ly_cl0 = sub i32 %n_plus_bl, 1
   %bhm1 = sub i32 %bh, 1
   br label %left_loop
@@ -4779,7 +4792,7 @@ load_top:
   %pym1 = sub i32 %py, 1
   %trow_off = mul i32 %pym1, %stride
   %bwm1 = sub i32 %bw, 1
-  %n_plus_tr = add i32 %n, %px_tr
+  %n_plus_tr = add i32 %tw, %px_tr
   %max_tx = sub i32 %n_plus_tr, 1
   br label %top_loop
 
@@ -5304,7 +5317,7 @@ y_sub_body:
   %shli    = zext i1 %shl_b to i32
   %px_tr_s = call i32 @calc_px_top_right(ptr %ctx, i32 %cur_r, i32 %cur_c, i32 %tw_mi, i32 0, i32 %spx, i32 %w, i32 %st_nmax)
   %px_bl_s = call i32 @calc_px_bottom_left(ptr %ctx, i32 %cur_r, i32 %cur_c, i32 %th_mi, i32 0, i32 %spy, i32 %h_mi_px, i32 %st_nmax)
-  %tl_s    = call i32 @build_intra_refs(ptr %ybuf_ts, i32 %ys, i32 %w, i32 %h_rel_is, i32 %spx, i32 %spy_rel, i32 %st_nmax, i32 %px_tr_s, i32 %px_bl_s, ptr %above, ptr %left)
+  %tl_s    = call i32 @build_intra_refs_wh(ptr %ybuf_ts, i32 %ys, i32 %w, i32 %h_rel_is, i32 %spx, i32 %spy_rel, i32 %tw_px, i32 %th_px, i32 %px_tr_s, i32 %px_bl_s, ptr %above, ptr %left)
   %soff0   = mul i32 %spy, %ys
   %soff    = add i32 %soff0, %spx
   %soff64  = sext i32 %soff to i64
@@ -5486,7 +5499,7 @@ do_cfl_pred:
   br label %dec_txb_u
 
 do_std_u:
-  %tl_u = call i32 @build_intra_refs(ptr %ubuf_t, i32 %uvs, i32 %uw, i32 %uh_rel_ir, i32 %upx, i32 %upy_rel, i32 %un_max, i32 %px_tr_uv, i32 %px_bl_uv, ptr %above, ptr %left)
+  %tl_u = call i32 @build_intra_refs_wh(ptr %ubuf_t, i32 %uvs, i32 %uw, i32 %uh_rel_ir, i32 %upx, i32 %upy_rel, i32 %ubw_px, i32 %ubh_px, i32 %px_tr_uv, i32 %px_bl_uv, ptr %above, ptr %left)
   br i1 %is_sq_uv, label %do_std_u_sq, label %do_std_u_rc
 
 do_std_u_sq:
@@ -5524,7 +5537,7 @@ do_v:
   br i1 %is_cfl_m, label %dec_txb_v, label %do_std_v
 
 do_std_v:
-  %tl_v = call i32 @build_intra_refs(ptr %vbuf_t, i32 %uvs, i32 %uw, i32 %uh_rel_ir, i32 %upx, i32 %upy_rel, i32 %un_max, i32 %px_tr_uv, i32 %px_bl_uv, ptr %above, ptr %left)
+  %tl_v = call i32 @build_intra_refs_wh(ptr %vbuf_t, i32 %uvs, i32 %uw, i32 %uh_rel_ir, i32 %upx, i32 %upy_rel, i32 %ubw_px, i32 %ubh_px, i32 %px_tr_uv, i32 %px_bl_uv, ptr %above, ptr %left)
   br i1 %is_sq_uv, label %do_std_v_sq, label %do_std_v_rc
 
 do_std_v_sq:

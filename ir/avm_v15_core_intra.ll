@@ -2789,6 +2789,9 @@ entry:
   %lw_gt_lh = icmp sgt i32 %lw, %lh
   %tctx  = select i1 %lw_gt_lh, i32 %lw, i32 %lh
   %tmin  = select i1 %lw_gt_lh, i32 %lh, i32 %lw
+  %td_s0 = add i32 %lw, %lh
+  %td_s1 = add i32 %td_s0, 1
+  %td_ctx = lshr i32 %td_s1, 1
   %slw   = call i32 @min_i32(i32 %lw, i32 3)
   %slh   = call i32 @min_i32(i32 %lh, i32 3)
   %sw    = shl i32 4, %slw
@@ -2921,7 +2924,7 @@ skip_yu:
   %y_sk_ctx = select i1 %y_sub_b, i32 %y_sub_ctx, i32 0
   %sk_ctx = select i1 %is_u, i32 %u_ctx, i32 %y_sk_ctx
   %sk_pm = mul i32 %is_int_f, 300
-  %sk_t = mul i32 %tctx, 60
+  %sk_t = mul i32 %td_ctx, 60
   %sk_c = mul i32 %sk_ctx, 6
   %sk_o0 = add i32 %sk_pm, %sk_t
   %sk_off = add i32 %sk_o0, %sk_c
@@ -3456,8 +3459,8 @@ eob_uv_br:
 eob_y:
   br i1 %e_is_lf, label %eob_y_lf, label %eob_y_hf
 eob_y_lf:
-  ; base_lf_eob[tctx][eob_ctx] (stride [4][9] = 36)
-  %eyl_t = mul i32 %tctx, 36
+  ; base_lf_eob[td_ctx][eob_ctx] (stride [4][9] = 36)
+  %eyl_t = mul i32 %td_ctx, 36
   %eyl_c = mul i32 %eob_ctx, 9
   %eyl_o = add i32 %eyl_t, %eyl_c
   %eyl_o64 = sext i32 %eyl_o to i64
@@ -3476,8 +3479,8 @@ eob_y_lf_br:
   %el_y2 = add i32 %el_y1, %k_eyl
   br label %eob_store
 eob_y_hf:
-  ; base_eob[tctx][eob_ctx] (stride [4][7] = 28)
-  %eyh_t = mul i32 %tctx, 28
+  ; base_eob[td_ctx][eob_ctx] (stride [4][7] = 28)
+  %eyh_t = mul i32 %td_ctx, 28
   %eyh_c = mul i32 %eob_ctx, 7
   %eyh_o = add i32 %eyh_t, %eyh_c
   %eyh_o64 = sext i32 %eyh_o to i64
@@ -3524,10 +3527,10 @@ rev_dispatch:
 ; === Specialized Luma Reverse Scan Loop (hoisted CDF base ptrs, deferred bm3, zero-skip) ===
 rev_y_init:
   %tcq_st0 = call i32 @avm_tcq_next_state(i32 %tcq_init, i32 %eob_lvl)
-  %ylt_h = mul i32 %tctx, 660
+  %ylt_h = mul i32 %td_ctx, 660
   %ylt_h64 = sext i32 %ylt_h to i64
   %pylf_base = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 17, i64 %ylt_h64
-  %yht_h = mul i32 %tctx, 320
+  %yht_h = mul i32 %td_ctx, 320
   %yht_h64 = sext i32 %yht_h to i64
   %pyhf_base = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 19, i64 %yht_h64
   br label %rev_y_loop
@@ -3855,7 +3858,7 @@ hv_eob:
   br i1 %hv_e_lf, label %hv_eob_lf, label %hv_eob_hf
 
 hv_eob_lf:
-  %heyl_t   = mul i32 %tctx, 36
+  %heyl_t   = mul i32 %td_ctx, 36
   %heyl_c   = mul i32 %hv_ectx, 9
   %heyl_o   = add i32 %heyl_t, %heyl_c
   %heyl_o64 = zext i32 %heyl_o to i64
@@ -3875,7 +3878,7 @@ hv_eob_lf_br:
   br label %hv_eob_st
 
 hv_eob_hf:
-  %heyh_t   = mul i32 %tctx, 28
+  %heyh_t   = mul i32 %td_ctx, 28
   %heyh_c   = mul i32 %hv_ectx, 7
   %heyh_o   = add i32 %heyh_t, %heyh_c
   %heyh_o64 = zext i32 %heyh_o to i64
@@ -3919,10 +3922,10 @@ hv_eob_st:
   br i1 %hv_has_r, label %hv_rev_init, label %sign_init
 
 hv_rev_init:
-  %hv_lt_h   = mul i32 %tctx, 660
+  %hv_lt_h   = mul i32 %td_ctx, 660
   %hv_lt_h64 = sext i32 %hv_lt_h to i64
   %hvlf_base = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 17, i64 %hv_lt_h64
-  %hv_ht_h   = mul i32 %tctx, 320
+  %hv_ht_h   = mul i32 %td_ctx, 320
   %hv_ht_h64 = sext i32 %hv_ht_h to i64
   %hvhf_base = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 19, i64 %hv_ht_h64
   br label %hv_loop
@@ -4090,9 +4093,9 @@ hv_next:
 ; --- Signs, High-Range Golomb/Rice, and Dequantization (compact nz_list 0..nz_cnt-1!) ---
 sign_init:
   %nz_cnt = phi i32 [ 1, %eob_store ], [ %nz_y, %rev_y_loop ], [ %nz_u, %rev_uv_loop ], [ 1, %hv_eob_st ], [ %nz_hv, %hv_loop ]
-  ; tx_scale = max(0, tctx - 2): 0 for <=16, 1 for 32x16/16x32/32x32, 2 for 64x32/32x64/64x64
-  %sc_gt2 = icmp sge i32 %tctx, 3
-  %sc_gt3 = icmp eq i32 %tctx, 4
+  ; tx_scale = max(0, td_ctx - 2): 0 for <=16, 1 for 32x16/16x32/32x32, 2 for 64x32/32x64/64x64
+  %sc_gt2 = icmp sge i32 %td_ctx, 3
+  %sc_gt3 = icmp eq i32 %td_ctx, 4
   %tx_sc1 = zext i1 %sc_gt2 to i32
   %tx_sc2 = zext i1 %sc_gt3 to i32
   %tx_scale = add i32 %tx_sc1, %tx_sc2

@@ -2542,3 +2542,18 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
   - `lldb --batch` trace on `avm-v15.0.0-bus.64x64.l1.sdp0.obu`: **14 consecutive blocks (0..13)** match `dav2d --strict 1` bit-for-bit; next divergence at Blk 14 `(0,11,4x8)` (`45616` vs `dav2d 35872`).
 - **Next**: M222 — bisect Blk 13 `(0,10,4x16)` -> Blk 14 `(0,11,4x8)` (`45616` vs `dav2d 35872`) on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` toward `1/48` PASS.
+
+
+### M222 — Separate `t_dim->ctx` (`(lw+lh+1)>>1`) from `t_dim->max` in `@avm_v15_decode_txb_ex`
+- **Date**: 2026-12-17
+- **Status**: Complete (**Decoder-Only Verified** on `sdp0.obu` blocks 0–16 MSAC sync; **Live Verified** on `6/6` internal clips & `0`-crash external gate)
+- **Files**: `ir/avm_v15_core_intra.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Normative `t_dim->ctx` vs `t_dim->max` (`ir/avm_v15_core_intra.ll`)**: Computed `%td_ctx = (lw + lh + 1) >> 1` alongside `%tctx = max(lw, lh)` in `@avm_v15_decode_txb_ex` (matching `dav2d_txfm_dimensions` in `dav2d/src/tables.c:70-115`), and updated all 10 `t_dim->ctx` sites (`skip`, `eob_y_lf`/`hf`, `rev_y_init` LF/HF, `hv_eob_lf`/`hf`, `hv_rev_init` LF/HF, and `dq_shift` in `sign_init`) while keeping `t_dim->max` checks on `%tctx` (zero-libc WASM-safe).
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 440 KB, `libgstironav2.dylib` 905 KB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
+  - `lldb --batch` trace on `avm-v15.0.0-bus.64x64.l1.sdp0.obu`: **17 consecutive blocks (0..16)** match `dav2d --strict 1` bit-for-bit; next divergence at Blk 17 `(4,0,8x8)` (`46744` vs `dav2d 38040`).
+- **Next**: M223 — bisect Blk 16 `(0,12,16x16)` (`cctx` / `16x16` TXB / `64x16` partition) -> Blk 17 `(4,0,8x8)` (`46744` vs `dav2d 38040`) on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` toward `1/48` PASS.

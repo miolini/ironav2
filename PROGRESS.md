@@ -2683,3 +2683,18 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
   - `sdp0.obu` pixel check vs `dav2d --strict 1 --inloopfilters none`: Blk 8 (`4x4`, `Post-stx[type=1,set=11]`) dropped from `maxd=19, 16/16` to **`maxd=1, 2/16` (deblock only)**, Blk 9 (`4x8`) dropped from `maxd=12, 32/32` to **`0/32`**, Blk 10 (`4x16`) dropped from `maxd=19, 54/64` to **`0/64`**, and overall `Y` `ndiff` dropped `3372 -> 3030` (`maxd 150 -> 94`).
 - **Next**: M231 — wire chroma intra `txtp`/`cctx`, `mrl`, `mhccp`, `dip`, and remaining `sdp0.obu` recon tools toward `1/48` PASS.
+
+
+### M231 — 1D `TX_CLASS_HORIZ`/`TX_CLASS_VERT` Column-Major Layout in `@avm_v15_itx2d_wh_add_8bit`
+- **Date**: 2026-12-18
+- **Status**: Complete (**Decoder-Only Verified** on `sdp0.obu` entire top `64x16` strip `0` non-deblock diffs; **Live Verified** on `6/6` internal clips & `0`-crash external gate)
+- **Files**: `ir/avm_v15_recon_txfm.ll`, `PROGRESS.md`
+- **Summary**:
+  - **1D `IDENTITY` Layout Fix (`ir/avm_v15_recon_txfm.ll`)**: Updated `@avm_v15_itx2d_wh_add_8bit` so that 1D transforms (`tx_hor == 3` `TX_CLASS_VERT` or `tx_ver == 3` `TX_CLASS_HORIZ`, `tx_hor != tx_ver`) always read `dqcoeff` in column-major order (`x * sh + y`), matching `hv_body` in `ir/avm_v15_core_intra.ll`, while 2D/symmetric transforms read row-major iff `lw == lh` (zero-libc WASM-safe).
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 511 KB, `libgstironav2.dylib` 970 KB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
+  - `sdp0.obu` pixel check vs `dav2d --strict 1 --inloopfilters none`: Entire top `64x16` strip (`y=0..15, x=0..63`) now has **zero `abs > 1` diffs** (`x=11` `4x8` `V_PRED` `identity/dct` dropped to `0/32`, `x=12` `16x16` dropped to `0/256`); overall `Y` `PSNR` jumped `18.99 -> 20.73 dB` (`ndiff 3030 -> 2219`). First remaining Y diff is `Y(16, 48)` (`mi=(4, 12)`).
+- **Next**: M232 — bisect `Y(16, 48)` (`mi=(4, 12)`), `cctx`, `mrl`, `mhccp`, `dip`, and chroma intra `txtp` on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` toward `1/48` PASS.

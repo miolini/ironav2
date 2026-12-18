@@ -1338,7 +1338,12 @@ entry:
   %sum_l = add i32 %lw, %lh
   %r2_b  = and i32 %sum_l, 1
   %is_r2 = icmp ne i32 %r2_b, 0
-  %is_sq_wh = icmp eq i32 %lw, %lh
+  %is_sq_wh0 = icmp eq i32 %lw, %lh
+  %wh_h_id = icmp eq i32 %tx_hor, 3
+  %wh_v_id = icmp eq i32 %tx_ver, 3
+  %wh_1d_only = xor i1 %wh_h_id, %wh_v_id
+  %not_1d_only = xor i1 %wh_1d_only, true
+  %is_sq_wh = and i1 %is_sq_wh0, %not_1d_only
   %lw_c5 = call i32 @clamp_i32(i32 %lw, i32 0, i32 4)
   %lh_c5 = call i32 @clamp_i32(i32 %lh, i32 0, i32 4)
   %tsi0  = mul i32 %lw_c5, 5

@@ -30,6 +30,7 @@ declare void @avm_v15_dec_set_mt_pool(ptr, ptr)
 declare ptr @avm_mt_pool_create(i32)
 declare void @avm_mt_pool_destroy(ptr)
 declare i32 @avm_v15_dec_frame(ptr, ptr, i64, ptr, ptr, ptr, i32, i32, ptr, ptr)
+declare i32 @avm_v15_dec_pop_implicit(ptr, i32, ptr, ptr, ptr, ptr, ptr)
 
 define internal void @write_plane(ptr %fo, ptr %buf, i32 %w, i32 %h, i32 %stride) {
 entry:
@@ -141,6 +142,11 @@ th_join:
   %tl_p = alloca i64, align 8
   %w_p  = alloca i32, align 4
   %h_p  = alloca i32, align 4
+  %py_pop = alloca ptr, align 8
+  %pu_pop = alloca ptr, align 8
+  %pv_pop = alloca ptr, align 8
+  %pw_pop = alloca i32, align 4
+  %ph_pop = alloca i32, align 4
   %seq_tmp = alloca [64 x i32], align 4
   store i32 0, ptr %w_p, align 4
   store i32 0, ptr %h_p, align 4
@@ -207,12 +213,18 @@ on_seq_ok:
 chk_frm:
   %is_k2  = icmp eq i32 %ot, 3
   %is_k3  = icmp eq i32 %ot, 4
+  %is_k5  = icmp eq i32 %ot, 5
+  %is_k6  = icmp eq i32 %ot, 6
   %is_reg = icmp eq i32 %ot, 7
+  %is_k10 = icmp eq i32 %ot, 10
   %is_s11 = icmp eq i32 %ot, 11
   %is_s12 = icmp eq i32 %ot, 12
   %f0 = or i1 %is_k2, %is_k3
-  %f1 = or i1 %f0, %is_reg
-  %f2 = or i1 %f1, %is_s11
+  %f0b = or i1 %is_k5, %is_k6
+  %f1 = or i1 %f0, %f0b
+  %f1b = or i1 %f1, %is_reg
+  %f1c = or i1 %f1b, %is_k10
+  %f2 = or i1 %f1c, %is_s11
   %is_frm = or i1 %f2, %is_s12
   br i1 %is_frm, label %on_frm, label %on_other
 
@@ -230,7 +242,27 @@ on_frm:
 
 chk_show:
   %shown = icmp eq i32 %drc, 0
-  br i1 %shown, label %write_frm, label %obu_next_reset
+  br i1 %shown, label %pop_imp_pre, label %obu_next_reset
+
+pop_imp_pre:
+  %prc_pre = call i32 @avm_v15_dec_pop_implicit(ptr %ictx, i32 1, ptr %py_pop, ptr %pu_pop, ptr %pv_pop, ptr %pw_pop, ptr %ph_pop)
+  %pok_pre = icmp eq i32 %prc_pre, 0
+  br i1 %pok_pre, label %emit_pop_pre, label %write_frm
+
+emit_pop_pre:
+  %yp_pre = load ptr, ptr %py_pop, align 8
+  %up_pre = load ptr, ptr %pu_pop, align 8
+  %vp_pre = load ptr, ptr %pv_pop, align 8
+  %fw_pre = load i32, ptr %pw_pop, align 4
+  %fh_pre = load i32, ptr %ph_pop, align 4
+  %cw_pre0 = add i32 %fw_pre, 1
+  %cw_pre  = ashr i32 %cw_pre0, 1
+  %ch_pre0 = add i32 %fh_pre, 1
+  %ch_pre  = ashr i32 %ch_pre0, 1
+  call void @write_plane(ptr %fo, ptr %yp_pre, i32 %fw_pre, i32 %fh_pre, i32 %yst_u)
+  call void @write_plane(ptr %fo, ptr %up_pre, i32 %cw_pre, i32 %ch_pre, i32 %uvst_u)
+  call void @write_plane(ptr %fo, ptr %vp_pre, i32 %cw_pre, i32 %ch_pre, i32 %uvst_u)
+  br label %pop_imp_pre
 
 write_frm:
   %fw = load i32, ptr %w_p, align 4
@@ -261,7 +293,30 @@ dec_fail:
   br label %cleanup_err
 
 finish_ok:
-  br label %cleanup_ok
+  %has_cw_e = icmp sgt i32 %cur_w, 0
+  %yst_e    = select i1 %has_cw_e, i32 %cur_w, i32 4096
+  %uvst_e   = lshr i32 %yst_e, 1
+  br label %pop_imp_eof
+
+pop_imp_eof:
+  %prc_eof = call i32 @avm_v15_dec_pop_implicit(ptr %ictx, i32 0, ptr %py_pop, ptr %pu_pop, ptr %pv_pop, ptr %pw_pop, ptr %ph_pop)
+  %pok_eof = icmp eq i32 %prc_eof, 0
+  br i1 %pok_eof, label %emit_pop_eof, label %cleanup_ok
+
+emit_pop_eof:
+  %yp_eof = load ptr, ptr %py_pop, align 8
+  %up_eof = load ptr, ptr %pu_pop, align 8
+  %vp_eof = load ptr, ptr %pv_pop, align 8
+  %fw_eof = load i32, ptr %pw_pop, align 4
+  %fh_eof = load i32, ptr %ph_pop, align 4
+  %cw_eof0 = add i32 %fw_eof, 1
+  %cw_eof  = ashr i32 %cw_eof0, 1
+  %ch_eof0 = add i32 %fh_eof, 1
+  %ch_eof  = ashr i32 %ch_eof0, 1
+  call void @write_plane(ptr %fo, ptr %yp_eof, i32 %fw_eof, i32 %fh_eof, i32 %yst_e)
+  call void @write_plane(ptr %fo, ptr %up_eof, i32 %cw_eof, i32 %ch_eof, i32 %uvst_e)
+  call void @write_plane(ptr %fo, ptr %vp_eof, i32 %cw_eof, i32 %ch_eof, i32 %uvst_e)
+  br label %pop_imp_eof
 
 cleanup_ok:
   %_co = call i32 @fclose(ptr %fo)

@@ -2800,3 +2800,22 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`** (`sdp0.obu` `15c9e34e1df4` + `sdp1.obu` `a5fc9864ff71` **100% bit-exact**, 0 diffs across Y/U/V, 6144 bytes, 0 crashes).
 - **Next**: M238 — expand `--external` (`3/48` -> `48/48`) starting with `avm.bus.64x72.l2.deblock-uv-bottom.obu`, `avm.testsrc.176x144.l1.tile-rows1.obu`, `avm.bus.64x64.l3.kf-refresh-slot0.obu`, `avm.bus.72x200.l3.edge-split.obu`, `avm.testsrc.176x144.l3.cdef-on-skip-txfm0.obu`, and `avm.testsrc.176x144.l3.ref-frame-mvs0.obu`.
+
+
+### M238 — Normative `show_implicit` DPB Reorder/Flush & `short_refresh_frame_flags`
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS; **Decoder-Only Verified** exact frame-count output on 7 additional multi-frame external vectors)
+- **Files**: `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_core_inter.ll`, `ir/ironav2_dec_cli.ll`, `PROGRESS.md`
+- **Summary**:
+  - **`show_implicit` & `short_refresh_frame_flags` Parsing (`ir/avm_v15_frame_hdr.ll`)**:
+    - Stored `seq->monotonic` (`seq[18]` bit 15) and `seq->short_refresh_frame_flags` (`seq[18]` bit 16) in `@avm_v15_parse_seq_hdr_exact`.
+    - Parsed `show_implicit` when `!show_immediate && !seq->monotonic` (stored in `fh[34]`) and implemented `short_refresh_frame_flags` (`1 + ref_frames_log2` bits vs `ref_frames` bits) in `@avm_v15_parse_frame_hdr_ex`, eliminating the 1-bit and 4-bit frame header desyncs across inter frames.
+  - **POC-Ordered `show_implicit` DPB Flush (`ir/avm_v15_core_inter.ll`, `ir/ironav2_dec_cli.ll`)**:
+    - Added `%AvmInterCtx` fields `108..110` (`dpb_implicit_mask`, `dpb_last_shown_oh`, `cur_frame_oh`) and `@avm_v15_dec_pop_implicit` (POC wrap-around aware via `order_hint_n_bits`, zero-libc WASM-safe).
+    - Added OBU types `5` (`OPEN_LOOP_KF`), `6` (`LEADING_TILE_GRP`), and `10` (`SWITCH`) to frame dispatch and wired `ironav2_dec_cli.ll` to flush buffered `show_implicit` DPB frames before each shown frame and at EOF.
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 538 KB, `libgstironav2.dylib` 1.0 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, 0 crashes; 7 additional vectors (`bus.64x64.l5.obu`, `bus.128x96.l5.qm1.obu`, `bus.176x144.l5.opfl2.obu`, `bus.64x64.l5.opfl-refine0.obu`, `bus.64x64.l5.tip-refinemv0.obu`, `bus.96x64.l5.qm1-cctx.obu`, `rot.128x128.l8.opfl-refine0.obu`) now output exact decoded frame counts (`sz_i == sz_d`).
+- **Next**: M239 — bisect frame 0 of `avm.bus.64x64.l3.kf-refresh-slot0.obu` / `avm-v15.0.0-bus.64x64.l5.obu` and `avm.testsrc.256x256.l1.lossless-sb128.obu` to expand `--external` (`3/48` -> `48/48`).

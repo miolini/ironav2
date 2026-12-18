@@ -106,7 +106,8 @@
   [8 x i16], [36 x i16], [8 x i16], [7 x i16], [8 x [118 x i8]],
   [168 x i16], [168 x i16], [8 x [672 x i8]],
   [264 x i16], [8 x [528 x i8]],
-  [168 x i16], [168 x i16], [8 x [672 x i8]]
+  [168 x i16], [168 x i16], [8 x [672 x i8]],
+  i32, i32, i32
 }
 
 @avm_cwp_wt_tbl = private constant [10 x i8] [
@@ -301,6 +302,12 @@ entry:
   store ptr %mi_grid, ptr %p_mig, align 8
   %p_mt0 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 44
   store ptr null, ptr %p_mt0, align 8
+  %p_im0 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 108
+  %p_lo0 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 109
+  %p_co0 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 110
+  store i32 0, ptr %p_im0, align 4
+  store i32 0, ptr %p_lo0, align 4
+  store i32 0, ptr %p_co0, align 4
   %uv2 = shl i64 %max_uv_sz, 1
   %slot_sz = add i64 %max_y_sz, %uv2
   br label %dpb_loop
@@ -7889,9 +7896,15 @@ seq_ok:
 chk_frm:
   %is_k2 = icmp eq i32 %ot, 3
   %is_k3 = icmp eq i32 %ot, 4
+  %is_k5 = icmp eq i32 %ot, 5
+  %is_k6 = icmp eq i32 %ot, 6
   %is_reg = icmp eq i32 %ot, 7
+  %is_k10 = icmp eq i32 %ot, 10
   %fk1 = or i1 %is_k2, %is_k3
-  %is_f = or i1 %fk1, %is_reg
+  %fk2 = or i1 %fk1, %is_k5
+  %fk3 = or i1 %fk2, %is_k6
+  %fk4 = or i1 %fk3, %is_reg
+  %is_f = or i1 %fk4, %is_k10
   br i1 %is_f, label %do_frame, label %chk_sef
 
 chk_sef:
@@ -7906,6 +7919,10 @@ do_sef:
   %_s_sh = call i32 @av2_br_read_uvlc(ptr %br)
   %s_idx64_0 = call i64 @av2_br_read_bits(ptr %br, i32 3)
   %s_idx64 = and i64 %s_idx64_0, 7
+  %p_sdoh = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 11, i64 %s_idx64
+  %sdoh = load i32, ptr %p_sdoh, align 4
+  %p_scoh = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 110
+  store i32 %sdoh, ptr %p_scoh, align 4
   %p_sw = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 22
   %p_sh = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 23
   %sw = load i32, ptr %p_sw, align 4
@@ -8145,6 +8162,10 @@ dims_ok:
   %imm0 = lshr i32 %packed, 19
   %show_imm = and i32 %imm0, 1
   %oh = lshr i32 %packed, 20
+  %p_f33_si = getelementptr inbounds i32, ptr %fh, i64 34
+  %show_imp = load i32, ptr %p_f33_si, align 4
+  %p_coh_s = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 110
+  store i32 %oh, ptr %p_coh_s, align 4
 
   ; Seq fields: oh_bits = seq[32], ref_frames = seq[33], def_max_drl_bits = (seq[16] >> 12) & 7
   ; Also stash frame opfl_refine_type (fh[25] bits 25..26) into seq[16] bits 28..29!
@@ -9200,6 +9221,16 @@ dpb_cp:
   %lrm_set  = or i32 %lrm_clr, %bit
   %lrm_new  = select i1 %lr_sv_on, i32 %lrm_set, i32 %lrm_clr
   store i32 %lrm_new, ptr %p_lrm_u, align 4
+  ; Update dpb_implicit_mask bit ds (1 iff show_imm == 0 && show_imp != 0)
+  %p_im_u   = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 108
+  %im_old   = load i32, ptr %p_im_u, align 4
+  %im_clr   = and i32 %im_old, %not_bit
+  %im_set   = or i32 %im_clr, %bit
+  %is_nimm  = icmp eq i32 %show_imm, 0
+  %is_simp  = icmp ne i32 %show_imp, 0
+  %is_imp_b = and i1 %is_nimm, %is_simp
+  %im_new   = select i1 %is_imp_b, i32 %im_set, i32 %im_clr
+  store i32 %im_new, ptr %p_im_u, align 4
   br label %dpb_next
 
 dpb_next:
@@ -9218,6 +9249,150 @@ err_unsup:
   ret i32 -2
 err_fh:
   ret i32 -3
+}
+
+; Pop next buffered show_implicit DPB frame in POC order.
+; Returns 0 if a frame was popped into (*y_out_p, *u_out_p, *v_out_p, *w_out, *h_out),
+; or 1 if none remain (and when has_max != 0, updates dpb_last_shown_oh = cur_frame_oh).
+define i32 @avm_v15_dec_pop_implicit(ptr %ictx, i32 %has_max,
+                                      ptr %y_out_p, ptr %u_out_p, ptr %v_out_p,
+                                      ptr %w_out, ptr %h_out) {
+entry:
+  %p_im  = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 108
+  %p_lo  = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 109
+  %p_co  = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 110
+  %im    = load i32, ptr %p_im, align 4
+  %last_o = load i32, ptr %p_lo, align 4
+  %cur_o  = load i32, ptr %p_co, align 4
+  %im_z = icmp eq i32 %im, 0
+  br i1 %im_z, label %none, label %scan_prep
+
+scan_prep:
+  %p_s32 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 35, i64 32
+  %ohnb  = load i32, ptr %p_s32, align 4
+  %oh_ok = icmp sgt i32 %ohnb, 0
+  %oh_cl = select i1 %oh_ok, i32 %ohnb, i32 8
+  %sh_amt = sub i32 32, %oh_cl
+  %hm_b  = icmp ne i32 %has_max, 0
+  br label %scan_loop
+
+scan_loop:
+  %n       = phi i32 [ 0, %scan_prep ], [ %n_nxt, %scan_next ]
+  %cand_n  = phi i32 [ -1, %scan_prep ], [ %cand_n_nxt, %scan_next ]
+  %cand_oh = phi i32 [ %cur_o, %scan_prep ], [ %cand_oh_nxt, %scan_next ]
+  %done    = icmp sge i32 %n, 8
+  br i1 %done, label %scan_done, label %scan_chk
+
+scan_chk:
+  %bit  = shl i32 1, %n
+  %hbit = and i32 %im, %bit
+  %on   = icmp ne i32 %hbit, 0
+  br i1 %on, label %scan_oh, label %scan_skip
+
+scan_oh:
+  %n64  = zext i32 %n to i64
+  %p_no = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 11, i64 %n64
+  %noh  = load i32, ptr %p_no, align 4
+  br i1 %hm_b, label %chk_gt_last, label %chk_cand
+
+chk_gt_last:
+  %d0_0 = sub i32 %noh, %last_o
+  %d0_1 = shl i32 %d0_0, %sh_amt
+  %d0   = ashr i32 %d0_1, %sh_amt
+  %gt_l = icmp sgt i32 %d0, 0
+  br i1 %gt_l, label %chk_cand, label %scan_skip
+
+chk_cand:
+  %no_c = icmp eq i32 %cand_n, -1
+  %lt_max_chk = or i1 %hm_b, true
+  br i1 %no_c, label %chk_vs_cur, label %chk_vs_cand
+
+chk_vs_cur:
+  br i1 %hm_b, label %cmp_cur, label %take_cand
+
+cmp_cur:
+  %dc_0 = sub i32 %noh, %cur_o
+  %dc_1 = shl i32 %dc_0, %sh_amt
+  %dc   = ashr i32 %dc_1, %sh_amt
+  %lt_c = icmp slt i32 %dc, 0
+  br i1 %lt_c, label %take_cand, label %scan_skip
+
+chk_vs_cand:
+  %da_0 = sub i32 %noh, %cand_oh
+  %da_1 = shl i32 %da_0, %sh_amt
+  %da   = ashr i32 %da_1, %sh_amt
+  %lt_a = icmp slt i32 %da, 0
+  br i1 %lt_a, label %take_cand, label %scan_skip
+
+take_cand:
+  br label %scan_next
+
+scan_skip:
+  br label %scan_next
+
+scan_next:
+  %cand_n_nxt  = phi i32 [ %n, %take_cand ], [ %cand_n, %scan_skip ]
+  %cand_oh_nxt = phi i32 [ %noh, %take_cand ], [ %cand_oh, %scan_skip ]
+  %n_nxt       = add nuw nsw i32 %n, 1
+  br label %scan_loop
+
+scan_done:
+  %found = icmp sge i32 %cand_n, 0
+  br i1 %found, label %emit, label %none
+
+emit:
+  %c64 = zext i32 %cand_n to i64
+  %p_cy = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 7, i64 %c64
+  %p_cu = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 8, i64 %c64
+  %p_cv = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 9, i64 %c64
+  %cy = load ptr, ptr %p_cy, align 8
+  %cu = load ptr, ptr %p_cu, align 8
+  %cv = load ptr, ptr %p_cv, align 8
+  store ptr %cy, ptr %y_out_p, align 8
+  store ptr %cu, ptr %u_out_p, align 8
+  store ptr %cv, ptr %v_out_p, align 8
+  %p_sw = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 22
+  %p_sh = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 23
+  %sw_v = load i32, ptr %p_sw, align 4
+  %sh_v = load i32, ptr %p_sh, align 4
+  store i32 %sw_v, ptr %w_out, align 4
+  store i32 %sh_v, ptr %h_out, align 4
+  store i32 %cand_oh, ptr %p_lo, align 4
+  br label %clr_loop
+
+clr_loop:
+  %m     = phi i32 [ 0, %emit ], [ %m_nxt, %clr_next ]
+  %im_cl = phi i32 [ %im, %emit ], [ %im_cl_nxt, %clr_next ]
+  %cdone = icmp sge i32 %m, 8
+  br i1 %cdone, label %clr_done, label %clr_chk
+
+clr_chk:
+  %mbit = shl i32 1, %m
+  %m64  = zext i32 %m to i64
+  %p_mo = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 11, i64 %m64
+  %moh  = load i32, ptr %p_mo, align 4
+  %same = icmp eq i32 %moh, %cand_oh
+  %mnot = xor i32 %mbit, -1
+  %imc  = and i32 %im_cl, %mnot
+  %im_cl_nxt = select i1 %same, i32 %imc, i32 %im_cl
+  br label %clr_next
+
+clr_next:
+  %m_nxt = add nuw nsw i32 %m, 1
+  br label %clr_loop
+
+clr_done:
+  store i32 %im_cl, ptr %p_im, align 4
+  ret i32 0
+
+none:
+  %upd_lo = icmp ne i32 %has_max, 0
+  br i1 %upd_lo, label %set_lo, label %ret1
+set_lo:
+  store i32 %cur_o, ptr %p_lo, align 4
+  br label %ret1
+ret1:
+  ret i32 1
 }
 
 declare void @avm_v15_decode_partition(ptr, ptr, i32, i32, i32)

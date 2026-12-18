@@ -8495,6 +8495,311 @@ done:
   ret i32 %cnt_fin
 }
 
+; Normative AV2 extend_warpmv (dav2d/src/decode.c:351-404, 1302-1360)
+; Returns true if a valid matching neighbor was found and out_mat6 was populated.
+define internal i1 @avm_extend_warpmv(ptr %ictx, i32 %mi_row, i32 %mi_col,
+                                     i32 %bw_mi, i32 %bh_mi, i32 %bw_sh, i32 %bh_sh,
+                                     i32 %ref_frame, i32 %mv_r, i32 %mv_c,
+                                     ptr %out_mat6) {
+entry:
+  %p_mir = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 24
+  %p_mic = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 25
+  %mir = load i32, ptr %p_mir, align 4
+  %mic = load i32, ptr %p_mic, align 4
+  %p_sb = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 35, i64 9
+  %sbidx = load i32, ptr %p_sb, align 4
+  %sbsz = shl i32 16, %sbidx
+  %sbmsk = sub i32 %sbsz, 1
+  %r_mod = and i32 %mi_row, %sbmsk
+  %is_sbb = icmp eq i32 %r_mod, 0
+  %is_sbb_i = zext i1 %is_sbb to i32
+  %have_top = icmp sgt i32 %mi_row, 0
+  %have_left = icmp sgt i32 %mi_col, 0
+  %r_bot0 = add i32 %mi_row, %bh_mi
+  %r_bot = sub i32 %r_bot0, 1
+  %c_rgt = add i32 %mi_col, %bw_mi
+  %cm1 = sub i32 %mi_col, 1
+  %rm1 = sub i32 %mi_row, 1
+  %bml_ok0 = icmp sle i32 %r_bot0, %mir
+  %bml_ok = and i1 %have_left, %bml_ok0
+  br i1 %bml_ok, label %chk_bml, label %chk_rmt_pre
+
+chk_bml:
+  %p_bml = call ptr @avm_mi_ptr(ptr %ictx, i32 %r_bot, i32 %cm1)
+  %fl_bml = load i32, ptr %p_bml, align 4
+  %bi_bml = and i32 %fl_bml, 1
+  %br0_bml0 = lshr i32 %fl_bml, 2
+  %br0_bml = and i32 %br0_bml0, 7
+  %bm_bml0 = icmp ne i32 %bi_bml, 0
+  %bm_bml1 = icmp eq i32 %br0_bml, %ref_frame
+  %hit_bml = and i1 %bm_bml0, %bm_bml1
+  br i1 %hit_bml, label %got_bml, label %chk_rmt_pre
+got_bml:
+  %bml_yo = sub i32 %bh_mi, 1
+  br label %have_nb
+
+chk_rmt_pre:
+  %rmt_ok0 = icmp sle i32 %c_rgt, %mic
+  %rmt_ok = and i1 %have_top, %rmt_ok0
+  %c_and_sbb = and i32 %mi_col, %is_sbb_i
+  %rmt_x0 = sub i32 %bw_mi, %c_and_sbb
+  %rmt_x1 = add i32 1, %is_sbb_i
+  %rmt_xo = sub i32 %rmt_x0, %rmt_x1
+  %rmt_c = add i32 %mi_col, %rmt_xo
+  %rmt_c_ok = icmp sge i32 %rmt_c, 0
+  %rmt_go = and i1 %rmt_ok, %rmt_c_ok
+  br i1 %rmt_go, label %chk_rmt, label %chk_tml_pre
+
+chk_rmt:
+  %p_rmt = call ptr @avm_mi_ptr(ptr %ictx, i32 %rm1, i32 %rmt_c)
+  %fl_rmt = load i32, ptr %p_rmt, align 4
+  %bi_rmt = and i32 %fl_rmt, 1
+  %br0_rmt0 = lshr i32 %fl_rmt, 2
+  %br0_rmt = and i32 %br0_rmt0, 7
+  %bm_rmt0 = icmp ne i32 %bi_rmt, 0
+  %bm_rmt1 = icmp eq i32 %br0_rmt, %ref_frame
+  %hit_rmt = and i1 %bm_rmt0, %bm_rmt1
+  br i1 %hit_rmt, label %have_nb, label %chk_tml_pre
+
+chk_tml_pre:
+  br i1 %have_left, label %chk_tml, label %chk_lmt_pre
+chk_tml:
+  %p_tml = call ptr @avm_mi_ptr(ptr %ictx, i32 %mi_row, i32 %cm1)
+  %fl_tml = load i32, ptr %p_tml, align 4
+  %bi_tml = and i32 %fl_tml, 1
+  %br0_tml0 = lshr i32 %fl_tml, 2
+  %br0_tml = and i32 %br0_tml0, 7
+  %bm_tml0 = icmp ne i32 %bi_tml, 0
+  %bm_tml1 = icmp eq i32 %br0_tml, %ref_frame
+  %hit_tml = and i1 %bm_tml0, %bm_tml1
+  br i1 %hit_tml, label %have_nb, label %chk_lmt_pre
+
+chk_lmt_pre:
+  %lmt_xo = sub i32 0, %c_and_sbb
+  %lmt_c = add i32 %mi_col, %lmt_xo
+  %lmt_c_ok = icmp sge i32 %lmt_c, 0
+  %lmt_go = and i1 %have_top, %lmt_c_ok
+  br i1 %lmt_go, label %chk_lmt, label %ret_false
+chk_lmt:
+  %p_lmt = call ptr @avm_mi_ptr(ptr %ictx, i32 %rm1, i32 %lmt_c)
+  %fl_lmt = load i32, ptr %p_lmt, align 4
+  %bi_lmt = and i32 %fl_lmt, 1
+  %br0_lmt0 = lshr i32 %fl_lmt, 2
+  %br0_lmt = and i32 %br0_lmt0, 7
+  %bm_lmt0 = icmp ne i32 %bi_lmt, 0
+  %bm_lmt1 = icmp eq i32 %br0_lmt, %ref_frame
+  %hit_lmt = and i1 %bm_lmt0, %bm_lmt1
+  br i1 %hit_lmt, label %have_nb, label %ret_false
+
+ret_false:
+  ret i1 false
+
+have_nb:
+  %x_off = phi i32 [ -1, %got_bml ], [ %rmt_xo, %chk_rmt ], [ -1, %chk_tml ], [ %lmt_xo, %chk_lmt ]
+  %y_off = phi i32 [ %bml_yo, %got_bml ], [ -1, %chk_rmt ], [ 0, %chk_tml ], [ -1, %chk_lmt ]
+  %p_nb  = phi ptr [ %p_bml, %got_bml ], [ %p_rmt, %chk_rmt ], [ %p_tml, %chk_tml ], [ %p_lmt, %chk_lmt ]
+  %fl_nb = phi i32 [ %fl_bml, %got_bml ], [ %fl_rmt, %chk_rmt ], [ %fl_tml, %chk_tml ], [ %fl_lmt, %chk_lmt ]
+  %nr = add i32 %mi_row, %y_off
+  %nc = add i32 %mi_col, %x_off
+  %yo_eq_m1 = icmp eq i32 %y_off, -1
+  %use_ra = and i1 %is_sbb, %yo_eq_m1
+  br i1 %use_ra, label %ld_ra, label %ld_r
+ld_ra:
+  %nc_sh1 = ashr i32 %nc, 1
+  %nc_sh64 = zext i32 %nc_sh1 to i64
+  %p_wra = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 140, i64 %nc_sh64
+  %sl_ra = load i8, ptr %p_wra, align 1
+  br label %got_sl
+ld_r:
+  %nrm63 = and i32 %nr, 63
+  %ncm127 = and i32 %nc, 127
+  %nro = shl i32 %nrm63, 7
+  %ridx = add i32 %nro, %ncm127
+  %ridx64 = zext i32 %ridx to i64
+  %p_wr = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 139, i64 %ridx64
+  %sl_r = load i8, ptr %p_wr, align 1
+  br label %got_sl
+got_sl:
+  %sl8 = phi i8 [ %sl_ra, %ld_ra ], [ %sl_r, %ld_r ]
+  %slot = zext i8 %sl8 to i32
+  %has_sl = icmp ne i32 %slot, 0
+  br i1 %has_sl, label %src_warp, label %src_chk_gm
+
+src_warp:
+  %sm1 = sub i32 %slot, 1
+  %soff = mul i32 %sm1, 24
+  %soff64 = zext i32 %soff to i64
+  %p_wp = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 138, i64 %soff64
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %out_mat6, ptr align 4 %p_wp, i64 24, i1 false)
+  br label %do_ext
+
+src_chk_gm:
+  %nb_m2b0 = lshr i32 %fl_nb, 6
+  %nb_m2b = and i32 %nb_m2b0, 3
+  %nb_is_gm = icmp eq i32 %nb_m2b, 1
+  br i1 %nb_is_gm, label %src_gm, label %src_trans
+
+src_gm:
+  %gmo = mul i32 %ref_frame, 6
+  %gmo64 = zext i32 %gmo to i64
+  %p_gm = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 91, i64 %gmo64
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %out_mat6, ptr align 4 %p_gm, i64 24, i1 false)
+  br label %do_ext
+
+src_trans:
+  %p_nbw1 = getelementptr inbounds i32, ptr %p_nb, i64 1
+  %nbw1 = load i32, ptr %p_nbw1, align 4
+  %nb_mvr_s = shl i32 %nbw1, 16
+  %nb_mvr = ashr i32 %nb_mvr_s, 16
+  %nb_mvc = ashr i32 %nbw1, 16
+  %nm0 = shl i32 %nb_mvc, 13
+  %nm1 = shl i32 %nb_mvr, 13
+  %pm0 = getelementptr inbounds i32, ptr %out_mat6, i64 0
+  %pm1 = getelementptr inbounds i32, ptr %out_mat6, i64 1
+  %pm2 = getelementptr inbounds i32, ptr %out_mat6, i64 2
+  %pm3 = getelementptr inbounds i32, ptr %out_mat6, i64 3
+  %pm4 = getelementptr inbounds i32, ptr %out_mat6, i64 4
+  %pm5 = getelementptr inbounds i32, ptr %out_mat6, i64 5
+  store i32 %nm0, ptr %pm0, align 4
+  store i32 %nm1, ptr %pm1, align 4
+  store i32 65536, ptr %pm2, align 4
+  store i32 0, ptr %pm3, align 4
+  store i32 0, ptr %pm4, align 4
+  store i32 65536, ptr %pm5, align 4
+  br label %do_ext
+
+do_ext:
+  %em0 = load i32, ptr %out_mat6, align 4
+  %ep1 = getelementptr inbounds i32, ptr %out_mat6, i64 1
+  %ep2 = getelementptr inbounds i32, ptr %out_mat6, i64 2
+  %ep3 = getelementptr inbounds i32, ptr %out_mat6, i64 3
+  %ep4 = getelementptr inbounds i32, ptr %out_mat6, i64 4
+  %ep5 = getelementptr inbounds i32, ptr %out_mat6, i64 5
+  %em1 = load i32, ptr %ep1, align 4
+  %em2 = load i32, ptr %ep2, align 4
+  %em3 = load i32, ptr %ep3, align 4
+  %em4 = load i32, ptr %ep4, align 4
+  %em5 = load i32, ptr %ep5, align 4
+  %sx0 = shl i32 %mi_col, 2
+  %sx1 = shl i32 %bw_mi, 1
+  %sx2 = add i32 %sx0, %sx1
+  %sx = sub i32 %sx2, 1
+  %sy0 = shl i32 %mi_row, 2
+  %sy1 = shl i32 %bh_mi, 1
+  %sy2 = add i32 %sy0, %sy1
+  %sy = sub i32 %sy2, 1
+  %sx64 = sext i32 %sx to i64
+  %sy64 = sext i32 %sy to i64
+  %mvc64 = sext i32 %mv_c to i64
+  %mvr64 = sext i32 %mv_r to i64
+  %px0 = shl i64 %sx64, 16
+  %px1 = shl i64 %mvc64, 13
+  %px = add i64 %px0, %px1
+  %py0 = shl i64 %sy64, 16
+  %py1 = shl i64 %mvr64, 13
+  %py = add i64 %py0, %py1
+  %em0_64 = sext i32 %em0 to i64
+  %em1_64 = sext i32 %em1 to i64
+  %em2_64 = sext i32 %em2 to i64
+  %em3_64 = sext i32 %em3 to i64
+  %em4_64 = sext i32 %em4 to i64
+  %em5_64 = sext i32 %em5 to i64
+  %xo_ge0 = icmp sge i32 %x_off, 0
+  br i1 %xo_ge0, label %ext_top, label %ext_left
+
+ext_top:
+  %ay0 = sub i32 %sy0, 1
+  %ay64 = sext i32 %ay0 to i64
+  %sh_t = add i32 1, %bh_sh
+  %sh_t64 = zext i32 %sh_t to i64
+  %bh4_64 = sext i32 %bh_mi to i64
+  %apx_a = mul i64 %em2_64, %sx64
+  %apx_b = mul i64 %em3_64, %ay64
+  %apx_c = add i64 %apx_a, %apx_b
+  %apx = add i64 %apx_c, %em0_64
+  %apy_a = mul i64 %em4_64, %sx64
+  %apy_b = mul i64 %em5_64, %ay64
+  %apy_c = add i64 %apy_a, %apy_b
+  %apy = add i64 %apy_c, %em1_64
+  %dpx_t = sub i64 %px, %apx
+  %lt_px_t = icmp slt i64 %px, %apx
+  %sb_px_t = zext i1 %lt_px_t to i64
+  %n3_0 = add i64 %dpx_t, %bh4_64
+  %n3_1 = sub i64 %n3_0, %sb_px_t
+  %n3_2 = ashr i64 %n3_1, %sh_t64
+  %m3 = trunc i64 %n3_2 to i32
+  %dpy_t = sub i64 %py, %apy
+  %lt_py_t = icmp slt i64 %py, %apy
+  %sb_py_t = zext i1 %lt_py_t to i64
+  %n5_0 = add i64 %dpy_t, %bh4_64
+  %n5_1 = sub i64 %n5_0, %sb_py_t
+  %n5_2 = ashr i64 %n5_1, %sh_t64
+  %m5 = trunc i64 %n5_2 to i32
+  %m3_lt = icmp slt i32 %m3, 0
+  %m3_s = zext i1 %m3_lt to i32
+  %m3_r0 = add i32 %m3, 32
+  %m3_r1 = sub i32 %m3_r0, %m3_s
+  %m3_r2 = and i32 %m3_r1, -64
+  %m3_c0 = call i32 @llvm.smax.i32(i32 %m3_r2, i32 -32704)
+  %m3_f = call i32 @llvm.smin.i32(i32 %m3_c0, i32 32704)
+  %m5_lt = icmp slt i32 %m5, 65536
+  %m5_s = zext i1 %m5_lt to i32
+  %m5_r0 = add i32 %m5, 32
+  %m5_r1 = sub i32 %m5_r0, %m5_s
+  %m5_r2 = and i32 %m5_r1, -64
+  %m5_c0 = call i32 @llvm.smax.i32(i32 %m5_r2, i32 32832)
+  %m5_f = call i32 @llvm.smin.i32(i32 %m5_c0, i32 98240)
+  store i32 %m3_f, ptr %ep3, align 4
+  store i32 %m5_f, ptr %ep5, align 4
+  ret i1 true
+
+ext_left:
+  %ax0 = sub i32 %sx0, 1
+  %ax64 = sext i32 %ax0 to i64
+  %sh_l = add i32 1, %bw_sh
+  %sh_l64 = zext i32 %sh_l to i64
+  %bw4_64 = sext i32 %bw_mi to i64
+  %lpx_a = mul i64 %em2_64, %ax64
+  %lpx_b = mul i64 %em3_64, %sy64
+  %lpx_c = add i64 %lpx_a, %lpx_b
+  %lpx = add i64 %lpx_c, %em0_64
+  %lpy_a = mul i64 %em4_64, %ax64
+  %lpy_b = mul i64 %em5_64, %sy64
+  %lpy_c = add i64 %lpy_a, %lpy_b
+  %lpy = add i64 %lpy_c, %em1_64
+  %dpx_l = sub i64 %px, %lpx
+  %lt_px_l = icmp slt i64 %px, %lpx
+  %sb_px_l = zext i1 %lt_px_l to i64
+  %n2_0 = add i64 %dpx_l, %bw4_64
+  %n2_1 = sub i64 %n2_0, %sb_px_l
+  %n2_2 = ashr i64 %n2_1, %sh_l64
+  %m2 = trunc i64 %n2_2 to i32
+  %dpy_l = sub i64 %py, %lpy
+  %lt_py_l = icmp slt i64 %py, %lpy
+  %sb_py_l = zext i1 %lt_py_l to i64
+  %n4_0 = add i64 %dpy_l, %bw4_64
+  %n4_1 = sub i64 %n4_0, %sb_py_l
+  %n4_2 = ashr i64 %n4_1, %sh_l64
+  %m4 = trunc i64 %n4_2 to i32
+  %m2_lt = icmp slt i32 %m2, 65536
+  %m2_s = zext i1 %m2_lt to i32
+  %m2_r0 = add i32 %m2, 32
+  %m2_r1 = sub i32 %m2_r0, %m2_s
+  %m2_r2 = and i32 %m2_r1, -64
+  %m2_c0 = call i32 @llvm.smax.i32(i32 %m2_r2, i32 32832)
+  %m2_f = call i32 @llvm.smin.i32(i32 %m2_c0, i32 98240)
+  %m4_lt = icmp slt i32 %m4, 0
+  %m4_s = zext i1 %m4_lt to i32
+  %m4_r0 = add i32 %m4, 32
+  %m4_r1 = sub i32 %m4_r0, %m4_s
+  %m4_r2 = and i32 %m4_r1, -64
+  %m4_c0 = call i32 @llvm.smax.i32(i32 %m4_r2, i32 -32704)
+  %m4_f = call i32 @llvm.smin.i32(i32 %m4_c0, i32 32704)
+  store i32 %m2_f, ptr %ep2, align 4
+  store i32 %m4_f, ptr %ep4, align 4
+  ret i1 true
+}
+
 define internal void @avm_v15_sub8x8_mc_uv_8bit(
     ptr %ictx, ptr %su_dst, ptr %sv_dst, i32 %suv_str,
     i32 %uvs, i32 %uv_w, i32 %uv_h,
@@ -10295,13 +10600,21 @@ rd_txp_done:
   %min_s_mi  = call i32 @llvm.smin.i32(i32 %bw_mi, i32 %bh_mi)
   %min_gt1s  = icmp sgt i32 %min_s_mi, 1
   %is_mm_wd  = icmp eq i32 %mm_f, 3
+  %is_mm_wx  = icmp eq i32 %mm_f, 4
   %chk_wd0   = and i1 %is_mm_wd, %not_cp_wd
   %chk_wd    = and i1 %chk_wd0, %min_gt1s
+  %chk_wx0   = and i1 %is_mm_wx, %not_cp_wd
+  %chk_wx    = and i1 %chk_wx0, %min_gt1s
   %rf64_wd   = zext i32 %ref_f_fin to i64
   %p_wok_wd  = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 94, i64 %rf64_wd
   %wok_wd    = load i32, ptr %p_wok_wd, align 4
   %has_w_wd  = icmp ne i32 %wok_wd, 0
-  br i1 %chk_wd, label %build_wd_mat, label %mi_fill_chk
+  br i1 %chk_wd, label %build_wd_mat, label %chk_wx_br
+chk_wx_br:
+  br i1 %chk_wx, label %build_wx_mat, label %mi_fill_chk
+build_wx_mat:
+  %wx_ok = call i1 @avm_extend_warpmv(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi, i32 %bw_sh, i32 %bh_sh, i32 %ref_f_fin, i32 %mv_r, i32 %mv_c, ptr %wd_wmat)
+  br i1 %wx_ok, label %wd_chk_shear, label %mi_fill_chk
 
 build_wd_mat:
   %wd_wl_o  = mul i32 %wri_f, 6
@@ -10385,8 +10698,8 @@ wd_chk_shear:
   br label %mi_fill_chk
 
 mi_fill_chk:
-  %wd_valid = phi i1 [ false, %rd_txp_done ], [ %wd_sh_ok_r, %wd_chk_shear ]
-  %wd_sh_ok = phi i1 [ false, %rd_txp_done ], [ %wd_sh_ok_r, %wd_chk_shear ]
+  %wd_valid = phi i1 [ false, %chk_wx_br ], [ false, %build_wx_mat ], [ %wd_sh_ok_r, %wd_chk_shear ]
+  %wd_sh_ok = phi i1 [ false, %chk_wx_br ], [ false, %build_wx_mat ], [ %wd_sh_ok_r, %wd_chk_shear ]
   br i1 %wd_valid, label %mi_fill_warp, label %mi_fill_std
 
 mi_fill_warp:

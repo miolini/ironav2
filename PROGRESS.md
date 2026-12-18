@@ -3636,3 +3636,26 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (decode: 1329.0 fps 320p, 762.7 fps 640p, 143.3 fps 1080p).
   - `./scripts/verify_conformance.sh --external`: **`3/48 PASS`**, **0 crashes**.
 - **Next**: M284 — bisect the final `68`-pixel corner diff (`y=47..59, x=54..63`) in `opfl-refine0.obu F4` / `lcr1.obu F4` and `opfl0-refinemv0.obu F4` (`y=32..63`) to flip the `l5` vector cluster (`3/48 -> 8/48+`).
+
+
+### M284 — Normative `MM_WARP_EXTEND` (`@avm_extend_warpmv`) — **100.000% Bit-Exact Luma `F4(0, 7, 6)` on 5 `64x64 l5` Vectors!**
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, & `3/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** **`F4(0, 7, 6)`** — 100.000% bit-exact Luma `4096/4096` pixels on all 5 of `cross-frame-cdf-init0.obu`, `lcr1.obu`, `timing-info2.obu`, `opfl-refine0.obu`, and `tip-refinemv0.obu`, and `opfl0-refinemv0.obu` / `avm-v15.0.0-bus.64x64.l5.obu` `F4` dropped `(1773,153,129) -> (1102,71,65)`!)
+- **Files**: `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  1. **Root Cause**: On `opfl-refine0.obu F4` (`POC=4`, block `mr=12, mc=14, 8x8`), `dav2d` decoded `inter_mode = WARP_NEWMV (17)` with `motion_mode = MM_WARP_EXTEND (4)` and executed `warp_affine_8x8_c`, whereas IronAV2 only handled `mm_f == 3` (`MM_WARP_DELTA`) in `build_wd_mat` and silently fell back to translational `avm_v15_mc_8bit` for `MM_WARP_EXTEND (4)`.
+  2. **Implementation (`ir/avm_v15_core_inter.ll`)**: Added `@avm_extend_warpmv` matching `dav2d/src/decode.c:351-404, 1302-1360` bit-for-bit using existing `warp_r`/`warp_ra`/`warp_pool` (`ictx->138..140`), `GLOBALMV` matrices (`ictx->91`), and translational neighbor MVs (`bml`, `rmt`, `tml`, `lmt` priority order, exact Q16 extension math and Q6 rounding/clamping). Wired `mm_f == 4` into `build_wx_mat -> wd_chk_shear -> mi_fill_warp -> small_single_warp` (`@avm_v15_warp_affine_block`). Zero `%AvmInterCtx` size or DPB snapshot change.
+  3. **Impact**:
+     - `cross-frame-cdf-init0.obu F4`: `(68,14,9)` -> **`(0, 7, 6)`** (100% bit-exact Luma `4096/4096`!)
+     - `lcr1.obu F4`: `(68,14,9)` -> **`(0, 7, 6)`**
+     - `timing-info2.obu F4`: `(68,14,9)` -> **`(0, 7, 6)`**
+     - `opfl-refine0.obu F4`: `(68,14,9)` -> **`(0, 7, 6)`**
+     - `tip-refinemv0.obu F4`: `(68,14,9)` -> **`(0, 7, 6)`**
+     - `avm-v15.0.0-bus.64x64.l5.obu F4`: `(1773,153,129)` -> **`(1102, 71, 65)`**
+     - `avm-v15.0.0-bus.64x64.l5.opfl0-refinemv0.obu F4`: `(1773,153,129)` -> **`(1102, 71, 65)`**
+     - `kf-refresh-slot0.obu`: stays **`EXACT` `F0(0,0,0) F1(0,0,0) F2(0,0,0)`**.
+- **Verification**:
+  - `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 700 KB, `libgstironav2.dylib` 1.1 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (decode: 2239.3 fps 320p, 783.1 fps 640p, 123.1 fps 1080p).
+  - `./scripts/verify_conformance.sh --external`: **`3/48 PASS`**, **0 crashes**.
+- **Next**: M285 — fix the remaining 1-LSB chroma diff at `UV (y=7..9, x=19..23)` on those 5 `F4(0,7,6)` vectors, and implement `derive_warpmv` (`MM_WARP_CAUSAL == 2`) to unlock `opfl0-refinemv0.obu F4` and `avm-v15.0.0-bus.64x64.l5.obu F4`.

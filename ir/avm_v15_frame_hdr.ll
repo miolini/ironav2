@@ -1161,16 +1161,22 @@ r_fh_ids:
   br i1 %is_nred, label %r_fh_nred, label %r_sct_chk
 
 r_fh_nred:
-  br i1 %is_reg_obu, label %r_reg_ft, label %r_fh_tip_chk
+  %is_sw_obu0 = icmp eq i32 %obu_type, 10
+  br i1 %is_reg_obu, label %r_reg_ft, label %r_fh_sw_chk
 r_reg_ft:
   %reg_ft_b = call i32 @av2_br_read_bit(ptr %br)      ; 1=INTER_FRAME, 0=INTRA_ONLY_FRAME
+  br label %r_fh_imm
+r_fh_sw_chk:
+  br i1 %is_sw_obu0, label %r_sw_ft, label %r_fh_tip_chk
+r_sw_ft:
+  %_rps_sw = call i32 @av2_br_read_bit(ptr %br)      ; restricted_prediction_switch
   br label %r_fh_imm
 r_fh_tip_chk:
   %tip_ft_v = zext i1 %is_tip_obu to i32
   br label %r_fh_imm
 r_fh_imm:
-  %ft_inter_i = phi i32 [ %tip_ft_v, %r_fh_tip_chk ], [ %reg_ft_b, %r_reg_ft ]
-  %is_inter_fh = icmp ne i32 %ft_inter_i, 0
+  %ft_val_i = phi i32 [ %tip_ft_v, %r_fh_tip_chk ], [ %reg_ft_b, %r_reg_ft ], [ 3, %r_sw_ft ]
+  %is_inter_fh = icmp ne i32 %ft_val_i, 0
   %_imm = call i32 @av2_br_read_bit(ptr %br)          ; immediate_output_picture
   %need_shimp0 = icmp eq i32 %_imm, 0
   %need_shimp1 = icmp eq i32 %s_mono, 0
@@ -1181,7 +1187,12 @@ r_fh_shimp:
   br label %r_fh_fso
 r_fh_fso:
   %shimp_v = phi i32 [ 0, %r_fh_imm ], [ %_shimp, %r_fh_shimp ]
-  %_fso = call i32 @av2_br_read_bit(ptr %br)          ; frame_size_override_flag
+  br i1 %is_sw_obu0, label %r_fh_oh_chk, label %r_fh_fso_bit
+r_fh_fso_bit:
+  %_fso_rd = call i32 @av2_br_read_bit(ptr %br)       ; frame_size_override_flag
+  br label %r_fh_oh_chk
+r_fh_oh_chk:
+  %_fso = phi i32 [ 1, %r_fh_fso ], [ %_fso_rd, %r_fh_fso_bit ]
   %has_oh = icmp sgt i32 %ohnb, 0
   br i1 %has_oh, label %r_oh_bits, label %r_inter_hdr_chk
 r_oh_bits:
@@ -1190,28 +1201,32 @@ r_oh_bits:
   br label %r_inter_hdr_chk
 
 r_inter_hdr_chk:
-  %fh_oh = phi i32 [ 0, %r_fh_fso ], [ %_oh32, %r_oh_bits ]
+  %fh_oh = phi i32 [ 0, %r_fh_oh_chk ], [ %_oh32, %r_oh_bits ]
   br i1 %is_inter_fh, label %r_inter_hdr, label %r_sct_chk
 
 r_inter_hdr:
   ; OBU_REGULAR_FRAME (INTER_FRAME): signal_primary_ref_frame(1), cross_frame_context(1 if !TIP),
-  ; [primary_ref_frame(3)], refresh_frame_flags(ref_frames)
-  %sig_prf = call i32 @av2_br_read_bit(ptr %br)
+  ; [primary_ref_frame(3)], refresh_frame_flags(ref_frames). OBU_SWITCH skips pri_ref/cfc.
+  %is_sw_obu = icmp eq i32 %obu_type, 10
+  br i1 %is_sw_obu, label %r_rff, label %r_inter_prf
+r_inter_prf:
+  %sig_prf_rd = call i32 @av2_br_read_bit(ptr %br)
   br i1 %not_tip_obu, label %r_cfc_bit, label %r_prf_chk
 r_cfc_bit:
   %cfc_rd = call i32 @av2_br_read_bit(ptr %br)
   br label %r_prf_chk
 r_prf_chk:
-  %cfc_i = phi i32 [ %cfc_rd, %r_cfc_bit ], [ 0, %r_inter_hdr ]
-  %has_prf = icmp ne i32 %sig_prf, 0
+  %cfc_i = phi i32 [ %cfc_rd, %r_cfc_bit ], [ 0, %r_inter_prf ]
+  %has_prf = icmp ne i32 %sig_prf_rd, 0
   br i1 %has_prf, label %r_prf3, label %r_rff
 r_prf3:
   %prf64 = call i64 @av2_br_read_bits(ptr %br, i32 3)
   %prf32 = trunc i64 %prf64 to i32
   br label %r_rff
 r_rff:
-  %prf_v = phi i32 [ 7, %r_prf_chk ], [ %prf32, %r_prf3 ]
-  %is_sw_obu = icmp eq i32 %obu_type, 10
+  %sig_prf = phi i32 [ 0, %r_inter_hdr ], [ %sig_prf_rd, %r_prf_chk ], [ %sig_prf_rd, %r_prf3 ]
+  %cfc_fin_i = phi i32 [ 0, %r_inter_hdr ], [ %cfc_i, %r_prf_chk ], [ %cfc_i, %r_prf3 ]
+  %prf_v = phi i32 [ 7, %r_inter_hdr ], [ 7, %r_prf_chk ], [ %prf32, %r_prf3 ]
   %srff_on0  = icmp ne i32 %s_srff, 0
   %not_sw    = xor i1 %is_sw_obu, true
   %use_srff  = and i1 %srff_on0, %not_sw
@@ -1443,7 +1458,7 @@ r_sct_chk:
   %oh_fin  = phi i32 [ 0, %r_fh_ids ], [ %fh_oh, %r_inter_hdr_chk ], [ %fh_oh, %r_opfl_norm ], [ %fh_oh, %r_opfl_b0 ], [ %fh_oh, %r_opfl_b1 ]
   %sig_prf_fin = phi i32 [ 0, %r_fh_ids ], [ 0, %r_inter_hdr_chk ], [ %sig_prf, %r_opfl_norm ], [ %sig_prf, %r_opfl_b0 ], [ %sig_prf, %r_opfl_b1 ]
   %prf_fin = phi i32 [ 7, %r_fh_ids ], [ 7, %r_inter_hdr_chk ], [ %prf_v, %r_opfl_norm ], [ %prf_v, %r_opfl_b0 ], [ %prf_v, %r_opfl_b1 ]
-  %cfc_fin = phi i32 [ 0, %r_fh_ids ], [ 0, %r_inter_hdr_chk ], [ %cfc_i, %r_opfl_norm ], [ %cfc_i, %r_opfl_b0 ], [ %cfc_i, %r_opfl_b1 ]
+  %cfc_fin = phi i32 [ 0, %r_fh_ids ], [ 0, %r_inter_hdr_chk ], [ %cfc_fin_i, %r_opfl_norm ], [ %cfc_fin_i, %r_opfl_b0 ], [ %cfc_fin_i, %r_opfl_b1 ]
   %rff_fin = phi i32 [ 255, %r_fh_ids ], [ 255, %r_inter_hdr_chk ], [ %rff32, %r_opfl_norm ], [ %rff32, %r_opfl_b0 ], [ %rff32, %r_opfl_b1 ]
   %urfmv_fin = phi i32 [ 0, %r_fh_ids ], [ 0, %r_inter_hdr_chk ], [ %urfmv_i, %r_opfl_norm ], [ %urfmv_i, %r_opfl_b0 ], [ %urfmv_i, %r_opfl_b1 ]
   %opfl_fin = phi i32 [ 0, %r_fh_ids ], [ 0, %r_inter_hdr_chk ], [ %s_opfl, %r_opfl_norm ], [ 1, %r_opfl_b0 ], [ %op_v1, %r_opfl_b1 ]
@@ -2512,8 +2527,10 @@ post_th_pos:
   store i32 %first_tile, ptr %f0, align 4
   store i32 %mfh_id, ptr %f1, align 4
   store i32 %sh_id, ptr %f2, align 4
-  %ft_val = zext i1 %is_inter_fin to i32
-  store i32 %ft_val, ptr %f3, align 4 ; 0=KEY, 1=INTER
+  %is_sw_fin = icmp eq i32 %obu_type, 10
+  %ft_val0 = zext i1 %is_inter_fin to i32
+  %ft_val  = select i1 %is_sw_fin, i32 3, i32 %ft_val0
+  store i32 %ft_val, ptr %f3, align 4 ; 0=KEY, 1=INTER, 3=SWITCH
   ; Pack inter metadata into fh[11]: rff(0..7) | prf(8..10) | cfc(11) | mvp(12..14) | sig_prf(15) | ifilt(16..18) | show_imm(19) | oh(20..31)
   %f11 = getelementptr inbounds %AvmV15FrameHdrExact, ptr %fh, i32 0, i32 11
   %pk_prf = shl i32 %prf_fin, 8

@@ -11959,6 +11959,12 @@ dpb_next:
   br label %dpb_upd
 
 ret_ok:
+  %p_ft_r = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 16
+  %ft_r0  = load i32, ptr %p_ft_r, align 4
+  %ft_r1  = and i32 %ft_r0, 255
+  %si_sh  = shl i32 %show_imp, 8
+  %ft_r2  = or i32 %ft_r1, %si_sh
+  store i32 %ft_r2, ptr %p_ft_r, align 4
   %is_shown = icmp ne i32 %show_imm, 0
   %rc_ok = select i1 %is_shown, i32 0, i32 1
   ret i32 %rc_ok
@@ -11970,6 +11976,21 @@ err_unsup:
   ret i32 -2
 err_fh:
   ret i32 -3
+}
+
+define i32 @avm_v15_dec_get_oh(ptr %ictx, ptr %ohnb_out) {
+entry:
+  %p_co = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 110
+  %co   = load i32, ptr %p_co, align 4
+  %p_s32 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 35, i64 32
+  %ohnb0 = load i32, ptr %p_s32, align 4
+  %ohnb  = and i32 %ohnb0, 255
+  %p_ft  = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 16
+  %ft_v  = load i32, ptr %p_ft, align 4
+  %si_m  = and i32 %ft_v, 256
+  %pk    = or i32 %ohnb, %si_m
+  store i32 %pk, ptr %ohnb_out, align 4
+  ret i32 %co
 }
 
 ; Pop next buffered show_implicit DPB frame in POC order.

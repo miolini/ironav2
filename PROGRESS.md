@@ -3128,3 +3128,21 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**, `sz_i != sz_d` reduced from `16` to `6` (`seg1`, `resize-mode2`, `resize9`, `mfh-resize-kf`, `sframe`, `clk-kf70`).
 - **Next**: M254 — fix the remaining `sz_i != sz_d` clips (`seg1`, `sframe`, `resize*`, `clk-kf70`) and bisect `md5_mismatch` clips (`kf-refresh-slot0`, `cdef0`, `deblock-y-right`, `opfl`, etc.) toward `48/48`.
 
+
+### M254 — `OBU_SWITCH` (`ot=10`) Normative Header + 16-Slot `show_implicit` Display Queue & `CLOSED_LOOP_KF` Pre-Flush
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** `sz_i != sz_d` reduced from `6` to `3` resize-only clips — `seg1`, `sframe`, and `clk-kf70` now output all frames with exact byte counts)
+- **Files**: `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_core_inter.ll`, `ir/ironav2_dec_cli.ll`, `PROGRESS.md`
+- **Summary**:
+  - **`OBU_SWITCH` (`ot=10`) Normative Parsing (`ir/avm_v15_frame_hdr.ll`)**:
+    - Per `dav2d/src/obu.c:1182-1186`, `1219`, `1246`, read `restricted_prediction_switch(1)` on `OBU_SWITCH`, forced `frame_size_override = 1` (without reading a bit), skipped `signal_primary_ref_frame` / `no_cross_frame_context` / `primary_ref_frame`, and stored `frame_type = 3` (`SWITCH`).
+  - **16-Slot `show_implicit` Display Queue & `CLOSED_LOOP_KF` Pre-Flush (`ir/avm_v15_core_inter.ll`, `ir/ironav2_dec_cli.ll`)**:
+    - Added `@avm_v15_dec_get_oh` (returning `cur_oh`, `ohnb`, and `show_imp` packed without changing `@avm_v15_dec_frame`'s `0`/`1` ABI).
+    - Replaced DPB-slot-coupled implicit flushing in `ironav2_dec_cli.ll` with a dedicated 16-slot `%CliOutQ` (`@cli_q_push`, `@cli_q_flush`) so `rff=0` `show_implicit` frames (e.g. `seg1.obu` TIP frame) and frames whose DPB slots are overwritten before output are preserved in exact POC order, and added pre-flush on `ot == 4` (`CLOSED_LOOP_KF`) per `dav2d/src/obu.c:2732` (`clk-kf70.obu` `3041280 B == dav2d`).
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 574 KB, `libgstironav2.dylib` 1.0 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**, `sz_i != sz_d` reduced from `6` to `3` (`resize-mode2`, `resize9`, `mfh-resize-kf`).
+- **Next**: M255 — bisect low-hanging single-frame / small `md5_mismatch` clips (`tile-rows1`, `deblock-uv-bottom`, `cdef0` frame 0, `kf-refresh-slot0`) vs `dav2d --strict 1` and drive `--external` `PASS` upward toward `48/48`.
+

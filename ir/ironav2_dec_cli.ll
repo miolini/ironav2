@@ -20,6 +20,7 @@ declare i32 @atoi(ptr)
 declare ptr @malloc(i64)
 declare void @free(ptr)
 declare void @llvm.memset.p0.i64(ptr nocapture writeonly, i8, i64, i1 immarg)
+declare void @llvm.memcpy.p0.p0.i64(ptr nocapture writeonly, ptr nocapture readonly, i64, i1 immarg)
 
 declare void @av2_br_init(ptr, ptr, i64)
 declare i32 @av2_spec_read_obu_hdr(ptr, ptr, ptr, ptr)
@@ -31,6 +32,172 @@ declare ptr @avm_mt_pool_create(i32)
 declare void @avm_mt_pool_destroy(ptr)
 declare i32 @avm_v15_dec_frame(ptr, ptr, i64, ptr, ptr, ptr, i32, i32, ptr, ptr)
 declare i32 @avm_v15_dec_pop_implicit(ptr, i32, ptr, ptr, ptr, ptr, ptr)
+declare i32 @avm_v15_dec_get_oh(ptr, ptr)
+
+%CliOutQ = type { [16 x ptr], [16 x ptr], [16 x ptr], [16 x i32], [16 x i32], [16 x i32], [16 x i32] }
+
+define internal void @cli_q_push(ptr %oq, ptr %y, ptr %u, ptr %v, i32 %w, i32 %h, i32 %yst, i32 %uvst, i32 %oh) {
+entry:
+  br label %find_s
+find_s:
+  %i = phi i32 [ 0, %entry ], [ %in, %find_n ]
+  %dn = icmp sge i32 %i, 16
+  br i1 %dn, label %ret_p, label %chk_s
+chk_s:
+  %i64 = zext i32 %i to i64
+  %pu  = getelementptr inbounds %CliOutQ, ptr %oq, i32 0, i32 6, i64 %i64
+  %uv  = load i32, ptr %pu, align 4
+  %fr  = icmp eq i32 %uv, 0
+  br i1 %fr, label %alloc_s, label %find_n
+find_n:
+  %in = add i32 %i, 1
+  br label %find_s
+ret_p:
+  ret void
+
+alloc_s:
+  %cw0 = add i32 %w, 1
+  %cw  = ashr i32 %cw0, 1
+  %ch0 = add i32 %h, 1
+  %ch  = ashr i32 %ch0, 1
+  %w64 = zext i32 %w to i64
+  %h64 = zext i32 %h to i64
+  %cw64 = zext i32 %cw to i64
+  %ch64 = zext i32 %ch to i64
+  %ysz = mul i64 %w64, %h64
+  %uvsz = mul i64 %cw64, %ch64
+  %tot0 = add i64 %ysz, %uvsz
+  %tot  = add i64 %tot0, %uvsz
+  %mem  = call ptr @malloc(i64 %tot)
+  %mu   = getelementptr inbounds i8, ptr %mem, i64 %ysz
+  %mv   = getelementptr inbounds i8, ptr %mu, i64 %uvsz
+  %yst64 = sext i32 %yst to i64
+  %uvst64 = sext i32 %uvst to i64
+  br label %cy_lp
+cy_lp:
+  %ry = phi i32 [ 0, %alloc_s ], [ %ryn, %cy_bd ]
+  %cy_c = icmp slt i32 %ry, %h
+  br i1 %cy_c, label %cy_bd, label %cuv_lp
+cy_bd:
+  %ry64 = zext i32 %ry to i64
+  %sy_o = mul i64 %ry64, %yst64
+  %dy_o = mul i64 %ry64, %w64
+  %sy_p = getelementptr inbounds i8, ptr %y, i64 %sy_o
+  %dy_p = getelementptr inbounds i8, ptr %mem, i64 %dy_o
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %dy_p, ptr align 1 %sy_p, i64 %w64, i1 false)
+  %ryn = add i32 %ry, 1
+  br label %cy_lp
+cuv_lp:
+  %ruv = phi i32 [ 0, %cy_lp ], [ %ruvn, %cuv_bd ]
+  %cuv_c = icmp slt i32 %ruv, %ch
+  br i1 %cuv_c, label %cuv_bd, label %st_q
+cuv_bd:
+  %ruv64 = zext i32 %ruv to i64
+  %suv_o = mul i64 %ruv64, %uvst64
+  %duv_o = mul i64 %ruv64, %cw64
+  %su_p  = getelementptr inbounds i8, ptr %u, i64 %suv_o
+  %du_p  = getelementptr inbounds i8, ptr %mu, i64 %duv_o
+  %sv_p  = getelementptr inbounds i8, ptr %v, i64 %suv_o
+  %dv_p  = getelementptr inbounds i8, ptr %mv, i64 %duv_o
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %du_p, ptr align 1 %su_p, i64 %cw64, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %dv_p, ptr align 1 %sv_p, i64 %cw64, i1 false)
+  %ruvn = add i32 %ruv, 1
+  br label %cuv_lp
+st_q:
+  %py = getelementptr inbounds %CliOutQ, ptr %oq, i32 0, i32 0, i64 %i64
+  %puq = getelementptr inbounds %CliOutQ, ptr %oq, i32 0, i32 1, i64 %i64
+  %pvq = getelementptr inbounds %CliOutQ, ptr %oq, i32 0, i32 2, i64 %i64
+  %pw = getelementptr inbounds %CliOutQ, ptr %oq, i32 0, i32 3, i64 %i64
+  %ph = getelementptr inbounds %CliOutQ, ptr %oq, i32 0, i32 4, i64 %i64
+  %po = getelementptr inbounds %CliOutQ, ptr %oq, i32 0, i32 5, i64 %i64
+  store ptr %mem, ptr %py, align 8
+  store ptr %mu, ptr %puq, align 8
+  store ptr %mv, ptr %pvq, align 8
+  store i32 %w, ptr %pw, align 4
+  store i32 %h, ptr %ph, align 4
+  store i32 %oh, ptr %po, align 4
+  store i32 1, ptr %pu, align 4
+  ret void
+}
+
+define internal void @cli_q_flush(ptr %oq, ptr %fo, i32 %has_max, i32 %cur_oh, i32 %ohnb) {
+entry:
+  %oh_ok = icmp sgt i32 %ohnb, 0
+  %oh_cl = select i1 %oh_ok, i32 %ohnb, i32 8
+  %sh_amt = sub i32 32, %oh_cl
+  %hm_b  = icmp ne i32 %has_max, 0
+  br label %outer
+outer:
+  br label %scan_lp
+scan_lp:
+  %n = phi i32 [ 0, %outer ], [ %nn, %scan_nx ]
+  %cn = phi i32 [ -1, %outer ], [ %cnn, %scan_nx ]
+  %coh = phi i32 [ %cur_oh, %outer ], [ %cohn, %scan_nx ]
+  %sdn = icmp sge i32 %n, 16
+  br i1 %sdn, label %scan_end, label %scan_chk
+scan_chk:
+  %n64 = zext i32 %n to i64
+  %pu  = getelementptr inbounds %CliOutQ, ptr %oq, i32 0, i32 6, i64 %n64
+  %uv  = load i32, ptr %pu, align 4
+  %on  = icmp ne i32 %uv, 0
+  br i1 %on, label %scan_oh, label %scan_sk
+scan_oh:
+  %po  = getelementptr inbounds %CliOutQ, ptr %oq, i32 0, i32 5, i64 %n64
+  %noh = load i32, ptr %po, align 4
+  %noc = icmp eq i32 %cn, -1
+  br i1 %noc, label %chk_cur, label %chk_cnd
+chk_cur:
+  br i1 %hm_b, label %cmp_cur, label %take
+cmp_cur:
+  %dc0 = sub i32 %noh, %cur_oh
+  %dc1 = shl i32 %dc0, %sh_amt
+  %dc  = ashr i32 %dc1, %sh_amt
+  %ltc = icmp slt i32 %dc, 0
+  br i1 %ltc, label %take, label %scan_sk
+chk_cnd:
+  %da0 = sub i32 %noh, %coh
+  %da1 = shl i32 %da0, %sh_amt
+  %da  = ashr i32 %da1, %sh_amt
+  %lta = icmp slt i32 %da, 0
+  br i1 %lta, label %take, label %scan_sk
+take:
+  br label %scan_nx
+scan_sk:
+  br label %scan_nx
+scan_nx:
+  %cnn  = phi i32 [ %n, %take ], [ %cn, %scan_sk ]
+  %cohn = phi i32 [ %noh, %take ], [ %coh, %scan_sk ]
+  %nn   = add i32 %n, 1
+  br label %scan_lp
+scan_end:
+  %found = icmp sge i32 %cn, 0
+  br i1 %found, label %emit, label %done_fl
+emit:
+  %cn64 = zext i32 %cn to i64
+  %py_e  = getelementptr inbounds %CliOutQ, ptr %oq, i32 0, i32 0, i64 %cn64
+  %pu_e  = getelementptr inbounds %CliOutQ, ptr %oq, i32 0, i32 1, i64 %cn64
+  %pv_e  = getelementptr inbounds %CliOutQ, ptr %oq, i32 0, i32 2, i64 %cn64
+  %pw_e  = getelementptr inbounds %CliOutQ, ptr %oq, i32 0, i32 3, i64 %cn64
+  %ph_e  = getelementptr inbounds %CliOutQ, ptr %oq, i32 0, i32 4, i64 %cn64
+  %pus_e = getelementptr inbounds %CliOutQ, ptr %oq, i32 0, i32 6, i64 %cn64
+  %yp = load ptr, ptr %py_e, align 8
+  %up = load ptr, ptr %pu_e, align 8
+  %vp = load ptr, ptr %pv_e, align 8
+  %fw = load i32, ptr %pw_e, align 4
+  %fh = load i32, ptr %ph_e, align 4
+  %cw0 = add i32 %fw, 1
+  %cw  = ashr i32 %cw0, 1
+  %ch0 = add i32 %fh, 1
+  %ch  = ashr i32 %ch0, 1
+  call void @write_plane(ptr %fo, ptr %yp, i32 %fw, i32 %fh, i32 %fw)
+  call void @write_plane(ptr %fo, ptr %up, i32 %cw, i32 %ch, i32 %cw)
+  call void @write_plane(ptr %fo, ptr %vp, i32 %cw, i32 %ch, i32 %cw)
+  call void @free(ptr %yp)
+  store i32 0, ptr %pus_e, align 4
+  br label %outer
+done_fl:
+  ret void
+}
 
 define internal void @write_plane(ptr %fo, ptr %buf, i32 %w, i32 %h, i32 %stride) {
 entry:
@@ -150,6 +317,10 @@ th_join:
   %seq_tmp = alloca [64 x i32], align 4
   store i32 0, ptr %w_p, align 4
   store i32 0, ptr %h_p, align 4
+  %oq = alloca %CliOutQ, align 8
+  %ohnb_p = alloca i32, align 4
+  call void @llvm.memset.p0.i64(ptr align 8 %oq, i8 0, i64 640, i1 false)
+  store i32 8, ptr %ohnb_p, align 4
   br label %obu_loop
 
 obu_loop:
@@ -233,6 +404,13 @@ chk_frm:
   br i1 %is_frm, label %on_frm, label %on_other
 
 on_frm:
+  %is_clkf = icmp eq i32 %ot, 4
+  br i1 %is_clkf, label %flush_clkf, label %dec_frm_go
+flush_clkf:
+  %ohnb_ck = load i32, ptr %ohnb_p, align 4
+  call void @cli_q_flush(ptr %oq, ptr %fo, i32 0, i32 0, i32 %ohnb_ck)
+  br label %dec_frm_go
+dec_frm_go:
   %no_p_f = icmp slt i64 %tu_start, 0
   %start_f = select i1 %no_p_f, i64 %pos, i64 %tu_start
   %tu_ptr = getelementptr inbounds i8, ptr %buf, i64 %start_f
@@ -246,27 +424,33 @@ on_frm:
 
 chk_show:
   %shown = icmp eq i32 %drc, 0
-  br i1 %shown, label %pop_imp_pre, label %obu_next_reset
+  br i1 %shown, label %pop_imp_pre, label %chk_imp_q
+
+chk_imp_q:
+  %is_imp_q = icmp eq i32 %drc, 1
+  br i1 %is_imp_q, label %push_imp_q, label %obu_next_reset
+
+push_imp_q:
+  %fw_q = load i32, ptr %w_p, align 4
+  %fh_q = load i32, ptr %h_p, align 4
+  %oh_q = call i32 @avm_v15_dec_get_oh(ptr %ictx, ptr %ohnb_p)
+  %ohpk_q = load i32, ptr %ohnb_p, align 4
+  %ohnb_q = and i32 %ohpk_q, 255
+  store i32 %ohnb_q, ptr %ohnb_p, align 4
+  %shimp_q = and i32 %ohpk_q, 256
+  %do_qp   = icmp ne i32 %shimp_q, 0
+  br i1 %do_qp, label %do_q_push, label %obu_next_reset
+do_q_push:
+  call void @cli_q_push(ptr %oq, ptr %dy, ptr %du, ptr %dv, i32 %fw_q, i32 %fh_q, i32 %yst_u, i32 %uvst_u, i32 %oh_q)
+  br label %obu_next_reset
 
 pop_imp_pre:
-  %prc_pre = call i32 @avm_v15_dec_pop_implicit(ptr %ictx, i32 1, ptr %py_pop, ptr %pu_pop, ptr %pv_pop, ptr %pw_pop, ptr %ph_pop)
-  %pok_pre = icmp eq i32 %prc_pre, 0
-  br i1 %pok_pre, label %emit_pop_pre, label %write_frm
-
-emit_pop_pre:
-  %yp_pre = load ptr, ptr %py_pop, align 8
-  %up_pre = load ptr, ptr %pu_pop, align 8
-  %vp_pre = load ptr, ptr %pv_pop, align 8
-  %fw_pre = load i32, ptr %pw_pop, align 4
-  %fh_pre = load i32, ptr %ph_pop, align 4
-  %cw_pre0 = add i32 %fw_pre, 1
-  %cw_pre  = ashr i32 %cw_pre0, 1
-  %ch_pre0 = add i32 %fh_pre, 1
-  %ch_pre  = ashr i32 %ch_pre0, 1
-  call void @write_plane(ptr %fo, ptr %yp_pre, i32 %fw_pre, i32 %fh_pre, i32 %yst_u)
-  call void @write_plane(ptr %fo, ptr %up_pre, i32 %cw_pre, i32 %ch_pre, i32 %uvst_u)
-  call void @write_plane(ptr %fo, ptr %vp_pre, i32 %cw_pre, i32 %ch_pre, i32 %uvst_u)
-  br label %pop_imp_pre
+  %oh_pre = call i32 @avm_v15_dec_get_oh(ptr %ictx, ptr %ohnb_p)
+  %ohpk_pr = load i32, ptr %ohnb_p, align 4
+  %ohnb_pr = and i32 %ohpk_pr, 255
+  store i32 %ohnb_pr, ptr %ohnb_p, align 4
+  call void @cli_q_flush(ptr %oq, ptr %fo, i32 1, i32 %oh_pre, i32 %ohnb_pr)
+  br label %write_frm
 
 write_frm:
   %fw = load i32, ptr %w_p, align 4
@@ -297,30 +481,9 @@ dec_fail:
   br label %cleanup_err
 
 finish_ok:
-  %has_cw_e = icmp sgt i32 %cur_w, 0
-  %yst_e    = select i1 %has_cw_e, i32 %cur_w, i32 4096
-  %uvst_e   = lshr i32 %yst_e, 1
-  br label %pop_imp_eof
-
-pop_imp_eof:
-  %prc_eof = call i32 @avm_v15_dec_pop_implicit(ptr %ictx, i32 0, ptr %py_pop, ptr %pu_pop, ptr %pv_pop, ptr %pw_pop, ptr %ph_pop)
-  %pok_eof = icmp eq i32 %prc_eof, 0
-  br i1 %pok_eof, label %emit_pop_eof, label %cleanup_ok
-
-emit_pop_eof:
-  %yp_eof = load ptr, ptr %py_pop, align 8
-  %up_eof = load ptr, ptr %pu_pop, align 8
-  %vp_eof = load ptr, ptr %pv_pop, align 8
-  %fw_eof = load i32, ptr %pw_pop, align 4
-  %fh_eof = load i32, ptr %ph_pop, align 4
-  %cw_eof0 = add i32 %fw_eof, 1
-  %cw_eof  = ashr i32 %cw_eof0, 1
-  %ch_eof0 = add i32 %fh_eof, 1
-  %ch_eof  = ashr i32 %ch_eof0, 1
-  call void @write_plane(ptr %fo, ptr %yp_eof, i32 %fw_eof, i32 %fh_eof, i32 %yst_e)
-  call void @write_plane(ptr %fo, ptr %up_eof, i32 %cw_eof, i32 %ch_eof, i32 %uvst_e)
-  call void @write_plane(ptr %fo, ptr %vp_eof, i32 %cw_eof, i32 %ch_eof, i32 %uvst_e)
-  br label %pop_imp_eof
+  %ohnb_eof = load i32, ptr %ohnb_p, align 4
+  call void @cli_q_flush(ptr %oq, ptr %fo, i32 0, i32 0, i32 %ohnb_eof)
+  br label %cleanup_ok
 
 cleanup_ok:
   %_co = call i32 @fclose(ptr %fo)

@@ -3463,3 +3463,18 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
   - `avm.bus.64x64.l3.kf-refresh-slot0.obu`: F0 `0/4096 0/1024 0/1024`, F1 **`Y=0/4096`** `U=32/1024 V=48/1024`, F2 `Y=3606/4096 U=659/1024 V=755/1024`.
 - **Next**: M273 — close remaining F1 chroma diffs (`U=32, V=48`) and bisect F2 of `kf-refresh-slot0.obu` (which also enables `gdf[1]`).
+
+
+### M273 — Normative CfL Downsampling Filter Types (`UNIFORM`, `VSTRIP`, `GAUSS`)
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** `kf-refresh-slot0.obu` F1 final **`Y=0/4096`**, **`U=10/1024`** (down from `32/1024`), **`V=8/1024`** (down from `48/1024`) — both `CFL_IMPLICIT` blocks `(6,14)` and `(8,0)` are now 100% bit-exact vs `dav2d --strict 1`!)
+- **Files**: `ir/avm_v15_core_inter.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_recon_txfm.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Sequence Header Threading (`ir/avm_v15_core_inter.ll`, `ir/avm_v15_core_intra.ll`)**: Extracted `cfl_ds_filter_index` from `seq[16]` bits `19..18` (already parsed in `ir/avm_v15_frame_hdr.ll:485`, clamping `3 -> 0` per `dav2d/src/obu.c:413`), packed into `%AvmCoreCtx` field `75` (`intra_tools_ext`) bits `12..13` at both frame init and `seq_t_rst:`, and packed into `@avm_v15_cfl_pred_8bit`'s `%implicit` parameter (`bit 0 = implicit`, `bits 1..2 = flt_type`).
+  - **`VSTRIP` & `GAUSS` CfL Filters (`ir/avm_v15_recon_txfm.ll`)**: Implemented exact `CFL_FLT_TYPE_VSTRIP` (`1`) and `CFL_FLT_TYPE_GAUSS` (`2`) 4:2:0 luma downsampling across `left_rd:`, `top_rd:`, and `rx_b:` in `@avm_v15_cfl_pred_8bit`, matching `dav2d/src/ipred_tmpl.c:892-901, 951-961, 1052-1061` bit-for-bit.
+- **Verification**:
+  - `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 694 KB, `libgstironav2.dylib` 1.1 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
+  - `avm.bus.64x64.l3.kf-refresh-slot0.obu`: F0 `0/4096 0/1024 0/1024`, F1 `Y=0/4096 U=10/1024 V=8/1024` (only chroma deblock edge pairs remain at `U(r=19|20, c=0..2)`, `U/V(c=19|20)`, `V(c=15|16)`).
+- **Next**: M274 — fix remaining `U=10, V=8` chroma deblock edge diffs on F1 (turning F1 **100% bit-exact `0/4096 0/1024 0/1024`**) and bisect F2.

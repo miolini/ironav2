@@ -6723,7 +6723,13 @@ do_cfl_mh:
   br label %dec_txb_u
 
 do_cfl_std:
-  call void @avm_v15_cfl_pred_8bit(ptr %cfl_yb, i32 %ys_f, ptr %udst0, ptr %vdst0, i32 %uvs_f, ptr %udst, ptr %vdst, i32 %ustr, i32 %ubw_px, i32 %ubh_px, i32 %ucw, i32 %uch, i32 %uhti, i32 %uhli, i32 %cfl_tsi, i32 %cfl_tp_d, i32 %cfl_au, i32 %cfl_av)
+  %p_f75_cf = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 75
+  %f75_cf   = load i32, ptr %p_f75_cf, align 4
+  %cflds_0  = lshr i32 %f75_cf, 12
+  %cflds_1  = and i32 %cflds_0, 3
+  %cflds_sh = shl i32 %cflds_1, 1
+  %cfl_pk_d = or i32 %cfl_tp_d, %cflds_sh
+  call void @avm_v15_cfl_pred_8bit(ptr %cfl_yb, i32 %ys_f, ptr %udst0, ptr %vdst0, i32 %uvs_f, ptr %udst, ptr %vdst, i32 %ustr, i32 %ubw_px, i32 %ubh_px, i32 %ucw, i32 %uch, i32 %uhti, i32 %uhli, i32 %cfl_tsi, i32 %cfl_pk_d, i32 %cfl_au, i32 %cfl_av)
   br label %dec_txb_u
 
 do_std_u:

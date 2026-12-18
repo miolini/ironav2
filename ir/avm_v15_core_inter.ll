@@ -156,8 +156,8 @@
 @avm_inter_bt_split_grp = private constant [49 x i8] [
   i8 0,  i8 0,  i8 10, i8 0,  i8 0,  i8 0,  i8 0,
   i8 0,  i8 0,  i8 1,  i8 12, i8 0,  i8 0,  i8 0,
-  i8 11, i8 1,  i8 1,  i8 2,  i8 0,  i8 0,  i8 0,
-  i8 0,  i8 14, i8 2,  i8 2,  i8 3,  i8 0,  i8 0,
+  i8 11, i8 1,  i8 1,  i8 2,  i8 14, i8 0,  i8 0,
+  i8 0,  i8 13, i8 2,  i8 2,  i8 3,  i8 0,  i8 0,
   i8 0,  i8 0,  i8 15, i8 3,  i8 3,  i8 4,  i8 0,
   i8 0,  i8 0,  i8 0,  i8 0,  i8 5,  i8 6,  i8 7,
   i8 0,  i8 0,  i8 0,  i8 0,  i8 0,  i8 8,  i8 9
@@ -166,8 +166,8 @@
 @avm_inter_bt_dir_grp = private constant [49 x i8] [
   i8 0, i8 0, i8 0,  i8 0, i8 0, i8 0, i8 0,
   i8 0, i8 0, i8 1,  i8 9, i8 0, i8 0, i8 0,
-  i8 0, i8 2, i8 0,  i8 1, i8 0, i8 0, i8 0,
-  i8 0, i8 9, i8 2,  i8 3, i8 4, i8 0, i8 0,
+  i8 0, i8 2, i8 0,  i8 1, i8 9, i8 0, i8 0,
+  i8 0, i8 10, i8 2,  i8 3, i8 4, i8 0, i8 0,
   i8 0, i8 0, i8 10, i8 5, i8 6, i8 0, i8 0,
   i8 0, i8 0, i8 0,  i8 0, i8 0, i8 7, i8 0,
   i8 0, i8 0, i8 0,  i8 0, i8 0, i8 0, i8 8
@@ -6887,7 +6887,12 @@ in_b:
   %is_w0 = icmp eq i32 %bw_l, 0
   %is_h0 = icmp eq i32 %bh_l, 0
   %is_4x4 = and i1 %is_w0, %is_h0
-  br i1 %is_4x4, label %do_leaf, label %rd_split
+  %ab_mx = call i32 @llvm.smax.i32(i32 %bw_l, i32 %bh_l)
+  %ab_mn = call i32 @llvm.smin.i32(i32 %bw_l, i32 %bh_l)
+  %ab_df = sub i32 %ab_mx, %ab_mn
+  %is_18 = icmp sge i32 %ab_df, 3
+  %no_sp = or i1 %is_4x4, %is_18
+  br i1 %no_sp, label %do_leaf, label %rd_split
 
 rd_split:
   %bw_mi = shl i32 1, %bw_l

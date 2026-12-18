@@ -2557,3 +2557,18 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
   - `lldb --batch` trace on `avm-v15.0.0-bus.64x64.l1.sdp0.obu`: **17 consecutive blocks (0..16)** match `dav2d --strict 1` bit-for-bit; next divergence at Blk 17 `(4,0,8x8)` (`46744` vs `dav2d 38040`).
 - **Next**: M223 — bisect Blk 16 `(0,12,16x16)` (`cctx` / `16x16` TXB / `64x16` partition) -> Blk 17 `(4,0,8x8)` (`46744` vs `dav2d 38040`) on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` toward `1/48` PASS.
+
+
+### M223 — Fix `BS_32x8` / `BS_16x64` Partition Context Groups & 1:8 Leaf Gating
+- **Date**: 2026-12-17
+- **Status**: Complete (**Decoder-Only Verified** on `sdp0.obu` blocks 0–20 MSAC sync; **Live Verified** on `6/6` internal clips & `0`-crash external gate)
+- **Files**: `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Normative `BS_32x8` / `BS_16x64` Partition Context Groups (`ir/avm_v15_core_inter.ll`)**: Fixed `@avm_inter_bt_split_grp` (`BS_32x8` `14->13`, `BS_16x64` `0->14`) and `@avm_inter_bt_dir_grp` (`BS_32x8` `9->10`, `BS_16x64` `0->9`) to match `dav2d/src/decode.c:3950-4068`, and bypassed `is_split` for 1:8 blocks (`|bw_l - bh_l| >= 3`, matching `dav2d/src/decode.c:4092`) in `@avm_v15_decode_bt_partition_inter` (zero-libc WASM-safe).
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 440 KB, `libgstironav2.dylib` 905 KB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
+  - `lldb --batch` trace on `avm-v15.0.0-bus.64x64.l1.sdp0.obu`: **21 consecutive blocks (0..20)** match `dav2d --strict 1` bit-for-bit; next divergence at Blk 21 `(4,4,4x4)` (`32848` vs `dav2d 61856`) right after Blk 20 `(5,3,4x4)` triggers `fsc=1` (`BOB` / `IDTX` token decode).
+- **Next**: M224 — implement normative `fsc=1` (`BOB` / `IDTX`) token decoding in `@avm_v15_decode_txb_ex` to clear Blk 20 `(5,3,4x4)` -> Blk 21 `(4,4,4x4)` on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` toward `1/48` PASS.

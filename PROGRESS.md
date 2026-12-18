@@ -2780,3 +2780,23 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
   - `./scripts/verify_conformance.sh --external`: **`1/48 PASS`** (`avm-v15.0.0-bus.64x64.l1.sdp0.obu` **100% bit-exact MD5 `15c9e34e1df4`**, 6144 bytes, 0 crashes).
 - **Next**: M237 — expand `--external` (`2/48` -> `48/48`) by bisecting the closest remaining `md5_mismatch` vectors (`sdp1`, `tile-rows1`, `deblock-uv-bottom`, `edge-split`, `cdef-on-skip-txfm0`, `ref-frame-mvs0`, `kf-refresh-slot0`).
+
+
+### M237 — Normative Semi-Decoupled Partitioning `SDP=1` (`avm-v15.0.0-bus.64x64.l1.sdp1.obu` **100% BIT-EXACT PASS**)
+- **Date**: 2026-12-18
+- **Status**: Complete (**Decoder-Only Verified** on `avm-v15.0.0-bus.64x64.l1.sdp1.obu` **100% bit-exact MD5 `a5fc9864ff71` (`2/48 PASS`)** vs `dav2d --strict 1`; **Live Verified** on `6/6` internal clips & `0`-crash external gate)
+- **Files**: `ir/avm_v15_cdf_core.ll`, `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`, `ir/avm_v15_recon_txfm.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Chroma Partition CDFs (`ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_inter.ll`)**: Embedded exact `dav2d` `part_dir[1]` (`@avm_cdf_part_dir_uv`, `[264 x i16]`), `part_ext[1]` (`@avm_cdf_part_ext_uv`, `[168 x i16]`), and `part_4way[1]` (`@avm_cdf_part_4way_uv`, `[168 x i16]`) using exact `PARA(a,b,c)` encoding; added `%AvmInterCtx` fields `103..107` and wired init, reset, DPB save/restore/blend, and UV-pass selection.
+  - **Sequence Header `ext_sdp` Gating (`ir/avm_v15_frame_hdr.ll`)**: Gated `sdp` on `layout != I400` and `ext_sdp` on `sdp != 0 && reduced_still_picture_header == 0` matching `dav2d/src/obu.c`.
+  - **SDP 64x64 Dual-Tree Traversal & Intra Context (`ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`)**:
+    - Added `%AvmCoreCtx` fields `96..102` (`above_part_uv`, `left_part_uv`, `luma_dir_map`, `luma_fsc_map`, `sdp_cfl_disallowed`, `sdp_plane_mode`, `sdp_dir_ptr`) with full reset/init.
+    - Implemented `run_sdp_64` in `@avm_v15_decode_bt_partition_inter` (luma-only pass with `cur_cbs=-1`, followed by `@avm_v15_clear_coded_rect` for the `16x16` MI quadrant, then UV-only pass with `cur_cbs=0` and UV partition CDFs).
+    - Populated `luma_dir_map`/`luma_fsc_map` during `y_only`, marked sub-TXs inside `8x8` coded in `y_sc_next`, marked UV leaf blocks coded in `leaf_uv_sdp`, and wired `sdp_uv_modes`/`sdp_uv_prep` (`sdp_plane_mode == 2`).
+  - **SDP Chroma Deblocking Grid (`ir/avm_v15_core_inter.ll`, `ir/avm_v15_recon_txfm.ll`)**: Added `@avm_mi_fill_uv_rect` (writing `u16 (bw_mi | (bh_mi << 8))` at `mi_grid + 14*mir*mic`) and updated `avm_v15_deblock_vert_band`/`avm_v15_deblock_horz_band` to read chroma's partition grid when `plane | 16` is passed for `sdp=1` intra frames (zero-libc WASM-safe).
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 538 KB, `libgstironav2.dylib` 1.0 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`** (`sdp0.obu` `15c9e34e1df4` + `sdp1.obu` `a5fc9864ff71` **100% bit-exact**, 0 diffs across Y/U/V, 6144 bytes, 0 crashes).
+- **Next**: M238 — expand `--external` (`3/48` -> `48/48`) starting with `avm.bus.64x72.l2.deblock-uv-bottom.obu`, `avm.testsrc.176x144.l1.tile-rows1.obu`, `avm.bus.64x64.l3.kf-refresh-slot0.obu`, `avm.bus.72x200.l3.edge-split.obu`, `avm.testsrc.176x144.l3.cdef-on-skip-txfm0.obu`, and `avm.testsrc.176x144.l3.ref-frame-mvs0.obu`.

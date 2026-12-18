@@ -424,16 +424,26 @@ sb_done:
   %sbsz = shl i32 64, %sbsz_idx
 
   ; partition flags (off 39..43 for sdp=0):
-  ; sdp(1), if sdp { extsdp(1) }, extpart(1), if extpart { uneven4way(1) }, max_pb_aspect(1)
-  %sdp = call i32 @av2_br_read_bit(ptr %br)
-  %has_sdp = icmp ne i32 %sdp, 0
-  br i1 %has_sdp, label %r_extsdp, label %r_extp
+  ; if lay!=1 (not I400): sdp(1), if sdp && !red { extsdp(1) }
+  ; extpart(1), if extpart { uneven4way(1) }, max_pb_aspect(1)
+  %not_mono_s = icmp ne i32 %lay, 1
+  br i1 %not_mono_s, label %r_sdp, label %r_extp_0
+
+r_sdp:
+  %sdp_b = call i32 @av2_br_read_bit(ptr %br)
+  %has_sdp = icmp ne i32 %sdp_b, 0
+  %read_esdp = and i1 %has_sdp, %nred
+  br i1 %read_esdp, label %r_extsdp, label %r_extp
 
 r_extsdp:
   %_esdp = call i32 @av2_br_read_bit(ptr %br)
   br label %r_extp
 
+r_extp_0:
+  br label %r_extp
+
 r_extp:
+  %sdp = phi i32 [ 0, %r_extp_0 ], [ %sdp_b, %r_sdp ], [ %sdp_b, %r_extsdp ]
   %extp = call i32 @av2_br_read_bit(ptr %br)
   %has_extp = icmp ne i32 %extp, 0
   br i1 %has_extp, label %r_u4, label %r_asp

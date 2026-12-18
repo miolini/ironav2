@@ -10,6 +10,7 @@
 [![Zero High-Level Code](https://img.shields.io/badge/C%2FC%2B%2B%2FRust%2FPython-0%25-brightgreen.svg)](#strict-pure-ir-architecture)
 [![dav2d Verified](https://img.shields.io/badge/dav2d%20--strict%201-Bit--Exact-success.svg)](#dav2d---strict-1-verification)
 [![Hardware Targets](https://img.shields.io/badge/Targets-7%2F7%20Verified-orange.svg)](#7-target-hardware-matrix)
+[![Sponsor](https://img.shields.io/badge/Sponsor-miolini-EA4AAA?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/miolini)
 
 *Zero C, C++, Rust, Go, Python, or hand-written Assembly in the codec or test suite. Compiles from one IR codebase to CPUs, GPUs, and tile accelerators.*
 

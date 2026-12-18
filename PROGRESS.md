@@ -2588,3 +2588,18 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
   - `lldb --batch` trace on `avm-v15.0.0-bus.64x64.l1.sdp0.obu`: **30 consecutive blocks (0..29)** match `dav2d --strict 1` bit-for-bit (including `fsc=1` Blk 20 `(5,3,4x4)`); next divergence at Blk 30 `(7,2,4x4)` (`45568` vs `dav2d 60480`).
 - **Next**: M225 — bisect Blk 29 `(6,2,8x4)` -> Blk 30 `(7,2,4x4)` (`45568` vs `dav2d 60480`) on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` toward `1/48` PASS.
+
+
+### M225 — Normative `boff[0..1]` Bottom-Left / Top-Right Spatial Neighbors & 99/99 MSAC Sync on `sdp0.obu`
+- **Date**: 2026-12-17
+- **Status**: Complete (**Decoder-Only Verified**: **99/99 blocks** MSAC sync on `sdp0.obu` vs `dav2d --strict 1`; **Live Verified** on `6/6` internal clips & `0`-crash external gate)
+- **Files**: `ir/avm_v15_core_intra.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Normative `boff[0..1]` Spatial Neighbor Selection (`ir/avm_v15_core_intra.ll`)**: Replaced top-left `above_fm`/`left_fm` context lookups in `avm_v15_read_intra_modes` with `dav2d/src/decode.c:1881-1907` `boff[0..1]` priority selection (bottom-left `by4 + bh4 - 1`, top-right `bx4 + bw4 - 1` respecting SB top boundary `!!(mi_row & sb_mask)`, then top-left left/above fallbacks) for `fsc`, `mrl_index`, `multi_mrl`, and `dip` (zero-libc WASM-safe).
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 447 KB, `libgstironav2.dylib` 905 KB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
+  - `lldb --batch` 99-block scan on `avm-v15.0.0-bus.64x64.l1.sdp0.obu`: **ALL 99/99 blocks** match `dav2d --strict 1` MSAC ranges bit-for-bit!
+- **Next**: M226 — compare reconstructed YUV pixels on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` vs `dav2d --strict 1` and implement remaining intra pixel reconstruction paths (`mrl`, `edge_filter`, `fsc` IDTX, `dip`, `stx`/`ist`, `cctx`, `mhccp`, rect `itx2d`) toward `1/48` PASS.

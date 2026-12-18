@@ -2140,6 +2140,71 @@ upd_ym_l:
   br i1 %udl, label %read_fsc_mrl, label %upd_ym_l
 
 read_fsc_mrl:
+  %f49_nb   = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 49
+  %sb_m_nb  = load i32, ptr %f49_nb, align 4
+  %f37_nb   = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 37
+  %mir_nb   = load i32, ptr %f37_nb, align 4
+  %nb_sbt0  = and i32 %mi_row, %sb_m_nb
+  %nb_sbt1  = icmp ne i32 %nb_sbt0, 0
+  %nb_top   = and i1 %has_a0, %nb_sbt1
+  %nb_rend  = add i32 %mi_row, %bh_mi
+  %nb_cend  = add i32 %mi_col, %bw_mi
+  %nb_bh_eq = icmp sle i32 %nb_rend, %mir_nb
+  %nb_bw_eq = icmp sle i32 %nb_cend, %mic_m
+  %nb_blr0  = add i32 %mi_row, %bh_mi
+  %nb_blr1  = sub i32 %nb_blr0, 1
+  %nb_blr   = and i32 %nb_blr1, 63
+  %nb_blr64 = zext i32 %nb_blr to i64
+  %nb_p_bl  = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 80, i64 %nb_blr64
+  %nb_bl8   = load i8, ptr %nb_p_bl, align 1
+  %v_bl     = zext i8 %nb_bl8 to i32
+  %nb_trc0  = sub i32 %nb_cend, 1
+  %nb_trc   = call i32 @min_i32(i32 %nb_trc0, i32 1023)
+  %nb_trc64 = sext i32 %nb_trc to i64
+  %nb_p_tr  = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 79, i64 %nb_trc64
+  %nb_tr8   = load i8, ptr %nb_p_tr, align 1
+  %v_tr     = zext i8 %nb_tr8 to i32
+  %nb_l0r   = and i32 %mi_row, 63
+  %nb_l0r64 = zext i32 %nb_l0r to i64
+  %nb_p_l0  = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 80, i64 %nb_l0r64
+  %nb_l08   = load i8, ptr %nb_p_l0, align 1
+  %v_l0     = zext i8 %nb_l08 to i32
+  %nb_a0c   = call i32 @min_i32(i32 %mi_col, i32 1023)
+  %nb_a0c64 = sext i32 %nb_a0c to i64
+  %nb_p_a0  = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 79, i64 %nb_a0c64
+  %nb_a08   = load i8, ptr %nb_p_a0, align 1
+  %v_a0     = zext i8 %nb_a08 to i32
+  %nb_c1    = and i1 %has_l0, %nb_bh_eq
+  %nb0_1    = select i1 %nb_c1, i32 %v_bl, i32 0
+  %idx_1    = zext i1 %nb_c1 to i32
+  %nb_c2    = and i1 %nb_top, %nb_bw_eq
+  %nb_i0_1  = icmp eq i32 %idx_1, 0
+  %nb_ni0_1 = xor i1 %nb_i0_1, true
+  %nb_c2_0  = and i1 %nb_c2, %nb_i0_1
+  %nb_c2_1  = and i1 %nb_c2, %nb_ni0_1
+  %nb0_2    = select i1 %nb_c2_0, i32 %v_tr, i32 %nb0_1
+  %nb1_2    = select i1 %nb_c2_1, i32 %v_tr, i32 0
+  %nb_c2i   = zext i1 %nb_c2 to i32
+  %idx_2    = add i32 %idx_1, %nb_c2i
+  %nb_lt2_2 = icmp slt i32 %idx_2, 2
+  %nb_c3    = and i1 %has_l0, %nb_lt2_2
+  %nb_i0_2  = icmp eq i32 %idx_2, 0
+  %nb_ni0_2 = xor i1 %nb_i0_2, true
+  %nb_c3_0  = and i1 %nb_c3, %nb_i0_2
+  %nb_c3_1  = and i1 %nb_c3, %nb_ni0_2
+  %nb0_3    = select i1 %nb_c3_0, i32 %v_l0, i32 %nb0_2
+  %nb1_3    = select i1 %nb_c3_1, i32 %v_l0, i32 %nb1_2
+  %nb_c3i   = zext i1 %nb_c3 to i32
+  %idx_3    = add i32 %idx_2, %nb_c3i
+  %nb_lt2_3 = icmp slt i32 %idx_3, 2
+  %nb_c4    = and i1 %nb_top, %nb_lt2_3
+  %nb_i0_3  = icmp eq i32 %idx_3, 0
+  %nb_ni0_3 = xor i1 %nb_i0_3, true
+  %nb_c4_0  = and i1 %nb_c4, %nb_i0_3
+  %nb_c4_1  = and i1 %nb_c4, %nb_ni0_3
+  %nb0_fm   = select i1 %nb_c4_0, i32 %v_a0, i32 %nb0_3
+  %nb1_fm   = select i1 %nb_c4_1, i32 %v_a0, i32 %nb1_3
+
   %f75_ite = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 75
   %ite = load i32, ptr %f75_ite, align 4
   %bw_ge_bh = icmp sge i32 %bw_sh, %bh_sh
@@ -2151,19 +2216,8 @@ read_fsc_mrl:
   br i1 %do_fsc, label %dec_fsc, label %after_fsc
 
 dec_fsc:
-  %fsc_c64 = sext i32 %mi_col to i64
-  %fsc_r   = and i32 %mi_row, 63
-  %fsc_r64 = zext i32 %fsc_r to i64
-  %fsc_pa  = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 79, i64 %fsc_c64
-  %fsc_pl  = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 80, i64 %fsc_r64
-  %fsc_a8  = load i8, ptr %fsc_pa, align 1
-  %fsc_l8  = load i8, ptr %fsc_pl, align 1
-  %fsc_az  = zext i8 %fsc_a8 to i32
-  %fsc_lz  = zext i8 %fsc_l8 to i32
-  %fsc_a0  = and i32 %fsc_az, 1
-  %fsc_l0  = and i32 %fsc_lz, 1
-  %fsc_av  = select i1 %has_a0, i32 %fsc_a0, i32 0
-  %fsc_lv  = select i1 %has_l0, i32 %fsc_l0, i32 0
+  %fsc_av  = and i32 %nb0_fm, 1
+  %fsc_lv  = and i32 %nb1_fm, 1
   %fsc_ctx = add i32 %fsc_av, %fsc_lv
   %fsc_b4  = shl i32 %bw_sh, 2
   %fsc_bi  = add i32 %fsc_b4, %bh_sh
@@ -2190,21 +2244,10 @@ after_fsc:
   br i1 %do_mrl, label %dec_mrl, label %after_mrl
 
 dec_mrl:
-  %mrl_c64 = sext i32 %mi_col to i64
-  %mrl_r   = and i32 %mi_row, 63
-  %mrl_r64 = zext i32 %mrl_r to i64
-  %mrl_pa  = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 79, i64 %mrl_c64
-  %mrl_pl  = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 80, i64 %mrl_r64
-  %mrl_a8  = load i8, ptr %mrl_pa, align 1
-  %mrl_l8  = load i8, ptr %mrl_pl, align 1
-  %mrl_az  = zext i8 %mrl_a8 to i32
-  %mrl_lz  = zext i8 %mrl_l8 to i32
-  %mrl_a1  = lshr i32 %mrl_az, 1
-  %mrl_l1  = lshr i32 %mrl_lz, 1
-  %mrl_a0  = and i32 %mrl_a1, 1
-  %mrl_l0  = and i32 %mrl_l1, 1
-  %mrl_av  = select i1 %has_a0, i32 %mrl_a0, i32 0
-  %mrl_lv  = select i1 %has_l0, i32 %mrl_l0, i32 0
+  %mrl_a1  = lshr i32 %nb0_fm, 1
+  %mrl_l1  = lshr i32 %nb1_fm, 1
+  %mrl_av  = and i32 %mrl_a1, 1
+  %mrl_lv  = and i32 %mrl_l1, 1
   %mrl_ctx = add i32 %mrl_av, %mrl_lv
   %mrl_off = shl i32 %mrl_ctx, 3
   %mrl_o64 = sext i32 %mrl_off to i64
@@ -2214,12 +2257,10 @@ dec_mrl:
   br i1 %mrl_gt0, label %dec_mmrl, label %after_mrl
 
 dec_mmrl:
-  %mm_a1  = lshr i32 %mrl_az, 2
-  %mm_l1  = lshr i32 %mrl_lz, 2
-  %mm_a0  = and i32 %mm_a1, 1
-  %mm_l0  = and i32 %mm_l1, 1
-  %mm_av  = select i1 %has_a0, i32 %mm_a0, i32 0
-  %mm_lv  = select i1 %has_l0, i32 %mm_l0, i32 0
+  %mm_a1  = lshr i32 %nb0_fm, 2
+  %mm_l1  = lshr i32 %nb1_fm, 2
+  %mm_av  = and i32 %mm_a1, 1
+  %mm_lv  = and i32 %mm_l1, 1
   %mm_ctx = add i32 %mm_av, %mm_lv
   %mm_off = mul i32 %mm_ctx, 6
   %mm_o64 = sext i32 %mm_off to i64
@@ -2243,13 +2284,6 @@ after_mrl:
   %st_fm0   = or i32 %fsc_v, %mrl_st1
   %st_fm    = or i32 %st_fm0, %mm_st8
   store i32 %st_fm, ptr %f81_lfm, align 4
-  %dip_ac64_0 = sext i32 %mi_col to i64
-  %dip_pa_0   = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 79, i64 %dip_ac64_0
-  %dip_a8_0   = load i8, ptr %dip_pa_0, align 1
-  %dip_lr_0   = and i32 %mi_row, 63
-  %dip_lr64_0 = zext i32 %dip_lr_0 to i64
-  %dip_pl_0   = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 80, i64 %dip_lr64_0
-  %dip_l8_0   = load i8, ptr %dip_pl_0, align 1
   br label %upd_fm_a
 
 upd_fm_a:
@@ -2602,14 +2636,10 @@ chk_dip:
   %do_dip   = and i1 %dip_c3, %dip_c2
   br i1 %do_dip, label %rd_dip, label %ret_modes
 rd_dip:
-  %dip_az   = zext i8 %dip_a8_0 to i32
-  %dip_a1   = lshr i32 %dip_az, 3
-  %dip_a0   = and i32 %dip_a1, 1
-  %dip_av   = select i1 %has_a0, i32 %dip_a0, i32 0
-  %dip_lz   = zext i8 %dip_l8_0 to i32
-  %dip_l1   = lshr i32 %dip_lz, 3
-  %dip_l0   = and i32 %dip_l1, 1
-  %dip_lv   = select i1 %has_l0, i32 %dip_l0, i32 0
+  %dip_a1   = lshr i32 %nb0_fm, 3
+  %dip_l1   = lshr i32 %nb1_fm, 3
+  %dip_av   = and i32 %dip_a1, 1
+  %dip_lv   = and i32 %dip_l1, 1
   %dip_ctx  = add i32 %dip_av, %dip_lv
   %dip_off  = mul i32 %dip_ctx, 6
   %dip_o64  = zext i32 %dip_off to i64

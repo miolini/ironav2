@@ -3254,3 +3254,21 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
 - **Next**: M261 — bisect Track B (`opfl0-refinemv0.obu` F1 `poc=4` / `kf-refresh-slot0.obu` F1) MSAC `rng` divergence against `dav2d`.
+
+
+### M261 — `MM_WARP_DELTA` Affine Warp Execution (`kf-refresh-slot0.obu` F1 `(0,0)` `49 -> 16/64`)
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** all `677/677` `bool_adapt` MSAC symbols match `dav2d` on `kf-refresh-slot0.obu` F1 and `(0,0)` `16x16` block switches from `49/64` to `16/64` diff via `MM_WARP_DELTA`)
+- **Files**: `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **`MM_WARP_DELTA` Affine Matrix & Shear Dispatch (`ir/avm_v15_core_inter.ll`)**:
+    - Added internal `@avm_v15_set_affine_mv2d` matching `dav2d/src/warpmv.c:104-118` bit-for-bit.
+    - Saved `b->matrix[0..3]` (scaled by `step = 2 >> prec`, with `-128` sentinel for 2-param rot-zoom) in `rd_warp_delta:` onto stack allocas (zero struct layout changes).
+    - Constructed `wd_wmat[0..5]` from `gmv[ref_f_fin]` + `b->matrix`, validated via `@avm_v15_get_shear_params`, and dispatched `@avm_v15_warp_affine_block` in `small_single_warp:` when `%mm_f == 3` and `sh_rc == 0`.
+    - Reduced `kf-refresh-slot0.obu` F1 `(0,0)` `8x8` diff from `49/64` to `16/64` (`Y[0:16]` `241, 214, 243, 118, 86, 149, 124, 122, 127...` vs `dav2d` `241, 213, 243, 118, 85, 149...`) and overall F1 `Y_diff` `3434 -> 3345/4096`.
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 650 KB, `libgstironav2.dylib` 1.1 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
+- **Next**: M262 — wire `MM_WARP_CAUSAL` / `MM_WARP_EXTEND` / neighbor `warp[1..3]` and bisect remaining `kf-refresh-slot0.obu` F1 (`y=16..56`) & `opfl0-refinemv0.obu` F1 diffs.

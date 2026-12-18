@@ -12496,7 +12496,7 @@ col_b:
   %uidx64 = zext i32 %uidx to i64
   %pu    = getelementptr inbounds i8, ptr %unit_on, i64 %uidx64
   %u8    = load i8, ptr %pu, align 1
-  %is_on = icmp ne i8 %u8, 0
+  %is_on = icmp eq i8 %u8, 1
   br i1 %is_on, label %col_flt, label %col_cpy
 
 col_flt:

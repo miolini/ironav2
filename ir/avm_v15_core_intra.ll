@@ -147,7 +147,8 @@
   i32,           ; 113: sb64_stride
   [54 x i16],    ; 114: tx_split_fsc_cdf [9][6]
   [154 x i16],   ; 115: tx_part_2d_fsc_cdf [14][11]
-  [12 x i16]     ; 116: tx_part_1d_fsc_cdf [2][6]
+  [12 x i16],    ; 116: tx_part_1d_fsc_cdf [2][6]
+  ptr            ; 117: lr_noskip_grid (1 bit per 4x4 MI block)
 }
 
 ; External constant tables from ir/avm_v15_cdf_core.ll
@@ -1435,6 +1436,8 @@ entry:
   store ptr null, ptr %f111, align 8
   store ptr null, ptr %f112, align 8
   store i32 0, ptr %f113, align 4
+  %f117 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 117
+  store ptr null, ptr %f117, align 8
   ret void
 }
 
@@ -1766,6 +1769,13 @@ entry:
   store ptr %ccso_map, ptr %f111, align 8
   store ptr %gdf_map, ptr %f112, align 8
   store i32 %sb64_stride, ptr %f113, align 4
+  ret void
+}
+
+define void @avm_v15_set_lr_noskip(ptr %ctx, ptr %grid) {
+entry:
+  %f117 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 117
+  store ptr %grid, ptr %f117, align 8
   ret void
 }
 
@@ -5272,6 +5282,68 @@ upd_ent_l:
   br i1 %udl, label %done, label %upd_ent_l
 
 done:
+  %ns_p0 = icmp eq i32 %plane, 0
+  %ns_nz = icmp sgt i32 %eob, 0
+  %ns_ok0 = and i1 %ns_p0, %ns_nz
+  br i1 %ns_ok0, label %ns_chk_grid, label %done_ret
+ns_chk_grid:
+  %p_nsg = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 117
+  %nsg   = load ptr, ptr %p_nsg, align 8
+  %has_nsg = icmp ne ptr %nsg, null
+  br i1 %has_nsg, label %ns_mark_init, label %done_ret
+ns_mark_init:
+  %p_ns_mic = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 36
+  %p_ns_mir = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 37
+  %ns_mic   = load i32, ptr %p_ns_mic, align 4
+  %ns_mir   = load i32, ptr %p_ns_mir, align 4
+  %ns_m7    = add i32 %ns_mic, 7
+  %ns_rb    = lshr i32 %ns_m7, 3
+  %ns_rb64  = zext i32 %ns_rb to i64
+  br label %ns_ry_lp
+ns_ry_lp:
+  %ns_ry = phi i32 [ 0, %ns_mark_init ], [ %ns_ryn, %ns_ry_nx ]
+  %ns_ryd = icmp sge i32 %ns_ry, %unit_h
+  br i1 %ns_ryd, label %done_ret, label %ns_ry_bd
+ns_ry_bd:
+  %ns_r = add i32 %tx_row, %ns_ry
+  %ns_r0 = icmp sge i32 %ns_r, 0
+  %ns_r1 = icmp slt i32 %ns_r, %ns_mir
+  %ns_rok = and i1 %ns_r0, %ns_r1
+  br i1 %ns_rok, label %ns_rx_lp, label %ns_ry_nx
+ns_rx_lp:
+  %ns_rx = phi i32 [ 0, %ns_ry_bd ], [ %ns_rxn, %ns_rx_nx ]
+  %ns_rxd = icmp sge i32 %ns_rx, %unit_w
+  br i1 %ns_rxd, label %ns_ry_nx, label %ns_rx_bd
+ns_rx_bd:
+  %ns_c = add i32 %tx_col, %ns_rx
+  %ns_c0 = icmp sge i32 %ns_c, 0
+  %ns_c1 = icmp slt i32 %ns_c, %ns_mic
+  %ns_cok = and i1 %ns_c0, %ns_c1
+  br i1 %ns_cok, label %ns_set, label %ns_rx_nx
+ns_set:
+  %ns_r64 = zext i32 %ns_r to i64
+  %ns_c3  = lshr i32 %ns_c, 3
+  %ns_c64 = zext i32 %ns_c3 to i64
+  %ns_bo0 = mul i64 %ns_r64, %ns_rb64
+  %ns_bo  = add i64 %ns_bo0, %ns_c64
+  %ns_okb = icmp ult i64 %ns_bo, 131072
+  br i1 %ns_okb, label %ns_set_do, label %ns_rx_nx
+ns_set_do:
+  %ns_bit = and i32 %ns_c, 7
+  %ns_msk = shl i32 1, %ns_bit
+  %ns_m8  = trunc i32 %ns_msk to i8
+  %p_nsb  = getelementptr inbounds i8, ptr %nsg, i64 %ns_bo
+  %ns_b0  = load i8, ptr %p_nsb, align 1
+  %ns_b1  = or i8 %ns_b0, %ns_m8
+  store i8 %ns_b1, ptr %p_nsb, align 1
+  br label %ns_rx_nx
+ns_rx_nx:
+  %ns_rxn = add nuw nsw i32 %ns_rx, 1
+  br label %ns_rx_lp
+ns_ry_nx:
+  %ns_ryn = add nuw nsw i32 %ns_ry, 1
+  br label %ns_ry_lp
+done_ret:
   %idtx_hi = shl i32 %is_idtx, 16
   %ret_v = or i32 %eob, %idtx_hi
   ret i32 %ret_v

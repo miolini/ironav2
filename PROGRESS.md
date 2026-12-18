@@ -3445,3 +3445,21 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
 - **Next**: M272 — check remaining F1 intra chroma diffs (`(6,14)`/`(8,0)`) and implement `PC_WIENER` (`wiener_multi`) for `kf-refresh-slot0.obu` F1 Y.
+
+
+### M272 — Normative `PC_WIENER` Loop Restoration (`wiener_multi`) & `lr_noskip` Grid
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** `kf-refresh-slot0.obu` F1 final **Y = `0/4096`** (**100% bit-exact** final Y vs `dav2d --strict 1`, down from `1386/4096`!), `F2 Y: 3639 -> 3606/4096`)
+- **Files**: `ir/avm_v15_wiener_tables.ll` (new), `ir/avm_v15_ccso_gdf.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`, `ir/avm_v15_recon_txfm.ll`, `Makefile`, `PROGRESS.md`
+- **Summary**:
+  - **Normative Pretrained Tables (`ir/avm_v15_wiener_tables.ll`)**: Embedded exact `avm_pc_wiener_filters` (`4x64x13`, 3,328 B), expanded `avm_pretrained_wiener_class` (`4x4096`, 16,384 B), `avm_pc_wiener_config` (12 symmetric `{dy, dx}` tap pairs), and `avm_pc_wiener_normalizer` (`{3739, 3273, 3074}`) in zero-libc pure LLVM 23 IR; added to `WASM_IR_SRCS` in `Makefile`.
+  - **Per-4x4 Luma `lr_noskip` Bitmask (`ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`)**: Added trailing field `117: ptr` (`lr_noskip_grid`) to `%AvmCoreCtx` in **both** `core_intra.ll` and `core_inter.ll` (keeping `avm_v15_clone_tile_ctx` in sync for MT tile workers), initialized to `null` in `@avm_v15_core_ctx_init`, added `@avm_v15_set_lr_noskip`, and marked coded luma 4x4 blocks (`plane == 0 && eob > 0`) in `@avm_v15_decode_txb_ex`. Backed by a module-level BSS buffer `@avm_lr_noskip_buf` (`131072 B`), forcing sequential tile decode when `lr_ty` is `PC_WIENER` (`1`) or `SWITCHABLE` (`3`).
+  - **`PC_WIENER` Filter (`ir/avm_v15_ccso_gdf.ll`)**: Implemented `@pc_wiener_setup_qval` (exact integer `dav2d/src/looprestoration.h:91-153`), `@pc_wiener_get_pix`, `@pc_wiener_is_skip`, `@pc_wiener_apply_col_64` (`6x6` skip count + Laplacian gradient features + pretrained class LUT + 12-pair symmetric filter), `@pc_wiener_apply_stripe_units`, and `@avm_v15_pc_wiener_frame_y_8bit`.
+  - **Wiring (`ir/avm_v15_core_inter.ll`, `ir/avm_v15_recon_txfm.ll`)**: Encoded `lr_units` as `0=NONE, 1=NS_WIENER, 2=PC_WIENER`, narrowed `ns_wiener_apply_stripe_units` to `u8 == 1`, and wired `lr_ty == 1` (`PC_WIENER`) and `lr_ty == 3` (`SWITCHABLE`) through `do_lr` / `run_lr_pc_path`.
+  - **Bug Caught & Fixed**: Initial `core_inter.ll` edit omitted `, ptr` on `%AvmCoreCtx` line 34, causing `avm_v15_clone_tile_ctx` to copy 8 bytes too few and crash 1080p MT tile workers on uninitialized `f117`. Fixed to keep `%AvmCoreCtx` identical across both files.
+- **Verification**:
+  - `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 694 KB, `libgstironav2.dylib` 1.1 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
+  - `avm.bus.64x64.l3.kf-refresh-slot0.obu`: F0 `0/4096 0/1024 0/1024`, F1 **`Y=0/4096`** `U=32/1024 V=48/1024`, F2 `Y=3606/4096 U=659/1024 V=755/1024`.
+- **Next**: M273 — close remaining F1 chroma diffs (`U=32, V=48`) and bisect F2 of `kf-refresh-slot0.obu` (which also enables `gdf[1]`).

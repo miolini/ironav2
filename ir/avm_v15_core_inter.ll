@@ -31,7 +31,7 @@
   [1024 x i8], [64 x i8], [256 x i8], [256 x i8], i32, i32, i32,
   [6 x i16], [24 x i16], [36 x i16], i32, i32, [192 x i8], [6 x i16], i32,
   ptr, ptr, i32,
-  [54 x i16], [154 x i16], [12 x i16]
+  [54 x i16], [154 x i16], [12 x i16], ptr
 }
 
 ; %AvmInterCtx layout (~10 KB, caller-allocated or static in WASM):
@@ -347,6 +347,9 @@ declare void @avm_v15_set_tx_mode(ptr, i32)
 declare void @avm_v15_set_ccso(ptr, i32)
 declare void @avm_v15_set_gdf(ptr, i32)
 declare void @avm_v15_set_filter_maps(ptr, ptr, ptr, i32)
+declare void @avm_v15_set_lr_noskip(ptr, ptr)
+declare void @avm_v15_pc_wiener_frame_y_8bit(ptr, ptr, ptr, i32, i32, i32, i32, ptr, i32, ptr, i32, ptr, i32)
+@avm_lr_noskip_buf = internal global [131072 x i8] zeroinitializer, align 16
 declare i32 @avm_v15_parse_frame_hdr_v2(ptr, ptr, i32, ptr, i32, ptr, ptr, ptr)
 declare void @avm_v15_ccso_frame_8bit(ptr, ptr, ptr, ptr, i32, i32, i32, i32, ptr, ptr, i32, i32)
 declare void @avm_v15_gdf_frame_8bit(ptr, ptr, ptr, i32, i32, i32, ptr, ptr, i32, i32)
@@ -916,7 +919,9 @@ rd_ns_y:
 rd_sym_join:
   %lr_type = phi i32 [ 0, %rd_sw ], [ %lr_sw, %rd_sw1 ], [ %lr_pc, %rd_pc ], [ %lr_ns, %rd_ns_y ]
   %is_ns_u = icmp eq i32 %lr_type, 2
+  %is_pc_u = icmp eq i32 %lr_type, 1
   %sym     = zext i1 %is_ns_u to i32
+  %u_code0 = select i1 %is_pc_u, i32 2, i32 %sym
   %p_lru = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 74
   %lru   = load ptr, ptr %p_lru, align 8
   %has_u = icmp ne ptr %lru, null
@@ -928,7 +933,7 @@ st_u:
   %uidx = or i32 %ur, %sc64
   %ui64 = zext i32 %uidx to i64
   %pu   = getelementptr inbounds i8, ptr %lru, i64 %ui64
-  %s8   = trunc i32 %sym to i8
+  %s8   = trunc i32 %u_code0 to i8
   store i8 %s8, ptr %pu, align 1
   br label %chk_y_unit
 chk_y_unit:
@@ -13904,6 +13909,24 @@ ccso_ru_done:
   %fw63 = add i32 %fw, 63
   %sb64_st_m = lshr i32 %fw63, 6
   call void @avm_v15_set_filter_maps(ptr %core, ptr %p_cmap_base, ptr %p_gmap_base, i32 %sb64_st_m)
+  %lr_ty_ns = and i32 %lr_info, 15
+  %lr_ns_pc = icmp eq i32 %lr_ty_ns, 1
+  %lr_ns_sw = icmp eq i32 %lr_ty_ns, 3
+  %need_lr_ns = or i1 %lr_ns_pc, %lr_ns_sw
+  br i1 %need_lr_ns, label %init_lr_ns, label %clr_lr_ns
+init_lr_ns:
+  %ns_m7_i  = add i32 %mic, 7
+  %ns_rb_i  = lshr i32 %ns_m7_i, 3
+  %ns_tot_i = mul i32 %mir, %ns_rb_i
+  %ns_cl_i  = call i32 @llvm.smin.i32(i32 %ns_tot_i, i32 131072)
+  %ns_cl64  = zext i32 %ns_cl_i to i64
+  call void @llvm.memset.p0.i64(ptr align 16 @avm_lr_noskip_buf, i8 0, i64 %ns_cl64, i1 false)
+  br label %set_lr_ns_done
+clr_lr_ns:
+  br label %set_lr_ns_done
+set_lr_ns_done:
+  %lr_ns_ptr = phi ptr [ @avm_lr_noskip_buf, %init_lr_ns ], [ null, %clr_lr_ns ]
+  call void @avm_v15_set_lr_noskip(ptr %core, ptr %lr_ns_ptr)
   call void @avm_inter_reset_cdfs(ptr %ictx)
   %p_cpd = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 50, i64 0
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_cpd, ptr align 2 @avm_cdf_part_dir, i64 528, i1 false)
@@ -14242,7 +14265,9 @@ dispatch_mt_tiles:
 chk_mt_tfn:
   %p_tfn = getelementptr inbounds ptr, ptr %mt_t, i64 8
   %tfn = load ptr, ptr %p_tfn, align 8
-  %has_tfn = icmp ne ptr %tfn, null
+  %has_tfn0 = icmp ne ptr %tfn, null
+  %not_lr_ns = xor i1 %need_lr_ns, true
+  %has_tfn = and i1 %has_tfn0, %not_lr_ns
   br i1 %has_tfn, label %run_par_tiles, label %seq_mt_tiles
 
 run_par_tiles:
@@ -14261,6 +14286,7 @@ seq_t_l:
 
 seq_t_rst:
   call void @avm_v15_core_ctx_init(ptr %core, i32 %base_q, i32 %allow_upd, i32 %fw, i32 %fh_pad_d, ptr %y_out, ptr %u_out, ptr %v_out)
+  call void @avm_v15_set_lr_noskip(ptr %core, ptr %lr_ns_ptr)
   call void @avm_v15_set_sct(ptr %core, i32 %fh_sct)
   call void @avm_v15_set_sb_mask(ptr %core, i32 %sb_msk_f)
   %p_f15_dq2 = getelementptr inbounds i32, ptr %fh, i64 15
@@ -14549,13 +14575,17 @@ chk_cdef:
   %lr_ynz0   = lshr i32 %lr_info, 12
   %lr_ynz    = and i32 %lr_ynz0, 1
   %lr_is_ns  = icmp eq i32 %lr_ty, 2
+  %lr_is_pc  = icmp eq i32 %lr_ty, 1
+  %lr_is_sw  = icmp eq i32 %lr_ty, 3
   %p_lri_po  = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 73
   %lri_post  = load i32, ptr %p_lri_po, align 4
   %lr_ynz_u0 = lshr i32 %lri_post, 24
   %lr_ynz_u  = and i32 %lr_ynz_u0, 1
   %lr_ynz_or = or i32 %lr_ynz, %lr_ynz_u
   %lr_has_f  = icmp ne i32 %lr_ynz_or, 0
-  %do_lr     = and i1 %lr_is_ns, %lr_has_f
+  %do_lr_ns  = and i1 %lr_is_ns, %lr_has_f
+  %do_lr_pc  = or i1 %lr_is_pc, %lr_is_sw
+  %do_lr     = or i1 %do_lr_ns, %do_lr_pc
   %lr_unz0   = lshr i32 %lr_inf_u, 12
   %lr_unz    = and i32 %lr_unz0, 1
   %lr_unz_u0 = lshr i32 %lri_post, 25
@@ -14731,6 +14761,8 @@ run_lr_v_st:
 chk_lr_y:
   br i1 %do_lr, label %run_lr, label %chk_gdf_run
 run_lr:
+  br i1 %do_lr_ns, label %run_lr_ns_path, label %run_lr_pc_path
+run_lr_ns_path:
   %p_mt_lr  = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 44
   %mt_lr    = load ptr, ptr %p_mt_lr, align 8
   %has_mt_lr = icmp ne ptr %mt_lr, null
@@ -14745,6 +14777,21 @@ run_lr_st:
   %lrc_b32 = mul i32 %y_stride, %fh_pad_d
   %lrc_b64 = sext i32 %lrc_b32 to i64
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %y_out, ptr align 1 %lr_dst, i64 %lrc_b64, i1 false)
+  br label %chk_gdf_run
+run_lr_pc_path:
+  %lrc_pb32 = mul i32 %y_stride, %fh_pad_d
+  %lrc_pb64 = sext i32 %lrc_pb32 to i64
+  %do_sw_ns = and i1 %lr_is_sw, %lr_has_f
+  br i1 %do_sw_ns, label %run_lr_sw_ns, label %run_lr_pc_cp
+run_lr_sw_ns:
+  call void @avm_v15_ns_wiener_frame_y_8bit(ptr %y_out, ptr %lpf_y_use, ptr %lr_dst, i32 %y_stride, i32 %fw, i32 %fh_pad_d, ptr %lr_flt16, ptr %lr_units, i32 %lr_uy, ptr %lr_tptr, i32 %lr_n_tiles)
+  br label %run_lr_pc_go
+run_lr_pc_cp:
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %lr_dst, ptr align 1 %y_out, i64 %lrc_pb64, i1 false)
+  br label %run_lr_pc_go
+run_lr_pc_go:
+  call void @avm_v15_pc_wiener_frame_y_8bit(ptr %y_out, ptr %lpf_y_use, ptr %lr_dst, i32 %y_stride, i32 %fw, i32 %fh_pad_d, i32 %base_q, ptr %lr_units, i32 %lr_uy, ptr @avm_lr_noskip_buf, i32 %mic, ptr %lr_tptr, i32 %lr_n_tiles)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %y_out, ptr align 1 %lr_dst, i64 %lrc_pb64, i1 false)
   br label %chk_gdf_run
 
 chk_gdf_run:

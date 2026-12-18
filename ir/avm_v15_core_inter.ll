@@ -11317,6 +11317,9 @@ ii_do_blend:
   %ii_ibp0  = lshr i32 %s16_ii, 16
   %ii_ibp   = and i32 %ii_ibp0, 1
   call void @avm_v15_iiblend_8bit(ptr %sy_dst, i32 %sy_str, ptr %cy, i32 %ys, i32 %bx, i32 %by, i32 %bw_s, i32 %bh_s, i32 0, i32 %ty0_ii, i32 %fw, i32 %fh, i32 %n_tr_ii, i32 %n_bl_ii, i32 %ii_mode_f, i32 %ii_ibp, ptr %ii_wm_y)
+  %do_ii_uv = and i1 %has_chroma, %not_sub8x8_uv
+  br i1 %do_ii_uv, label %ii_do_uv, label %small_txb_go
+ii_do_uv:
   call void @avm_v15_iiblend_8bit(ptr %su_dst, i32 %suv_str, ptr %cu, i32 %uvs, i32 %cbx, i32 %cby, i32 %cbw, i32 %cbh, i32 0, i32 %ty0_iic, i32 %uv_w, i32 %uv_h, i32 %n_tr_ii, i32 %n_bl_ii, i32 %ii_mode_f, i32 %ii_ibp, ptr %ii_wm_uv)
   call void @avm_v15_iiblend_8bit(ptr %sv_dst, i32 %suv_str, ptr %cv, i32 %uvs, i32 %cbx, i32 %cby, i32 %cbw, i32 %cbh, i32 0, i32 %ty0_iic, i32 %uv_w, i32 %uv_h, i32 %n_tr_ii, i32 %n_bl_ii, i32 %ii_mode_f, i32 %ii_ibp, ptr %ii_wm_uv)
   br label %small_txb_go

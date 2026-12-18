@@ -266,6 +266,7 @@ declare void @avm_v15_cfl_pred_8bit(ptr, i32, ptr, ptr, i32, ptr, ptr, i32, i32,
 declare void @avm_v15_intra_pred_rect_8bit(ptr, i32, ptr, ptr, i32, i32, i32, i32, i32, i32)
 declare void @avm_v15_idct2d_add_8bit(ptr, ptr, i32, i32)
 declare void @avm_v15_idct2d_wh_add_8bit(ptr, ptr, i32, i32, i32)
+declare void @avm_v15_itx2d_wh_add_8bit(ptr, ptr, i32, i32, i32, i32, i32)
 declare void @avm_v15_itx2d_add_8bit(ptr, ptr, i32, i32, i32, i32)
 declare void @avm_v15_idct2d_dc_add_8bit(i32, ptr, i32, i32)
 declare void @avm_v15_idct2d_rect_add_8bit(ptr, ptr, i32, i32)
@@ -3022,7 +3023,7 @@ ret_zero:
 ret_zero_fsc:
   %f67_rz = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 67
   store i32 51, ptr %f67_rz, align 4
-  ret i32 65536
+  ret i32 0
 
 ret_zero_0:
   ret i32 0
@@ -5192,7 +5193,8 @@ sq_fast:
   %ydst    = select i1 %y_clip, ptr %tmpb, ptr %ydst0
   %ystr    = select i1 %y_clip, i32 %n, i32 %ys
   call void @avm_v15_intra_pred_8bit(ptr %ydst, i32 %ystr, ptr %above, ptr %left, i32 %tl_y, i32 %n, i32 %y_mode_p, i32 %hti, i32 %hli)
-  %eob_y = call i32 @avm_v15_decode_txb(ptr %ctx, ptr %m, i32 0, i32 %mi_row, i32 %mi_col, i32 %bsl_d, ptr %dq)
+  %eob_y_raw = call i32 @avm_v15_decode_txb(ptr %ctx, ptr %m, i32 0, i32 %mi_row, i32 %mi_col, i32 %bsl_d, ptr %dq)
+  %eob_y = and i32 %eob_y_raw, 65535
   %ynz = icmp sgt i32 %eob_y, 0
   br i1 %ynz, label %idct_y, label %after_idct_y
 
@@ -5308,24 +5310,18 @@ y_sub_prc:
   br label %y_sub_txb
 
 y_sub_txb:
-  %seob = call i32 @avm_v15_decode_txb_ex(ptr %ctx, ptr %m, i32 0, i32 %cur_r, i32 %cur_c, i32 %st_tx_idx, ptr %dq, i32 %st_is_sub, ptr null)
+  %seob_raw = call i32 @avm_v15_decode_txb_ex(ptr %ctx, ptr %m, i32 0, i32 %cur_r, i32 %cur_c, i32 %st_tx_idx, ptr %dq, i32 %st_is_sub, ptr null)
+  %seob = and i32 %seob_raw, 65535
   %snz  = icmp sgt i32 %seob, 0
   br i1 %snz, label %y_sub_idct, label %y_sub_after_idct
 
 y_sub_idct:
-  br i1 %is_sq_st, label %y_sub_isq, label %y_sub_irc
-
-y_sub_isq:
   %f67_sy  = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 67
   %tx_hv_s0 = load i32, ptr %f67_sy, align 4
   %tx_hv_s  = and i32 %tx_hv_s0, 63
   %tx_hy_s = and i32 %tx_hv_s, 15
   %tx_vy_s = lshr i32 %tx_hv_s, 4
-  call void @avm_v15_itx2d_add_8bit(ptr %dq, ptr %sdst, i32 %sstr, i32 %tw_sh, i32 %tx_hy_s, i32 %tx_vy_s)
-  br label %y_sub_after_idct
-
-y_sub_irc:
-  call void @avm_v15_idct2d_wh_add_8bit(ptr %dq, ptr %sdst, i32 %sstr, i32 %tw_sh, i32 %th_sh)
+  call void @avm_v15_itx2d_wh_add_8bit(ptr %dq, ptr %sdst, i32 %sstr, i32 %tw_sh, i32 %th_sh, i32 %tx_hy_s, i32 %tx_vy_s)
   br label %y_sub_after_idct
 
 y_sub_after_idct:

@@ -1265,7 +1265,67 @@ exit:
 ; Exact AVM v15.0.0 2:1 / 1:2 Rectangular 2D IDCT + Residual Add (8-bit)
 ; lw, lh in 0..4 (|lw - lh| == 1): 4x8, 8x4, 8x16, 16x8, 16x32, 32x16, 32x64, 64x32
 ; dqcoeff is in dav2d col-major layout: dqcoeff[x * sh + y] (x in 0..sw-1, y in 0..sh-1)
+@avm_v15_tx_shift_wh = private constant [50 x i8] [
+  i8 7, i8 10,  i8 7, i8 10,  i8 6, i8 12,  i8 7, i8 11,  i8 6, i8 13,
+  i8 7, i8 10,  i8 7, i8 11,  i8 7, i8 11,  i8 6, i8 13,  i8 6, i8 12,
+  i8 6, i8 12,  i8 7, i8 11,  i8 6, i8 13,  i8 6, i8 12,  i8 6, i8 13,
+  i8 7, i8 11,  i8 6, i8 13,  i8 6, i8 12,  i8 6, i8 13,  i8 6, i8 12,
+  i8 6, i8 13,  i8 6, i8 12,  i8 6, i8 13,  i8 6, i8 12,  i8 6, i8 13
+], align 1
+
+define internal void @avm_v15_itx1d_id_t(ptr %src, ptr %dst, i32 %n, i32 %lines,
+                                         i32 %shift, i32 %cmin, i32 %cmax) {
+entry:
+  %is4  = icmp eq i32 %n, 4
+  %is8  = icmp eq i32 %n, 8
+  %is16 = icmp eq i32 %n, 16
+  %sc0  = select i1 %is16, i32 256, i32 362
+  %sc1  = select i1 %is8,  i32 181, i32 %sc0
+  %sc   = select i1 %is4,  i32 128, i32 %sc1
+  %sm1  = sub i32 %shift, 1
+  %rnd  = shl i32 1, %sm1
+  br label %l_loop
+
+l_loop:
+  %l = phi i32 [ 0, %entry ], [ %l_n, %l_end ]
+  %l_done = icmp sge i32 %l, %lines
+  br i1 %l_done, label %done, label %i_loop
+
+i_loop:
+  %i = phi i32 [ 0, %l_loop ], [ %i_n, %i_loop ]
+  %si0 = mul i32 %l, %n
+  %si  = add i32 %si0, %i
+  %si64 = zext i32 %si to i64
+  %ps = getelementptr inbounds i32, ptr %src, i64 %si64
+  %v0 = load i32, ptr %ps, align 4
+  %vm = mul nsw i32 %v0, %sc
+  %va = add nsw i32 %vm, %rnd
+  %vs = ashr i32 %va, %shift
+  %vc = call i32 @clamp_i32(i32 %vs, i32 %cmin, i32 %cmax)
+  %di0 = mul i32 %i, %lines
+  %di  = add i32 %di0, %l
+  %di64 = zext i32 %di to i64
+  %pd = getelementptr inbounds i32, ptr %dst, i64 %di64
+  store i32 %vc, ptr %pd, align 4
+  %i_n = add nuw nsw i32 %i, 1
+  %i_c = icmp slt i32 %i_n, %n
+  br i1 %i_c, label %i_loop, label %l_end
+
+l_end:
+  %l_n = add nuw nsw i32 %l, 1
+  br label %l_loop
+
+done:
+  ret void
+}
+
 define void @avm_v15_idct2d_wh_add_8bit(ptr %dqcoeff, ptr %dst, i32 %stride, i32 %lw, i32 %lh) {
+entry:
+  tail call void @avm_v15_itx2d_wh_add_8bit(ptr %dqcoeff, ptr %dst, i32 %stride, i32 %lw, i32 %lh, i32 0, i32 0)
+  ret void
+}
+
+define void @avm_v15_itx2d_wh_add_8bit(ptr %dqcoeff, ptr %dst, i32 %stride, i32 %lw, i32 %lh, i32 %tx_hor, i32 %tx_ver) {
 entry:
   %block = alloca [1024 x i32], align 16
   %tmp   = alloca [1024 x i32], align 16
@@ -1278,14 +1338,20 @@ entry:
   %sum_l = add i32 %lw, %lh
   %r2_b  = and i32 %sum_l, 1
   %is_r2 = icmp ne i32 %r2_b, 0
-  %lmax0 = icmp sgt i32 %lw, %lh
-  %ctx   = select i1 %lmax0, i32 %lw, i32 %lh
-  ; dav2d_tx_shift for 2:1 / 1:2: ctx=1 -> (7,10), ctx=2 -> (7,11), ctx>=3 -> (6,12)
-  %c_ge3 = icmp sge i32 %ctx, 3
-  %c_eq1 = icmp eq i32 %ctx, 1
-  %sh1   = select i1 %c_ge3, i32 6, i32 7
-  %sh2_0 = select i1 %c_eq1, i32 10, i32 11
-  %sh2   = select i1 %c_ge3, i32 12, i32 %sh2_0
+  %lw_c5 = call i32 @clamp_i32(i32 %lw, i32 0, i32 4)
+  %lh_c5 = call i32 @clamp_i32(i32 %lh, i32 0, i32 4)
+  %tsi0  = mul i32 %lw_c5, 5
+  %tsi1  = add i32 %tsi0, %lh_c5
+  %tsi2  = shl i32 %tsi1, 1
+  %tsi3  = add i32 %tsi2, 1
+  %tsi2_64 = zext i32 %tsi2 to i64
+  %tsi3_64 = zext i32 %tsi3 to i64
+  %p_sh1 = getelementptr inbounds [50 x i8], ptr @avm_v15_tx_shift_wh, i64 0, i64 %tsi2_64
+  %p_sh2 = getelementptr inbounds [50 x i8], ptr @avm_v15_tx_shift_wh, i64 0, i64 %tsi3_64
+  %sh1_8 = load i8, ptr %p_sh1, align 1
+  %sh2_8 = load i8, ptr %p_sh2, align 1
+  %sh1   = zext i8 %sh1_8 to i32
+  %sh2   = zext i8 %sh2_8 to i32
   ; Select 1D IDCT matrices for sw (lw) and sh (lh)
   %w_is4  = icmp eq i32 %sw, 4
   %w_is8  = icmp eq i32 %sw, 8
@@ -1333,8 +1399,50 @@ prep_ye:
   br label %prep_y
 
 run_2d:
+  %h_is_dct = icmp eq i32 %tx_hor, 0
+  br i1 %h_is_dct, label %p1_dct, label %p1_chk_id
+
+p1_dct:
   call void @avm_v15_idct1d_mat(ptr %block, ptr %tmp, ptr %mat_w, i32 %sw, i32 %sw, i32 %sw, i32 %sh, i32 %sh1, i32 -32768, i32 32767)
+  br label %p2_disp
+
+p1_chk_id:
+  %h_is_id = icmp eq i32 %tx_hor, 3
+  br i1 %h_is_id, label %p1_id, label %p1_gen
+
+p1_id:
+  call void @avm_v15_itx1d_id_t(ptr %block, ptr %tmp, i32 %sw, i32 %sh, i32 %sh1, i32 -32768, i32 32767)
+  br label %p2_disp
+
+p1_gen:
+  %lw_c = call i32 @clamp_i32(i32 %lw, i32 0, i32 2)
+  %mw_g = call ptr @avm_pick_tx_mat(i32 %lw_c, i32 %tx_hor)
+  call void @avm_v15_itx1d_gen(ptr %block, ptr %tmp, ptr %mw_g, i32 %sw, i32 %sw, i32 %sh, i32 %sh1, i32 -32768, i32 32767)
+  br label %p2_disp
+
+p2_disp:
+  %v_is_dct = icmp eq i32 %tx_ver, 0
+  br i1 %v_is_dct, label %p2_dct, label %p2_chk_id
+
+p2_dct:
   call void @avm_v15_idct1d_mat(ptr %tmp, ptr %block, ptr %mat_h, i32 %sh, i32 %sh, i32 %sh, i32 %sw, i32 %sh2, i32 -256, i32 255)
+  br label %p2_done
+
+p2_chk_id:
+  %v_is_id = icmp eq i32 %tx_ver, 3
+  br i1 %v_is_id, label %p2_id, label %p2_gen
+
+p2_id:
+  call void @avm_v15_itx1d_id_t(ptr %tmp, ptr %block, i32 %sh, i32 %sw, i32 %sh2, i32 -256, i32 255)
+  br label %p2_done
+
+p2_gen:
+  %lh_c = call i32 @clamp_i32(i32 %lh, i32 0, i32 2)
+  %mh_g = call ptr @avm_pick_tx_mat(i32 %lh_c, i32 %tx_ver)
+  call void @avm_v15_itx1d_gen(ptr %tmp, ptr %block, ptr %mh_g, i32 %sh, i32 %sh, i32 %sw, i32 %sh2, i32 -256, i32 255)
+  br label %p2_done
+
+p2_done:
   br i1 %w_gt, label %add_w64_y, label %chk_h64
 
 chk_h64:
@@ -1370,7 +1478,7 @@ add_norm_ye:
   br label %add_norm_y
 
 add_w64_y:
-  %wy = phi i32 [ 0, %run_2d ], [ %wy_n, %add_w64_ye ]
+  %wy = phi i32 [ 0, %p2_done ], [ %wy_n, %add_w64_ye ]
   %wyd = icmp sge i32 %wy, 32
   br i1 %wyd, label %done, label %add_w64_x
 add_w64_x:
@@ -10796,9 +10904,19 @@ define void @avm_v15_itx2d_add_8bit(ptr %dqcoeff, ptr %dst, i32 %stride, i32 %tx
 entry:
   %hv_or = or i32 %tx_hor, %tx_ver
   %is_dct = icmp eq i32 %hv_or, 0
-  br i1 %is_dct, label %fast_dct, label %gen_tx
+  br i1 %is_dct, label %fast_dct, label %chk_id_1d
 fast_dct:
   tail call void @avm_v15_idct2d_add_8bit(ptr %dqcoeff, ptr %dst, i32 %stride, i32 %tx_idx)
+  ret void
+
+chk_id_1d:
+  %h_id1 = icmp eq i32 %tx_hor, 3
+  %v_id1 = icmp eq i32 %tx_ver, 3
+  %has_id1 = or i1 %h_id1, %v_id1
+  br i1 %has_id1, label %fast_wh, label %gen_tx
+
+fast_wh:
+  tail call void @avm_v15_itx2d_wh_add_8bit(ptr %dqcoeff, ptr %dst, i32 %stride, i32 %tx_idx, i32 %tx_idx, i32 %tx_hor, i32 %tx_ver)
   ret void
 
 gen_tx:

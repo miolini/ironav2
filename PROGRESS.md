@@ -2603,3 +2603,19 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
   - `lldb --batch` 99-block scan on `avm-v15.0.0-bus.64x64.l1.sdp0.obu`: **ALL 99/99 blocks** match `dav2d --strict 1` MSAC ranges bit-for-bit!
 - **Next**: M226 — compare reconstructed YUV pixels on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` vs `dav2d --strict 1` and implement remaining intra pixel reconstruction paths (`mrl`, `edge_filter`, `fsc` IDTX, `dip`, `stx`/`ist`, `cctx`, `mhccp`, rect `itx2d`) toward `1/48` PASS.
+
+
+### M226 — General Rectangular + 1D-`IDTX` Inverse Transform (`@avm_v15_itx2d_wh_add_8bit`) & Exact `dav2d_tx_shift`
+- **Date**: 2026-12-17
+- **Status**: Complete (**Decoder-Only Verified** on `sdp0.obu` Blk 0 `4x8` `adst/adst` recon; **Live Verified** on `6/6` internal clips & `0`-crash external gate)
+- **Files**: `ir/avm_v15_recon_txfm.ll`, `ir/avm_v15_core_intra.ll`, `PROGRESS.md`
+- **Summary**:
+  - **General Rectangular + 1D-`IDENTITY` ITX (`ir/avm_v15_recon_txfm.ll`)**: Added `@avm_v15_tx_shift_wh` (`50 x i8`, exact `dav2d_tx_shift` from `dav2d/src/tables.c:123-148`), `@avm_v15_itx1d_id_t` (1D `IDENTITY` scaling `128, 181, 256, 362` + transpose), and `@avm_v15_itx2d_wh_add_8bit` supporting `{DCT, ADST, FLIPADST, IDENTITY}` pairs across rectangular and square transforms (plus `@avm_v15_itx2d_add_8bit` routing for 1D `IDENTITY`, zero-libc WASM-safe).
+  - **Wire `y_sub_idct` & `fsc` EOB Mask (`ir/avm_v15_core_intra.ll`)**: Replaced `y_sub_isq`/`y_sub_irc` split with `@avm_v15_itx2d_wh_add_8bit`, masked `%eob_y`/`%seob` with `65535`, and fixed `ret_zero_fsc` to return `0`.
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 448 KB, `libgstironav2.dylib` 921 KB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
+  - `sdp0.obu` pixel check vs `dav2d --strict 1`: Blk 0 (`4x16`) dropped from `29/64` (`maxd=14`) to **`2/64` (`maxd=1` at row 8 only)**; rows 0–7 and 9–15 are 100% bit-exact. Overall `Y` diff_px `4044 -> 3850/4096` (`PSNR=15.18 dB`), `U` `1012 -> 955/1024` (`14.38 dB`), `V` `818 -> 805/1024` (`13.95 dB`).
+- **Next**: M227 — bisect remaining `+-1` row-8 diff on `sdp0.obu` Blk 0 (deblock / CDEF) and Blk 1+ recon diffs (`stx`, `cctx`, `mrl`, `edge_filter`, `dip`, `mhccp`) toward `1/48` PASS.

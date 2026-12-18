@@ -10654,6 +10654,7 @@ small_single_mc_std:
   call void @avm_v15_mc_8bit(ptr %ref_y, i32 %ys, i32 %fw, i32 %fh, ptr %sy_dst, i32 %sy_str, i32 %bw_s, i32 %bh_s, i32 %bx, i32 %by, i32 %mv_r16, i32 %mv_c16, i32 %ifilt)
   br i1 %do_sub8x8_uv, label %small_single_uv_s8, label %small_single_uv_std
 small_single_uv_s8:
+  call void @avm_mi_fill_uv_rect(ptr %ictx, i32 %cbs_si_mr, i32 %cbs_si_mc, i32 %cbs_cw4, i32 %cbs_ch4)
   call void @avm_v15_sub8x8_mc_uv_8bit(ptr %ictx, ptr %su_dst, ptr %sv_dst, i32 %suv_str, i32 %uvs, i32 %uv_w, i32 %uv_h, i32 %cbs_si_mc, i32 %cbs_si_mr, i32 %cbs_cw4, i32 %cbs_ch4)
   br label %small_single_after
 small_single_uv_std:

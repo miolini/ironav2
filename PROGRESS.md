@@ -3559,3 +3559,19 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
   - `avm.bus.64x64.l3.kf-refresh-slot0.obu`: F0 `Y=0/4096 U=0/1024 V=0/1024`, F1 `Y=0/4096 U=0/1024 V=2/1024`, F2 `Y=0/4096 U=0/1024 V=3/1024` (**18,427/18,432 = 99.973% exact!**).
 - **Next**: M279 — record `sub8x8` inter chroma block dimensions (`cbs_cw4 x cbs_ch4`) for deblock to eliminate the last 5 `V` pixels on `kf-refresh-slot0.obu` (`F1: V=2` at `(16,19..20)` inside `bs=18` 16x8 chroma block; `F2: V=3`) and flip `kf-refresh-slot0.obu` to **PASS (`3/48`)**.
+
+
+### M279 — Record `sub8x8` Inter Chroma Block Dimensions for Deblock (`3/48` External Conformance PASS!)
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, & **`3/48` external PASS**, **0 crashes** across all 48 external vectors; **`avm.bus.64x64.l3.kf-refresh-slot0.obu` 100.000% bit-exact (`18,432 / 18,432` bytes == `dav2d --strict 1`)!**)
+- **Files**: `ir/avm_v15_core_inter.ll`, `ir/avm_v15_recon_txfm.ll`, `PROGRESS.md`
+- **Summary**:
+  - In `ir/avm_v15_core_inter.ll:small_single_uv_s8`, called `@avm_mi_fill_uv_rect(ptr %ictx, i32 %cbs_si_mr, i32 %cbs_si_mc, i32 %cbs_cw4, i32 %cbs_ch4)` so single-ref `sub8x8` inter blocks record their true chroma block dimensions (e.g., `16x8` covering four `8x4` luma blocks in `F1 (8..9, 8..11)`).
+  - In `ir/avm_v15_recon_txfm.ll` (`avm_v15_deblock_vert_band` & `avm_v15_deblock_horz_band`, all 4 sites `vfl`/`pvfl`/`hfl`/`phfl`), updated mixed SDP inter-frame lookup (`4 <= plane < 16`) to check `(uv & 63) != 0 && ((uv >> 8) & 63) != 0` (cleanly ignoring the `0x8080` `rmv` sentinel) for both intra SDP and `sub8x8` inter chroma blocks while preserving `vfl_y` lower 16 bits (`inter`/`skip`). Non-SDP streams stay 100% on `avm_mt_deblock` with `vfl_y`.
+  - Eliminated the final 5 `V` pixel diffs (`F1: V=2 -> 0/1024`, `F2: V=3 -> 0/1024`), flipping **`avm.bus.64x64.l3.kf-refresh-slot0.obu`** to **PASS (`b84dcbc91efd`)** and bringing external conformance from `2/48` to **`3/48 PASS`**.
+- **Verification**:
+  - `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 697 KB, `libgstironav2.dylib` 1.1 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`3/48 PASS`**, **0 crashes** (`sdp0.obu`, `sdp1.obu`, `kf-refresh-slot0.obu`).
+  - `avm.bus.64x64.l3.kf-refresh-slot0.obu`: F0 `Y=0/4096 U=0/1024 V=0/1024`, F1 `Y=0/4096 U=0/1024 V=0/1024`, F2 `Y=0/4096 U=0/1024 V=0/1024`.
+- **Next**: M280 — bisect the next smallest external AV2 vectors (`avm.bus.64x64.l5.cdef0.obu` / `avm.bus.64x64.l5.opfl-refine0.obu` / `avm.bus.64x64.l5.lcr1.obu` / `avm.bus.64x64.l5.timing-info2.obu` — note `lcr1` and `timing-info2` share the exact same MD5 `6d05b4549b94`, so fixing one flips **two**!) to advance `3/48 -> 5/48+`.

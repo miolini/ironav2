@@ -1565,7 +1565,7 @@ done:
 }
 
 ; 4-tap IDIF filter helper: samples ref[base-1..base+2] with idx<0 -> top_left, idx>max_idx -> ref[max_idx]
-define private i32 @dr_idif_sample(ptr %ref, i32 %top_left, i32 %max_idx, i32 %base, i32 %shift) {
+define private i32 @dr_idif_sample(ptr %ref, i32 %top_left, i32 %max_idx, i32 %base, i32 %shift, i32 %neg_lim) {
 entry:
   %f_base = shl i32 %shift, 2
   br label %loop
@@ -1579,7 +1579,7 @@ loop:
 body:
   %idx0 = add i32 %base, %k
   %idx = sub i32 %idx0, 1
-  %is_neg = icmp slt i32 %idx, 0
+  %is_neg = icmp slt i32 %idx, %neg_lim
   %is_hi = icmp sgt i32 %idx, %max_idx
   %idx_cl0 = select i1 %is_hi, i32 %max_idx, i32 %idx
   %idx_cl = select i1 %is_neg, i32 0, i32 %idx_cl0
@@ -5190,27 +5190,44 @@ ret:
   ret void
 }
 
-define internal void @avm_v15_dir_z1_core(ptr %dst, i32 %stride, ptr %above, i32 %tl, i32 %bw, i32 %bh, i32 %angle, i32 %use_idif, i32 %use_ief, i32 %ht, i32 %sm_t) {
+define internal void @avm_v15_dir_z1_core(ptr %dst, i32 %stride, ptr %above, i32 %tl, i32 %bw, i32 %bh, i32 %angle, i32 %use_idif, i32 %use_ief, i32 %ht, i32 %sm_t, i32 %mrl_idx) {
 entry:
-  %filt = alloca [136 x i8], align 16
-  %sz = add i32 %bw, %bh
-  %max_bx = sub i32 %sz, 1
+  %filt = alloca [144 x i8], align 16
+  %sz0 = add i32 %bw, %bh
+  %mrl2 = shl i32 %mrl_idx, 1
+  %max_bx0 = sub i32 %sz0, 1
+  %max_bx = add i32 %max_bx0, %mrl2
+  %neg_lim = sub i32 0, %mrl_idx
+  %has_mrl = icmp sgt i32 %mrl_idx, 0
   %ief_b = icmp ne i32 %use_ief, 0
   %ht_b  = icmp ne i32 %ht, 0
-  %do_f  = and i1 %ief_b, %ht_b
+  %do_f0 = and i1 %ief_b, %ht_b
+  %not_mrl = xor i1 %has_mrl, true
+  %do_f  = and i1 %do_f0, %not_mrl
   br i1 %do_f, label %get_str, label %run_f
 
 get_str:
   %adiff = sub i32 90, %angle
-  %str_v = call i32 @avm_v15_get_edge_filter_str(i32 %sz, i32 %adiff, i32 %sm_t)
+  %str_v = call i32 @avm_v15_get_edge_filter_str(i32 %sz0, i32 %adiff, i32 %sm_t)
   br label %run_f
 
 run_f:
   %str = phi i32 [ 0, %entry ], [ %str_v, %get_str ]
-  call void @avm_v15_filter_edge_8bit(ptr %filt, ptr %above, i32 %tl, i32 %sz, i32 %str)
-  %top = getelementptr inbounds i8, ptr %filt, i64 1
+  br i1 %has_mrl, label %mrl_prep, label %std_prep
+
+std_prep:
+  call void @avm_v15_filter_edge_8bit(ptr %filt, ptr %above, i32 %tl, i32 %sz0, i32 %str)
+  %top_std = getelementptr inbounds i8, ptr %filt, i64 1
   %tl_8 = load i8, ptr %filt, align 1
-  %tl_f = zext i8 %tl_8 to i32
+  %tl_std = zext i8 %tl_8 to i32
+  br label %prep_done
+
+mrl_prep:
+  br label %prep_done
+
+prep_done:
+  %top = phi ptr [ %top_std, %std_prep ], [ %above, %mrl_prep ]
+  %tl_f = phi i32 [ %tl_std, %std_prep ], [ %tl, %mrl_prep ]
   %a64 = sext i32 %angle to i64
   %pdx = getelementptr inbounds [90 x i16], ptr @avm_dr_deriv, i64 0, i64 %a64
   %dx16 = load i16, ptr %pdx, align 2
@@ -5219,12 +5236,13 @@ run_f:
   br label %z1_y
 
 z1_y:
-  %y = phi i32 [ 0, %run_f ], [ %y_n, %z1_yl ]
+  %y = phi i32 [ 0, %prep_done ], [ %y_n, %z1_yl ]
   %yd = icmp sge i32 %y, %bh
   br i1 %yd, label %ret, label %z1_yi
 
 z1_yi:
-  %yp1 = add i32 %y, 1
+  %yp1_0 = add i32 %y, 1
+  %yp1 = add i32 %yp1_0, %mrl_idx
   %y_dx = mul i32 %yp1, %dx
   %bx = ashr i32 %y_dx, 6
   %sh = lshr i32 %y_dx, 1
@@ -5253,7 +5271,7 @@ z1_idif_oob:
   br label %z1_store
 
 z1_idif_ok:
-  %v_iok = call i32 @dr_idif_sample(ptr %top, i32 %tl_f, i32 %max_bx, i32 %idx, i32 %sh_m)
+  %v_iok = call i32 @dr_idif_sample(ptr %top, i32 %tl_f, i32 %max_bx, i32 %idx, i32 %sh_m, i32 %neg_lim)
   br label %z1_store
 
 z1_lin:
@@ -5297,27 +5315,44 @@ ret:
   ret void
 }
 
-define internal void @avm_v15_dir_z3_core(ptr %dst, i32 %stride, ptr %left, i32 %tl, i32 %bw, i32 %bh, i32 %angle, i32 %use_idif, i32 %use_ief, i32 %hl, i32 %sm_l) {
+define internal void @avm_v15_dir_z3_core(ptr %dst, i32 %stride, ptr %left, i32 %tl, i32 %bw, i32 %bh, i32 %angle, i32 %use_idif, i32 %use_ief, i32 %hl, i32 %sm_l, i32 %mrl_idx) {
 entry:
-  %filt = alloca [136 x i8], align 16
-  %sz = add i32 %bw, %bh
-  %max_by = sub i32 %sz, 1
+  %filt = alloca [144 x i8], align 16
+  %sz0 = add i32 %bw, %bh
+  %mrl2 = shl i32 %mrl_idx, 1
+  %max_by0 = sub i32 %sz0, 1
+  %max_by = add i32 %max_by0, %mrl2
+  %neg_lim = sub i32 0, %mrl_idx
+  %has_mrl = icmp sgt i32 %mrl_idx, 0
   %ief_b = icmp ne i32 %use_ief, 0
   %hl_b  = icmp ne i32 %hl, 0
-  %do_f  = and i1 %ief_b, %hl_b
+  %do_f0 = and i1 %ief_b, %hl_b
+  %not_mrl = xor i1 %has_mrl, true
+  %do_f  = and i1 %do_f0, %not_mrl
   br i1 %do_f, label %get_str, label %run_f
 
 get_str:
   %adiff = sub i32 %angle, 180
-  %str_v = call i32 @avm_v15_get_edge_filter_str(i32 %sz, i32 %adiff, i32 %sm_l)
+  %str_v = call i32 @avm_v15_get_edge_filter_str(i32 %sz0, i32 %adiff, i32 %sm_l)
   br label %run_f
 
 run_f:
   %str = phi i32 [ 0, %entry ], [ %str_v, %get_str ]
-  call void @avm_v15_filter_edge_8bit(ptr %filt, ptr %left, i32 %tl, i32 %sz, i32 %str)
-  %lref = getelementptr inbounds i8, ptr %filt, i64 1
+  br i1 %has_mrl, label %mrl_prep, label %std_prep
+
+std_prep:
+  call void @avm_v15_filter_edge_8bit(ptr %filt, ptr %left, i32 %tl, i32 %sz0, i32 %str)
+  %lref_std = getelementptr inbounds i8, ptr %filt, i64 1
   %tl_8 = load i8, ptr %filt, align 1
-  %tl_f = zext i8 %tl_8 to i32
+  %tl_std = zext i8 %tl_8 to i32
+  br label %prep_done
+
+mrl_prep:
+  br label %prep_done
+
+prep_done:
+  %lref = phi ptr [ %lref_std, %std_prep ], [ %left, %mrl_prep ]
+  %tl_f = phi i32 [ %tl_std, %std_prep ], [ %tl, %mrl_prep ]
   %a3 = sub i32 270, %angle
   %a3_64 = sext i32 %a3 to i64
   %pdy = getelementptr inbounds [90 x i16], ptr @avm_dr_deriv, i64 0, i64 %a3_64
@@ -5327,12 +5362,13 @@ run_f:
   br label %z3_x
 
 z3_x:
-  %x = phi i32 [ 0, %run_f ], [ %x_n, %z3_xl ]
+  %x = phi i32 [ 0, %prep_done ], [ %x_n, %z3_xl ]
   %xd = icmp sge i32 %x, %bw
   br i1 %xd, label %ret, label %z3_xi
 
 z3_xi:
-  %xp1 = add i32 %x, 1
+  %xp1_0 = add i32 %x, 1
+  %xp1 = add i32 %xp1_0, %mrl_idx
   %x_dy = mul i32 %xp1, %dy
   %by = ashr i32 %x_dy, 6
   %sh = lshr i32 %x_dy, 1
@@ -5361,7 +5397,7 @@ z3_idif_oob:
   br label %z3_store
 
 z3_idif_ok:
-  %v_iok = call i32 @dr_idif_sample(ptr %lref, i32 %tl_f, i32 %max_by, i32 %idx, i32 %sh_m)
+  %v_iok = call i32 @dr_idif_sample(ptr %lref, i32 %tl_f, i32 %max_by, i32 %idx, i32 %sh_m, i32 %neg_lim)
   br label %z3_store
 
 z3_lin:
@@ -5422,7 +5458,18 @@ entry:
   %m64 = sext i32 %mode to i64
   %p_ang = getelementptr inbounds [13 x i32], ptr @avm_mode_to_angle, i64 0, i64 %m64
   %nom_angle = load i32, ptr %p_ang, align 4
-  %angle0 = add i32 %nom_angle, %ad3
+  %mrl0_d = lshr i32 %mode_p, 22
+  %mrl_idx_ang = and i32 %mrl0_d, 3
+  %mrl_is1 = icmp eq i32 %mrl_idx_ang, 1
+  %mrl_is2 = icmp eq i32 %mrl_idx_ang, 2
+  %mrl_a1 = select i1 %mrl_is1, i32 1, i32 0
+  %mrl_adj = select i1 %mrl_is2, i32 -1, i32 %mrl_a1
+  %ul0_0 = lshr i32 %mode_p, 25
+  %ul0_1 = and i32 %ul0_0, 1
+  %ul0_b = icmp ne i32 %ul0_1, 0
+  %mrl_idx = select i1 %ul0_b, i32 0, i32 %mrl_idx_ang
+  %angle00 = add i32 %nom_angle, %ad3
+  %angle0  = add i32 %angle00, %mrl_adj
 
   ; Unpack flags
   %idif0 = lshr i32 %mode_p, 16
@@ -5548,8 +5595,10 @@ chk_tlf:
   %tlf_m = or i1 %sibp_nz, %is_z2
   %tlf_0 = and i1 %ht_nz, %hl_nz
   %tlf_1 = and i1 %tlf_0, %ief_nz
+  %mrl_z_tlf = icmp eq i32 %mrl_idx, 0
   %tlf_2 = and i1 %tlf_1, %sz_ge6
-  %do_tlf = and i1 %tlf_2, %tlf_m
+  %tlf_3 = and i1 %tlf_2, %mrl_z_tlf
+  %do_tlf = and i1 %tlf_3, %tlf_m
   br i1 %do_tlf, label %calc_tlf, label %after_tlf
 
 calc_tlf:
@@ -5573,12 +5622,12 @@ after_tlf:
   br i1 %lt_90, label %do_z1, label %chk_z2
 
 do_z1:
-  call void @avm_v15_dir_z1_core(ptr %dst, i32 %stride, ptr %above, i32 %tl, i32 %bw, i32 %bh, i32 %angle, i32 %use_idif, i32 %use_ief, i32 %ht, i32 %sm_t)
+  call void @avm_v15_dir_z1_core(ptr %dst, i32 %stride, ptr %above, i32 %tl, i32 %bw, i32 %bh, i32 %angle, i32 %use_idif, i32 %use_ief, i32 %ht, i32 %sm_t, i32 %mrl_idx)
   br i1 %ibp_b, label %z1_ibp, label %exit
 
 z1_ibp:
   %z1_a3 = add i32 %angle, 180
-  call void @avm_v15_dir_z3_core(ptr %tmp64, i32 64, ptr %left, i32 %tl, i32 %bw, i32 %bh, i32 %z1_a3, i32 %use_idif, i32 %use_ief, i32 %hl, i32 %sm_l)
+  call void @avm_v15_dir_z3_core(ptr %tmp64, i32 64, ptr %left, i32 %tl, i32 %bw, i32 %bh, i32 %z1_a3, i32 %use_idif, i32 %use_ief, i32 %hl, i32 %sm_l, i32 %mrl_idx)
   %z1_ash = ashr i32 %angle, 3
   %z1_m0 = sub i32 10, %z1_ash
   %z1_m1 = call i32 @llvm.smax.i32(i32 %z1_m0, i32 0)
@@ -5590,12 +5639,12 @@ chk_z2:
   br i1 %is_z2, label %do_z2, label %do_z3
 
 do_z3:
-  call void @avm_v15_dir_z3_core(ptr %dst, i32 %stride, ptr %left, i32 %tl, i32 %bw, i32 %bh, i32 %angle, i32 %use_idif, i32 %use_ief, i32 %hl, i32 %sm_l)
+  call void @avm_v15_dir_z3_core(ptr %dst, i32 %stride, ptr %left, i32 %tl, i32 %bw, i32 %bh, i32 %angle, i32 %use_idif, i32 %use_ief, i32 %hl, i32 %sm_l, i32 %mrl_idx)
   br i1 %ibp_b, label %z3_ibp, label %exit
 
 z3_ibp:
   %z3_a1 = sub i32 %angle, 180
-  call void @avm_v15_dir_z1_core(ptr %tmp64, i32 64, ptr %above, i32 %tl, i32 %bw, i32 %bh, i32 %z3_a1, i32 %use_idif, i32 %use_ief, i32 %ht, i32 %sm_t)
+  call void @avm_v15_dir_z1_core(ptr %tmp64, i32 64, ptr %above, i32 %tl, i32 %bw, i32 %bh, i32 %z3_a1, i32 %use_idif, i32 %use_ief, i32 %ht, i32 %sm_t, i32 %mrl_idx)
   %z3_m00 = sub i32 %angle, 183
   %z3_m0  = ashr i32 %z3_m00, 3
   %z3_m1  = call i32 @llvm.smax.i32(i32 %z3_m0, i32 0)
@@ -5604,8 +5653,12 @@ z3_ibp:
   br label %exit
 
 do_z2:
+  %z2_has_mrl = icmp sgt i32 %mrl_idx, 0
+  %z2_neg_lim = sub i32 0, %mrl_idx
+  %z2_tl_idx  = sub i32 -1, %mrl_idx
   %z2_wh = add i32 %bw, %bh
-  %z2_ft = and i1 %ief_nz, %ht_nz
+  %z2_ft0 = and i1 %ief_nz, %ht_nz
+  %z2_ft  = and i1 %z2_ft0, %mrl_z_tlf
   br i1 %z2_ft, label %z2_get_st, label %z2_run_ft
 z2_get_st:
   %z2_at = sub i32 %angle, 90
@@ -5613,8 +5666,8 @@ z2_get_st:
   br label %z2_run_ft
 z2_run_ft:
   %z2_st = phi i32 [ 0, %do_z2 ], [ %z2_st_v, %z2_get_st ]
-  call void @avm_v15_filter_edge_8bit(ptr %filt_t, ptr %above, i32 %tl, i32 %bw, i32 %z2_st)
-  %z2_fl = and i1 %ief_nz, %hl_nz
+  %z2_fl0 = and i1 %ief_nz, %hl_nz
+  %z2_fl  = and i1 %z2_fl0, %mrl_z_tlf
   br i1 %z2_fl, label %z2_get_sl, label %z2_run_fl
 z2_get_sl:
   %z2_al = sub i32 180, %angle
@@ -5622,9 +5675,18 @@ z2_get_sl:
   br label %z2_run_fl
 z2_run_fl:
   %z2_sl = phi i32 [ 0, %z2_run_ft ], [ %z2_sl_v, %z2_get_sl ]
+  br i1 %z2_has_mrl, label %z2_mrl_refs, label %z2_std_refs
+z2_std_refs:
+  call void @avm_v15_filter_edge_8bit(ptr %filt_t, ptr %above, i32 %tl, i32 %bw, i32 %z2_st)
   call void @avm_v15_filter_edge_8bit(ptr %filt_l, ptr %left, i32 %tl, i32 %bh, i32 %z2_sl)
-  %top_z2 = getelementptr inbounds i8, ptr %filt_t, i64 1
-  %left_z2 = getelementptr inbounds i8, ptr %filt_l, i64 1
+  %top_z2_s = getelementptr inbounds i8, ptr %filt_t, i64 1
+  %left_z2_s = getelementptr inbounds i8, ptr %filt_l, i64 1
+  br label %z2_refs_done
+z2_mrl_refs:
+  br label %z2_refs_done
+z2_refs_done:
+  %top_z2 = phi ptr [ %top_z2_s, %z2_std_refs ], [ %above, %z2_mrl_refs ]
+  %left_z2 = phi ptr [ %left_z2_s, %z2_std_refs ], [ %left, %z2_mrl_refs ]
   %a2x = sub i32 180, %angle
   %a2y = sub i32 %angle, 90
   %a2x64 = sext i32 %a2x to i64
@@ -5638,10 +5700,12 @@ z2_run_fl:
   %idif_z2 = icmp ne i32 %use_idif, 0
   %nm1_a = sub i32 %bw, 1
   %nm1_l = sub i32 %bh, 1
+  %z2_lb_lim0 = add i32 1, %mrl_idx
+  %z2_lb_lim  = mul i32 %z2_lb_lim0, -64
   br label %z2_y
 
 z2_y:
-  %z2y = phi i32 [ 0, %z2_run_fl ], [ %z2y_n, %z2_yl ]
+  %z2y = phi i32 [ 0, %z2_refs_done ], [ %z2y_n, %z2_yl ]
   %z2y_done = icmp sge i32 %z2y, %bh
   br i1 %z2y_done, label %exit, label %z2_x
 
@@ -5651,12 +5715,13 @@ z2_x:
   br i1 %z2x_done, label %z2_yl, label %z2_xb
 
 z2_xb:
-  %z2yp1 = add i32 %z2y, 1
+  %z2yp1_0 = add i32 %z2y, 1
+  %z2yp1 = add i32 %z2yp1_0, %mrl_idx
   %z2ydx = mul i32 %z2yp1, %dx2
   %z2x64 = shl i32 %z2x, 6
   %x_pos = sub i32 %z2x64, %z2ydx
   %bx2 = ashr i32 %x_pos, 6
-  %use_above = icmp sge i32 %bx2, -1
+  %use_above = icmp sge i32 %x_pos, %z2_lb_lim
   br i1 %use_above, label %z2_above, label %z2_left
 
 z2_above:
@@ -5665,12 +5730,12 @@ z2_above:
   br i1 %idif_z2, label %z2_above_idif, label %z2_above_lin
 
 z2_above_idif:
-  %va_idif = call i32 @dr_idif_sample(ptr %top_z2, i32 %tl, i32 %nm1_a, i32 %bx2, i32 %sh2a_m)
+  %va_idif = call i32 @dr_idif_sample(ptr %top_z2, i32 %tl, i32 %nm1_a, i32 %bx2, i32 %sh2a_m, i32 %z2_neg_lim)
   br label %z2_store
 
 z2_above_lin:
   %sh2a_i = sub i32 32, %sh2a_m
-  %is_tl_a = icmp eq i32 %bx2, -1
+  %is_tl_a = icmp eq i32 %bx2, %z2_tl_idx
   %bx2_s = select i1 %is_tl_a, i32 0, i32 %bx2
   %bx2_64 = sext i32 %bx2_s to i64
   %pa20 = getelementptr inbounds i8, ptr %top_z2, i64 %bx2_64
@@ -5690,7 +5755,8 @@ z2_above_lin:
   br label %z2_store
 
 z2_left:
-  %z2xp1 = add i32 %z2x, 1
+  %z2xp1_0 = add i32 %z2x, 1
+  %z2xp1 = add i32 %z2xp1_0, %mrl_idx
   %z2xdy = mul i32 %z2xp1, %dy2
   %z2y64 = shl i32 %z2y, 6
   %y_pos = sub i32 %z2y64, %z2xdy
@@ -5700,12 +5766,12 @@ z2_left:
   br i1 %idif_z2, label %z2_left_idif, label %z2_left_lin
 
 z2_left_idif:
-  %vl_idif = call i32 @dr_idif_sample(ptr %left_z2, i32 %tl, i32 %nm1_l, i32 %by2, i32 %sh2l_m)
+  %vl_idif = call i32 @dr_idif_sample(ptr %left_z2, i32 %tl, i32 %nm1_l, i32 %by2, i32 %sh2l_m, i32 %z2_neg_lim)
   br label %z2_store
 
 z2_left_lin:
   %sh2l_i = sub i32 32, %sh2l_m
-  %is_tl_l = icmp eq i32 %by2, -1
+  %is_tl_l = icmp eq i32 %by2, %z2_tl_idx
   %by2_s = select i1 %is_tl_l, i32 0, i32 %by2
   %by2_64 = sext i32 %by2_s to i64
   %pl20 = getelementptr inbounds i8, ptr %left_z2, i64 %by2_64

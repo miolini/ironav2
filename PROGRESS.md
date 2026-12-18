@@ -2698,3 +2698,19 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
   - `sdp0.obu` pixel check vs `dav2d --strict 1 --inloopfilters none`: Entire top `64x16` strip (`y=0..15, x=0..63`) now has **zero `abs > 1` diffs** (`x=11` `4x8` `V_PRED` `identity/dct` dropped to `0/32`, `x=12` `16x16` dropped to `0/256`); overall `Y` `PSNR` jumped `18.99 -> 20.73 dB` (`ndiff 3030 -> 2219`). First remaining Y diff is `Y(16, 48)` (`mi=(4, 12)`).
 - **Next**: M232 — bisect `Y(16, 48)` (`mi=(4, 12)`), `cctx`, `mrl`, `mhccp`, `dip`, and chroma intra `txtp` on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` toward `1/48` PASS.
+
+
+### M232 — Normative Multi-Reference Line (`MRL`) & `multi_line_mrl` Intra Prediction
+- **Date**: 2026-12-18
+- **Status**: Complete (**Decoder-Only Verified** on `sdp0.obu` entire top `64x40` `0` non-deblock diffs, `Y PSNR = 41.85 dB`; **Live Verified** on `6/6` internal clips & `0`-crash external gate)
+- **Files**: `ir/avm_v15_recon_txfm.ll`, `ir/avm_v15_core_intra.ll`, `PROGRESS.md`
+- **Summary**:
+  - **MRL Directional & `dr_idif` Support (`ir/avm_v15_recon_txfm.ll`)**: Added `%neg_lim` (`-mrl_idx`) to `@dr_idif_sample`, updated `@avm_v15_dir_z1_core` and `@avm_v15_dir_z3_core` for `mrl_idx` line offsets and `dx/dy * (1 + mrl_idx)`, and updated `@avm_v15_dir_pred_wh_8bit` to apply `mrl_adj = (mrl_idx == 1) - (mrl_idx == 2)` before `wide_angle_remap` while preserving `mrl_adj` on the `multi_line_mrl` line-0 pass (bit 25 `use_mrl_line0`, zero-libc WASM-safe).
+  - **MRL Reference Builder & `multi_line_mrl` Averaging (`ir/avm_v15_core_intra.ll`)**: Added `@build_intra_refs_wh_mrl` (loading `y - 1 - mrl_idx`, `x - 1 - mrl_idx`, and `above[-mrl_idx..-1]` / `left[-mrl_idx..-1]`) and `@avm_v15_intra_pred_luma_mrl` (averaging `mrl_idx` and line-0 predictions when `multi_line_mrl != 0 && (tw > 4 || th > 4)`), and wired both `sq_fast` and `y_sub_body`.
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 512 KB, `libgstironav2.dylib` 986 KB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
+  - `sdp0.obu` pixel check vs `dav2d --strict 1 --inloopfilters none`: `y=4, x=12` (`16x4`, `mrl=1`, `multi_line_mrl=1`) is **100% bit-exact (`maxd=0`)**, the entire top `64x40` (`y=0..39`) now has **zero `abs > 1` diffs**, and `Y` `PSNR` jumped **`20.73 -> 41.85 dB`** (`+21.12 dB`, `ndiff 2219 -> 496`, `maxd 94 -> 15`). First remaining Y diff is `Y(40, 44)` (`mi=(10, 11)`).
+- **Next**: M233 — bisect `Y(40, 44)` (`mi=(10, 11)`, likely `dip=1`), then `cctx`, `mhccp`, chroma intra `txtp`, and CDEF/deblock on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` toward `1/48` PASS.

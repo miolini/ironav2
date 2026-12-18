@@ -3428,3 +3428,20 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
 - **Next**: M271 — implement `PC_WIENER` (for F1 Y) and bisect remaining `U=39, V=94` pre-deblock chroma diffs in `kf-refresh-slot0.obu` F1.
+
+
+### M271 — Normative `sub8x8` Chroma MC & `4xN/Nx4` Compound Single-Ref Chroma MC
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** `kf-refresh-slot0.obu` F1 final `U_diff` `55 -> 32/1024`, `V_diff` `112 -> 48/1024`, `sub8x8` chroma block `(4,8)` now `0/16` exact, and F2 `U: 671 -> 659`, `V: 769 -> 755`)
+- **Files**: `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **`sub8x8` Per-Sub-Block Chroma MC (`ir/avm_v15_core_inter.ll`)**:
+    - Added `@avm_v15_sub8x8_mc_uv_8bit` matching `dav2d/src/recon_tmpl.c:3941-3965`: iterates over the `cw4 x ch4` chroma block using a 16-row bitmask, reads each luma sub-block's `sw4`, `sh4`, `ref`, `ifilt`, `mv_r`, `mv_c` from `mi_grid`, and runs `@avm_v15_mc_8bit` per sub-block on U and V.
+    - Computed `%do_sub8x8_uv = (cbs_si > 0) && (min(bw_mi, bh_mi) < 16)` in `@avm_v15_decode_block_inter` and wired it into `small_single_mc_std:`, `small_single_warp:`, and `wtd_uv_prep:`, while gating `small_bawp:` chroma on `!%do_sub8x8_uv`.
+  - **Compound `4xN/Nx4` Single-Ref Chroma MC (`ir/avm_v15_core_inter.ll`)**:
+    - Added `wtd_uv_chk_sr:` / `wtd_uv_sr:` in `wtd_uv_prep:` when `min(bw_mi, bh_mi) == 1` (`dav2d/src/recon_tmpl.c:3974`), running single-ref `@avm_v15_mc_8bit` on U/V instead of compound weighted blending.
+- **Verification**:
+  - `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst` (single-threaded): **100% PASS** (`ironav2.wasm` 669 KB, `libgstironav2.dylib` 1.1 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
+- **Next**: M272 — check remaining F1 intra chroma diffs (`(6,14)`/`(8,0)`) and implement `PC_WIENER` (`wiener_multi`) for `kf-refresh-slot0.obu` F1 Y.

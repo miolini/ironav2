@@ -270,8 +270,13 @@ declare void @avm_v15_idct2d_wh_add_8bit(ptr, ptr, i32, i32, i32)
 declare void @avm_v15_itx2d_wh_add_8bit(ptr, ptr, i32, i32, i32, i32, i32)
 declare void @avm_v15_itx2d_add_8bit(ptr, ptr, i32, i32, i32, i32)
 declare void @avm_v15_stxfm_8bit(ptr, i32, i32, i32, i32, i32, i32, i32)
+declare void @avm_v15_cctx_8bit(ptr, ptr, i32, i32)
 declare void @avm_v15_idct2d_dc_add_8bit(i32, ptr, i32, i32)
 declare void @avm_v15_idct2d_rect_add_8bit(ptr, ptr, i32, i32)
+
+@avm_uv_mode_txtp = private constant [14 x i8] [
+  i8 0, i8 16, i8 1, i8 0, i8 17, i8 16, i8 1, i8 1, i8 16, i8 17, i8 16, i8 1, i8 17, i8 0
+], align 1
 
 @avm_inv_stx_map_adst = private constant [48 x i8] [
   i8 3, i8 1, i8 0, i8 2,
@@ -5394,6 +5399,7 @@ exit:
 define void @avm_v15_decode_block_intra(ptr %ctx, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bsl) {
 entry:
   %dq    = alloca [4096 x i32], align 16
+  %dq_v  = alloca [1024 x i32], align 16
   %above = alloca [144 x i8], align 16
   %left  = alloca [144 x i8], align 16
   %tmpb  = alloca [4096 x i8], align 16
@@ -5898,26 +5904,12 @@ do_std_u_rc:
   br label %dec_txb_u
 
 dec_txb_u:
-  %eob_u = call i32 @avm_v15_decode_txb(ptr %ctx, ptr %m, i32 1, i32 %uv_row, i32 %uv_col, i32 %uv_tx_idx, ptr %dq)
-  %unz = icmp sgt i32 %eob_u, 0
-  br i1 %unz, label %idct_u, label %after_idct_u
-
-idct_u:
-  br i1 %is_sq_uv, label %idct_u_sq, label %idct_u_rc
-
-idct_u_sq:
-  call void @avm_v15_idct2d_add_8bit(ptr %dq, ptr %udst, i32 %ustr, i32 %uv_tx_idx)
-  br label %after_idct_u
-
-idct_u_rc:
-  call void @avm_v15_idct2d_wh_add_8bit(ptr %dq, ptr %udst, i32 %ustr, i32 %cbw_sh, i32 %cbh_sh)
-  br label %after_idct_u
-
-after_idct_u:
-  br i1 %u_clip, label %copy_u_clip, label %do_v
-
-copy_u_clip:
-  call void @copy_clipped_blk(ptr %udst0, i32 %uvs, ptr %tmpb, i32 %ubw_px, i32 %ucw, i32 %uch)
+  %eob_u_raw = call i32 @avm_v15_decode_txb(ptr %ctx, ptr %m, i32 1, i32 %uv_row, i32 %uv_col, i32 %uv_tx_idx, ptr %dq)
+  %eob_u = and i32 %eob_u_raw, 65535
+  %f88_u = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 88
+  %cctx_u_raw = load i32, ptr %f88_u, align 4
+  %u_ge2 = icmp sge i32 %eob_u, 2
+  %cctx_type = select i1 %u_ge2, i32 %cctx_u_raw, i32 0
   br label %do_v
 
 do_v:
@@ -5936,22 +5928,79 @@ do_std_v_rc:
   br label %dec_txb_v
 
 dec_txb_v:
-  %eob_v = call i32 @avm_v15_decode_txb(ptr %ctx, ptr %m, i32 2, i32 %uv_row, i32 %uv_col, i32 %uv_tx_idx, ptr %dq)
-  %vnz = icmp sgt i32 %eob_v, 0
-  br i1 %vnz, label %idct_v, label %after_idct_v
+  %eob_v_raw = call i32 @avm_v15_decode_txb(ptr %ctx, ptr %m, i32 2, i32 %uv_row, i32 %uv_col, i32 %uv_tx_idx, ptr %dq_v)
+  %eob_v = and i32 %eob_v_raw, 65535
+  %has_cctx = icmp ne i32 %cctx_type, 0
+  br i1 %has_cctx, label %do_cctx, label %after_cctx
 
-idct_v:
-  br i1 %is_sq_uv, label %idct_v_sq, label %idct_v_rc
+do_cctx:
+  %cc_sw  = call i32 @min_i32(i32 %ubw_px, i32 32)
+  %cc_sh  = call i32 @min_i32(i32 %ubh_px, i32 32)
+  %cc_sz  = mul i32 %cc_sw, %cc_sh
+  %v_ez   = icmp eq i32 %eob_v, 0
+  br i1 %v_ez, label %zero_dq_v, label %call_cctx
 
-idct_v_sq:
-  call void @avm_v15_idct2d_add_8bit(ptr %dq, ptr %vdst, i32 %ustr, i32 %uv_tx_idx)
-  br label %after_idct_v
+zero_dq_v:
+  %cc_sz_b = shl i32 %cc_sz, 2
+  %cc_sz_b64 = zext i32 %cc_sz_b to i64
+  call void @llvm.memset.p0.i64(ptr align 4 %dq_v, i8 0, i64 %cc_sz_b64, i1 false)
+  br label %call_cctx
 
-idct_v_rc:
-  call void @avm_v15_idct2d_wh_add_8bit(ptr %dq, ptr %vdst, i32 %ustr, i32 %cbw_sh, i32 %cbh_sh)
-  br label %after_idct_v
+call_cctx:
+  call void @avm_v15_cctx_8bit(ptr %dq, ptr %dq_v, i32 %cctx_type, i32 %cc_sz)
+  br label %after_cctx
 
-after_idct_v:
+after_cctx:
+  ; Derive chroma intra txtp from uv_mode when !chroma_dctonly (intra_tools_ext bit 11)
+  %f75_uv  = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 75
+  %ite_uv  = load i32, ptr %f75_uv, align 4
+  %cnd_bit = and i32 %ite_uv, 2048
+  %cnd_en  = icmp ne i32 %cnd_bit, 0
+  %uvm_ok  = icmp ult i32 %uv_mode, 14
+  %use_uvt = and i1 %cnd_en, %uvm_ok
+  %uvm_idx = select i1 %use_uvt, i32 %uv_mode, i32 0
+  %uvm_i64 = zext i32 %uvm_idx to i64
+  %p_uvtp  = getelementptr inbounds [14 x i8], ptr @avm_uv_mode_txtp, i64 0, i64 %uvm_i64
+  %uvtp8   = load i8, ptr %p_uvtp, align 1
+  %uvtp32  = zext i8 %uvtp8 to i32
+  %uvtp_e  = select i1 %use_uvt, i32 %uvtp32, i32 0
+  %txh_uv0 = and i32 %uvtp_e, 15
+  %txv_uv0 = lshr i32 %uvtp_e, 4
+  %w_ge32  = icmp sge i32 %cbw_sh, 3
+  %h_ge32  = icmp sge i32 %cbh_sh, 3
+  %th_nz   = icmp ne i32 %txh_uv0, 0
+  %tv_nz   = icmp ne i32 %txv_uv0, 0
+  %bad_h   = and i1 %w_ge32, %th_nz
+  %bad_v   = and i1 %h_ge32, %tv_nz
+  %fb_dct  = or i1 %bad_h, %bad_v
+  %tx_h_uv = select i1 %fb_dct, i32 0, i32 %txh_uv0
+  %tx_v_uv = select i1 %fb_dct, i32 0, i32 %txv_uv0
+
+  %unz0 = icmp sgt i32 %eob_u, 0
+  %unz  = or i1 %unz0, %has_cctx
+  br i1 %unz, label %itx_u, label %after_itx_u
+
+itx_u:
+  call void @avm_v15_itx2d_wh_add_8bit(ptr %dq, ptr %udst, i32 %ustr, i32 %cbw_sh, i32 %cbh_sh, i32 %tx_h_uv, i32 %tx_v_uv)
+  br label %after_itx_u
+
+after_itx_u:
+  br i1 %u_clip, label %copy_u_clip, label %chk_itx_v
+
+copy_u_clip:
+  call void @copy_clipped_blk(ptr %udst0, i32 %uvs, ptr %tmpb, i32 %ubw_px, i32 %ucw, i32 %uch)
+  br label %chk_itx_v
+
+chk_itx_v:
+  %vnz0 = icmp sgt i32 %eob_v, 0
+  %vnz  = or i1 %vnz0, %has_cctx
+  br i1 %vnz, label %itx_v, label %after_itx_v
+
+itx_v:
+  call void @avm_v15_itx2d_wh_add_8bit(ptr %dq_v, ptr %vdst, i32 %ustr, i32 %cbw_sh, i32 %cbh_sh, i32 %tx_h_uv, i32 %tx_v_uv)
+  br label %after_itx_v
+
+after_itx_v:
   br i1 %u_clip, label %copy_v_clip, label %exit
 
 copy_v_clip:

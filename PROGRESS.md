@@ -2730,3 +2730,20 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`).
   - `sdp0.obu` pixel check vs `dav2d --strict 1 --inloopfilters none`: DIP block `Y(40..47, 44..59)` (`mi=(10, 11)`) dropped to **`0` diffs (`maxd=0`)**, and the entire `64x64` Y plane now has **zero `abs > 1` diffs** (`Y: ndiff=22, maxd=1, PSNR=70.83 dB`).
 - **Next**: M234 — implement `cctx`, `mhccp`, chroma intra `txtp`, and CDEF/deblock parity on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` toward `1/48` PASS.
+
+
+### M234 — Normative Cross-Component Transform (`CCTX`) & Chroma Intra `txtp`
+- **Date**: 2026-12-18
+- **Status**: Complete (**Decoder-Only Verified** on `sdp0.obu` `U PSNR 34.41 -> 51.64 dB`, `V PSNR 32.31 -> 50.74 dB`; **Live Verified** on `6/6` internal clips & `0`-crash external gate)
+- **Files**: `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_core_inter.ll`, `ir/avm_v15_recon_txfm.ll`, `ir/avm_v15_core_intra.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Sequence Header `chroma_dctonly` Forwarding (`ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_core_inter.ll`)**: Packed `chroma_non_dct = 1 - chroma_dctonly` into `seq[18]` bit 14 and forwarded it into `intra_tools_ext` bit 11 at both `avm_v15_set_intra_tools_ext` call sites.
+  - **CCTX Kernel (`ir/avm_v15_recon_txfm.ll`)**: Embedded `@avm_cctx_angle` (`dav2d_cctx_angle[6][3]`) and implemented `@avm_v15_cctx_8bit(u, v, cctx_type, sz)` with exact `dav2d` rounding and 8-bit `[-32768, 32767]` clamping (zero-libc WASM-safe).
+  - **Chroma CCTX + Intra `txtp` Dispatch (`ir/avm_v15_core_intra.ll`)**: Added `@avm_uv_mode_txtp` (`dav2d_txtp_from_uvmode`), decoded U (`%dq`) and V (`%dq_v`) TXBs before ITX so `cctx` rotates `(U, V)` coefficients in-place (zeroing `%dq_v` when `eob_v == 0` and running ITX on both planes when `cctx_type != 0`), derived chroma intra `(tx_hor, tx_ver)` when `!chroma_dctonly` with `>=32` DCT fallback, and routed both U and V through `@avm_v15_itx2d_wh_add_8bit`.
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 524 KB, `libgstironav2.dylib` 986 KB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`).
+  - `sdp0.obu` pixel check vs `dav2d --strict 1 --inloopfilters none`: `U` `PSNR` jumped **`34.41 -> 51.64 dB`** (`ndiff 790 -> 300`, `abs>1 557 -> 42`, `maxd 54 -> 3`), `V` `PSNR` jumped **`32.31 -> 50.74 dB`** (`ndiff 752 -> 271`, `abs>1 651 -> 35`, `maxd 45 -> 11`).
+- **Next**: M235 — implement `MHCCP` (`cfl_type == 2`) and CDEF/deblock parity on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` to reach **`1/48` PASS**, then expand `--external`.

@@ -871,11 +871,14 @@ r_fg_ext:
   %ist_sh  = shl i32 %ist_32, 10
   %cctx_sh = shl i32 %_cctx, 12
   %ph_sh   = shl i32 %ph_seq, 13
+  %cdct_en = xor i32 %_cdct, 1
+  %cdct_sh = shl i32 %cdct_en, 14
   %p18_0   = or i32 %reuse_tile, %idtx_sh
   %p18_1   = or i32 %p18_0, %fsc_sh
   %p18_2   = or i32 %p18_1, %ist_sh
   %p18_3   = or i32 %p18_2, %cctx_sh
-  %p18_pk  = or i32 %p18_3, %ph_sh
+  %p18_4   = or i32 %p18_3, %ph_sh
+  %p18_pk  = or i32 %p18_4, %cdct_sh
   store i32 %p18_pk, ptr %p18, align 4
   store i32 %sepuv, ptr %p19, align 4
   store i32 %aceqdc, ptr %p20, align 4

@@ -21725,3 +21725,71 @@ vi_xe:
 ret:
   ret void
 }
+
+; ============================================================================
+; AV2 Cross-Component Transform (CCTX) - dav2d cctx_c
+; ============================================================================
+@avm_cctx_angle = private constant [12 x i32] [
+  i32 181, i32 181,
+  i32 128, i32 222,
+  i32 222, i32 128,
+  i32 -181, i32 181,
+  i32 -128, i32 222,
+  i32 -222, i32 128
+], align 4
+
+define void @avm_v15_cctx_8bit(ptr %u, ptr %v, i32 %cctx_type, i32 %sz) {
+entry:
+  %ok_t1 = icmp sge i32 %cctx_type, 1
+  %ok_t2 = icmp sle i32 %cctx_type, 6
+  %ok_sz = icmp sgt i32 %sz, 0
+  %ok_0  = and i1 %ok_t1, %ok_t2
+  %ok    = and i1 %ok_0, %ok_sz
+  br i1 %ok, label %init, label %exit
+
+init:
+  %tm1   = sub i32 %cctx_type, 1
+  %idx0  = shl i32 %tm1, 1
+  %idx1  = or i32 %idx0, 1
+  %i0_64 = zext i32 %idx0 to i64
+  %i1_64 = zext i32 %idx1 to i64
+  %p_sin = getelementptr inbounds [12 x i32], ptr @avm_cctx_angle, i64 0, i64 %i0_64
+  %p_cos = getelementptr inbounds [12 x i32], ptr @avm_cctx_angle, i64 0, i64 %i1_64
+  %sina  = load i32, ptr %p_sin, align 4
+  %cosa  = load i32, ptr %p_cos, align 4
+  br label %loop
+
+loop:
+  %i = phi i32 [ 0, %init ], [ %i_n, %loop ]
+  %i64 = zext i32 %i to i64
+  %pu = getelementptr inbounds i32, ptr %u, i64 %i64
+  %pv = getelementptr inbounds i32, ptr %v, i64 %i64
+  %ui = load i32, ptr %pu, align 4
+  %vi = load i32, ptr %pv, align 4
+  %uc = mul nsw i32 %ui, %cosa
+  %vs = mul nsw i32 %vi, %sina
+  %a  = sub nsw i32 %uc, %vs
+  %us = mul nsw i32 %ui, %sina
+  %vc = mul nsw i32 %vi, %cosa
+  %b  = add nsw i32 %us, %vc
+  %a_lt0 = icmp slt i32 %a, 0
+  %a_adj = select i1 %a_lt0, i32 127, i32 128
+  %a_rnd = add nsw i32 %a, %a_adj
+  %a_sh  = ashr i32 %a_rnd, 8
+  %u_c0  = call i32 @llvm.smax.i32(i32 %a_sh, i32 -32768)
+  %u_out = call i32 @llvm.smin.i32(i32 %u_c0, i32 32767)
+  %b_lt0 = icmp slt i32 %b, 0
+  %b_adj = select i1 %b_lt0, i32 127, i32 128
+  %b_rnd = add nsw i32 %b, %b_adj
+  %b_sh  = ashr i32 %b_rnd, 8
+  %v_c0  = call i32 @llvm.smax.i32(i32 %b_sh, i32 -32768)
+  %v_out = call i32 @llvm.smin.i32(i32 %v_c0, i32 32767)
+  store i32 %u_out, ptr %pu, align 4
+  store i32 %v_out, ptr %pv, align 4
+  %i_n = add nuw nsw i32 %i, 1
+  %done = icmp sge i32 %i_n, %sz
+  br i1 %done, label %exit, label %loop
+
+exit:
+  ret void
+}

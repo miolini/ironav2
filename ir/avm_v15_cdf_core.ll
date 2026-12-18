@@ -2868,6 +2868,26 @@
   i16 250, i16 223, i16 230, i16 237, i16 244, i16 251, i16 231, i16 238, i16 245, i16 252, i16 239, i16 246, i16 253, i16 247, i16 254, i16 255
 ], align 2
 
+; Exact AVM v15.0.0 txtp_long32_dct[0] (dav2d/src/cdf.c:983)
+@avm_cdf_txtp_long32_dct0 = constant [6 x i16] [
+  i16 32732, i16 0, i16 0, i16 2, i16 3, i16 4
+], align 2
+
+; Exact AVM v15.0.0 txtp_intra_short_1d[3] (3x8 padded, nsyms=4 -> rate+1, dav2d/src/cdf.c:986-988)
+@avm_cdf_txtp_intra_short1d = constant [24 x i16] [
+  i16 22076, i16 6182, i16 3537, i16 0, i16 0, i16 2, i16 3, i16 4,
+  i16 6068, i16 608, i16 20, i16 0, i16 0, i16 3, i16 3, i16 4,
+  i16 5853, i16 357, i16 20, i16 0, i16 0, i16 3, i16 3, i16 4
+], align 2
+
+; Exact AVM v15.0.0 wiener_ns_len[2] (0..11), wiener_ns_sym (12..17), wiener_ns_cf (18..25) (dav2d/src/cdf.c:84-90)
+@avm_cdf_wiener_ns_all = constant [26 x i16] [
+  i16 27870, i16 0, i16 0, i16 0, i16 2, i16 3,
+  i16 26680, i16 0, i16 0, i16 1, i16 3, i16 3,
+  i16 3482, i16 0, i16 0, i16 0, i16 4, i16 4,
+  i16 16211, i16 8416, i16 3091, i16 0, i16 0, i16 3, i16 3, i16 4
+], align 2
+
 ; Exact AVM v15.0.0 txtp_long32_dct[1] (dav2d/src/cdf.c:985)
 @avm_cdf_txtp_long32_dct1 = constant [6 x i16] [
   i16 32640, i16 0, i16 0, i16 1, i16 2, i16 3

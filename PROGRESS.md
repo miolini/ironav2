@@ -2837,3 +2837,29 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, 0 crashes; `kf-refresh-slot0.obu` frame 0 now aligns to exact `seq[24..33]`, `t_off = 6` (`1808` bytes), and initial MSAC `r=32768 -> 53032 -> 37512 -> 40544`; 2 additional vectors (`bus.64x64.l5.lossless.obu`, `bus.64x64.l5.opfl0-refinemv0.obu`) now match exact decoded frame count (`30720` bytes).
 - **Next**: M240 — bisect where `kf-refresh-slot0.obu` frame 0 diverges after `32x16` (`40544`) and expand `--external` (`3/48` -> `48/48`).
+
+
+### M240 — `sdp_root_split` LR Ordering, `long64/32` Intra `txtp`, `wide_angle_remap`, F157 `sdp_cfl_disallowed`, & Per-Unit `NS_WIENER` Coding (`kf-refresh-slot0.obu` Frame 0 Bit-Exact)
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS; **Decoder-Only Verified** frame 0 of `avm.bus.64x64.l3.kf-refresh-slot0.obu` **100% bit-exact** `44563af75f6a` across all `6144` bytes Y/U/V vs `dav2d --strict 1`)
+- **Files**: `ir/avm_v15_cdf_core.ll`, `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Sequence Header `rst_disable_mask[1]` Default (`ir/avm_v15_frame_hdr.ll`)**:
+    - Fixed `%lruv_d = or i32 %lry, 1` (matching `dav2d/src/obu.c:658`, where `lrdisablemsk` debug printf shifts `<< 1`), restoring `rst_type_u = 2`, `txfm_mode = 2`, `reduced_txtp_set = 0`, `FH[31] = 42`.
+  - **`sdp_root_split` Loop Restoration Ordering (`ir/avm_v15_core_inter.ll`)**:
+    - Parameterized `@avm_dec_sb_restoration` with `%p_mask` (bit 0 = Y, bit 1 = UV), passing `1` before `y_only` when `sdp_root_split` is active and calling `@avm_dec_sb_restoration(..., 2)` inside `run_sdp_64` between `avm_v15_clear_coded_rect` and `uv_only` (matching `dav2d/src/decode.c:3936,4921`).
+  - **`long64/32` Intra `txtp` (`ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_intra.ll`)**:
+    - Added `@avm_cdf_txtp_long32_dct0`, `@avm_cdf_txtp_intra_short1d`, `%AvmCoreCtx` fields `103..104`, and `@avm_txtp_long_tbl`, and updated `chk_intra_txtp_2` (`%tmin <= 2`) and `rd_intra_tx_sym` (`%tctx >= 3`) to decode `{32,64}x{4,8,16}` intra `txtp`.
+  - **Wide-Angle Mode Remap for Intra `md_idx2type` (`ir/avm_v15_core_intra.ll`)**:
+    - Packed `yad_enc` into `core->81` bits `12..14`, added `@avm_wa_mode_remap` (using `@avm_dir_nom_ang` and `@avm_dir_wa_th`), and applied it in `rd_tx_full7` before indexing `@avm_intra_md_txtp` (matching `dav2d/src/recon_tmpl.c:1170-1199`).
+  - **F157 `sdp_cfl_disallowed` (`ir/avm_v15_core_inter.ll`)**:
+    - Recorded luma 64x64 split direction in `core->102` and set `core->100` (`sdp_cfl_disallowed = (uv_dir != y_dir)`) during chroma `64x64` root partition in `chk_ext_part:` (`dav2d/src/decode.c:4269-4273`).
+  - **Per-Unit `NS_WIENER` Filter Coding (`ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_inter.ll`)**:
+    - Added `@avm_cdf_wiener_ns_all`, `%AvmInterCtx` fields `111..113`, `@avm_inv_recenter_w`, and `@avm_v15_msac_read_wiener_unit` (with midpoint-initialized `wiener_bank` `filter[0]` matching `dav2d/src/decode.c:4702-4716`), and wired per-unit filter signaling into `@avm_dec_sb_restoration` and `chk_cdef:`.
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 544 KB, `libgstironav2.dylib` 1.0 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, 0 crashes.
+  - `avm.bus.64x64.l3.kf-refresh-slot0.obu` frame 0 (`6144` bytes): `dav2d=44563af75f6a ironav2=44563af75f6a` (**0/6144 diffs** across Y, U, V).
+- **Next**: M241 — bisect frame 1 (inter) of `avm.bus.64x64.l3.kf-refresh-slot0.obu` and expand `--external` (`3/48` -> `48/48`).

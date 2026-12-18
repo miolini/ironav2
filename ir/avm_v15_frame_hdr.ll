@@ -781,7 +781,7 @@ r_rstuv:
   br label %r_ccso
 
 r_rstuv_def:
-  %lruv_d = or i32 %lry, 2
+  %lruv_d = or i32 %lry, 1
   br label %r_ccso
 
 r_ccso:

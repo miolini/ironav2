@@ -133,7 +133,9 @@
   [256 x i8],    ; 99: luma_fsc_map [16][16]
   i32,           ; 100: sdp_cfl_disallowed
   i32,           ; 101: sdp_plane_mode (0=yuv, 1=y_only, 2=uv_only)
-  i32            ; 102: sdp_dir_ptr
+  i32,           ; 102: sdp_dir_ptr
+  [6 x i16],     ; 103: txtp_long32_dct0_cdf
+  [24 x i16]     ; 104: txtp_intra_short1d_cdf (3 x 8)
 }
 
 ; External constant tables from ir/avm_v15_cdf_core.ll
@@ -164,6 +166,8 @@
 @avm_cdf_cfl_alpha        = external constant [72 x i16]
 @avm_cdf_txtp_ext_reduced = external constant [18 x i16]
 @avm_cdf_txtp_ext         = external constant [33 x i16]
+@avm_cdf_txtp_long32_dct0   = external constant [6 x i16]
+@avm_cdf_txtp_intra_short1d = external constant [24 x i16]
 @avm_cdf_do_split       = external constant [768 x i16]
 @avm_cdf_do_sq_split    = external constant [96 x i16]
 @avm_cdf_part_dir       = external constant [264 x i16]
@@ -1321,6 +1325,10 @@ entry:
   store i32 2, ptr %f64, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %f65, ptr align 2 @avm_cdf_txtp_ext_reduced, i64 36, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %f66, ptr align 2 @avm_cdf_txtp_ext,         i64 66, i1 false)
+  %f103 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 103
+  %f104 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 104
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %f103, ptr align 2 @avm_cdf_txtp_long32_dct0,   i64 12, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %f104, ptr align 2 @avm_cdf_txtp_intra_short1d, i64 48, i1 false)
   store i32 0, ptr %f67, align 4
   %f68 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 68
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %f68, ptr align 2 @avm_cdf_rst_ns_wiener, i64 12, i1 false)
@@ -2829,14 +2837,17 @@ ret_modes:
   %dip_val  = phi i32 [ 0, %chk_dip ], [ 0, %rd_dip ], [ %dip_v1, %dip_fm_l ]
   %f81_ret  = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 81
   %f81_old  = load i32, ptr %f81_ret, align 4
-  %f81_lo   = and i32 %f81_old, 65535
+  %f81_lo   = and i32 %f81_old, 4095
+  %yad_enc  = add i32 %yad_cp, 4
+  %yad_m7   = and i32 %yad_enc, 7
+  %yad_sh12 = shl i32 %yad_m7, 12
   %ym_sh16  = shl i32 %ym_cp, 16
   %dip_sh24 = shl i32 %dip_val, 24
-  %f81_n0   = or i32 %f81_lo, %ym_sh16
+  %f81_n0a  = or i32 %f81_lo, %yad_sh12
+  %f81_n0   = or i32 %f81_n0a, %ym_sh16
   %f81_n1   = or i32 %f81_n0, %dip_sh24
   store i32 %f81_n1, ptr %f81_ret, align 4
   %uvm_sh = shl i32 %uvm_fin, 8
-  %yad_enc = add i32 %yad_cp, 4
   %yad_sh  = shl i32 %yad_enc, 16
   %pk1     = or i32 %uvm_sh, %ym_cp
   %packed  = or i32 %pk1, %yad_sh
@@ -2950,6 +2961,69 @@ entry:
   ret i32 %res
 }
 
+@avm_dir_nom_ang = private constant [8 x i16] [
+  i16 90, i16 180, i16 45, i16 135, i16 113, i16 157, i16 203, i16 67
+], align 2
+@avm_dir_wa_th = private constant [4 x i8] [
+  i8 61, i8 73, i8 82, i8 86
+], align 1
+
+define internal i32 @avm_wa_mode_remap(i32 %mode, i32 %f81, i32 %lw, i32 %lh) {
+entry:
+  %ge1 = icmp sge i32 %mode, 1
+  %le8 = icmp sle i32 %mode, 8
+  %is_dir = and i1 %ge1, %le8
+  %not_sq = icmp ne i32 %lw, %lh
+  %do_chk = and i1 %is_dir, %not_sq
+  br i1 %do_chk, label %calc, label %ret_orig
+calc:
+  %mrl0 = lshr i32 %f81, 1
+  %mrl_idx = and i32 %mrl0, 3
+  %mrl_is1 = icmp eq i32 %mrl_idx, 1
+  %mrl_is2 = icmp eq i32 %mrl_idx, 2
+  %mrl_a1  = select i1 %mrl_is1, i32 1, i32 0
+  %mrl_adj = select i1 %mrl_is2, i32 -1, i32 %mrl_a1
+  %yad0 = lshr i32 %f81, 12
+  %yad_raw = and i32 %yad0, 7
+  %yad_nz = icmp ne i32 %yad_raw, 0
+  %yad_s  = sub i32 %yad_raw, 4
+  %y_ang  = select i1 %yad_nz, i32 %yad_s, i32 0
+  %mm1 = sub i32 %mode, 1
+  %mm1_64 = zext i32 %mm1 to i64
+  %p_nom = getelementptr inbounds [8 x i16], ptr @avm_dir_nom_ang, i64 0, i64 %mm1_64
+  %nom16 = load i16, ptr %p_nom, align 2
+  %nom   = zext i16 %nom16 to i32
+  %ya3   = mul i32 %y_ang, 3
+  %ang0  = add i32 %nom, %ya3
+  %angle = add i32 %ang0, %mrl_adj
+  %rect  = sub i32 %lw, %lh
+  %r_gt0 = icmp sgt i32 %rect, 0
+  br i1 %r_gt0, label %wa_gt, label %wa_lt
+wa_gt:
+  %ti_g0 = sub i32 %rect, 1
+  %ti_g  = call i32 @min_i32(i32 %ti_g0, i32 3)
+  %ti_g64 = zext i32 %ti_g to i64
+  %p_thg = getelementptr inbounds [4 x i8], ptr @avm_dir_wa_th, i64 0, i64 %ti_g64
+  %thg8  = load i8, ptr %p_thg, align 1
+  %thg   = zext i8 %thg8 to i32
+  %lim_g = sub i32 270, %thg
+  %rem_g = icmp sgt i32 %angle, %lim_g
+  %res_g = select i1 %rem_g, i32 3, i32 %mode
+  ret i32 %res_g
+wa_lt:
+  %ti_l0 = sub i32 -1, %rect
+  %ti_l  = call i32 @min_i32(i32 %ti_l0, i32 3)
+  %ti_l64 = zext i32 %ti_l to i64
+  %p_thl = getelementptr inbounds [4 x i8], ptr @avm_dir_wa_th, i64 0, i64 %ti_l64
+  %thl8  = load i8, ptr %p_thl, align 1
+  %thl   = zext i8 %thl8 to i32
+  %rem_l = icmp slt i32 %angle, %thl
+  %res_l = select i1 %rem_l, i32 7, i32 %mode
+  ret i32 %res_l
+ret_orig:
+  ret i32 %mode
+}
+
 define i32 @avm_v15_decode_txb(ptr %ctx, ptr %m, i32 %plane, i32 %tx_row, i32 %tx_col,
                                 i32 %tx_idx, ptr %dqcoeff) {
 entry:
@@ -2961,6 +3035,14 @@ entry:
 @avm_inter_txtp_hv = private constant [32 x i8] [
   i8 51, i8 3, i8 48, i8 19, i8 49, i8 35, i8 50, i8 0, i8 16, i8 1, i8 32, i8 2, i8 17, i8 34, i8 18, i8 33,
   i8 51, i8 3, i8 48, i8 0, i8 16, i8 1, i8 32, i8 2, i8 17, i8 34, i8 18, i8 33, i8 0, i8 0, i8 0, i8 0
+], align 1
+
+; txtp_long_tbl[long_dct][w_lt_h][short_idx] -> (tx_class<<6)|(ver_tx<<4)|hor_tx
+@avm_txtp_long_tbl = private constant [16 x i8] [
+  i8 131, i8 147, i8 163, i8 51,
+  i8 112, i8 113, i8 114, i8 51,
+  i8 0,   i8 16,  i8 32,  i8 112,
+  i8 0,   i8 1,   i8 2,   i8 131
 ], align 1
 
 define i32 @avm_v15_decode_txb_ex(ptr %ctx, ptr %m, i32 %plane, i32 %tx_row, i32 %tx_col,
@@ -3313,7 +3395,7 @@ set_fsc_idtx:
 chk_intra_txtp_2:
   %it_0 = icmp eq i32 %is_int_f, 0
   %it_1 = icmp eq i32 %plane, 0
-  %it_2 = icmp sle i32 %tctx, 2
+  %it_2 = icmp sle i32 %tmin, 2
   %it_3 = icmp sgt i32 %eob, 1
   %it_a = and i1 %it_0, %it_1
   %it_b = and i1 %it_2, %it_3
@@ -3327,6 +3409,40 @@ rd_intra_txtp:
   br i1 %is_r2, label %after_txtp, label %rd_intra_tx_sym
 
 rd_intra_tx_sym:
+  %is_ilong = icmp sge i32 %tctx, 3
+  br i1 %is_ilong, label %rd_intra_l32, label %rd_intra_tx_norm
+
+rd_intra_l32:
+  %is_il64 = icmp eq i32 %tctx, 4
+  br i1 %is_il64, label %rd_intra_l32_s1d, label %rd_intra_l32_dct
+
+rd_intra_l32_dct:
+  %p_il32 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 103, i64 0
+  %il_dct_r = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_il32, i32 2, i32 %upd)
+  br label %rd_intra_l32_s1d
+
+rd_intra_l32_s1d:
+  %il_dct = phi i32 [ 1, %rd_intra_l32 ], [ %il_dct_r, %rd_intra_l32_dct ]
+  %il_s_o = mul i32 %tmin, 8
+  %il_s64 = zext i32 %il_s_o to i64
+  %p_is1d = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 104, i64 %il_s64
+  %il_s1d = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_is1d, i32 4, i32 %upd)
+  %w_lt_h_b = icmp slt i32 %lw, %lh
+  %w_lt_h = zext i1 %w_lt_h_b to i32
+  %lt_i0  = shl i32 %il_dct, 3
+  %lt_i1  = shl i32 %w_lt_h, 2
+  %lt_i2  = or i32 %lt_i0, %lt_i1
+  %lt_i   = or i32 %lt_i2, %il_s1d
+  %lt_i64 = zext i32 %lt_i to i64
+  %p_ltt  = getelementptr inbounds [16 x i8], ptr @avm_txtp_long_tbl, i64 0, i64 %lt_i64
+  %lt_v8  = load i8, ptr %p_ltt, align 1
+  %lt_v   = zext i8 %lt_v8 to i32
+  store i32 %lt_v, ptr %f67_t, align 4
+  %il_idtx_b  = icmp eq i32 %lt_v, 51
+  %il_is_idtx = zext i1 %il_idtx_b to i32
+  br label %after_txtp
+
+rd_intra_tx_norm:
   %is_r1 = icmp eq i32 %rtx_v, 1
   br i1 %is_r1, label %rd_tx_red1, label %rd_tx_full7
 
@@ -3355,7 +3471,8 @@ rd_tx_full7:
   %ym_ok  = icmp slt i32 %ym_tp1, 13
   %ym_tp  = select i1 %ym_ok, i32 %ym_tp1, i32 0
   %md_i0  = mul i32 %sz_c, 91
-  %md_i1  = mul i32 %ym_tp, 7
+  %ym_wa  = call i32 @avm_wa_mode_remap(i32 %ym_tp, i32 %f81_tpv, i32 %lw, i32 %lh)
+  %md_i1  = mul i32 %ym_wa, 7
   %md_i2  = add i32 %md_i0, %md_i1
   %md_i   = add i32 %md_i2, %ts7
   %md_i64 = zext i32 %md_i to i64
@@ -3475,7 +3592,7 @@ rd_inter_dct_idtx:
   br label %after_txtp
 
 after_txtp:
-  %is_idtx = phi i32 [ 0, %chk_intra_txtp_2 ], [ 0, %rd_intra_txtp ], [ 0, %rd_tx_red1 ], [ 0, %rd_tx_full7 ], [ 0, %rd_inter_l32_s1d ], [ %f_is_idtx, %rd_if_map ], [ %is_idtx_v, %rd_inter_dct_idtx ], [ 1, %set_fsc_idtx ]
+  %is_idtx = phi i32 [ 0, %chk_intra_txtp_2 ], [ 0, %rd_intra_txtp ], [ 0, %rd_tx_red1 ], [ 0, %rd_tx_full7 ], [ 0, %rd_inter_l32_s1d ], [ %f_is_idtx, %rd_if_map ], [ %is_idtx_v, %rd_inter_dct_idtx ], [ 1, %set_fsc_idtx ], [ %il_is_idtx, %rd_intra_l32_s1d ]
 
   ; Normative AV2 STX (secondary transform) and CCTX syntax decoding
   %f88_s     = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 88
@@ -6713,6 +6830,10 @@ entry:
   call void @avm_v15_reset_cdf_arr(ptr %f65, i32 3, i32 2)
   %f66 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 66, i64 0
   call void @avm_v15_reset_cdf_arr(ptr %f66, i32 3, i32 7)
+  %f103 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 103, i64 0
+  call void @avm_v15_reset_cdf_arr(ptr %f103, i32 1, i32 2)
+  %f104 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 104, i64 0
+  call void @avm_v15_reset_cdf_arr(ptr %f104, i32 3, i32 4)
   %f68 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 68, i64 0
   call void @avm_v15_reset_cdf_arr(ptr %f68, i32 1, i32 2)
   %f72 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 72, i64 0

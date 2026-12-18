@@ -3381,3 +3381,19 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
 - **Next**: M268 — bisect remaining `10` blocks (`548/4096`) in `kf-refresh-slot0.obu` F1 starting at `(16,48)` (`[66048, -512, -512, 65536]` vs `[66560, 0, 0, 66560]`).
+
+
+### M268 — Normative `model_from_corners` & `get_warpmv_proj` in `@avm_setup_warp_list`
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** `kf-refresh-slot0.obu` F1 pre-deblock `Y_diff` dropped `548 -> 0/4096` (**100% bit-exact** pre-deblock vs `dav2d`), final F1 `Y_diff` `1790 -> 1388/4096`, `U_diff` `81 -> 69/1024`, `V_diff` `229 -> 198/1024`)
+- **Files**: `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Normative `model_from_corners` & `get_warpmv_proj` (`ir/avm_v15_core_inter.ll`)**:
+    - Added `@avm_get_warpmv_proj` (`dav2d/src/refmvs.c:566-580`) to project warped neighbor matrices to block corners.
+    - Added `@avm_model_from_corners` (`dav2d/src/refmvs.c:519-564`) to derive `warp[0]` from 3 corner MVs (`bml` + `tl/rmt` or `lmt/tr`) with exact Q16/Q13 rounding and clamping.
+    - Added `@avm_get_corner_mv` (handling warped neighbors, single-ref `mi_grid` MVs, and compound `mv1` MVs) and wired corner model derivation into `@avm_setup_warp_list` prior to spatial warp neighbor scanning.
+- **Verification**:
+  - `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst` (single-threaded): **100% PASS** (`ironav2.wasm` 668 KB, `libgstironav2.dylib` 1.1 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
+- **Next**: M269 — bisect remaining post-deblock F1 diffs (`1388/4096` in `kf-refresh-slot0.obu`: deblock / GDF / Wiener LR).

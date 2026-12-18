@@ -809,6 +809,7 @@ r_ccso_u:
   %_ccsou = call i32 @av2_br_read_bit(ptr %br)
   br label %r_cdef_sk_chk
 r_cdef_sk_chk:
+  %ccso_u = phi i32 [ 0, %r_ccso ], [ %_ccsou, %r_ccso_u ]
   br i1 %nred, label %r_cdef_sk, label %r_df_bits
 r_cdef_sk:
   %csk0 = call i32 @av2_br_read_bit(ptr %br)
@@ -970,7 +971,9 @@ r_fg_ext:
   store i32 %rst, ptr %p27, align 4
   store i32 %rst_my, ptr %p28, align 4
   store i32 %rst_muv, ptr %p29, align 4
-  store i32 %ccso, ptr %p30, align 4
+  %ccso_u_sh = shl i32 %ccso_u, 1
+  %ccso_pk   = or i32 %ccso, %ccso_u_sh
+  store i32 %ccso_pk, ptr %p30, align 4
   store i32 3, ptr %p31, align 4 ; df_par_bits = 3
   %p32 = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 32
   store i32 %seq_oh_nb, ptr %p32, align 4
@@ -1136,7 +1139,10 @@ entry:
   %srst = load i32, ptr %p_rst, align 4
   %rmy  = load i32, ptr %p_rmy, align 4
   %rmuv = load i32, ptr %p_rmuv, align 4
-  %sccso = load i32, ptr %p_ccso, align 4
+  %sccso_pk = load i32, ptr %p_ccso, align 4
+  %sccso    = and i32 %sccso_pk, 1
+  %sccso_u0 = lshr i32 %sccso_pk, 1
+  %sccso_u  = and i32 %sccso_u0, 1
   %dfp  = load i32, ptr %p_dfp, align 4
   %ohnb = load i32, ptr %p_ohnb, align 4
   %s_rf = load i32, ptr %p_rf, align 4
@@ -1589,6 +1595,7 @@ tip_finish_fh:
   %tf31 = getelementptr inbounds %AvmV15FrameHdrExact, ptr %fh, i32 0, i32 31
   %tf32 = getelementptr inbounds %AvmV15FrameHdrExact, ptr %fh, i32 0, i32 32
   %tf34 = getelementptr inbounds i32, ptr %fh, i64 34
+  %tf35 = getelementptr inbounds i32, ptr %fh, i64 35
   store i32 %first_tile, ptr %tf0, align 4
   store i32 %mfh_id, ptr %tf1, align 4
   store i32 %sh_id, ptr %tf2, align 4
@@ -1645,6 +1652,7 @@ tip_finish_fh:
   store i32 %t_hb32, ptr %tf31, align 4
   store i32 %tt_off, ptr %tf32, align 4
   store i32 %shimp_v, ptr %tf34, align 4
+  store i32 0, ptr %tf35, align 4
   ret i32 0
 
 t_done_quant:
@@ -2228,10 +2236,13 @@ ccso_planes:
 
 ccso_p_loop:
   %ccp = phi i32 [ 0, %ccso_planes ], [ %ccp_n, %ccso_p_next ]
+  %cc_en_m  = phi i32 [ 0, %ccso_planes ], [ %cc_en_mn, %ccso_p_next ]
+  %cc_sru_m = phi i32 [ 0, %ccso_planes ], [ %cc_sru_mn, %ccso_p_next ]
   %cc_done = icmp sge i32 %ccp, %cc_np
   br i1 %cc_done, label %mode_sec, label %ccso_p_body
 
 ccso_p_body:
+  %cc_p_bit = shl i32 1, %ccp
   %ccp_en = call i32 @av2_br_read_bit(ptr %br)
   %ccp_on = icmp ne i32 %ccp_en, 0
   br i1 %ccp_on, label %ccso_p_inter_chk, label %ccso_p_next
@@ -2256,6 +2267,7 @@ ccso_p_ru_chk:
   br i1 %cc_not_ru, label %ccso_p_hdr, label %ccso_p_next
 
 ccso_p_hdr:
+  %cc_sru_h = phi i32 [ 0, %ccso_p_inter_chk ], [ %cc_sru, %ccso_p_ru_chk ]
   %cc_bo = call i32 @av2_br_read_bit(ptr %br)
   %cc_si64 = call i64 @av2_br_read_bits(ptr %br, i32 2)
   %cc_si = trunc i64 %cc_si64 to i32
@@ -2319,10 +2331,29 @@ ccso_o_done:
   br label %ccso_o_loop
 
 ccso_p_next:
+  %cc_sru_p  = phi i32 [ 0, %ccso_p_body ], [ %cc_sru, %ccso_p_ru_chk ], [ %cc_sru_h, %ccso_o_loop ]
+  %cc_en_b   = phi i32 [ 0, %ccso_p_body ], [ %cc_p_bit, %ccso_p_ru_chk ], [ %cc_p_bit, %ccso_o_loop ]
+  %cc_sru_nz = icmp ne i32 %cc_sru_p, 0
+  %cc_sru_b  = select i1 %cc_sru_nz, i32 %cc_p_bit, i32 0
+  %cc_en_mn  = or i32 %cc_en_m, %cc_en_b
+  %cc_sru_mn = or i32 %cc_sru_m, %cc_sru_b
   %ccp_n = add nuw nsw i32 %ccp, 1
   br label %ccso_p_loop
 
 mode_sec:
+  %cc_en_fin  = phi i32 [ 0, %ccso_sec ], [ 0, %ccso_bit ], [ 1, %ccso_p_loop ]
+  %cc_enm_fin = phi i32 [ 0, %ccso_sec ], [ 0, %ccso_bit ], [ %cc_en_m, %ccso_p_loop ]
+  %cc_srum_fin = phi i32 [ 0, %ccso_sec ], [ 0, %ccso_bit ], [ %cc_sru_m, %ccso_p_loop ]
+  %cc_b64_l2_0 = icmp ne i32 %sccso_u, 0
+  %cc_sb_cl    = call i32 @llvm.smin.i32(i32 %sbsi, i32 1)
+  %cc_sb_eff   = select i1 %is_inter_fin, i32 %sbsi, i32 %cc_sb_cl
+  %cc_b64_l2   = select i1 %cc_b64_l2_0, i32 %cc_sb_eff, i32 2
+  %cc_pk_sru   = shl i32 %cc_srum_fin, 3
+  %cc_pk_b64   = shl i32 %cc_b64_l2, 6
+  %cc_pk_en    = shl i32 %cc_en_fin, 8
+  %cc_pk0      = or i32 %cc_enm_fin, %cc_pk_sru
+  %cc_pk1      = or i32 %cc_pk0, %cc_pk_b64
+  %cc_pk_fin   = or i32 %cc_pk1, %cc_pk_en
 
   ; 10. txfm_mode (1 bit: 1->2 SWITCHABLE, 0->1 LARGEST),
   ;     if INTER: reference_mode(1) + skip_mode_flag(1 if num_same_ref_compound > 0),
@@ -2623,6 +2654,8 @@ post_th_pos:
   store i32 %ex_pack_fin, ptr %f33, align 4
   %f34 = getelementptr inbounds i32, ptr %fh, i64 34
   store i32 %shimp_fin, ptr %f34, align 4
+  %f35 = getelementptr inbounds i32, ptr %fh, i64 35
+  store i32 %cc_pk_fin, ptr %f35, align 4
   ret i32 0
 }
 

@@ -3146,3 +3146,23 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**, `sz_i != sz_d` reduced from `6` to `3` (`resize-mode2`, `resize9`, `mfh-resize-kf`).
 - **Next**: M255 — bisect low-hanging single-frame / small `md5_mismatch` clips (`tile-rows1`, `deblock-uv-bottom`, `cdef0` frame 0, `kf-refresh-slot0`) vs `dav2d --strict 1` and drive `--external` `PASS` upward toward `48/48`.
 
+
+### M255 — CCSO Entropy Decoding & DPB CDF Persistence (`23/48` External Clips)
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** `avm.bus.64x64.l5.cdef0.obu` Frame 0 MSAC `blk 0..1` aligned bit-for-bit with `dav2d` (`blk 0` exit `r=34912`, `blk 1` entry `r=60448`))
+- **Files**: `ir/avm_v15_cdf_core.ll`, `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **CCSO Header Metadata (`ir/avm_v15_frame_hdr.ll`)**:
+    - Preserved `ccso_unit_matches_sbsz` in `seq->30` and packed `cc_en_mask | (cc_sru_mask << 3) | (b64_l2 << 6) | (cc_en << 8)` into `fh[35]` (zeroed when disabled and on `OBU_TIP`).
+  - **CCSO Normative CDF & Block Entropy (`ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`)**:
+    - Added `@avm_cdf_ccso` (`[36 x i16]`, 3 planes x 2 ctx) matching `dav2d/src/cdf.c:480-490`.
+    - Added `ccso_cdf`, `ccso_cfg`, `tile_mi_col_start`, and `ccso_left[3][64]` to `%AvmCoreCtx` (fields `105..108`, synced in `core_inter.ll`), initialized in `@avm_v15_core_ctx_init`, and wired `@avm_v15_set_ccso` + DPB snapshot field `128` (`[8 x [72 x i8]]`) in `restore_cdfs:` / `dpb_upd:`.
+    - Added `@avm_v15_decode_ccso` and invoked it at the entry of `@avm_v15_decode_delta_q` (immediately before `delta_q` across intra, intra_mt, skip_mode, and inter blocks per `dav2d/src/decode.c:2061-2093`).
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 574 KB, `libgstironav2.dylib` 1.0 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**; `cdef0.obu` Frame 0 `blk 0` (`r=34912`) & `blk 1` (`r=60448`) verified bit-exact vs `dav2d`.
+- **Next**: M256 — implement GDF (`31/48` external clips) + CCSO pixel filter (`ccso_tmpl.c`) and continue driving `--external` `PASS` toward `48/48`.
+
+

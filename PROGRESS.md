@@ -2572,3 +2572,19 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
   - `lldb --batch` trace on `avm-v15.0.0-bus.64x64.l1.sdp0.obu`: **21 consecutive blocks (0..20)** match `dav2d --strict 1` bit-for-bit; next divergence at Blk 21 `(4,4,4x4)` (`32848` vs `dav2d 61856`) right after Blk 20 `(5,3,4x4)` triggers `fsc=1` (`BOB` / `IDTX` token decode).
 - **Next**: M224 — implement normative `fsc=1` (`BOB` / `IDTX`) token decoding in `@avm_v15_decode_txb_ex` to clear Blk 20 `(5,3,4x4)` -> Blk 21 `(4,4,4x4)` on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` toward `1/48` PASS.
+
+
+### M224 — Normative `FSC` / `IDTX` / `BOB` Token Decoding in `@avm_v15_decode_txb_ex`
+- **Date**: 2026-12-17
+- **Status**: Complete (**Decoder-Only Verified** on `sdp0.obu` blocks 0–29 MSAC sync; **Live Verified** on `6/6` internal clips & `0`-crash external gate)
+- **Files**: `ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`, `ir/avm_v15_enc.ll`, `ir/avm_v15_enc_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Normative `IDTX` / `BOB` Coefficient CDFs (`ir/avm_v15_cdf_core.ll`, all 4 `%AvmCoreCtx` definitions)**: Extracted `@avm_cdf_bob_base_y_tok` (`252 x i16`), `@avm_cdf_br_y_tok_idtx` (`672 x i16`), `@avm_cdf_base_y_tok_idtx` (`672 x i16`), and `@avm_cdf_sign_idtx` (`648 x i16`) across all 4 `qctx` tables from `dav2d/src/cdf.c`, extended `%AvmCoreCtx` with fields 92–95 (`30226` bytes `<= 40960`), and wired init/reset (zero-libc WASM-safe).
+  - **Normative `FSC` Skip/TXTP & `IDTX` / `BOB` Forward-Scan Decoder (`ir/avm_v15_core_intra.ll`)**: Wired `skip[!intra || b->fsc][td_ctx][sctx]` (`sctx = 9` for `fsc=1` luma), `txtp = IDTX` bypass (including `ret_zero` for `all_skip`), and `idtx_bob_init`..`idtx_sign_loop` (`bob` token, forward `lo_ctx`/`hr_ctx` token loop, `sign_idtx` neighbor-sum sign loop, adaptive `read_adaptive_hr`, and IDTX dequantization without `tcq_en`, matching `dav2d/src/recon_tmpl.c:775-866`).
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 447 KB, `libgstironav2.dylib` 905 KB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
+  - `lldb --batch` trace on `avm-v15.0.0-bus.64x64.l1.sdp0.obu`: **30 consecutive blocks (0..29)** match `dav2d --strict 1` bit-for-bit (including `fsc=1` Blk 20 `(5,3,4x4)`); next divergence at Blk 30 `(7,2,4x4)` (`45568` vs `dav2d 60480`).
+- **Next**: M225 — bisect Blk 29 `(6,2,8x4)` -> Blk 30 `(7,2,4x4)` (`45568` vs `dav2d 60480`) on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` toward `1/48` PASS.

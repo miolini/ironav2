@@ -26,7 +26,8 @@
   i32, [108 x i16], [308 x i16], [24 x i16],
   i32, [144 x i16], [24 x i16], [18 x i16], [1024 x i8], [64 x i8], i32,
   [18 x i16], [10 x i16], [80 x i16], [11 x i16], [8 x i16], [11 x i16], i32,
-  i32, [6 x i16], [28 x i16]
+  i32, [6 x i16], [28 x i16],
+  [63 x i16], [168 x i16], [168 x i16], [162 x i16]
 }
 
 ; %AvmInterCtx layout (~10 KB, caller-allocated or static in WASM):

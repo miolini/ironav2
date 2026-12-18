@@ -3202,3 +3202,20 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**; `cdef0.obu` Frame 0 `Y_diff` reduced `1279 -> 30/4096` (all 30 on 4x4 deblock edges).
 - **Next**: M258 — bisect `cdef0.obu` remaining 30-px 4x4 deblock edge diff + U/V diff and `tile-rows1.obu` / `tilecols2.obu` / `deblock-uv-bottom.obu` to unlock external vectors toward `48/48`.
+
+
+### M258 — UV `wide_angle_remap` `txtp` Fix & Non-Power-of-2 Deblocking Edge Stepping (`cdef0.obu` F0 `Y_diff=0/4096`)
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** `cdef0.obu` Frame 0 `Y_diff=0/4096` (100% bit-exact), `U_diff=3/1024`, `V_diff=1/1024`)
+- **Files**: `ir/avm_v15_core_intra.ll`, `ir/avm_v15_recon_txfm.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Chroma Intra `wide_angle_remap` Before `txtp` Lookup (`ir/avm_v15_core_intra.ll`)**:
+    - Called `@avm_wa_mode_remap` on `uv_mode` (with `uv_angle` encoded in `f81` bits `12..14`, `mrl = 0`) prior to `@avm_uv_mode_txtp` lookup in `@avm_v15_intra_recon_blk`, matching `dav2d/src/recon_tmpl.c:1574` (`4x8` `DIAG_DOWN_LEFT_PRED -> HOR_UP_PRED`, `DCT_DCT -> DCT_ADST`). Reduced `cdef0.obu` Frame 0 `U_diff` from `700/1024` to `34/1024` and `V_diff` from `346/1024` to `41/1024`.
+  - **Non-Power-of-2-Aligned Deblocking Edges (`ir/avm_v15_recon_txfm.ll`)**:
+    - Fixed `@avm_v15_deblock_vert_band` and `@avm_v15_deblock_horz_band` stepping (`vx = 0, vx_pu = 0, vx_jump = vx + vtx_px`; `hx` outer / `hy = 0, hy_pu = 0, hy_jump = hy + htx_px` inner) so non-power-of-2-aligned PUs and TUs under SDP / rectangular partitions (e.g., `8x8` at `x=4`, `16x4` chroma at `x=8`) no longer skip their left/top edges. Reduced `cdef0.obu` Frame 0 `Y_diff` from `30/4096` to `0/4096` (`U_diff` `34 -> 3/1024`, `V_diff` `41 -> 1/1024`).
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 647 KB, `libgstironav2.dylib` 1.1 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**; `cdef0.obu` Frame 0 `Y_diff=0/4096`, `U_diff=3/1024`, `V_diff=1/1024`.
+- **Next**: M259 — scan remaining small external vectors (`cdef0.obu` F1+, `avm.bus.64x64.l5.obu`, `opfl0-refinemv0`, `kf-refresh-slot0`, `deblock-uv-bottom`, `deblock-y-right`, `tile-rows1`, `tilecols2`) and fix the highest-leverage root cause.

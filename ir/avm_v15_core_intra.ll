@@ -6676,9 +6676,13 @@ after_cctx:
   %ite_uv  = load i32, ptr %f75_uv, align 4
   %cnd_bit = and i32 %ite_uv, 2048
   %cnd_en  = icmp ne i32 %cnd_bit, 0
-  %uvm_ok  = icmp ult i32 %uv_mode, 14
+  %uvm_a0  = lshr i32 %uv_mode_p, 8
+  %uvm_a1  = and i32 %uvm_a0, 7
+  %uvm_f81 = shl i32 %uvm_a1, 12
+  %uvm_wa  = call i32 @avm_wa_mode_remap(i32 %uv_mode, i32 %uvm_f81, i32 %cbw_sh, i32 %cbh_sh)
+  %uvm_ok  = icmp ult i32 %uvm_wa, 14
   %use_uvt = and i1 %cnd_en, %uvm_ok
-  %uvm_idx = select i1 %use_uvt, i32 %uv_mode, i32 0
+  %uvm_idx = select i1 %use_uvt, i32 %uvm_wa, i32 0
   %uvm_i64 = zext i32 %uvm_idx to i64
   %p_uvtp  = getelementptr inbounds [14 x i8], ptr @avm_uv_mode_txtp, i64 0, i64 %uvm_i64
   %uvtp8   = load i8, ptr %p_uvtp, align 1

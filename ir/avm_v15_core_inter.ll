@@ -26,7 +26,7 @@
   i32, [108 x i16], [308 x i16], [24 x i16],
   i32, [144 x i16], [24 x i16], [18 x i16], [1024 x i8], [64 x i8], i32,
   [18 x i16], [10 x i16], [80 x i16], [11 x i16], [8 x i16], [11 x i16], i32,
-  i32
+  i32, [6 x i16], [28 x i16]
 }
 
 ; %AvmInterCtx layout (~10 KB, caller-allocated or static in WASM):
@@ -8146,11 +8146,15 @@ dims_ok:
   %f16_tcq   = load i32, ptr %p_f16_tcq, align 4
   %ite_tcq0  = and i32 %f16_tcq, 1
   %ite_tcq   = shl i32 %ite_tcq0, 7
+  %ite_mh0   = lshr i32 %s16_cfl_v, 17
+  %ite_mh1   = and i32 %ite_mh0, 1
+  %ite_mh    = shl i32 %ite_mh1, 8
   %ite_pk0   = or i32 %ite_idtx, %ite_mrl
   %ite_pk1   = or i32 %ite_pk0, %ite_fsc
   %ite_pk2   = or i32 %ite_pk1, %ite_dip
   %ite_pk3   = or i32 %ite_pk2, %ite_ist
-  %ite_pk    = or i32 %ite_pk3, %ite_tcq
+  %ite_pk4   = or i32 %ite_pk3, %ite_tcq
+  %ite_pk    = or i32 %ite_pk4, %ite_mh
   call void @avm_v15_set_intra_tools_ext(ptr %core, i32 %ite_pk)
   call void @avm_inter_reset_cdfs(ptr %ictx)
   %p_cpd = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 50, i64 0
@@ -8469,11 +8473,15 @@ seq_t_rst:
   %f16_tcq_2   = load i32, ptr %p_f16_tcq_2, align 4
   %ite_tcq0_2  = and i32 %f16_tcq_2, 1
   %ite_tcq_2   = shl i32 %ite_tcq0_2, 7
+  %ite_mh0_2   = lshr i32 %s16_cfl_v, 17
+  %ite_mh1_2   = and i32 %ite_mh0_2, 1
+  %ite_mh_2    = shl i32 %ite_mh1_2, 8
   %ite_pk0_2   = or i32 %ite_idtx_2, %ite_mrl_2
   %ite_pk1_2   = or i32 %ite_pk0_2, %ite_fsc_2
   %ite_pk2_2   = or i32 %ite_pk1_2, %ite_dip_2
   %ite_pk3_2   = or i32 %ite_pk2_2, %ite_ist_2
-  %ite_pk_2    = or i32 %ite_pk3_2, %ite_tcq_2
+  %ite_pk4_2   = or i32 %ite_pk3_2, %ite_tcq_2
+  %ite_pk_2    = or i32 %ite_pk4_2, %ite_mh_2
   call void @avm_v15_set_intra_tools_ext(ptr %core, i32 %ite_pk_2)
   call void @avm_inter_reset_cdfs(ptr %ictx)
   %p_cpd2 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 50, i64 0

@@ -2526,3 +2526,19 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
   - `lldb --batch` trace on `avm-v15.0.0-bus.64x64.l1.sdp0.obu`: **11 consecutive blocks** (`(0,0)` through `(0,7)`, including Blk 11 `45056`) match `dav2d --strict 1` bit-for-bit; next divergence at Blk 12 `(0,8)` (`49504` vs `dav2d 37856`).
 - **Next**: M221 — bisect Blk 11 `(0,7,4x16)` -> Blk 12 `(0,8)` (`49504` vs `dav2d 37856`) on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` toward `1/48` PASS.
+
+
+### M221 — Normative `MHCCP` Syntax Decoding & Chroma 4x4 Units in `cfl_allowed`
+- **Date**: 2026-12-17
+- **Status**: Complete (**Decoder-Only Verified** on `sdp0.obu` blocks 0–13 MSAC sync; **Live Verified** on `6/6` internal clips & `0`-crash external gate)
+- **Files**: `ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`, `ir/avm_v15_enc.ll`, `ir/avm_v15_enc_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Normative `MHCCP` CDFs & Context Fields (`ir/avm_v15_cdf_core.ll`, all 4 `%AvmCoreCtx` definitions)**: Added `@avm_cdf_mhccp` (`6 x i16`) and `@avm_cdf_mhccp_filter_dir` (`28 x i16`) from `dav2d/src/cdf.c:569-575`, extended `%AvmCoreCtx` with fields 90–91 (`29104` bytes `<= 40960`), and wired init/reset in `ir/avm_v15_core_intra.ll` (zero-libc WASM-safe).
+  - **`MHCCP` Syntax Decoding & Chroma-Unit `cfl_allowed` (`ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`)**: Forwarded `seq.mhccp` (`%s16_cfl_v` bit 17) to `intra_tools_ext` bit 8 at both `core_inter.ll` call sites; converted `%cbw4_u`/`%cbh4_u` to 4:2:0 chroma 4x4 units (`lshr 1`) in `cfl_allowed` and `mhccp_allowed` (`max(cbw4_c, cbh4_c) <= 8 && cbw4_c * cbh4_c >= 2`); decoded `mhccp` flag + `mhccp_filter_dir[size_group_lookup[bs]]` ahead of `cfl_type` in `rd_cfl_params` (`dav2d/src/decode.c:2331-2420`).
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 440 KB, `libgstironav2.dylib` 905 KB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
+  - `lldb --batch` trace on `avm-v15.0.0-bus.64x64.l1.sdp0.obu`: **14 consecutive blocks (0..13)** match `dav2d --strict 1` bit-for-bit; next divergence at Blk 14 `(0,11,4x8)` (`45616` vs `dav2d 35872`).
+- **Next**: M222 — bisect Blk 13 `(0,10,4x16)` -> Blk 14 `(0,11,4x8)` (`45616` vs `dav2d 35872`) on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` toward `1/48` PASS.

@@ -100,7 +100,9 @@
   [8 x i16],     ; 86: stx_set_adst_cdf [8]
   [11 x i16],    ; 87: cctx_cdf [11]
   i32,           ; 88: last_stx_cctx
-  i32            ; 89: cur_cbs
+  i32,           ; 89: cur_cbs
+  [6 x i16],     ; 90: mhccp_cdf [6]
+  [28 x i16]     ; 91: mhccp_filter_dir_cdf [4][7]
 }
 
 declare i32 @pthread_create(ptr, ptr, ptr, ptr)

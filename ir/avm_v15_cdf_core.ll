@@ -2483,6 +2483,17 @@
   i16 28125, i16 0, i16 0, i16 2, i16 3, i16 4
 ], align 2
 
+@avm_cdf_mhccp = constant [6 x i16] [
+  i16 17269, i16 0, i16 0, i16 1, i16 2, i16 4
+], align 2
+
+@avm_cdf_mhccp_filter_dir = constant [28 x i16] [
+  i16 21845, i16 10923, i16 0, i16 0, i16 2, i16 3, i16 4,
+  i16 23973, i16 17663, i16 0, i16 0, i16 2, i16 2, i16 3,
+  i16 22335, i16 16794, i16 0, i16 0, i16 1, i16 2, i16 2,
+  i16 15683, i16 11079, i16 0, i16 0, i16 1, i16 2, i16 2
+], align 2
+
 @avm_cdf_cfl_type = constant [6 x i16] [
   i16 20261, i16 0, i16 0, i16 1, i16 2, i16 4
 ], align 2

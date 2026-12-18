@@ -2991,3 +2991,23 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, 0 crashes.
   - `avm.bus.64x64.l3.kf-refresh-slot0.obu`: frame 0 `0/6144` diffs, frame 1 `4783/6144` diffs (down from `4858`), frame 2 `5396/6144` diffs (down from `5447`), and frame 1 MSAC aligned bit-for-bit through `TXB #1..#16` (`33480`).
 - **Next**: M247 — bisect frame 1 of `kf-refresh-slot0.obu` past `TXB #16` (`rng=33480`), implement `MM_WARP_DELTA` affine recon and `PC_WIENER` LR filter, and expand `--external` (`3/48` -> `48/48`).
+
+
+### M247 — Inter Chroma `txtp` Inheritance from Luma & Chroma `TX_CLASS_H` / `TX_CLASS_V` TXB Path
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS; **Decoder-Only Verified** frame 0 of `avm.bus.64x64.l3.kf-refresh-slot0.obu` **100% bit-exact** `0/6144` diffs and frame 1 MSAC aligned bit-for-bit through **`TXB #16` (`pl=2` inter chroma `8x4` inheriting `V_DCT`/`H_DCT`)** and the following `decode_sb` partition (`34368 -> ... -> 33432`) vs `dav2d --strict 1`)
+- **Files**: `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Inter Chroma `txtp` Inheritance (`ir/avm_v15_core_intra.ll`)**:
+    - Updated `ret_zero:` to reset `core->67` (`0` or `51` for FSC) only on `plane == 0`, preventing stale luma `txtp` from leaking across blocks while preserving luma `txtp` for chroma (`plane > 0`).
+    - Updated `chk_intra_txtp:` so inter chroma (`plane > 0 && is_int_f != 0 && (core->75 & 2048) != 0`, i.e. `!chroma_dctonly`) inherits `core->67` from luma and clamps forbidden chroma TX combinations (`>=32xN` ADST/FlipADST, `64xN` non-DCT, `16x16` `(ADST/FlipADST, IDTX)`, `32x32` `H_DCT`/`V_DCT`, `64x64`/`64x32`/`32x64`) to `DCT_DCT`, matching `dav2d/src/recon_tmpl.c:473-490`.
+  - **Chroma `TX_CLASS_H` / `TX_CLASS_V` Level-Map & Inter ITX (`ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`)**:
+    - Enabled `hv_init:` for chroma (`plane > 0`) when `tx_cls != 0` with `hi_to_low_tx` row limit `1` (`hv_lf_lim`), `hv_eob_uv_lf`/`hf` (`ctx->24`/`26`/`27`), and `hv_uv_lf`/`hf`/`br` (`ctx->23`/`25`/`27`, `ctx = 8 + min(..., 3)`).
+    - Wired `idtx2d` and `itx2d` (`core->67 & 63`) into `idct_u:` / `idct_v:` in `ir/avm_v15_core_inter.ll`.
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 559 KB, `libgstironav2.dylib` 1.0 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, 0 crashes.
+  - `avm.bus.64x64.l3.kf-refresh-slot0.obu`: frame 0 `0/6144` diffs, frame 1 `4838/6144` diffs, frame 2 `5634/6144` diffs; frame 1 MSAC aligned bit-for-bit through `TXB #16` (`pl=2`, `55328 -> 34368`) and `decode_sb` (`34368 -> ... -> 33432`).
+- **Next**: M248 — bisect frame 1 of `kf-refresh-slot0.obu` past `33432`, implement `MM_WARP_DELTA` affine recon and `PC_WIENER` LR filter, and expand `--external` (`3/48` -> `48/48`).

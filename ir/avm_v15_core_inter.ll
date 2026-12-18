@@ -7858,7 +7858,26 @@ idct_u_rect:
   call void @avm_v15_idct2d_wh_add_8bit(ptr %dq, ptr %su_dst, i32 %suv_str, i32 %c_bwsh, i32 %c_bhsh)
   br label %txb_v
 idct_u:
-  %eu_dc = icmp eq i32 %eu, 1
+  %eu_idtx = lshr i32 %eu, 16
+  %eu_nz_cnt = and i32 %eu, 65535
+  %eu_is_idtx = icmp ne i32 %eu_idtx, 0
+  br i1 %eu_is_idtx, label %idtx_u, label %idct_u_chk_hv
+idtx_u:
+  call void @avm_v15_idtx2d_add_8bit(ptr %dq, ptr %su_dst, i32 %suv_str, i32 %c_bwsh)
+  br label %txb_v
+idct_u_chk_hv:
+  %p_hv_su = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 67
+  %hv_su0  = load i32, ptr %p_hv_su, align 4
+  %hv_su   = and i32 %hv_su0, 63
+  %hv_sunz = icmp ne i32 %hv_su, 0
+  br i1 %hv_sunz, label %idct_u_hv, label %idct_u_dct
+idct_u_hv:
+  %su_th = and i32 %hv_su, 15
+  %su_tv = lshr i32 %hv_su, 4
+  call void @avm_v15_itx2d_add_8bit(ptr %dq, ptr %su_dst, i32 %suv_str, i32 %c_bwsh, i32 %su_th, i32 %su_tv)
+  br label %txb_v
+idct_u_dct:
+  %eu_dc = icmp eq i32 %eu_nz_cnt, 1
   br i1 %eu_dc, label %idct_u_dc, label %idct_u_full
 idct_u_dc:
   %udc0 = load i32, ptr %dq, align 16
@@ -7877,7 +7896,26 @@ idct_v_rect:
   call void @avm_v15_idct2d_wh_add_8bit(ptr %dq, ptr %sv_dst, i32 %suv_str, i32 %c_bwsh, i32 %c_bhsh)
   br label %write_out
 idct_v:
-  %ev_dc = icmp eq i32 %ev, 1
+  %ev_idtx = lshr i32 %ev, 16
+  %ev_nz_cnt = and i32 %ev, 65535
+  %ev_is_idtx = icmp ne i32 %ev_idtx, 0
+  br i1 %ev_is_idtx, label %idtx_v, label %idct_v_chk_hv
+idtx_v:
+  call void @avm_v15_idtx2d_add_8bit(ptr %dq, ptr %sv_dst, i32 %suv_str, i32 %c_bwsh)
+  br label %write_out
+idct_v_chk_hv:
+  %p_hv_sv = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 67
+  %hv_sv0  = load i32, ptr %p_hv_sv, align 4
+  %hv_sv   = and i32 %hv_sv0, 63
+  %hv_svnz = icmp ne i32 %hv_sv, 0
+  br i1 %hv_svnz, label %idct_v_hv, label %idct_v_dct
+idct_v_hv:
+  %sv_th = and i32 %hv_sv, 15
+  %sv_tv = lshr i32 %hv_sv, 4
+  call void @avm_v15_itx2d_add_8bit(ptr %dq, ptr %sv_dst, i32 %suv_str, i32 %c_bwsh, i32 %sv_th, i32 %sv_tv)
+  br label %write_out
+idct_v_dct:
+  %ev_dc = icmp eq i32 %ev_nz_cnt, 1
   br i1 %ev_dc, label %idct_v_dc, label %idct_v_full
 idct_v_dc:
   %vdc0 = load i32, ptr %dq, align 16

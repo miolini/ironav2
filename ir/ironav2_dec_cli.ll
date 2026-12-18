@@ -219,13 +219,17 @@ chk_frm:
   %is_k10 = icmp eq i32 %ot, 10
   %is_s11 = icmp eq i32 %ot, 11
   %is_s12 = icmp eq i32 %ot, 12
+  %is_t13 = icmp eq i32 %ot, 13
+  %is_t14 = icmp eq i32 %ot, 14
   %f0 = or i1 %is_k2, %is_k3
   %f0b = or i1 %is_k5, %is_k6
   %f1 = or i1 %f0, %f0b
   %f1b = or i1 %f1, %is_reg
   %f1c = or i1 %f1b, %is_k10
   %f2 = or i1 %f1c, %is_s11
-  %is_frm = or i1 %f2, %is_s12
+  %f3 = or i1 %f2, %is_s12
+  %f4 = or i1 %f3, %is_t13
+  %is_frm = or i1 %f4, %is_t14
   br i1 %is_frm, label %on_frm, label %on_other
 
 on_frm:

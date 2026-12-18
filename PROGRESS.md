@@ -3107,3 +3107,24 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes** (`0` `dec_rc=139`).
 - **Next**: M253 — classify and fix the remaining `sz_i != sz_d` frame-output/header blockers (`refs2-sef.obu`, `l5.cdef0`, `l5.lcr1`, `l5.timing-info2`, `l5.max-pb-aspect-ratio2`, `l8.sframe`, `resize*`, `l5.filmgrain`) and drive `--external` toward `48/48`.
+
+
+### M253 — `OBU_TIP` / `OBU_LEADING_TIP` (`ot=13, 14`) Normative Header Parsing & Non-OPFL Reconstruction
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** `sz_i != sz_d` reduced from 16 to 6 clips — all 11 pure `OBU_TIP` clips + `refs2-sef.obu` now decode all frames with `dec_rc=0` and exact output byte count)
+- **Files**: `ir/ironav2_dec_cli.ll`, `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **OBU Dispatch & `first_tile` Header-Only Skip (`ir/ironav2_dec_cli.ll`, `ir/avm_v15_frame_hdr.ll`)**:
+    - Added `ot == 13` (`OBU_LEADING_TIP`) and `ot == 14` (`OBU_TIP`) to `chk_frm:` in `ironav2_dec_cli.ll` and `avm_v15_core_inter.ll`.
+    - Packed `tip_v` (bits 24..25), `tip_hole_fill` (bit 26), `tip_refine_mv` (bit 27), and `tip_explicit_qp` (bit 28) into `seq->18`.
+    - Per `dav2d/src/obu.c:2703-2706`, skipped reading `first_tile(1)` on header-only `OBU_TIP` (`first_tile = 1`) and implemented `r_tip_hdr:` / `r_tip_ti:` / `tip_finish_fh:` in `@avm_v15_parse_frame_hdr_ex` (reading `tmvp_sample_step`, `hole_fill`, `global_wtd_idx` with DPB `has_bothside_refs` check via `gmv_tmp` `0x54495000 | dpb_valid_mask`, `tip.gmv`, `subpel_filter`, `deblock.sub_pu`, `tip.apply_filter`, and optional `tile_info`).
+  - **TIP Projection & Frame Reconstruction (`ir/avm_v15_core_inter.ll`)**:
+    - Added `@avm_find_tip_ref_frames` (POC-sorted reference selection matching `dav2d/src/obu.c:904-948`), `@avm_tip_tmv2_proj`, `@avm_tip_scale_tmv`, `@avm_tip_postproc_proj` (`tip_projection`, `tip_fill_holes`, `tip_smoothen`), and `@avm_v15_tip_recon_frame` (16x16 luma / 8x8 chroma MC using `@avm_v15_mc_8bit` and weighted bi-pred `@avm_v15_mc_prep_16bit` + `@avm_v15_wtd_avg_prep_8bit` with `dav2d_tip_wts`).
+    - Wired `after_mfmv_proj:` -> `run_tip_recon:` -> `do_deblock:` (skipping CDEF/LR for `OBU_TIP`). Remaining MD5 mismatches on `OBU_TIP` clips are due to `opfl_refine_mv` / `mc_opfl` / `bacp` (`imp_msk_bld`) and frame-0 divergences to be addressed in M254+.
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS** (all `.ll` & `.mlir` verified, all native tests passed).
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 574 KB, `libgstironav2.dylib` 1.0 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**, `sz_i != sz_d` reduced from `16` to `6` (`seg1`, `resize-mode2`, `resize9`, `mfh-resize-kf`, `sframe`, `clk-kf70`).
+- **Next**: M254 — fix the remaining `sz_i != sz_d` clips (`seg1`, `sframe`, `resize*`, `clk-kf70`) and bisect `md5_mismatch` clips (`kf-refresh-slot0`, `cdef0`, `deblock-y-right`, `opfl`, etc.) toward `48/48`.
+

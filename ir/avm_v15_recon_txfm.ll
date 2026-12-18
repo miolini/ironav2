@@ -7468,8 +7468,7 @@ vert_y:
 vert_y_init:
   %vmr0 = shl i32 %vy, %ss
   %vmr1 = ashr i32 %vmr0, 2
-  %vmr2 = or i32 %vmr1, %ss
-  %vmr  = call i32 @clamp_i32(i32 %vmr2, i32 0, i32 %mir_m1)
+  %vmr  = call i32 @clamp_i32(i32 %vmr1, i32 0, i32 %mir_m1)
   %vmi_i0 = mul i32 %vmr, %mic
   %v_off0 = mul i32 %vy, %stride
   br label %vert_x

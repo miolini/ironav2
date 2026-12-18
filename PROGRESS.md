@@ -3478,3 +3478,18 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
   - `avm.bus.64x64.l3.kf-refresh-slot0.obu`: F0 `0/4096 0/1024 0/1024`, F1 `Y=0/4096 U=10/1024 V=8/1024` (only chroma deblock edge pairs remain at `U(r=19|20, c=0..2)`, `U/V(c=19|20)`, `V(c=15|16)`).
 - **Next**: M274 — fix remaining `U=10, V=8` chroma deblock edge diffs on F1 (turning F1 **100% bit-exact `0/4096 0/1024 0/1024`**) and bisect F2.
+
+
+### M274 — Fix Vertical Chroma Deblock MI-Row Sampling (`vmr1` vs `vmr1 | ss`)
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, & `2/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** `kf-refresh-slot0.obu` F1 final **`Y=0/4096`**, **`U=6/1024`** (down from `10/1024`), **`V=2/1024`** (down from `8/1024`))
+- **Files**: `ir/avm_v15_recon_txfm.ll`, `PROGRESS.md`
+- **Summary**:
+  - In `@avm_v15_deblock_vert_band` (`ir/avm_v15_recon_txfm.ll:7468-7472`), removed `%vmr2 = or i32 %vmr1, %ss` so 4:2:0 vertical chroma deblocking samples the top-left MI row of each 4x4 chroma row (`by4 = (by & 63) >> ss_ver`, matching `dav2d/src/lf_mask.c:280-281`) instead of forcing odd MI rows.
+  - Eliminated the spurious `c=19|20` (`r=8..11`) and `c=15|16` (`r=8..11`) vertical chroma deblock edges on `kf-refresh-slot0.obu` F1, leaving only `U(r=19|20, c=0..2)` (6 pixels — SDP `8x16` UV-only interior edge inside an inter frame) and `V(r=16, c=19|20)` (2 pixels).
+- **Verification**:
+  - `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 694 KB, `libgstironav2.dylib` 1.1 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
+  - `avm.bus.64x64.l3.kf-refresh-slot0.obu`: F0 `0/4096 0/1024 0/1024`, F1 `Y=0/4096 U=6/1024 V=2/1024`, F2 `Y=3606/4096 U=661/1024 V=756/1024`.
+- **Next**: M275 — close the last 8 pixels (`U=6, V=2`) on F1 and bisect F2 (which also enables `gdf[1]`) of `kf-refresh-slot0.obu`.

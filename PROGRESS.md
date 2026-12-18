@@ -2511,3 +2511,18 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
   - `lldb --batch` trace on `avm-v15.0.0-bus.64x64.l1.sdp0.obu`: Blocks 1–10 (`(0,0)` through `(2,6)`, MSAC ranges `60432, 64608, 52280, 33664, 38480, 46744, 58960, 58912, 45808, 52704`) match `dav2d --strict 1` bit-for-bit; next divergence at Blk 11 `(0,7,4x16)` (`44656` vs `dav2d 45056`).
 - **Next**: M220 — bisect Blk 10 `(2,6,4x8)` -> Blk 11 `(0,7,4x16)` (`44656` vs `dav2d 45056`) on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` toward `1/48` PASS.
+
+
+### M220 — Fix `is_small` / `is_large` Area Gating in `@avm_v15_read_intra_modes`
+- **Date**: 2026-12-17
+- **Status**: Complete (**Decoder-Only Verified** on `sdp0.obu` blocks 1–11 MSAC sync; **Live Verified** on `6/6` internal clips & `0`-crash external gate)
+- **Files**: `ir/avm_v15_core_intra.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Area-Based `is_small` / `is_large` (`ir/avm_v15_core_intra.ll`)**: Fixed `chk_small` (`%bw_mi * %bh_mi <= 2`) and `chk_large` (`%bw_mi * %bh_mi > 4`) in `avm_v15_read_intra_modes` instead of comparing raw packed `%bsl` (which included `rect_m << 8`), matching `dav2d/src/decode.c:2198,2221` (zero-libc WASM-safe).
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 439 KB, `libgstironav2.dylib` 905 KB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
+  - `lldb --batch` trace on `avm-v15.0.0-bus.64x64.l1.sdp0.obu`: **11 consecutive blocks** (`(0,0)` through `(0,7)`, including Blk 11 `45056`) match `dav2d --strict 1` bit-for-bit; next divergence at Blk 12 `(0,8)` (`49504` vs `dav2d 37856`).
+- **Next**: M221 — bisect Blk 11 `(0,7,4x16)` -> Blk 12 `(0,8)` (`49504` vs `dav2d 37856`) on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` toward `1/48` PASS.

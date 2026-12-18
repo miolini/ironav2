@@ -1920,8 +1920,9 @@ init_nd:
   br i1 %nd_done, label %chk_small, label %init_nd
 
 chk_small:
-  ; is_small_block = (bsl == 0) i.e. 4x4
-  %is_small = icmp eq i32 %bsl, 0
+  ; is_small_block = (bw4 * bh4 <= 2) i.e. 4x4, 4x8, 8x4 (dav2d/src/decode.c:2198)
+  %area_mi = mul i32 %bw_mi, %bh_mi
+  %is_small = icmp sle i32 %area_mi, 2
   br i1 %is_small, label %fill_def_init, label %add_nb
 
 add_nb:
@@ -1955,8 +1956,8 @@ ins_nb1:
 
 chk_large:
   %cnt_nb = phi i32 [ 6, %ins_nb0 ], [ 7, %ins_nb1 ]
-  ; is_large_block = (w*h > 64) -> bsl >= 2 (16x16, 32x32, 64x64)
-  %is_large = icmp sge i32 %bsl, 2
+  ; is_large_block = (bw4 * bh4 > 4) i.e. w*h > 64 (dav2d/src/decode.c:2221)
+  %is_large = icmp sgt i32 %area_mi, 4
   br i1 %is_large, label %drv_loop, label %fill_def_init
 
 drv_loop:

@@ -3307,3 +3307,20 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
 - **Next**: M264 — bisect remaining `kf-refresh-slot0.obu` F1 diffs (`MM_WARP_CAUSAL`, `MM_WARP_EXTEND`, `warp[1..3]` bank, deblock/CDEF/Wiener LR) and `opfl0-refinemv0.obu` F1.
+
+
+### M264 — Normative Rectangular Inter Transform Dispatch (`txtp` + `inter_ddt` + `IDTX` + `l32`)
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** `kf-refresh-slot0.obu` F1 pre-deblock `Y_diff` dropped `2967 -> 2605/4096` with `(8,16)` and `(16..48,24)` now `0/64` bit-exact vs `dav2d`, final F1 `Y_diff` `3224 -> 3057/4096`)
+- **Files**: `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **`rd_inter_l32` `txtp` Persistence (`ir/avm_v15_core_intra.ll`)**:
+    - Persisted `avm_txtp_long_tbl` lookup (`@f67_it`) and `IDTX` flag (`51`) for `32x{16,8,4}` and `64x{16,8,4}` inter blocks (`rd_inter_l32_s1d:`).
+  - **Rectangular Inter Transform Dispatch (`ir/avm_v15_core_inter.ll`)**:
+    - Added internal `@avm_inter_itx2d_wh_add_8bit` helper dispatching `IDTX`, `DCT_DCT` (`@avm_v15_idct2d_wh_add_8bit`), or general `tx_hor`/`tx_ver` with `inter_ddt` (`DDT`/`FLIPDDT`) mapping via `@avm_v15_itx2d_wh_add_8bit`.
+    - Replaced all 4 rectangular inter `@avm_v15_idct2d_wh_add_8bit` callsites (`sub_itx_rect:`, `idct_y_rect:`, `idct_u_rect:`, `idct_v_rect:`) with `@avm_inter_itx2d_wh_add_8bit`.
+- **Verification**:
+  - `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst` (single-threaded): **100% PASS** (`ironav2.wasm` 656 KB, `libgstironav2.dylib` 1.1 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
+- **Next**: M265 — bisect remaining `kf-refresh-slot0.obu` F1 diffs (`(16,8)`, `(24,8)`, `(32,0..56)`, `(0,24..56)`) and `opfl0-refinemv0.obu` F1.

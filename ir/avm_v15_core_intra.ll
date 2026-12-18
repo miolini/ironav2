@@ -3896,6 +3896,7 @@ rd_inter_l32_dct:
   %_l32_dct = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_l32, i32 2, i32 %upd)
   br label %rd_inter_l32_s1d
 rd_inter_l32_s1d:
+  %l32_dct = phi i32 [ 1, %rd_inter_l32 ], [ %_l32_dct, %rd_inter_l32_dct ]
   %s1d_c0 = mul i32 %eob_tx_ctx, 24
   %s1d_c1 = mul i32 %tmin, 8
   %s1d_c2 = add i32 %s1d_c0, %s1d_c1
@@ -3903,6 +3904,19 @@ rd_inter_l32_s1d:
   %s1d_64 = zext i32 %s1d_o to i64
   %p_s1d  = getelementptr inbounds i16, ptr %inter_tx_cdf, i64 %s1d_64
   %_s1d_v = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_s1d, i32 4, i32 %upd)
+  %l32_wlh_b = icmp slt i32 %lw, %lh
+  %l32_wlh   = zext i1 %l32_wlh_b to i32
+  %l32_i0    = shl i32 %l32_dct, 3
+  %l32_i1    = shl i32 %l32_wlh, 2
+  %l32_i2    = or i32 %l32_i0, %l32_i1
+  %l32_idx   = or i32 %l32_i2, %_s1d_v
+  %l32_idx64 = zext i32 %l32_idx to i64
+  %p_l32_hv  = getelementptr inbounds [16 x i8], ptr @avm_txtp_long_tbl, i64 0, i64 %l32_idx64
+  %l32_hv8   = load i8, ptr %p_l32_hv, align 1
+  %l32_hv    = zext i8 %l32_hv8 to i32
+  store i32 %l32_hv, ptr %f67_it, align 4
+  %l32_is_idtx_b = icmp eq i32 %l32_hv, 51
+  %l32_is_idtx   = zext i1 %l32_is_idtx_b to i32
   br label %after_txtp
 
 rd_inter_dct_idtx:
@@ -3918,7 +3932,7 @@ rd_inter_dct_idtx:
   br label %after_txtp
 
 after_txtp:
-  %is_idtx = phi i32 [ 0, %chk_intra_txtp_2 ], [ 0, %rd_intra_txtp ], [ 0, %rd_tx_red1 ], [ 0, %rd_tx_full7 ], [ 0, %rd_inter_l32_s1d ], [ %f_is_idtx, %rd_if_map ], [ %is_idtx_v, %rd_inter_dct_idtx ], [ 1, %set_fsc_idtx ], [ %il_is_idtx, %rd_intra_l32_s1d ], [ %inh_idtx_i, %chk_inter_uv_txtp ]
+  %is_idtx = phi i32 [ 0, %chk_intra_txtp_2 ], [ 0, %rd_intra_txtp ], [ 0, %rd_tx_red1 ], [ 0, %rd_tx_full7 ], [ %l32_is_idtx, %rd_inter_l32_s1d ], [ %f_is_idtx, %rd_if_map ], [ %is_idtx_v, %rd_inter_dct_idtx ], [ 1, %set_fsc_idtx ], [ %il_is_idtx, %rd_intra_l32_s1d ], [ %inh_idtx_i, %chk_inter_uv_txtp ]
 
   ; Normative AV2 STX (secondary transform) and CCTX syntax decoding
   %f88_s     = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 88

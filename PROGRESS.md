@@ -2619,3 +2619,19 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
   - `sdp0.obu` pixel check vs `dav2d --strict 1`: Blk 0 (`4x16`) dropped from `29/64` (`maxd=14`) to **`2/64` (`maxd=1` at row 8 only)**; rows 0–7 and 9–15 are 100% bit-exact. Overall `Y` diff_px `4044 -> 3850/4096` (`PSNR=15.18 dB`), `U` `1012 -> 955/1024` (`14.38 dB`), `V` `818 -> 805/1024` (`13.95 dB`).
 - **Next**: M227 — bisect remaining `+-1` row-8 diff on `sdp0.obu` Blk 0 (deblock / CDEF) and Blk 1+ recon diffs (`stx`, `cctx`, `mrl`, `edge_filter`, `dip`, `mhccp`) toward `1/48` PASS.
+
+
+### M227 — Rectangular `DC_PRED` Divisor, AV2 `SMOOTH` Weights & `DC` `IBP` (`ANGLE_IBP_FLAG`)
+- **Date**: 2026-12-17
+- **Status**: Complete (**Decoder-Only Verified** on `sdp0.obu` Blk 0–3 & 7 100% bit-exact recon; **Live Verified** on `6/6` internal clips & `0`-crash external gate)
+- **Files**: `ir/avm_v15_core_inter.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_recon_txfm.ll`, `PROGRESS.md`
+- **Summary**:
+  - **`seq.ibp` Forwarding (`ir/avm_v15_core_inter.ll`, `ir/avm_v15_core_intra.ll`)**: Forwarded `seq.ibp` (bit 16 of `%s16_cfl_v`) into `intra_tools_ext` bit 9, gated `ANGLE_IBP_FLAG` (bit 17 of `%y_mode_p`/`%uv_mode_p`) on `seq.ibp && !mrl_index && !(y_angle & 1)` for luma and `seq.ibp` for chroma (`dav2d/src/recon_tmpl.c:2851,2861,4176`), and masked `%idif_bit` with `1` in `@avm_v15_intra_pred_8bit`.
+  - **Exact Rectangular `DC_PRED`, AV2 `SMOOTH`, and `DC` `IBP` (`ir/avm_v15_recon_txfm.ll`)**: Added `@avm_dc_ibp_weights` (`32 x i8`), `@avm_v2_sm_weights` (`48 x i8`), and `@avm_v15_dc_ibp_8bit`; replaced hardcoded `/ 96` in `dc_bdiv` with `@avm_fast_div32_dc(sum, bw + bh)`; replaced AV1 `do_smooth` with AV2 `ipred_smooth_*` (`above[bw]`, `left[bh]`, `dav2d_sm_weights[scale]`, zero-libc WASM-safe).
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 449 KB, `libgstironav2.dylib` 921 KB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
+  - `sdp0.obu` pixel check vs `dav2d --strict 1`: Blk 0 (`4x16`), Blk 1 (`8x16`), Blk 2 (`4x16`), Blk 3 (`8x4`), and Blk 7 (`4x4`) are **100% bit-exact** (`0` diffs); Blk 4 (`8x4` `DC_PRED`) dropped from `maxd=35` to `2/32` (`maxd=1`). Overall `Y` `3459/4096` (`17.87 dB`), `U` `870/1024` (`22.58 dB`), `V` `793/1024` (`21.10 dB`).
+- **Next**: M228 — bisect Blk 4 (`2/32 maxd=1`) and Blk 5 (`4x8 maxd=46`) on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` toward `1/48` PASS.

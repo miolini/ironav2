@@ -8155,12 +8155,16 @@ dims_ok:
   %ite_mh0   = lshr i32 %s16_cfl_v, 17
   %ite_mh1   = and i32 %ite_mh0, 1
   %ite_mh    = shl i32 %ite_mh1, 8
+  %ite_ibp0  = lshr i32 %s16_cfl_v, 16
+  %ite_ibp1  = and i32 %ite_ibp0, 1
+  %ite_ibp   = shl i32 %ite_ibp1, 9
   %ite_pk0   = or i32 %ite_idtx, %ite_mrl
   %ite_pk1   = or i32 %ite_pk0, %ite_fsc
   %ite_pk2   = or i32 %ite_pk1, %ite_dip
   %ite_pk3   = or i32 %ite_pk2, %ite_ist
   %ite_pk4   = or i32 %ite_pk3, %ite_tcq
-  %ite_pk    = or i32 %ite_pk4, %ite_mh
+  %ite_pk5   = or i32 %ite_pk4, %ite_mh
+  %ite_pk    = or i32 %ite_pk5, %ite_ibp
   call void @avm_v15_set_intra_tools_ext(ptr %core, i32 %ite_pk)
   call void @avm_inter_reset_cdfs(ptr %ictx)
   %p_cpd = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 50, i64 0
@@ -8482,12 +8486,16 @@ seq_t_rst:
   %ite_mh0_2   = lshr i32 %s16_cfl_v, 17
   %ite_mh1_2   = and i32 %ite_mh0_2, 1
   %ite_mh_2    = shl i32 %ite_mh1_2, 8
+  %ite_ibp0_2  = lshr i32 %s16_cfl_v, 16
+  %ite_ibp1_2  = and i32 %ite_ibp0_2, 1
+  %ite_ibp_2   = shl i32 %ite_ibp1_2, 9
   %ite_pk0_2   = or i32 %ite_idtx_2, %ite_mrl_2
   %ite_pk1_2   = or i32 %ite_pk0_2, %ite_fsc_2
   %ite_pk2_2   = or i32 %ite_pk1_2, %ite_dip_2
   %ite_pk3_2   = or i32 %ite_pk2_2, %ite_ist_2
   %ite_pk4_2   = or i32 %ite_pk3_2, %ite_tcq_2
-  %ite_pk_2    = or i32 %ite_pk4_2, %ite_mh_2
+  %ite_pk5_2   = or i32 %ite_pk4_2, %ite_mh_2
+  %ite_pk_2    = or i32 %ite_pk5_2, %ite_ibp_2
   call void @avm_v15_set_intra_tools_ext(ptr %core, i32 %ite_pk_2)
   call void @avm_inter_reset_cdfs(ptr %ictx)
   %p_cpd2 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 50, i64 0

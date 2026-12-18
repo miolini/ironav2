@@ -5034,10 +5034,27 @@ entry:
   %yad_enc = lshr i32 %modes, 16
   %yad_sh8 = shl i32 %yad_enc, 8
   %y_mode_p0 = or i32 %y_mode, %yad_sh8
-  %y_mode_p  = or i32 %y_mode_p0, 65536 ; bit 16 = luma 4-tap IDIF
+  %y_mode_p1 = or i32 %y_mode_p0, 65536 ; bit 16 = luma 4-tap IDIF
+  %f75_ibp   = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 75
+  %ite_ibp   = load i32, ptr %f75_ibp, align 4
+  %ibp_seq0  = and i32 %ite_ibp, 512
+  %ibp_seq_b = icmp ne i32 %ibp_seq0, 0
+  %f81_ibp   = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 81
+  %f81_vibp  = load i32, ptr %f81_ibp, align 4
+  %mrl_ibp0  = lshr i32 %f81_vibp, 1
+  %mrl_ibp1  = and i32 %mrl_ibp0, 3
+  %mrl_z_b   = icmp eq i32 %mrl_ibp1, 0
+  %yad_odd   = and i32 %yad_enc, 1
+  %yad_ev_b  = icmp eq i32 %yad_odd, 0
+  %y_ibp_0   = and i1 %ibp_seq_b, %mrl_z_b
+  %y_ibp_b   = and i1 %y_ibp_0, %yad_ev_b
+  %y_ibp_bit = select i1 %y_ibp_b, i32 131072, i32 0
+  %y_mode_p  = or i32 %y_mode_p1, %y_ibp_bit
   %same_uv = icmp eq i32 %uv_mode, %y_mode
   %uv_ad_sh = select i1 %same_uv, i32 %yad_sh8, i32 0
-  %uv_mode_p = or i32 %uv_mode, %uv_ad_sh
+  %uv_mode_p0 = or i32 %uv_mode, %uv_ad_sh
+  %uv_ibp_bit = select i1 %ibp_seq_b, i32 131072, i32 0
+  %uv_mode_p  = or i32 %uv_mode_p0, %uv_ibp_bit
 
   ; For 128x128/128x64/64x128 (bsl=5) and 256x256/256x128/128x256 (bsl=6), tile into 64x64 units
   %bsl_d = and i32 %bsl, 255

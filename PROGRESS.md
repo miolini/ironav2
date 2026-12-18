@@ -3493,3 +3493,19 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
   - `avm.bus.64x64.l3.kf-refresh-slot0.obu`: F0 `0/4096 0/1024 0/1024`, F1 `Y=0/4096 U=6/1024 V=2/1024`, F2 `Y=3606/4096 U=661/1024 V=756/1024`.
 - **Next**: M275 — close the last 8 pixels (`U=6, V=2`) on F1 and bisect F2 (which also enables `gdf[1]`) of `kf-refresh-slot0.obu`.
+
+
+### M275 — Normative `nx[0..1]` `amvd` Neighbor Context + DPB CDF Snapshot Field `141` (`fsc`/`mrl`/`dip`/`stx`/`cctx`/`mhccp`/`bob`/`idtx`/`txtp_short1d`)
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, & `2/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** `kf-refresh-slot0.obu` F2 top half `mr=0..7, mc=0..15` **100% MSAC bit-exact** vs `dav2d --strict 1`, F2 final `Y: 3606 -> 2631/4096`, `U: 661 -> 447/1024`, `V: 756 -> 527/1024`)
+- **Files**: `ir/avm_v15_core_inter.ll`, `ir/ironav2_dec_cli.ll`, `ir/test_avm_v15_gop.ll`, `ir/test_avm_v15_enc.ll`, `ir/avm_v15_mt.ll`, `ir/avm_v15_enc_inter.ll`, `ir/bench_avm_v15_codec.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Normative `amvd` context (`@avm_get_amvd_ctx_nx`)**: `rd_amvd_s` and `comp_rd_amvd` previously read only `above[mi_col]` and `left[mi_row]`. Added `@avm_get_amvd_ctx_nx` implementing the exact AV2 `nx[0..1]` neighbor priority `[BL, AR, L, A]` (`dav2d/src/decode.c:1819-1837, 2814-2818, 3214-3218`). Fixes F2 `mr=6 mc=0` (`amvd[4][2]` instead of `amvd[4][1]`, `Y: 3606 -> 2883`).
+  - **DPB CDF Snapshot Field `141` (`[8 x [1898 x i8]]`)**: `core->76..78` (`fsc`, `mrl_index`, `multi_mrl`), `core->82..87` (`dip`, `dip_mode`, `stx`, `stx_set`, `stx_set_adst`, `cctx`), `core->90..95` (`mhccp`, `mhccp_filter_dir`, `bob_base_y_tok`, `br_y_tok_idtx`, `base_y_tok_idtx`, `sign_idtx`), and `core->103..104` (`txtp_long32_dct0`, `txtp_intra_short1d`) were previously omitted from DPB slot CDF save/restore, resetting to default constants on inter frames. Added atomic save/restore in `%AvmInterCtx` field `141` and bumped `ictx` allocations from `262144` to `524288` bytes (matching `gst_ironav2.ll` and `wasm_webcodec.ll`).
+  - Fixed F2 `mr=4 mc=8` (`mrl_index[0]` `3195 -> 3049`), `mr=4 mc=8` UV-only (`mhccp` `17269 -> 15111`), and `mr=4 mc=12` (`bob_base_y_tok` `13149 -> 14375`), advancing F2 MSAC exactness from 9 blocks to **27 blocks** (diverges next at `mr=8 mc=0`, `32x8`).
+- **Verification**:
+  - `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 696 KB, `libgstironav2.dylib` 1.1 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
+  - `avm.bus.64x64.l3.kf-refresh-slot0.obu`: F0 `0/4096 0/1024 0/1024`, F1 `Y=0/4096 U=6/1024 V=2/1024`, F2 `Y=2631/4096 U=447/1024 V=527/1024`.
+- **Next**: M276 — bisect F2 `mr=8 mc=0` (`32x8`) divergence (`DV rng=49472` vs `IR rng=41840`), close the last 8 pixels on F1 (`U=6, V=2`), and flip `kf-refresh-slot0.obu` to **PASS (`3/48`)**.

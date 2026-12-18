@@ -129,7 +129,7 @@ do_enc:
   %clr = call i32 @fclose(ptr %f_rec)
 
   ; Decode with IronAV2 unified AVM v15.0.0 decoder (@avm_v15_dec_frame, includes CDEF)
-  %ictx  = call ptr @malloc(i64 262144)
+  %ictx  = call ptr @malloc(i64 524288)
   %mig   = call ptr @malloc(i64 16384)
   %dpb   = call ptr @malloc(i64 262144)
   call void @avm_v15_dec_init(ptr %ictx, ptr %ctx, ptr %mig, ptr %dpb, i64 16384, i64 4096)

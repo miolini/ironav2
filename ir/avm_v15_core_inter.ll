@@ -140,7 +140,8 @@
   [688 x i8],        ; 137: warp_bank (mat[7][4][6]i32@0..671, size[7]@672..678, idx[7]@679..685, hits@686, pool_next@687)
   [6144 x i8],       ; 138: warp_pool (256 x 6 x i32)
   [8192 x i8],       ; 139: warp_r (64 x 128 bytes)
-  [2048 x i8]        ; 140: warp_ra (2048 bytes)
+  [2048 x i8],       ; 140: warp_ra (2048 bytes)
+  [8 x [1898 x i8]]  ; 141: DPB CDF snapshot for core->76..78,82..87,90..95,103..104 (fsc,mrl,dip,stx,cctx,mhccp,bob,idtx,txtp_short1d)
 }
 
 @avm_gdf_ref_dst_tbl = private constant [12 x i8] [
@@ -6532,6 +6533,119 @@ exit:
   ret void
 }
 
+; Normative AV2 nx[0..1] amvd context (dav2d/src/decode.c:1819-1837, 2814-2818, 3214-3218)
+; Neighbor priority: [BL (ok_lb), AR (ok_ar), L (has_l), A (has_a)]
+define internal i32 @avm_get_amvd_ctx_nx(
+    ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %r_bot, i32 %c_rgt,
+    i1 %has_a, i1 %has_l, i1 %ok_lb, i1 %ok_ar,
+    i32 %afl, i32 %lfl, i32 %flb, i32 %far, i32 %ref_frame) {
+entry:
+  ; Load amvd bit (bit 6 of f119) for each of the 4 neighbors if valid & ref matches
+  %lb_i = and i32 %flb, 1
+  %lb_r0 = lshr i32 %flb, 2
+  %lb_r = and i32 %lb_r0, 15
+  %lb_ib = icmp ne i32 %lb_i, 0
+  %lb_rb = icmp eq i32 %lb_r, %ref_frame
+  %lb_m0 = and i1 %ok_lb, %lb_ib
+  %lb_m = and i1 %lb_m0, %lb_rb
+  %rb0 = and i32 %r_bot, 63
+  %rb1 = add i32 %rb0, 2048
+  %rb64 = zext i32 %rb1 to i64
+  %plb = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 119, i64 %rb64
+  %lb8 = load i8, ptr %plb, align 1
+  %lb32 = zext i8 %lb8 to i32
+  %lb_a0 = lshr i32 %lb32, 6
+  %lb_a1 = and i32 %lb_a0, 1
+  %v_lb = select i1 %lb_m, i32 %lb_a1, i32 0
+
+  %ar_i = and i32 %far, 1
+  %ar_r0 = lshr i32 %far, 2
+  %ar_r = and i32 %ar_r0, 15
+  %ar_ib = icmp ne i32 %ar_i, 0
+  %ar_rb = icmp eq i32 %ar_r, %ref_frame
+  %ar_m0 = and i1 %ok_ar, %ar_ib
+  %ar_m = and i1 %ar_m0, %ar_rb
+  %cr_c = call i32 @llvm.smin.i32(i32 %c_rgt, i32 2047)
+  %cr_c2 = call i32 @llvm.smax.i32(i32 %cr_c, i32 0)
+  %cr64 = zext i32 %cr_c2 to i64
+  %par = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 119, i64 %cr64
+  %ar8 = load i8, ptr %par, align 1
+  %ar32 = zext i8 %ar8 to i32
+  %ar_a0 = lshr i32 %ar32, 6
+  %ar_a1 = and i32 %ar_a0, 1
+  %v_ar = select i1 %ar_m, i32 %ar_a1, i32 0
+
+  %l_i = and i32 %lfl, 1
+  %l_r0 = lshr i32 %lfl, 2
+  %l_r = and i32 %l_r0, 15
+  %l_ib = icmp ne i32 %l_i, 0
+  %l_rb = icmp eq i32 %l_r, %ref_frame
+  %l_m0 = and i1 %has_l, %l_ib
+  %l_m = and i1 %l_m0, %l_rb
+  %mr0 = and i32 %mi_row, 63
+  %mr1 = add i32 %mr0, 2048
+  %mr64 = zext i32 %mr1 to i64
+  %pl = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 119, i64 %mr64
+  %l8 = load i8, ptr %pl, align 1
+  %l32 = zext i8 %l8 to i32
+  %l_a0 = lshr i32 %l32, 6
+  %l_a1 = and i32 %l_a0, 1
+  %v_l = select i1 %l_m, i32 %l_a1, i32 0
+
+  %a_i = and i32 %afl, 1
+  %a_r0 = lshr i32 %afl, 2
+  %a_r = and i32 %a_r0, 15
+  %a_ib = icmp ne i32 %a_i, 0
+  %a_rb = icmp eq i32 %a_r, %ref_frame
+  %a_m0 = and i1 %has_a, %a_ib
+  %a_m = and i1 %a_m0, %a_rb
+  %mc_c = call i32 @llvm.smin.i32(i32 %mi_col, i32 2047)
+  %mc_c2 = call i32 @llvm.smax.i32(i32 %mc_c, i32 0)
+  %mc64 = zext i32 %mc_c2 to i64
+  %pa = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 119, i64 %mc64
+  %a8 = load i8, ptr %pa, align 1
+  %a32 = zext i8 %a8 to i32
+  %a_a0 = lshr i32 %a32, 6
+  %a_a1 = and i32 %a_a0, 1
+  %v_a = select i1 %a_m, i32 %a_a1, i32 0
+
+  ; Pick first 2 available from [ok_lb, ok_ar, has_l, has_a]
+  %not_lb = xor i1 %ok_lb, true
+  %not_ar = xor i1 %ok_ar, true
+  %not_l  = xor i1 %has_l, true
+
+  ; Slot 0
+  %n0_ar = and i1 %not_lb, %ok_ar
+  %n0_na = and i1 %not_lb, %not_ar
+  %n0_l  = and i1 %n0_na, %has_l
+  %s0_0 = select i1 %ok_lb, i32 %v_lb, i32 %v_a
+  %s0_1 = select i1 %n0_ar, i32 %v_ar, i32 %s0_0
+  %s0_2 = select i1 %n0_l,  i32 %v_l,  i32 %s0_1
+  %has_n0_0 = or i1 %ok_lb, %ok_ar
+  %has_n0_1 = or i1 %has_n0_0, %has_l
+  %has_n0   = or i1 %has_n0_1, %has_a
+  %n0 = select i1 %has_n0, i32 %s0_2, i32 0
+
+  ; Slot 1 (second available)
+  %s1_lb_ar = and i1 %ok_lb, %ok_ar
+  %s1_lb_l  = and i1 %ok_lb, %not_ar
+  %s1_lb_l2 = and i1 %s1_lb_l, %has_l
+  %s1_lb_a  = and i1 %s1_lb_l, %not_l
+  %s1_ar_l  = and i1 %n0_ar, %has_l
+  %s1_ar_a  = and i1 %n0_ar, %not_l
+  %s1_ar_a2 = and i1 %s1_ar_a, %has_a
+  %s1_l_a   = and i1 %n0_l, %has_a
+  %n1_0 = select i1 %s1_lb_ar, i32 %v_ar, i32 0
+  %n1_1 = select i1 %s1_lb_l2, i32 %v_l,  i32 %n1_0
+  %n1_2 = select i1 %s1_lb_a,  i32 %v_a,  i32 %n1_1
+  %n1_3 = select i1 %s1_ar_l,  i32 %v_l,  i32 %n1_2
+  %n1_4 = select i1 %s1_ar_a2, i32 %v_a,  i32 %n1_3
+  %n1   = select i1 %s1_l_a,   i32 %v_a,  i32 %n1_4
+
+  %ctx = add i32 %n0, %n1
+  ret i32 %ctx
+}
+
 ; Returns (warp_ctx & 7) | ((has_cs_ext & 1) << 8)
 define internal i32 @avm_v15_get_warp_ctx_and_ext(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi,
                                                  i1 %has_a, i32 %afl, i1 %has_l, i32 %lfl,
@@ -8601,37 +8715,7 @@ comp_rd_amvd:
   %ca_mc0 = select i1 %ca_m2, i32 1, i32 0
   %ca_mc1 = select i1 %ca_m5, i32 5, i32 %ca_mc0
   %ca_mc  = select i1 %ca_m4, i32 7, i32 %ca_mc1
-  %ca_ar0 = lshr i32 %afl, 2
-  %ca_ar  = and i32 %ca_ar0, 15
-  %ca_ai  = and i32 %afl, 1
-  %ca_aib = icmp ne i32 %ca_ai, 0
-  %ca_arb = icmp eq i32 %ca_ar, 0
-  %ca_ak0 = and i1 %has_a, %ca_aib
-  %ca_ak  = and i1 %ca_ak0, %ca_arb
-  %ca_mc64 = sext i32 %mi_col to i64
-  %p_ca_a119 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 119, i64 %ca_mc64
-  %ca_a119_8 = load i8, ptr %p_ca_a119, align 1
-  %ca_a119   = zext i8 %ca_a119_8 to i32
-  %ca_aa0    = lshr i32 %ca_a119, 6
-  %ca_aa     = and i32 %ca_aa0, 1
-  %ca_c0     = select i1 %ca_ak, i32 %ca_aa, i32 0
-  %ca_lr0 = lshr i32 %lfl, 2
-  %ca_lr  = and i32 %ca_lr0, 15
-  %ca_li  = and i32 %lfl, 1
-  %ca_lib = icmp ne i32 %ca_li, 0
-  %ca_lrb = icmp eq i32 %ca_lr, 0
-  %ca_lk0 = and i1 %has_l, %ca_lib
-  %ca_lk  = and i1 %ca_lk0, %ca_lrb
-  %ca_mr0 = and i32 %mi_row, 63
-  %ca_mr1 = add i32 %ca_mr0, 2048
-  %ca_mr64 = zext i32 %ca_mr1 to i64
-  %p_ca_l119 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 119, i64 %ca_mr64
-  %ca_l119_8 = load i8, ptr %p_ca_l119, align 1
-  %ca_l119   = zext i8 %ca_l119_8 to i32
-  %ca_la0    = lshr i32 %ca_l119, 6
-  %ca_la     = and i32 %ca_la0, 1
-  %ca_c1     = select i1 %ca_lk, i32 %ca_la, i32 0
-  %ca_ctx    = add i32 %ca_c0, %ca_c1
+  %ca_ctx = call i32 @avm_get_amvd_ctx_nx(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %r_bot, i32 %c_rgt, i1 %has_a, i1 %has_l, i1 %ok_lb, i1 %ok_ar, i32 %afl, i32 %lfl, i32 %flb, i32 %far, i32 0)
   %ca_i0   = mul i32 %ca_mc, 3
   %ca_i1   = add i32 %ca_i0, %ca_ctx
   %ca_o    = mul i32 %ca_i1, 6
@@ -9176,37 +9260,7 @@ chk_interintra:
   br i1 %amvd_go, label %rd_amvd_s, label %chk_bawp
 
 rd_amvd_s:
-  %a_arf0 = lshr i32 %afl, 2
-  %a_arf  = and i32 %a_arf0, 15
-  %a_ai   = and i32 %afl, 1
-  %a_ai_b = icmp ne i32 %a_ai, 0
-  %a_ar_b = icmp eq i32 %a_arf, %ref_frame
-  %a_aok0 = and i1 %has_a, %a_ai_b
-  %a_aok  = and i1 %a_aok0, %a_ar_b
-  %am_mc64 = sext i32 %mi_col to i64
-  %p_a119  = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 119, i64 %am_mc64
-  %a119_8  = load i8, ptr %p_a119, align 1
-  %a119_v  = zext i8 %a119_8 to i32
-  %a_am0   = lshr i32 %a119_v, 6
-  %a_am1   = and i32 %a_am0, 1
-  %n0_amv  = select i1 %a_aok, i32 %a_am1, i32 0
-  %l_arf0 = lshr i32 %lfl, 2
-  %l_arf  = and i32 %l_arf0, 15
-  %l_ai   = and i32 %lfl, 1
-  %l_ai_b = icmp ne i32 %l_ai, 0
-  %l_ar_b = icmp eq i32 %l_arf, %ref_frame
-  %l_aok0 = and i1 %has_l, %l_ai_b
-  %l_aok  = and i1 %l_aok0, %l_ar_b
-  %am_mr0 = and i32 %mi_row, 63
-  %am_mr1 = add i32 %am_mr0, 2048
-  %am_mr64 = zext i32 %am_mr1 to i64
-  %p_l119  = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 119, i64 %am_mr64
-  %l119_8  = load i8, ptr %p_l119, align 1
-  %l119_v  = zext i8 %l119_8 to i32
-  %l_am0   = lshr i32 %l119_v, 6
-  %l_am1   = and i32 %l_am0, 1
-  %n1_amv  = select i1 %l_aok, i32 %l_am1, i32 0
-  %am_ctx  = add i32 %n0_amv, %n1_amv
+  %am_ctx  = call i32 @avm_get_amvd_ctx_nx(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %r_bot, i32 %c_rgt, i1 %has_a, i1 %has_l, i1 %ok_lb, i1 %ok_ar, i32 %afl, i32 %lfl, i32 %flb, i32 %far, i32 %ref_frame)
   %am_co   = mul i32 %am_ctx, 6
   %am_co64 = zext i32 %am_co to i64
   %p_amc   = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 122, i64 %am_co64
@@ -14099,6 +14153,57 @@ restore_cdfs:
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dtxf0, ptr align 2 %p_stxf0, i64 108, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dtxf1, ptr align 2 %p_stxf1, i64 308, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dtxf2, ptr align 2 %p_stxf2, i64 24,  i1 false)
+  %p_sf76 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %psl64, i64 0
+  %p_sf77 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %psl64, i64 288
+  %p_sf78 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %psl64, i64 336
+  %p_sf82 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %psl64, i64 372
+  %p_sf83 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %psl64, i64 408
+  %p_sf84 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %psl64, i64 428
+  %p_sf85 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %psl64, i64 588
+  %p_sf86 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %psl64, i64 610
+  %p_sf87 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %psl64, i64 626
+  %p_df76 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 76, i64 0
+  %p_df77 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 77, i64 0
+  %p_df78 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 78, i64 0
+  %p_df82 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 82, i64 0
+  %p_df83 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 83, i64 0
+  %p_df84 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 84, i64 0
+  %p_df85 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 85, i64 0
+  %p_df86 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 86, i64 0
+  %p_df87 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 87, i64 0
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_df76, ptr align 2 %p_sf76, i64 288, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_df77, ptr align 2 %p_sf77, i64 48,  i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_df78, ptr align 2 %p_sf78, i64 36,  i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_df82, ptr align 2 %p_sf82, i64 36,  i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_df83, ptr align 2 %p_sf83, i64 20,  i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_df84, ptr align 2 %p_sf84, i64 160, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_df85, ptr align 2 %p_sf85, i64 22,  i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_df86, ptr align 2 %p_sf86, i64 16,  i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_df87, ptr align 2 %p_sf87, i64 22,  i1 false)
+  %p_sf90  = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %psl64, i64 648
+  %p_sf91  = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %psl64, i64 660
+  %p_sf103 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %psl64, i64 716
+  %p_sf104 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %psl64, i64 728
+  %p_df90  = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 90,  i64 0
+  %p_df91  = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 91,  i64 0
+  %p_df103 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 103, i64 0
+  %p_df104 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 104, i64 0
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_df90,  ptr align 2 %p_sf90,  i64 12, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_df91,  ptr align 2 %p_sf91,  i64 56, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_df103, ptr align 2 %p_sf103, i64 12, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_df104, ptr align 2 %p_sf104, i64 48, i1 false)
+  %p_sf92 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %psl64, i64 776
+  %p_sf93 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %psl64, i64 902
+  %p_sf94 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %psl64, i64 1238
+  %p_sf95 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %psl64, i64 1574
+  %p_df92 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 92, i64 0
+  %p_df93 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 93, i64 0
+  %p_df94 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 94, i64 0
+  %p_df95 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 95, i64 0
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_df92, ptr align 2 %p_sf92, i64 126, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_df93, ptr align 2 %p_sf93, i64 336, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_df94, ptr align 2 %p_sf94, i64 336, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_df95, ptr align 2 %p_sf95, i64 324, i1 false)
   %p_siic  = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 86, i64 %psl64, i64 0
   %p_diic  = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 83, i64 0
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_diic, ptr align 2 %p_siic, i64 124, i1 false)
@@ -15124,6 +15229,57 @@ cm_pk_done:
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dctf0, ptr align 2 %p_sctf0, i64 108, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dctf1, ptr align 2 %p_sctf1, i64 308, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dctf2, ptr align 2 %p_sctf2, i64 24,  i1 false)
+  %p_dcf76 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %ds64, i64 0
+  %p_dcf77 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %ds64, i64 288
+  %p_dcf78 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %ds64, i64 336
+  %p_dcf82 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %ds64, i64 372
+  %p_dcf83 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %ds64, i64 408
+  %p_dcf84 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %ds64, i64 428
+  %p_dcf85 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %ds64, i64 588
+  %p_dcf86 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %ds64, i64 610
+  %p_dcf87 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %ds64, i64 626
+  %p_scf76 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 76, i64 0
+  %p_scf77 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 77, i64 0
+  %p_scf78 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 78, i64 0
+  %p_scf82 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 82, i64 0
+  %p_scf83 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 83, i64 0
+  %p_scf84 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 84, i64 0
+  %p_scf85 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 85, i64 0
+  %p_scf86 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 86, i64 0
+  %p_scf87 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 87, i64 0
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dcf76, ptr align 2 %p_scf76, i64 288, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dcf77, ptr align 2 %p_scf77, i64 48,  i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dcf78, ptr align 2 %p_scf78, i64 36,  i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dcf82, ptr align 2 %p_scf82, i64 36,  i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dcf83, ptr align 2 %p_scf83, i64 20,  i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dcf84, ptr align 2 %p_scf84, i64 160, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dcf85, ptr align 2 %p_scf85, i64 22,  i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dcf86, ptr align 2 %p_scf86, i64 16,  i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dcf87, ptr align 2 %p_scf87, i64 22,  i1 false)
+  %p_dcf90  = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %ds64, i64 648
+  %p_dcf91  = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %ds64, i64 660
+  %p_dcf103 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %ds64, i64 716
+  %p_dcf104 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %ds64, i64 728
+  %p_scf90  = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 90,  i64 0
+  %p_scf91  = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 91,  i64 0
+  %p_scf103 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 103, i64 0
+  %p_scf104 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 104, i64 0
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dcf90,  ptr align 2 %p_scf90,  i64 12, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dcf91,  ptr align 2 %p_scf91,  i64 56, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dcf103, ptr align 2 %p_scf103, i64 12, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dcf104, ptr align 2 %p_scf104, i64 48, i1 false)
+  %p_dcf92 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %ds64, i64 776
+  %p_dcf93 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %ds64, i64 902
+  %p_dcf94 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %ds64, i64 1238
+  %p_dcf95 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 141, i64 %ds64, i64 1574
+  %p_scf92 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 92, i64 0
+  %p_scf93 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 93, i64 0
+  %p_scf94 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 94, i64 0
+  %p_scf95 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 95, i64 0
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dcf92, ptr align 2 %p_scf92, i64 126, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dcf93, ptr align 2 %p_scf93, i64 336, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dcf94, ptr align 2 %p_scf94, i64 336, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dcf95, ptr align 2 %p_scf95, i64 324, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dctp2, ptr align 2 %p_sctp2, i64 48,  i1 false)
   %p_dciic = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 86, i64 %ds64, i64 0
   %p_sciic = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 83, i64 0

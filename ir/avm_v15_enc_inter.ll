@@ -236,7 +236,7 @@ entry:
   %has = icmp ne ptr %src, null
   br i1 %has, label %go, label %ret_now
 go:
-  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %dst_ictx, ptr align 8 %src, i64 262144, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %dst_ictx, ptr align 8 %src, i64 524288, i1 false)
   %p64 = getelementptr inbounds %AvmInterCtx, ptr %dst_ictx, i32 0, i32 64
   store ptr %dst_tmv_cur, ptr %p64, align 8
   br label %ret_now
@@ -310,8 +310,8 @@ set_on:
   %has = icmp ne ptr %cur, null
   br i1 %has, label %have_c, label %alloc_c
 alloc_c:
-  %nc = call ptr @malloc(i64 262144)
-  call void @llvm.memset.p0.i64(ptr align 8 %nc, i8 0, i64 262144, i1 false)
+  %nc = call ptr @malloc(i64 524288)
+  call void @llvm.memset.p0.i64(ptr align 8 %nc, i8 0, i64 524288, i1 false)
   store ptr %nc, ptr @enc_mfmv_ictx, align 8
   br label %have_c
 have_c:
@@ -6464,7 +6464,7 @@ entry:
   %rmode_w = load i32, ptr %p27, align 4
 
   %core = call ptr @malloc(i64 65536)
-  %ictx = call ptr @malloc(i64 262144)
+  %ictx = call ptr @malloc(i64 524288)
   ; Only zero the 2560-byte active prefix (skips 136KB unused DPB CDF history!)
   call void @llvm.memset.p0.i64(ptr align 8 %ictx, i8 0, i64 2560, i1 false)
   %wp7 = add i32 %w, 7

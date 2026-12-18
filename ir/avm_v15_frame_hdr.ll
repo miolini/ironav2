@@ -681,6 +681,7 @@ r_ph:
   %_ph = call i32 @av2_br_read_bit(ptr %br)           ; enable_parity_hiding
   br label %r_avgcdf_chk
 r_avgcdf_chk:
+  %ph_seq = phi i32 [ 0, %r_ph_chk ], [ %_ph, %r_ph ]
   br i1 %nred, label %r_avgcdf, label %r_quant_grp
 r_avgcdf:
   %acdf = call i32 @av2_br_read_bit(ptr %br)          ; enable_avg_cdf
@@ -868,10 +869,12 @@ r_fg_ext:
   %ist_32  = trunc i64 %_ist2 to i32
   %ist_sh  = shl i32 %ist_32, 10
   %cctx_sh = shl i32 %_cctx, 12
+  %ph_sh   = shl i32 %ph_seq, 13
   %p18_0   = or i32 %reuse_tile, %idtx_sh
   %p18_1   = or i32 %p18_0, %fsc_sh
   %p18_2   = or i32 %p18_1, %ist_sh
-  %p18_pk  = or i32 %p18_2, %cctx_sh
+  %p18_3   = or i32 %p18_2, %cctx_sh
+  %p18_pk  = or i32 %p18_3, %ph_sh
   store i32 %p18_pk, ptr %p18, align 4
   store i32 %sepuv, ptr %p19, align 4
   store i32 %aceqdc, ptr %p20, align 4
@@ -964,6 +967,10 @@ entry:
   %s_opfl0  = lshr i32 %simv_raw, 26
   %s_opfl   = and i32 %s_opfl0, 3
   %stcq = load i32, ptr %p_tcq, align 4
+  %p_s18_ph = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 18
+  %s18_ph_v = load i32, ptr %p_s18_ph, align 4
+  %sph0     = lshr i32 %s18_ph_v, 13
+  %sph      = and i32 %sph0, 1
   %scdf = load i32, ptr %p_cdef, align 4
   %cskp = load i32, ptr %p_cskp, align 4
   %srst = load i32, ptr %p_rst, align 4
@@ -1252,6 +1259,30 @@ r_dqres:
 dq_done:
   %dq_present = phi i32 [ 0, %t_done ], [ 0, %r_dq ], [ %dq_pk1, %r_dqres ]
 
+  ; 6b. tcq & parity_hiding (for !all_lossless: dav2d/src/obu.c:1682-1685)
+  %n_all_ll = icmp ne i32 %yac, 0
+  br i1 %n_all_ll, label %chk_fh_tcq, label %tcq_done
+chk_fh_tcq:
+  %tcq_adapt = icmp eq i32 %stcq, 2
+  br i1 %tcq_adapt, label %rd_fh_tcq, label %chk_fh_ph
+rd_fh_tcq:
+  %fh_tcq_b = call i32 @av2_br_read_bit(ptr %br)
+  br label %chk_fh_ph
+chk_fh_ph:
+  %fh_tcq = phi i32 [ %stcq, %chk_fh_tcq ], [ %fh_tcq_b, %rd_fh_tcq ]
+  %tcq_z  = icmp eq i32 %fh_tcq, 0
+  %sph_nz = icmp ne i32 %sph, 0
+  %do_fh_ph = and i1 %tcq_z, %sph_nz
+  br i1 %do_fh_ph, label %rd_fh_ph, label %tcq_done
+rd_fh_ph:
+  %fh_ph_b = call i32 @av2_br_read_bit(ptr %br)
+  br label %tcq_done
+tcq_done:
+  %fh_tcq_f = phi i32 [ 0, %dq_done ], [ %fh_tcq, %chk_fh_ph ], [ 0, %rd_fh_ph ]
+  %fh_ph_f  = phi i32 [ 0, %dq_done ], [ 0, %chk_fh_ph ], [ %fh_ph_b, %rd_fh_ph ]
+  %fh_ph_sh = shl i32 %fh_ph_f, 1
+  %fh_tcq_pk = or i32 %fh_tcq_f, %fh_ph_sh
+
   ; 7. deblock (for !all_lossless): level_y[0..1], level_u/v, delta_q_y[0..1], u, v -> off=30
   %dby0 = call i32 @av2_br_read_bit(ptr %br)
   %dby1 = call i32 @av2_br_read_bit(ptr %br)
@@ -1267,8 +1298,8 @@ r_dbuv:
   br label %db_dq
 
 db_dq:
-  %dbu = phi i32 [ 0, %dq_done ], [ %dbu_b, %r_dbuv ]
-  %dbv = phi i32 [ 0, %dq_done ], [ %dbv_b, %r_dbuv ]
+  %dbu = phi i32 [ 0, %tcq_done ], [ %dbu_b, %r_dbuv ]
+  %dbv = phi i32 [ 0, %tcq_done ], [ %dbv_b, %r_dbuv ]
   %df_m1 = sub i32 %dfp, 1
   %df_off = shl i32 1, %df_m1
 
@@ -1918,7 +1949,7 @@ post_th_pos:
   store i32 %seg_en, ptr %f13, align 4
   store i32 %qm_en, ptr %f14, align 4
   store i32 %dq_present, ptr %f15, align 4
-  store i32 %stcq, ptr %f16, align 4
+  store i32 %fh_tcq_pk, ptr %f16, align 4
   store i32 %dby0, ptr %f17, align 4
   store i32 %dby1, ptr %f18, align 4
   %dqu_sh = shl i32 %dqu, 16

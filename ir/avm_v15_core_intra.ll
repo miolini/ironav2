@@ -106,7 +106,7 @@
   [108 x i16],   ; 72: tx_split_cdf [2][9][6]
   [308 x i16],   ; 73: tx_part_2d_cdf [2][14][11]
   [24 x i16],    ; 74: tx_part_1d_cdf [2][2][6]
-  i32,           ; 75: intra_tools_ext (bit0=idtx_intra, bit1=mrl, bit2=fsc, bit3=dip, bit4=ist, bit5=inter_ist, bit6=cctx)
+  i32,           ; 75: intra_tools_ext (bit0=idtx_intra, bit1=mrl, bit2=fsc, bit3=dip, bit4=ist, bit5=inter_ist, bit6=cctx, bit7=tcq)
   [144 x i16],   ; 76: fsc_cdf
   [24 x i16],    ; 77: mrl_index_cdf
   [18 x i16],    ; 78: multi_mrl_cdf
@@ -2653,6 +2653,23 @@ entry:
   ret void
 }
 
+define internal i32 @avm_tcq_next_state(i32 %state, i32 %abs_level) alwaysinline {
+entry:
+  %a0 = and i32 %abs_level, 1
+  %s0 = and i32 %state, 1
+  %x0 = xor i32 %a0, %s0
+  %x2 = shl i32 %x0, 2
+  %s2 = and i32 %state, 4
+  %b2 = xor i32 %s2, %x2
+  %s12 = and i32 %state, 6
+  %b01 = lshr i32 %s12, 1
+  %o0 = or i32 %b2, %b01
+  %o1 = or i32 %o0, -2147483648
+  %msk = ashr i32 %state, 31
+  %res = and i32 %o1, %msk
+  ret i32 %res
+}
+
 define i32 @avm_v15_decode_txb(ptr %ctx, ptr %m, i32 %plane, i32 %tx_row, i32 %tx_col,
                                 i32 %tx_idx, ptr %dqcoeff) {
 entry:
@@ -3233,6 +3250,14 @@ rd_cctx:
   store i32 %cctx_v, ptr %f88_s, align 4
   br label %after_stx_cctx
 after_stx_cctx:
+  %tcq_bit  = and i32 %ite_s, 128
+  %tcq_b_nz = icmp ne i32 %tcq_bit, 0
+  %tcq_nll  = icmp sgt i32 %qstep_y, 4
+  %tcq_e0   = and i1 %is_pl0_s, %not_idtx
+  %tcq_e1   = and i1 %tcq_b_nz, %tcq_nll
+  %tcq_en_b = and i1 %tcq_e0, %tcq_e1
+  %tcq_en   = zext i1 %tcq_en_b to i32
+  %tcq_init = shl i32 %tcq_en, 31
 
   ; Select scan table pointer (square vs 2:1/1:2 rect)
   br i1 %is_rect_tx, label %sel_rect_scan, label %sel_sq_scan
@@ -3398,6 +3423,7 @@ rev_dispatch:
 
 ; === Specialized Luma Reverse Scan Loop (hoisted CDF base ptrs, deferred bm3, zero-skip) ===
 rev_y_init:
+  %tcq_st0 = call i32 @avm_tcq_next_state(i32 %tcq_init, i32 %eob_lvl)
   %ylt_h = mul i32 %tctx, 660
   %ylt_h64 = sext i32 %ylt_h to i64
   %pylf_base = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 17, i64 %ylt_h64
@@ -3409,10 +3435,13 @@ rev_y_init:
 rev_y_loop:
   %ryc = phi i32 [ %c_start, %rev_y_init ], [ %ryc_n, %rev_y_next ]
   %nz_y = phi i32 [ 1, %rev_y_init ], [ %nz_y_n, %rev_y_next ]
+  %tcq_st = phi i32 [ %tcq_st0, %rev_y_init ], [ %tcq_st_n, %rev_y_next ]
   %ry_done = icmp slt i32 %ryc, 0
   br i1 %ry_done, label %sign_init, label %rev_y_body
 
 rev_y_body:
+  %tcq_bm = and i32 %tcq_st, 2
+  %tcq_b  = lshr i32 %tcq_bm, 1
   %ryc64 = zext i32 %ryc to i64
   %prypos = getelementptr inbounds i16, ptr %scan, i64 %ryc64
   %rypos16 = load i16, ptr %prypos, align 2
@@ -3466,7 +3495,9 @@ rev_y_hf:
   %yh_o  = select i1 %rc_lt6, i32 0, i32 %yh_o1
   %yctx_hf = add i32 %yh_b, %yh_o
   %yhc = shl i32 %yctx_hf, 4
-  %yhc64 = zext i32 %yhc to i64
+  %yhc_tb = shl i32 %tcq_b, 3
+  %yhc_t  = or i32 %yhc, %yhc_tb
+  %yhc64 = zext i32 %yhc_t to i64
   %pyhf = getelementptr inbounds i16, ptr %pyhf_base, i64 %yhc64
   %lvl_yhf0 = call i32 @avm_msac_read_q4_inline(ptr %m, ptr %pyhf, i32 %upd)
   %yhf_z = icmp eq i32 %lvl_yhf0, 0
@@ -3514,7 +3545,9 @@ rev_y_lf:
   %yctx2 = select i1 %is_lt2, i32 %c_l2, i32 %c_l3
   %yctx_lf = select i1 %is_dc, i32 %c_dc, i32 %yctx2
   %ylc = mul i32 %yctx_lf, 20
-  %ylc64 = zext i32 %ylc to i64
+  %ylc_tb = mul i32 %tcq_b, 10
+  %ylc_t  = add i32 %ylc, %ylc_tb
+  %ylc64 = zext i32 %ylc_t to i64
   %pylf = getelementptr inbounds i16, ptr %pylf_base, i64 %ylc64
   %lvl_ylf0 = call i32 @avm_msac_read_q6_inline(ptr %m, ptr %pylf, i32 %upd)
   %ylf_z = icmp eq i32 %lvl_ylf0, 0
@@ -3550,9 +3583,11 @@ rev_y_store_nz:
   %ry_is_dc = icmp eq i32 %ryc, 0
   %ry_dc_i = zext i1 %ry_is_dc to i32
   %ry_dc_s = shl i32 %ry_dc_i, 25
+  %ry_tcq_s = shl i32 %tcq_b, 26
   %ry_pk0 = or i32 %rypos, %ry_lvl_s
   %ry_pk1 = or i32 %ry_pk0, %ry_lf_s
-  %ry_pk  = or i32 %ry_pk1, %ry_dc_s
+  %ry_pk2 = or i32 %ry_pk1, %ry_dc_s
+  %ry_pk  = or i32 %ry_pk2, %ry_tcq_s
   %nzy64 = zext i32 %nz_y to i64
   %pnzy = getelementptr inbounds [1024 x i32], ptr %nz_list, i64 0, i64 %nzy64
   store i32 %ry_pk, ptr %pnzy, align 4
@@ -3561,6 +3596,8 @@ rev_y_store_nz:
 
 rev_y_next:
   %nz_y_n = phi i32 [ %nz_y, %rev_y_hf ], [ %nz_y, %rev_y_lf ], [ %nz_y_inc, %rev_y_store_nz ]
+  %ry_lvl_a = phi i32 [ 0, %rev_y_hf ], [ 0, %rev_y_lf ], [ %rylvl, %rev_y_store_nz ]
+  %tcq_st_n = call i32 @avm_tcq_next_state(i32 %tcq_st, i32 %ry_lvl_a)
   %ryc_n = sub i32 %ryc, 1
   br label %rev_y_loop
 
@@ -3695,6 +3732,8 @@ sign_init:
   %tx_sc1 = zext i1 %sc_gt2 to i32
   %tx_sc2 = zext i1 %sc_gt3 to i32
   %tx_scale = add i32 %tx_sc1, %tx_sc2
+  %dq_sh_0 = add i32 %tx_scale, 3
+  %dq_sh   = add i32 %dq_sh_0, %tcq_en
   %is_y0 = icmp eq i32 %plane, 0
   %max_br_lf = select i1 %is_uv, i32 5, i32 8
   br label %sign_loop
@@ -3718,6 +3757,8 @@ sign_body:
   %s_is_lf = icmp ne i32 %s_lf_b, 0
   %s_dc_b = and i32 %spk, 33554432
   %is_dc_s = icmp ne i32 %s_dc_b, 0
+  %s_tcq_m = and i32 %spk, 67108864
+  %s_tcq   = lshr i32 %s_tcq_m, 26
   %use_dc_cdf = and i1 %is_dc_s, %is_y0
   br i1 %use_dc_cdf, label %rd_dc_sign, label %rd_ac_sign
 
@@ -3735,12 +3776,15 @@ rd_ac_sign:
 chk_hr:
   %sgn = phi i32 [ %sgn_dc, %rd_dc_sign ], [ %sgn_ac, %rd_ac_sign ]
   %max_br = select i1 %s_is_lf, i32 %max_br_lf, i32 6
-  %need_hr = icmp sge i32 %sl0, %max_br
+  %max_br_t = sub i32 %max_br, %tcq_en
+  %need_hr = icmp sge i32 %sl0, %max_br_t
   br i1 %need_hr, label %do_hr, label %do_deq
 
 do_hr:
   %hr = call i32 @read_adaptive_hr(ptr %m, i32 %hr_avg)
-  %sl1 = add i32 %sl0, %hr
+  %hr_sh = shl i32 %hr, %tcq_en
+  %sl1_0 = add i32 %sl0, %hr_sh
+  %sl1   = and i32 %sl1_0, 1048575
   %ha0 = add i32 %hr_avg, %hr
   %ha1 = ashr i32 %ha0, 1
   br label %do_deq
@@ -3748,12 +3792,13 @@ do_hr:
 do_deq:
   %lvl_f = phi i32 [ %sl0, %chk_hr ], [ %sl1, %do_hr ]
   %ha_f  = phi i32 [ %hr_avg, %chk_hr ], [ %ha1, %do_hr ]
-  ; Dequantize: dq = (((level * qstep & 0xffffff) + 4) >> 3) >> tx_scale; if (sgn) dq = -dq;
-  %dq0 = mul i32 %lvl_f, %qstep
+  ; Dequantize: dq = ((((lvl_f << tcq_en) - s_tcq) * qstep & 0xffffff) + 4) >> dq_sh; if (sgn) dq = -dq;
+  %lvl_sh = shl i32 %lvl_f, %tcq_en
+  %lvl_q  = sub i32 %lvl_sh, %s_tcq
+  %dq0 = mul i32 %lvl_q, %qstep
   %dqm = and i32 %dq0, 16777215
   %dqr = add i32 %dqm, 4
-  %dqb = lshr i32 %dqr, 3
-  %dq1 = ashr i32 %dqb, %tx_scale
+  %dq1 = lshr i32 %dqr, %dq_sh
   %dq_neg = sub i32 0, %dq1
   %is_neg = icmp ne i32 %sgn, 0
   %dq = select i1 %is_neg, i32 %dq_neg, i32 %dq1

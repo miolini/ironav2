@@ -2446,3 +2446,19 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
   - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
 - **Next**: M216 — implement `tcq` (Trellis-Coded Quantization Viterbi state machine) in `avm_v15_decode_txb_ex` toward `avm-v15.0.0-bus.64x64.l1.sdp0.obu`.
+
+
+### M216 — Normative TCQ 8-State Viterbi Decoder & Adaptive `tcq`/`parity_hiding` Frame Header Parsing
+- **Date**: 2026-12-17
+- **Status**: Complete (**Decoder-Only Verified** for TCQ syntax/dequant & adaptive frame header parsing; **Live Verified** on `6/6` internal clips & `0`-crash external gate)
+- **Files**: `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_core_inter.ll`, `ir/avm_v15_core_intra.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Adaptive `tcq` & `parity_hiding` Header Parsing (`ir/avm_v15_frame_hdr.ll`)**: Packed `seq.parity_hiding` into `seq[18]` bit 13, parsed adaptive `fh.tcq` (`stcq == 2`) and `fh.parity_hiding` (`fh.tcq == 0 && seq.parity_hiding`) for `!all_lossless` (`yac != 0`) matching `dav2d/src/obu.c:1682-1685`, and stored packed `fh.tcq | (fh.parity_hiding << 1)` in `fh[16]`.
+  - **TCQ Flag Forwarding (`ir/avm_v15_core_inter.ll`)**: Forwarded `fh[16] & 1` into `intra_tools_ext` bit 7 at both `avm_v15_set_intra_tools_ext` call sites.
+  - **TCQ 8-State Viterbi Decoder (`ir/avm_v15_core_intra.ll`)**: Added `@avm_tcq_next_state` matching `dav2d/src/recon_tmpl.c:348-354` and wired `tcq_st` tracking, `tcq_b` CDF selection in `rev_y_hf`/`rev_y_lf`, `max_br - tcq_en` high-range Golomb-Rice threshold + shifted `hr`, and `(lvl_f << tcq_en) - s_tcq` dequantization with `dq_sh = tx_scale + 3 + tcq_en` into `avm_v15_decode_txb_ex` (zero-libc WASM-safe).
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 433 KB, `libgstironav2.dylib` 905 KB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
+- **Next**: M217 — bisect `avm-v15.0.0-bus.64x64.l1.sdp0.obu` MSAC/pixel divergence vs `dav2d --strict 1` (Stage 6) and wire remaining recon paths (`mrl` ref-line fetch, `dip` pred, `stx`/`cctx` transforms) to reach `1/48` PASS.

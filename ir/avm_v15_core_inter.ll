@@ -7976,10 +7976,15 @@ dims_ok:
   %ite_ist0  = lshr i32 %s18_ite, 10
   %ite_ist1  = and i32 %ite_ist0, 7
   %ite_ist   = shl i32 %ite_ist1, 4
+  %p_f16_tcq = getelementptr inbounds i32, ptr %fh, i64 16
+  %f16_tcq   = load i32, ptr %p_f16_tcq, align 4
+  %ite_tcq0  = and i32 %f16_tcq, 1
+  %ite_tcq   = shl i32 %ite_tcq0, 7
   %ite_pk0   = or i32 %ite_idtx, %ite_mrl
   %ite_pk1   = or i32 %ite_pk0, %ite_fsc
   %ite_pk2   = or i32 %ite_pk1, %ite_dip
-  %ite_pk    = or i32 %ite_pk2, %ite_ist
+  %ite_pk3   = or i32 %ite_pk2, %ite_ist
+  %ite_pk    = or i32 %ite_pk3, %ite_tcq
   call void @avm_v15_set_intra_tools_ext(ptr %core, i32 %ite_pk)
   call void @avm_inter_reset_cdfs(ptr %ictx)
   %p_cpd = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 50, i64 0
@@ -8294,10 +8299,15 @@ seq_t_rst:
   %ite_ist0_2  = lshr i32 %s18_ite2, 10
   %ite_ist1_2  = and i32 %ite_ist0_2, 7
   %ite_ist_2   = shl i32 %ite_ist1_2, 4
+  %p_f16_tcq_2 = getelementptr inbounds i32, ptr %fh, i64 16
+  %f16_tcq_2   = load i32, ptr %p_f16_tcq_2, align 4
+  %ite_tcq0_2  = and i32 %f16_tcq_2, 1
+  %ite_tcq_2   = shl i32 %ite_tcq0_2, 7
   %ite_pk0_2   = or i32 %ite_idtx_2, %ite_mrl_2
   %ite_pk1_2   = or i32 %ite_pk0_2, %ite_fsc_2
   %ite_pk2_2   = or i32 %ite_pk1_2, %ite_dip_2
-  %ite_pk_2    = or i32 %ite_pk2_2, %ite_ist_2
+  %ite_pk3_2   = or i32 %ite_pk2_2, %ite_ist_2
+  %ite_pk_2    = or i32 %ite_pk3_2, %ite_tcq_2
   call void @avm_v15_set_intra_tools_ext(ptr %core, i32 %ite_pk_2)
   call void @avm_inter_reset_cdfs(ptr %ictx)
   %p_cpd2 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 50, i64 0

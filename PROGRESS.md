@@ -2908,3 +2908,24 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, 0 crashes.
   - `avm.bus.64x64.l3.kf-refresh-slot0.obu` frame 1 `decode_b(16x16)` MSAC `rng` matches `dav2d` bit-for-bit across all 15 symbols through `read_mv_residual` (`36784 -> 34712 -> 33000 -> 54784 -> 41840 -> 34208 -> 63168 -> 53376 -> 39960 -> 38272 -> 56320 -> 54232 -> 49952 -> 55568 -> 45824`), with next divergence at `45824` (`warp_delta_prec` / `warp_delta_param`).
 - **Next**: M243 — wire `warp_delta_prec` / `warp_delta_param` / `warp_delta_sign`, `bawp`, and `mvd_sign_derive` on `kf-refresh-slot0.obu` frame 1 and expand `--external` (`3/48` -> `48/48`).
+
+
+### M243 — `warp_delta_prec`/`param`/`sign`, `warp_interintra`, `bawp`, `has_subpel_filter` Fix, & `mvd_sign_derive`
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS; **Decoder-Only Verified** frame 0 of `avm.bus.64x64.l3.kf-refresh-slot0.obu` **100% bit-exact** `44563af75f6a` and frame 1 MSAC aligned through all 35 initial symbols across `decode_b(16x16)` and subsequent partition/block symbols `rng=45824 -> ... -> 43696` vs `dav2d --strict 1`)
+- **Files**: `ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Warp Delta & BAWP CDFs (`ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_inter.ll`)**:
+    - Added `@avm_cdf_warp_delta_bawp` (`240` `i16`: `warp_delta_prec[22]`, `warp_delta_param[2][2]` with `nsyms=8` stride `12`, `warp_delta_sign`, `warp_interintra[3]`, `bawp[2]`, `bawp_explicit[3]`, `bawp_explicit_scale`).
+    - Extended `%AvmInterCtx` with fields `120` (`warp_delta_bawp_cdf`) and `121` (`8x480B` DPB CDF snapshot) across init, reset, tile-worker clone, and DPB save/restore.
+    - Added `@avm_bs_from_sh` (`[49 x i8]` `(bw_sh, bh_sh) -> BlockSize`) for `warp_delta_prec` context derivation (`bs - max(3 - bw_sh, 0)`).
+  - **Inter Block MSAC Tools (`ir/avm_v15_core_inter.ll`)**:
+    - Wired `bawp` (before `interintra`), `mvd_sign_derive` (inside `do_shell_mvd:` using `@avm_read_shell_mvd_mag`), `warp_delta_prec`/`warp_delta_param`/`warp_delta_sign`, and `warp_interintra` in `@avm_v15_decode_block_inter`.
+    - Fixed `has_subpel_filter` in `chk_ifilt_sr:` to require `%mode <= 2` (`WARPMV`/`WARPNEWMV` do not read `filter_idx`).
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 553 KB, `libgstironav2.dylib` 1.0 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, 0 crashes.
+  - `avm.bus.64x64.l3.kf-refresh-slot0.obu`: frame 1 diffs reduced (`5281 -> 4932/6144`), frame 2 diffs reduced (`5838 -> 5234/6144`), and frame 1 MSAC `rng` matches `dav2d` bit-for-bit across all 35 traced symbols (`45824 -> ... -> 43696`).
+- **Next**: M244 — continue bisecting frame 1 of `kf-refresh-slot0.obu` (and `MM_WARP_DELTA` pixel reconstruction / `PC_WIENER` LR filter) and expand `--external` (`3/48` -> `48/48`).

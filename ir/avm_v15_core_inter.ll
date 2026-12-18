@@ -6646,6 +6646,97 @@ entry:
   ret i32 %ctx
 }
 
+; Normative AV2 nb[0..1] mvprec context (dav2d/src/decode.c:1881-1907, 2902-2908)
+; Same priority [BL, AR, L, A] except top cannot cross SB boundary vertically.
+; Returns (mp1 | (mp2 << 8)).
+define internal i32 @avm_get_mvprec_nb(
+    ptr %ictx, ptr %core, i32 %mi_row, i32 %mi_col, i32 %r_bot, i32 %c_rgt,
+    i1 %has_l, i1 %in_bot, i1 %in_rgt) {
+entry:
+  %p_sb_m = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 49
+  %sb_m   = load i32, ptr %p_sb_m, align 4
+  %top_sb = and i32 %mi_row, %sb_m
+  %ht_sb  = icmp ne i32 %top_sb, 0
+  %ok_lb  = and i1 %has_l, %in_bot
+  %ok_ar  = and i1 %ht_sb, %in_rgt
+
+  ; BL: left[r_bot & 63]
+  %rb0  = and i32 %r_bot, 63
+  %rb1  = add i32 %rb0, 2048
+  %rb64 = zext i32 %rb1 to i64
+  %plb  = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 119, i64 %rb64
+  %lb8  = load i8, ptr %plb, align 1
+  %lb32 = zext i8 %lb8 to i32
+  %lbr  = lshr i32 %lb32, 4
+  %v_lb = and i32 %lbr, 3
+
+  ; AR: above[c_rgt]
+  %cr_c  = call i32 @llvm.smin.i32(i32 %c_rgt, i32 2047)
+  %cr_c2 = call i32 @llvm.smax.i32(i32 %cr_c, i32 0)
+  %cr64  = zext i32 %cr_c2 to i64
+  %par   = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 119, i64 %cr64
+  %ar8   = load i8, ptr %par, align 1
+  %ar32  = zext i8 %ar8 to i32
+  %arr   = lshr i32 %ar32, 4
+  %v_ar  = and i32 %arr, 3
+
+  ; L: left[mi_row & 63]
+  %mr0  = and i32 %mi_row, 63
+  %mr1  = add i32 %mr0, 2048
+  %mr64 = zext i32 %mr1 to i64
+  %pl   = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 119, i64 %mr64
+  %l8   = load i8, ptr %pl, align 1
+  %l32  = zext i8 %l8 to i32
+  %lr   = lshr i32 %l32, 4
+  %v_l  = and i32 %lr, 3
+
+  ; A: above[mi_col]
+  %mc_c  = call i32 @llvm.smin.i32(i32 %mi_col, i32 2047)
+  %mc_c2 = call i32 @llvm.smax.i32(i32 %mc_c, i32 0)
+  %mc64  = zext i32 %mc_c2 to i64
+  %pa    = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 119, i64 %mc64
+  %a8    = load i8, ptr %pa, align 1
+  %a32   = zext i8 %a8 to i32
+  %ar_s  = lshr i32 %a32, 4
+  %v_a   = and i32 %ar_s, 3
+
+  %not_lb = xor i1 %ok_lb, true
+  %not_ar = xor i1 %ok_ar, true
+  %not_l  = xor i1 %has_l, true
+
+  ; Slot 0
+  %n0_ar = and i1 %not_lb, %ok_ar
+  %n0_na = and i1 %not_lb, %not_ar
+  %n0_l  = and i1 %n0_na, %has_l
+  %s0_0  = select i1 %ok_lb, i32 %v_lb, i32 %v_a
+  %s0_1  = select i1 %n0_ar, i32 %v_ar, i32 %s0_0
+  %s0_2  = select i1 %n0_l,  i32 %v_l,  i32 %s0_1
+  %has_n0_0 = or i1 %ok_lb, %ok_ar
+  %has_n0_1 = or i1 %has_n0_0, %has_l
+  %has_n0   = or i1 %has_n0_1, %ht_sb
+  %mp1 = select i1 %has_n0, i32 %s0_2, i32 0
+
+  ; Slot 1
+  %s1_lb_ar = and i1 %ok_lb, %ok_ar
+  %s1_lb_l  = and i1 %ok_lb, %not_ar
+  %s1_lb_l2 = and i1 %s1_lb_l, %has_l
+  %s1_lb_a  = and i1 %s1_lb_l, %not_l
+  %s1_ar_l  = and i1 %n0_ar, %has_l
+  %s1_ar_a  = and i1 %n0_ar, %not_l
+  %s1_ar_a2 = and i1 %s1_ar_a, %ht_sb
+  %s1_l_a   = and i1 %n0_l, %ht_sb
+  %n1_0 = select i1 %s1_lb_ar, i32 %v_ar, i32 0
+  %n1_1 = select i1 %s1_lb_l2, i32 %v_l,  i32 %n1_0
+  %n1_2 = select i1 %s1_lb_a,  i32 %v_a,  i32 %n1_1
+  %n1_3 = select i1 %s1_ar_l,  i32 %v_l,  i32 %n1_2
+  %n1_4 = select i1 %s1_ar_a2, i32 %v_a,  i32 %n1_3
+  %mp2  = select i1 %s1_l_a,   i32 %v_a,  i32 %n1_4
+
+  %mp2_sh = shl i32 %mp2, 8
+  %pk = or i32 %mp1, %mp2_sh
+  ret i32 %pk
+}
+
 ; Returns (warp_ctx & 7) | ((has_cs_ext & 1) << 8)
 define internal i32 @avm_v15_get_warp_ctx_and_ext(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi,
                                                  i1 %has_a, i32 %afl, i1 %has_l, i32 %lfl,
@@ -9549,26 +9640,10 @@ rd_mvd:
   br i1 %fmv_go, label %rd_flex_mvres, label %do_shell_mvd
 
 rd_flex_mvres:
-  %p_sb_m  = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 49
-  %sb_m    = load i32, ptr %p_sb_m, align 4
-  %top_is_sb = and i32 %mi_row, %sb_m
-  %ht_in_sb  = icmp ne i32 %top_is_sb, 0
-  %mp_a_v0 = zext i32 %mi_col to i64
-  %p_mpa   = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 119, i64 %mp_a_v0
-  %mpa8    = load i8, ptr %p_mpa, align 1
-  %mpa32   = zext i8 %mpa8 to i32
-  %mpa_f0r = lshr i32 %mpa32, 4
-  %mpa_f0  = and i32 %mpa_f0r, 3
-  %mpa_f   = select i1 %ht_in_sb, i32 %mpa_f0, i32 0
-  %mp_l_r  = and i32 %mi_row, 63
-  %mp_l_o  = add i32 %mp_l_r, 2048
-  %mp_l_64 = zext i32 %mp_l_o to i64
-  %p_mpl   = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 119, i64 %mp_l_64
-  %mpl8    = load i8, ptr %p_mpl, align 1
-  %mpl32   = zext i8 %mpl8 to i32
-  %mpl_f0r = lshr i32 %mpl32, 4
-  %mpl_f0  = and i32 %mpl_f0r, 3
-  %mpl_f   = select i1 %has_l, i32 %mpl_f0, i32 0
+  %mp_pk   = call i32 @avm_get_mvprec_nb(ptr %ictx, ptr %core, i32 %mi_row, i32 %mi_col, i32 %r_bot, i32 %c_rgt, i1 %has_l, i1 %in_bot, i1 %in_rgt)
+  %mpl_f   = and i32 %mp_pk, 3
+  %mpa_f0r = lshr i32 %mp_pk, 8
+  %mpa_f   = and i32 %mpa_f0r, 3
   %mp1_b   = and i32 %mpl_f, 1
   %mp2_b   = and i32 %mpa_f, 1
   %mp_ctx1 = add i32 %mp1_b, %mp2_b

@@ -3509,3 +3509,19 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
   - `avm.bus.64x64.l3.kf-refresh-slot0.obu`: F0 `0/4096 0/1024 0/1024`, F1 `Y=0/4096 U=6/1024 V=2/1024`, F2 `Y=2631/4096 U=447/1024 V=527/1024`.
 - **Next**: M276 — bisect F2 `mr=8 mc=0` (`32x8`) divergence (`DV rng=49472` vs `IR rng=41840`), close the last 8 pixels on F1 (`U=6, V=2`), and flip `kf-refresh-slot0.obu` to **PASS (`3/48`)**.
+
+
+### M276 — Normative `nb[0..1]` `flex_mvres` Context (`F2` 100% MSAC Bit-Exact Across All 39 Blocks)
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, & `2/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** `kf-refresh-slot0.obu` F2 **39/39 blocks 100% MSAC bit-exact** ending at `rng=39168, cnt=1, off=287/287 == dav2d --strict 1`, F2 final `Y: 2631 -> 1454/4096`, `U: 447 -> 124/1024`, `V: 527 -> 187/1024`)
+- **Files**: `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - Added `@avm_get_mvprec_nb` implementing AV2 `nb[0..1]` neighbor priority `[BL, AR, L, A]` without crossing superblock boundaries vertically (`dav2d/src/decode.c:1881-1907, 2902-2908`).
+  - Wired `@avm_get_mvprec_nb` into `rd_flex_mvres` / `rd_flex_rem` (`ctx1 = (mp1 & 1) + (mp2 & 1)`, `ctx2 = (mp1 | mp2) >> 1`).
+  - Fixed F2 `mr=8 mc=0` (`32x8`, `mvprec_def[2]` instead of `mvprec_def[1]`), aligning **all 39/39 blocks** of F2 to `dav2d --strict 1` bit-for-bit at entropy level (`off=287/287, rng=39168, cnt=1`). Remaining F2 pixel diffs (`Y=1454/4096 max=33`, `U=124/1024 max=2`, `V=187/1024 max=4`) are 100% post-entropy reconstruction / `gdf[1]` / `deblock` / `PC_WIENER`.
+- **Verification**:
+  - `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 696 KB, `libgstironav2.dylib` 1.1 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
+  - `avm.bus.64x64.l3.kf-refresh-slot0.obu`: F0 `0/4096 0/1024 0/1024`, F1 `Y=0/4096 U=6/1024 V=2/1024`, F2 `Y=1454/4096 U=124/1024 V=187/1024` (39/39 MSAC exact!).
+- **Next**: M277 — eliminate post-entropy F2 pixel diffs (`Y=1454`, `U=124`, `V=187`: recon hot spots + `gdf[1]`/`deblock`) and F1's last 8 pixels (`U=6, V=2`) to flip `kf-refresh-slot0.obu` to **PASS (`3/48`)**.

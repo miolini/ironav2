@@ -2972,3 +2972,22 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, 0 crashes.
   - `avm.bus.64x64.l3.kf-refresh-slot0.obu`: frame 0 `0/6144` diffs, frame 1 `4858/6144` diffs (down from `4932`), frame 1 MSAC aligned bit-for-bit through `TXB #4` (`65408 -> 62336 -> 61264 -> 55376`), `BLK #5`, and `TXB #5` (`49664`).
 - **Next**: M246 — continue bisecting frame 1 of `kf-refresh-slot0.obu` past `TXB #5` (`rng=49664`), implement `MM_WARP_DELTA` affine recon and `PC_WIENER` LR filter, and expand `--external` (`3/48` -> `48/48`).
+
+
+### M246 — Same-Ref Compound Mode (`comp_mode_sameref`) & `NEARMV_NEARMV` Same-Ref `drl1` Start Index
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS; **Decoder-Only Verified** frame 0 of `avm.bus.64x64.l3.kf-refresh-slot0.obu` **100% bit-exact** `0/6144` diffs and frame 1 MSAC aligned bit-for-bit through **all first 16 transform blocks (`TXB #1..#16`: `57424 -> ... -> 33480`)** vs `dav2d --strict 1`)
+- **Files**: `ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **`@avm_cdf_comp_mode_sameref` (`ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_inter.ll`)**:
+    - Added exact AVM v15.0.0 `comp_mode_sameref[5]` CDF table (`[40 x i16]`) to `ir/avm_v15_cdf_core.ll` and `%AvmInterCtx` fields `124..125` (including init, `avm_inter_reset_cdf_counts`, tile worker clone, and DPB save/restore).
+    - Wired `comp_rd_sameref:` in `comp_rd_mode:` (`ir/avm_v15_core_inter.ll`) when `nt_c <= 1` (`ref0 == ref1`): reads 4-symbol CDF at `cr_ctx * 8` and skips `NEWMV_NEARMV` (`sym + (sym > 1)`).
+  - **Same-Ref `NEARMV_NEARMV` `drl1` Start (`ir/avm_v15_core_inter.ll`)**:
+    - Updated `cdrl0_done:` / `cdrl1_loop:` so `NEARMV_NEARMV` with same ref starts `drl1` at `drl0 + (drl0 < max_drl_bits)`, matching `dav2d/src/decode.c:2890-2892`.
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 555 KB, `libgstironav2.dylib` 1.0 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, 0 crashes.
+  - `avm.bus.64x64.l3.kf-refresh-slot0.obu`: frame 0 `0/6144` diffs, frame 1 `4783/6144` diffs (down from `4858`), frame 2 `5396/6144` diffs (down from `5447`), and frame 1 MSAC aligned bit-for-bit through `TXB #1..#16` (`33480`).
+- **Next**: M247 — bisect frame 1 of `kf-refresh-slot0.obu` past `TXB #16` (`rng=33480`), implement `MM_WARP_DELTA` affine recon and `PC_WIENER` LR filter, and expand `--external` (`3/48` -> `48/48`).

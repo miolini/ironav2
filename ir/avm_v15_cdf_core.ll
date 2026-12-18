@@ -2987,6 +2987,15 @@
   i16 23354, i16 17803, i16 16802, i16 10303, i16 5300, i16 2140, i16 624, i16 0, i16 0, i16 2, i16 4, i16 4
 ], align 2
 
+; Exact AVM v15.0.0 comp_mode_sameref[5] (5x8 padded, nsyms=4 -> rate+1, dav2d/src/cdf.c:1095-1101)
+@avm_cdf_comp_mode_sameref = constant [40 x i16] [
+  i16 26382, i16 9424, i16 9420, i16 0, i16 0, i16 2, i16 3, i16 4,
+  i16 21823, i16 8059, i16 8054, i16 0, i16 0, i16 2, i16 3, i16 4,
+  i16 21251, i16 7538, i16 7510, i16 0, i16 0, i16 2, i16 3, i16 4,
+  i16 25205, i16 10592, i16 10588, i16 0, i16 0, i16 2, i16 3, i16 4,
+  i16 26139, i16 11813, i16 11802, i16 0, i16 0, i16 3, i16 3, i16 4
+], align 2
+
 ; Exact AVM v15.0.0 txtp_long32_dct[1] (dav2d/src/cdf.c:985)
 @avm_cdf_txtp_long32_dct1 = constant [6 x i16] [
   i16 32640, i16 0, i16 0, i16 1, i16 2, i16 3

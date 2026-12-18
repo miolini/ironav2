@@ -263,6 +263,7 @@ declare i32 @avm_v15_parse_seq_hdr_exact(ptr, ptr)
 declare i32 @avm_v15_parse_frame_hdr_exact(ptr, ptr, i32, ptr)
 declare void @avm_v15_intra_pred_8bit(ptr, i32, ptr, ptr, i32, i32, i32, i32, i32)
 declare void @avm_v15_cfl_pred_8bit(ptr, i32, ptr, ptr, i32, ptr, ptr, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32)
+declare void @avm_v15_cfl_mh_pred_8bit(ptr, i32, ptr, ptr, i32, ptr, ptr, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32)
 declare void @avm_v15_intra_pred_rect_8bit(ptr, i32, ptr, ptr, i32, i32, i32, i32, i32, i32)
 declare void @avm_v15_dip_pred_wh_8bit(ptr, i32, ptr, ptr, i32, i32, i32, i32)
 declare void @avm_v15_idct2d_add_8bit(ptr, ptr, i32, i32)
@@ -5873,7 +5874,9 @@ do_cfl_pred:
   %sbm_c  = load i32, ptr %f49_c, align 4
   %f63_c  = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 63
   %cfl_pk = load i32, ptr %f63_c, align 4
-  %cfl_tp_d = lshr i32 %cfl_pk, 16
+  %cfl_tp_r = lshr i32 %cfl_pk, 16
+  %cfl_tp_d = and i32 %cfl_tp_r, 255
+  %mh_dir_d = lshr i32 %cfl_pk, 24
   %cfl_au0 = and i32 %cfl_pk, 255
   %cfl_au  = sub i32 %cfl_au0, 8
   %cfl_av0 = lshr i32 %cfl_pk, 8
@@ -5888,6 +5891,14 @@ do_cfl_pred:
   %cfl_ts0 = and i32 %uv_mi_r, %sbm_c
   %cfl_tsb = icmp eq i32 %cfl_ts0, 0
   %cfl_tsi = zext i1 %cfl_tsb to i32
+  %is_mhccp = icmp eq i32 %cfl_tp_d, 2
+  br i1 %is_mhccp, label %do_cfl_mh, label %do_cfl_std
+
+do_cfl_mh:
+  call void @avm_v15_cfl_mh_pred_8bit(ptr %cfl_yb, i32 %ys, ptr %udst, ptr %vdst, i32 %ustr, ptr %udst0, ptr %vdst0, i32 %uvs, i32 %ubw_px, i32 %ubh_px, i32 %ucw, i32 %uch, i32 %uhti, i32 %uhli, i32 %cfl_tsi, i32 %px_tr_uv, i32 %px_bl_uv, i32 %mh_dir_d)
+  br label %dec_txb_u
+
+do_cfl_std:
   call void @avm_v15_cfl_pred_8bit(ptr %cfl_yb, i32 %ys, ptr %udst0, ptr %vdst0, i32 %uvs, ptr %udst, ptr %vdst, i32 %ustr, i32 %ubw_px, i32 %ubh_px, i32 %ucw, i32 %uch, i32 %uhti, i32 %uhli, i32 %cfl_tsi, i32 %cfl_tp_d, i32 %cfl_au, i32 %cfl_av)
   br label %dec_txb_u
 

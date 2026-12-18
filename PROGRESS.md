@@ -2747,3 +2747,21 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`).
   - `sdp0.obu` pixel check vs `dav2d --strict 1 --inloopfilters none`: `U` `PSNR` jumped **`34.41 -> 51.64 dB`** (`ndiff 790 -> 300`, `abs>1 557 -> 42`, `maxd 54 -> 3`), `V` `PSNR` jumped **`32.31 -> 50.74 dB`** (`ndiff 752 -> 271`, `abs>1 651 -> 35`, `maxd 45 -> 11`).
 - **Next**: M235 — implement `MHCCP` (`cfl_type == 2`) and CDEF/deblock parity on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` to reach **`1/48` PASS**, then expand `--external`.
+
+
+### M235 — Normative `MHCCP` (Multi-Hypothesis Cross-Component Prediction)
+- **Date**: 2026-12-18
+- **Status**: Complete (**Decoder-Only Verified** on `sdp0.obu` **100% bit-exact U & V planes (`99.99 dB`, 0 diffs)** vs full-ILF `dav2d --strict 1`; **Live Verified** on `6/6` internal clips & `0`-crash external gate)
+- **Files**: `ir/avm_v15_recon_txfm.ll`, `ir/avm_v15_core_intra.ll`, `PROGRESS.md`
+- **Summary**:
+  - **MHCCP Tables & Kernel (`ir/avm_v15_recon_txfm.ll`)**: Embedded `dav2d_div_scale_sh_offset`, `dav2d_div_scale_sh_bias`, `dav2d_div_scale_sh_coefw` and implemented `@cfl_mh_div_scale_sh`, `@cfl_mh_mul32`, and `@avm_v15_cfl_mh_pred_8bit` (4:2:0 luma downsampling, 3x3 normal equation matrix construction, 32-bit Gaussian elimination, and directional `CFL_DIR_CENTER/TOP/LEFT` prediction; zero-libc WASM-safe).
+  - **MHCCP Dispatch (`ir/avm_v15_core_intra.ll`)**: Declared `@avm_v15_cfl_mh_pred_8bit` and dispatched `cfl_tp == 2` in `do_cfl_pred` while masking `cfl_tp_d` to 8 bits and extracting `mh_dir_d = cfl_pk >> 24`.
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 530 KB, `libgstironav2.dylib` 1.0 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`).
+  - `sdp0.obu` pixel check vs `dav2d --strict 1`:
+    - `--inloopfilters none`: `Y: (22, 0, 1, 70.83 dB)`, `U: (122, 0, 1, 57.37 dB)`, `V: (95, 0, 1, 58.46 dB)` — **zero `abs > 1` diffs across all 3 planes!**
+    - Full in-loop filters: **`U: 0 diffs (99.99 dB)`, `V: 0 diffs (99.99 dB)`**, `CDEF` 100% bit-exact, `Y: 12 diffs (all ±1, PSNR=73.46 dB)` at two 4-px deblock edges (`x=55|56` at `y=16,19`, `y=51|52` at `x=24..27`).
+- **Next**: M236 — fix the final 12 Y deblock diffs on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` to reach **`1/48` PASS**, then expand `--external`.

@@ -3324,3 +3324,22 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
 - **Next**: M265 — bisect remaining `kf-refresh-slot0.obu` F1 diffs (`(16,8)`, `(24,8)`, `(32,0..56)`, `(0,24..56)`) and `opfl0-refinemv0.obu` F1.
+
+
+### M265 — Normative History-Based `refmv_bank` & Same-Ref Compound Spatial MV Fixes
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** `kf-refresh-slot0.obu` F1 `(0,24)` MV now matches `dav2d` `mv16=(-2,-122)`, dropping F1 `Y_diff` `3057 -> 2826/4096`, `U_diff` `458 -> 300/1024`, `V_diff` `581 -> 460/1024`)
+- **Files**: `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **`enable_refmvbank` (`ir/avm_v15_frame_hdr.ll`)**:
+    - Persisted `seq_hdr->refmv_bank` in bit 30 of `%AvmV15SeqExact` field 18.
+  - **Normative `refmv_bank` (`ir/avm_v15_core_inter.ll`)**:
+    - Appended field `136` (`[624 x i8]`) to `%AvmInterCtx` and zeroed it at all 4 reset/clone sites.
+    - Implemented `@avm_rmvb_enabled`, `@avm_rmvb_class`, `@avm_refmvs_bank_update` (`bsh = 1 + sbidx`, SB-boundary & `bsz`-boundary `avail` updates), `@avm_refmvs_bank_insert` (LRU ring-buffer rotation & insertion), `@avm_refmvs_bank_add`, `@avm_refmvs_bank_reset_sb` (above-SB seeding), and `@avm_refmvs_bank_query` (reverse-order class lookup, duplicate `iter_cntr` tracking, and frame-bounds filtering), and wired them into `avm_setup_ref_mv_list`, `avm_setup_comp_ref_mv_list_cwp`, `do_intra`, `store_mv1_done`, and both SB loops.
+  - **Spatial `avm_setup_ref_mv_list` & Same-Ref Compound Fixes (`ir/avm_v15_core_inter.ll`)**:
+    - Fixed left-top `(0,-1)` gate (`bh_mi > 1` instead of `bw_mi > 1`), non-adjacent left column offset (`adj = 3 - (mi_col & (bw_mi == 1))`), and same-ref compound `ref1 = (n_refs <= 1) ? 0 : 1` in `@avm_scan_mv_pos` and `refmv_bank` so both `mv0` and `mv1` of `(ref0=0, ref1=0)` compound neighbors are added to single-ref `mvstack`.
+- **Verification**:
+  - `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst` (single-threaded): **100% PASS** (`ironav2.wasm` 658 KB, `libgstironav2.dylib` 1.1 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
+- **Next**: M266 — bisect remaining `kf-refresh-slot0.obu` F1 diffs (`deblock` / `CDEF` / `Wiener LR` / `y=24..56`) and `opfl0-refinemv0.obu` F1.

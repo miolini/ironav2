@@ -2999,7 +2999,7 @@ chk_intra_txtp:
   store i32 0, ptr %f67_t, align 4
   %it_0 = icmp eq i32 %is_int_f, 0
   %it_1 = icmp eq i32 %plane, 0
-  %it_2 = icmp sle i32 %tx_idx, 2
+  %it_2 = icmp sle i32 %tctx, 2
   %it_3 = icmp sgt i32 %eob, 1
   %it_a = and i1 %it_0, %it_1
   %it_b = and i1 %it_2, %it_3
@@ -3017,7 +3017,7 @@ rd_intra_tx_sym:
   br i1 %is_r1, label %rd_tx_red1, label %rd_tx_full7
 
 rd_tx_red1:
-  %tr_o = mul i32 %tx_idx, 6
+  %tr_o = mul i32 %tmin, 6
   %tr_o64 = zext i32 %tr_o to i64
   %p_trc = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 65, i64 %tr_o64
   %ts1 = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_trc, i32 2, i32 %upd)
@@ -3027,7 +3027,7 @@ rd_tx_red1:
   br label %after_txtp
 
 rd_tx_full7:
-  %tf_o = mul i32 %tx_idx, 11
+  %tf_o = mul i32 %tmin, 11
   %tf_o64 = zext i32 %tf_o to i64
   %p_tfc = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 66, i64 %tf_o64
   %ts7 = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_tfc, i32 7, i32 %upd)

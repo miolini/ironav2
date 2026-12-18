@@ -450,10 +450,11 @@ r_asp:
 
 r_asp2:
   %asp_b = call i32 @av2_br_read_bit(ptr %br)
+  %asp_bp1 = add i32 %asp_b, 1
   br label %r_seg_grp
 
 r_seg_grp:
-  %asp_log2 = phi i32 [ 2, %r_asp ], [ %asp_b, %r_asp2 ]
+  %asp_log2 = phi i32 [ 3, %r_asp ], [ %asp_bp1, %r_asp2 ]
 
   ; segmentation (2 bits: ext_seg, seg_info_present + if seg_info_present: allow_change(1) + max_seg*3 bits)
   %_extseg = call i32 @av2_br_read_bit(ptr %br)

@@ -2462,3 +2462,19 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
   - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
 - **Next**: M217 — bisect `avm-v15.0.0-bus.64x64.l1.sdp0.obu` MSAC/pixel divergence vs `dav2d --strict 1` (Stage 6) and wire remaining recon paths (`mrl` ref-line fetch, `dip` pred, `stx`/`cctx` transforms) to reach `1/48` PASS.
+
+
+### M217 — Fix `max_pb_aspect_ratio_log2` Parsing & Rectangular Intra `txtp` Gating/Indexing
+- **Date**: 2026-12-17
+- **Status**: Complete (**Decoder-Only Verified** on `sdp0.obu` MSAC trace; **Live Verified** on `6/6` internal clips & `0`-crash external gate)
+- **Files**: `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_core_intra.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Sequence Header `max_pb_aspect_ratio_log2` (`ir/avm_v15_frame_hdr.ll`)**: Fixed `r_asp2`/`r_seg_grp` to decode `dav2d_get_bit(gb) ? 1 + dav2d_get_bit(gb) : 3` (previously `2` / `asp_b`), unblocking `8:1` (`64x32` HORZ `extpart`) on `sdp0.obu` and all `8:1` streams.
+  - **Rectangular Intra `txtp` Gating & Indexing (`ir/avm_v15_core_intra.ll`)**: Fixed `chk_intra_txtp` (`%tctx <= 2` instead of `%tx_idx <= 2`) and `rd_tx_red1` / `rd_tx_full7` (`%tmin` instead of `%tx_idx` for `0x100 | (lw << 4) | lh` rectangular TXs), matching `dav2d/src/recon_tmpl.c:513-516` (zero-libc WASM-safe).
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 433 KB, `libgstironav2.dylib` 905 KB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
+  - `lldb --batch` trace on `avm-v15.0.0-bus.64x64.l1.sdp0.obu`: MSAC ranges `32768 -> 53032 -> 37512 -> 40544 -> 35072 -> 60432 -> 43104` and `eob=18` (1-based, `dav2d 17`) match `dav2d --strict 1` bit-for-bit.
+- **Next**: M218 — continue Stage 6 bisection on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` after `tx0` (`4x8` -> `tx1` / `blk1`) to reach `1/48` PASS.

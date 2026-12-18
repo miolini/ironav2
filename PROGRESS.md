@@ -3236,3 +3236,21 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**; `avm-v15.0.0-bus.64x64.l5.obu` F0–F4 frame headers match `dav2d` (`83->11B`, `62->8B`, `83->11B`, `71->9B`).
 - **Next**: M260 — bisect Track A (`F0: 758/975/857` shared across 5 external clips) and Track B (`opfl0-refinemv0.obu` / `kf-refresh-slot0.obu` / `bus.64x64.l5.obu` F1 divergence).
+
+
+### M260 — `fsc=1` `tx_part` CDFs & `stx` `wide_angle_remap` (`5/5` Track A F0s `758/975/857 -> 1/0/0`)
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** `68/68` `Post-txpart` MSAC `rng` matches `dav2d` on `opfl-refine0.obu` F0, and all 5 Track A clips drop from `Y=758/4096, U=975/1024, V=857/1024` to `Y=1/4096, U=0/1024, V=0/1024`)
+- **Files**: `ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **`fsc=1` `tx_part` CDFs (`ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`)**:
+    - Added normative AV2 `fsc=1` (`inter + 2 * fsc == 2`) CDF tables `@avm_cdf_tx_split_fsc` (`54 x i16`), `@avm_cdf_tx_part_1d_fsc` (`12 x i16`), and `@avm_cdf_tx_part_2d_fsc` (`154 x i16`) from `dav2d/src/cdf.c`.
+    - Appended fields `114..116` (`440` bytes) to `%AvmCoreCtx` and field `135` (`[8 x [440 x i8]]`) to `%AvmInterCtx`, preserving all existing offsets; wired init, count reset, DPB CDF save/restore, and `ctx_idx = inter + 2 * fsc` in `@avm_v15_read_tx_part`. Eliminated the MSAC desync at non-4x4 block `#55` (`opfl-refine0.obu` F0 `68/68` `Post-txpart` matches).
+  - **`stx` `wide_angle_remap` (`ir/avm_v15_core_intra.ll`)**:
+    - Called `@avm_wa_mode_remap` on `%ym_stx` in `apply_stx:` before `@avm_v15_stxfm_8bit` (matching `dav2d/src/recon_tmpl.c:2738, 2909`), fixing `8x16` `VERT_LEFT_PRED (8)` -> `HOR_UP_PRED (7)` transpose selection at `(x=56..63, y=0..15)`. Reduced all 5 Track A F0s (`opfl-refine0`, `lcr1`, `cross-frame-cdf-init0`, `tip-refinemv0`, `timing-info2`) to `Y=1/4096 (8,56: 48 vs 47), U=0/1024, V=0/1024`.
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 649 KB, `libgstironav2.dylib` 1.1 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
+- **Next**: M261 — bisect Track B (`opfl0-refinemv0.obu` F1 `poc=4` / `kf-refresh-slot0.obu` F1) MSAC `rng` divergence against `dav2d`.

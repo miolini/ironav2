@@ -144,13 +144,19 @@
   i32,           ; 110: gdf_cfg (en[0..1] | sh[2..3] | qp_off[4..5] | sc[6..7])
   ptr,           ; 111: ccso_map ([3 x [4096 x i8]])
   ptr,           ; 112: gdf_map ([4096 x i8])
-  i32            ; 113: sb64_stride
+  i32,           ; 113: sb64_stride
+  [54 x i16],    ; 114: tx_split_fsc_cdf [9][6]
+  [154 x i16],   ; 115: tx_part_2d_fsc_cdf [14][11]
+  [12 x i16]     ; 116: tx_part_1d_fsc_cdf [2][6]
 }
 
 ; External constant tables from ir/avm_v15_cdf_core.ll
 @avm_cdf_tx_split         = external constant [108 x i16]
 @avm_cdf_tx_part_2d       = external constant [308 x i16]
 @avm_cdf_tx_part_1d       = external constant [24 x i16]
+@avm_cdf_tx_split_fsc     = external constant [54 x i16]
+@avm_cdf_tx_part_2d_fsc   = external constant [154 x i16]
+@avm_cdf_tx_part_1d_fsc   = external constant [12 x i16]
 @avm_cdf_fsc              = external constant [144 x i16]
 @avm_cdf_ccso             = external constant [36 x i16]
 @avm_cdf_gdf              = external constant [6 x i16]
@@ -1355,6 +1361,12 @@ entry:
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %f72, ptr align 2 @avm_cdf_tx_split,   i64 216, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %f73, ptr align 2 @avm_cdf_tx_part_2d, i64 616, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %f74, ptr align 2 @avm_cdf_tx_part_1d, i64 48,  i1 false)
+  %f114 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 114
+  %f115 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 115
+  %f116 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 116
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %f114, ptr align 2 @avm_cdf_tx_split_fsc,   i64 108, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %f115, ptr align 2 @avm_cdf_tx_part_2d_fsc, i64 308, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %f116, ptr align 2 @avm_cdf_tx_part_1d_fsc, i64 24,  i1 false)
   %f75 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 75
   %f76 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 76
   %f77 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 77
@@ -1465,11 +1477,16 @@ do_split:
   %sum_m1_0 = add i32 %bw_sh, %bh_sh
   %sum_m1 = sub i32 %sum_m1_0, 1
   %szctx = select i1 %is_wide, i32 8, i32 %sum_m1
+  %is_fsc = icmp eq i32 %is_inter, 2
   %sp_b0 = mul i32 %is_inter, 9
   %sp_b1 = add i32 %sp_b0, %szctx
   %sp_o  = mul i32 %sp_b1, 6
   %sp_64 = zext i32 %sp_o to i64
-  %p_spc = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 72, i64 %sp_64
+  %p_spc_norm = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 72, i64 %sp_64
+  %sp_fsc_o = mul i32 %szctx, 6
+  %sp_fsc_64 = zext i32 %sp_fsc_o to i64
+  %p_spc_fsc = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 114, i64 %sp_fsc_64
+  %p_spc = select i1 %is_fsc, ptr %p_spc_fsc, ptr %p_spc_norm
   %is_sp = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_spc, i32 2, i32 %upd)
   %sp_nz = icmp ne i32 %is_sp, 0
   br i1 %sp_nz, label %chk_2d, label %ret0
@@ -1487,7 +1504,11 @@ rd_2d:
   %t2_b1 = add i32 %t2_b0, %vh_c
   %t2_o  = mul i32 %t2_b1, 11
   %t2_64 = zext i32 %t2_o to i64
-  %p_t2c = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 73, i64 %t2_64
+  %p_t2c_norm = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 73, i64 %t2_64
+  %t2_fsc_o = mul i32 %vh_c, 11
+  %t2_fsc_64 = zext i32 %t2_fsc_o to i64
+  %p_t2c_fsc = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 115, i64 %t2_fsc_64
+  %p_t2c = select i1 %is_fsc, ptr %p_t2c_fsc, ptr %p_t2c_norm
   %sym2d = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_t2c, i32 7, i32 %upd)
   %tp2d  = add i32 %sym2d, 1
   ret i32 %tp2d
@@ -1501,7 +1522,11 @@ rd_1d:
   %t1_b1 = add i32 %t1_b0, %c1d
   %t1_o  = mul i32 %t1_b1, 6
   %t1_64 = zext i32 %t1_o to i64
-  %p_t1c = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 74, i64 %t1_64
+  %p_t1c_norm = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 74, i64 %t1_64
+  %t1_fsc_o = mul i32 %c1d, 6
+  %t1_fsc_64 = zext i32 %t1_fsc_o to i64
+  %p_t1c_fsc = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 116, i64 %t1_fsc_64
+  %p_t1c = select i1 %is_fsc, ptr %p_t1c_fsc, ptr %p_t1c_norm
   %p4w   = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_t1c, i32 2, i32 %upd)
   %p4w2  = shl i32 %p4w, 1
   %tp1a  = add i32 2, %c1d
@@ -5188,9 +5213,11 @@ apply_stx:
   %f81_stxv = load i32, ptr %f81_stx, align 4
   %ym_stx0  = lshr i32 %f81_stxv, 16
   %ym_stx   = and i32 %ym_stx0, 255
+  %ym_stx_r = call i32 @avm_wa_mode_remap(i32 %ym_stx, i32 %f81_stxv, i32 %lw, i32 %lh)
+  %ym_stx_f = select i1 %is_intra_s, i32 %ym_stx_r, i32 %ym_stx
   %is_int_stx = zext i1 %is_intra_s to i32
   %is_cm_stx  = zext i1 %is_rect_tx to i32
-  call void @avm_v15_stxfm_8bit(ptr %dqcoeff, i32 %sw, i32 %sh, i32 %stx_chk_v, i32 %ym_stx, i32 %is_int_stx, i32 %eob_0, i32 %is_cm_stx)
+  call void @avm_v15_stxfm_8bit(ptr %dqcoeff, i32 %sw, i32 %sh, i32 %stx_chk_v, i32 %ym_stx_f, i32 %is_int_stx, i32 %eob_0, i32 %is_cm_stx)
   br label %upd_ent_init
 
 upd_ent_init:
@@ -6281,9 +6308,11 @@ after_luma_sdp:
   %hp7_ir = add i32 %h, 7
   %h_mi_px = and i32 %hp7_ir, -8
 
-  %ia_tp = call i32 @avm_v15_read_tx_part(ptr %ctx, ptr %m, i32 %bw_sh, i32 %bh_sh, i32 0)
   %f81_tp_s = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 81
   %f81_tp_0 = load i32, ptr %f81_tp_s, align 4
+  %fsc_tp   = and i32 %f81_tp_0, 1
+  %tp_mode  = shl i32 %fsc_tp, 1
+  %ia_tp = call i32 @avm_v15_read_tx_part(ptr %ctx, ptr %m, i32 %bw_sh, i32 %bh_sh, i32 %tp_mode)
   %f81_tp_m = and i32 %f81_tp_0, 268435455
   %tp_sh28  = shl i32 %ia_tp, 28
   %f81_tp_n = or i32 %f81_tp_m, %tp_sh28
@@ -7232,6 +7261,12 @@ entry:
   call void @avm_v15_reset_cdf_arr(ptr %f73, i32 28, i32 7)
   %f74 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 74, i64 0
   call void @avm_v15_reset_cdf_arr(ptr %f74, i32 4, i32 2)
+  %f114 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 114, i64 0
+  call void @avm_v15_reset_cdf_arr(ptr %f114, i32 9, i32 2)
+  %f115 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 115, i64 0
+  call void @avm_v15_reset_cdf_arr(ptr %f115, i32 14, i32 7)
+  %f116 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 116, i64 0
+  call void @avm_v15_reset_cdf_arr(ptr %f116, i32 2, i32 2)
   %f76 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 76, i64 0
   call void @avm_v15_reset_cdf_arr(ptr %f76, i32 24, i32 2)
   %f77 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 77, i64 0

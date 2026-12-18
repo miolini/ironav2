@@ -560,8 +560,11 @@ r_ohb:
   br i1 %is_drl_e, label %r_drl2, label %r_exp_ref
 r_drl2:
   %_drl2 = call i32 @av2_br_read_bit(ptr %br)
+  %drl2_nz = icmp ne i32 %_drl2, 0
+  %drl_ro_e = select i1 %drl2_nz, i32 2, i32 1
   br label %r_exp_ref
 r_exp_ref:
+  %drl_ro_f = phi i32 [ 0, %r_ohb ], [ %drl_ro_e, %r_drl2 ]
   %_erf = call i32 @av2_br_read_bit(ptr %br) ; enable_explicit_ref_frame_map
   %exp_dpb = call i32 @av2_br_read_bit(ptr %br)
   %has_dpb = icmp ne i32 %exp_dpb, 0
@@ -682,6 +685,7 @@ r_tx_grp:
   %seq_rf  = phi i32 [ 2, %r_bawp_r ], [ %rf_full, %r_imv_chk ], [ %rf_full, %r_imv ], [ %rf_full, %r_imv_f ]
   %seq_nsrc = phi i32 [ 0, %r_bawp_r ], [ %nsrc32, %r_imv_chk ], [ %nsrc32, %r_imv ], [ %nsrc32, %r_imv_f ]
   %seq_mdrl = phi i32 [ 3, %r_bawp_r ], [ %mdrl_full, %r_imv_chk ], [ %mdrl_full, %r_imv ], [ %mdrl_full, %r_imv_f ]
+  %seq_drlr = phi i32 [ 0, %r_bawp_r ], [ %drl_ro_f, %r_imv_chk ], [ %drl_ro_f, %r_imv ], [ %drl_ro_f, %r_imv_f ]
   %seq_cwp  = phi i32 [ 0, %r_bawp_r ], [ %_cwp, %r_imv_chk ], [ %_cwp, %r_imv ], [ %_cwp, %r_imv_f ]
   %seq_rmv  = phi i32 [ 0, %r_bawp_r ], [ %rmv,  %r_imv_chk ], [ %rmv,  %r_imv ], [ %rmv,  %r_imv_f ]
   %seq_opfl = phi i32 [ 0, %r_bawp_r ], [ %opfl, %r_imv_chk ], [ %opfl, %r_imv ], [ %opfl, %r_imv_f ]
@@ -914,7 +918,9 @@ r_fg_ext:
   %imv_pk3  = or i32 %imv_pk2, %i8_sh
   %imv_pk4  = or i32 %imv_pk3, %cwp_sh
   %imv_pk5  = or i32 %imv_pk4, %rmv_sh
-  %imv_pk   = or i32 %imv_pk5, %opfl_sh
+  %drlr_sh  = shl i32 %seq_drlr, 30
+  %imv_pk6  = or i32 %imv_pk5, %opfl_sh
+  %imv_pk   = or i32 %imv_pk6, %drlr_sh
   store i32 %imv_pk, ptr %p16, align 4
   store i32 %tcq, ptr %p17, align 4
   %p18 = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 18

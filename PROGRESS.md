@@ -3620,3 +3620,19 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (decode: 2215.1 fps 320p, 675.4 fps 640p, 133.7 fps 1080p).
   - `./scripts/verify_conformance.sh --external`: **`3/48 PASS`**, **0 crashes**.
 - **Next**: M283 — fix the remaining `F1` pixel reconstruction bug in `avm-v15.0.0-bus.64x64.l5.opfl0-refinemv0.obu` (now 112/112 MSAC exact, `MAX=222` in top-left block!) and `cdef0.obu F1` (`218/199` UV diffs) to flip the `l5` vector cluster (`3/48 -> 9/48+`).
+
+
+### M283 — Normative `drl_reorder` (`0=OFF, 1=ON, 2=ADAPTIVE`), Candidate Weights, `nearest_refmv_count` Cutoff & `high_priority_tmvp_mask` (`5` Vectors' `F4` `493 -> 68`!)
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, & `3/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** `opfl0-refinemv0.obu` `F4` `BLK 8` completely fixed and **5 vectors' `F4` dropped `(493,78,84) -> (68,14,9)`**!)
+- **Files**: `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  1. **`seq_hdr.drl_reorder` Parsing (`ir/avm_v15_frame_hdr.ll`)**: Per `dav2d/src/obu.c:460-461`, saved `drl_reorder` (`0=OFF, 1=ON, 2=ADAPTIVE`) into free bits `30..31` of `seq[16]` (avoiding the 2-bit `seq_opfl` field in bits `26..27` and per-frame `opfl_refine_type` in bits `28..29`).
+  2. **Normative Candidate Weighting & `nearest_refmv_count` Sort (`ir/avm_v15_core_inter.ll`)**: Added `@avm_add_mv_cand_w` and extended `@avm_scan_mv_pos` with `stk_w` and `weight` matching `dav2d/src/refmvs.c:782-860` (`bml=1, rmt=(xpos>=0), tml=1, lmt=(!x_off), bl=1, tr=1, tl=0, ext_bml=0, ext_tml=0`). Captured `nearest_refmv_count` (`ro_cnt`) before the non-adjacent `ext_bml`/`ext_tml` scan (`dav2d/src/refmvs.c:863`) and swapped the highest-weight candidate with slot `0` when `(drlr_m == 1 && ro_cnt >= 2) || (drlr_m == 2 && !is_hp && ro_cnt >= 4)` (`dav2d/src/refmvs.c:911-929`).
+  3. **Normative `high_priority_tmvp_mask` (`ir/avm_v15_core_inter.ll:avm_v15_mfmv_project_frame`)**: Per `dav2d/src/refmvs.c:2235-2243`, gated `high_priority_tmvp_mask` on `drl_reorder != DAV2D_ON`, allowed `calc_hp` to run when `nref == 1` (keeping `sort_refs` guarded on `nref > 1`). Restored `kf-refresh-slot0.obu` to `F0(0,0,0) F1(0,0,0) F2(0,0,0)` (`EXACT`).
+  4. **Impact**: Fixed `opfl0-refinemv0.obu F4` (`POC=4`) `BLK 8 (y=28..31, x=16..31)` completely; cut `F4` diffs from **`(493,78,84) -> (68,14,9)`** on all 5 of `cross-frame-cdf-init0.obu`, `lcr1.obu`, `timing-info2.obu`, `opfl-refine0.obu`, and `tip-refinemv0.obu` (remaining diffs isolated to bottom-right corner `y=47..59, x=54..63`).
+- **Verification**:
+  - `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 699 KB, `libgstironav2.dylib` 1.1 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (decode: 1329.0 fps 320p, 762.7 fps 640p, 143.3 fps 1080p).
+  - `./scripts/verify_conformance.sh --external`: **`3/48 PASS`**, **0 crashes**.
+- **Next**: M284 — bisect the final `68`-pixel corner diff (`y=47..59, x=54..63`) in `opfl-refine0.obu F4` / `lcr1.obu F4` and `opfl0-refinemv0.obu F4` (`y=32..63`) to flip the `l5` vector cluster (`3/48 -> 8/48+`).

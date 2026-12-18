@@ -3272,3 +3272,19 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
 - **Next**: M262 — wire `MM_WARP_CAUSAL` / `MM_WARP_EXTEND` / neighbor `warp[1..3]` and bisect remaining `kf-refresh-slot0.obu` F1 (`y=16..56`) & `opfl0-refinemv0.obu` F1 diffs.
+
+
+### M262 — `splat_warpmv` Per-8x8 `mi_grid` MV Splatting for `MM_WARP_DELTA`
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** `kf-refresh-slot0.obu` F1 `blk#2` `(0,16)` MV now matches `dav2d` `mx=2, my=14` (`mv16=(-2,2)`) and F1 `Y_diff` drops `3345 -> 3280/4096`)
+- **Files**: `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **`@avm_mi_splat_warpmv` (`ir/avm_v15_core_inter.ll`)**:
+    - Added internal `@avm_mi_splat_warpmv` matching `dav2d/src/refmvs.c:2502-2545` (`splat_warpmv_c`, `mf & 2` path) bit-for-bit, computing 8x8-step affine-derived 1/8-pel MVs with `>> 11` rounding and `[-65535, 65535]` clamping.
+    - Moved `MM_WARP_DELTA` matrix build (`build_wd_mat`) before `avm_mi_fill_rect` so `%wd_valid` blocks splat per-8x8 warped MVs into `mi_grid`, fixing downstream spatial MV prediction (`kf-refresh-slot0.obu` F1 `blk#2` `mv16` `(0,0) -> (-2,2)` matching `dav2d` `mx=2, my=14`, and `(y=16, x=16..24)` dropping `42,36 -> 9,11`).
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 651 KB, `libgstironav2.dylib` 1.1 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
+- **Next**: M263 — bisect `kf-refresh-slot0.obu` F1 `blk#2` `(0,16)` residual/OBMC diff (`[52,44,41,42,45,45,46,49]` vs `[40,36,37,38,43,43,43,42]`) & remaining `MM_WARP_CAUSAL` / `MM_WARP_EXTEND` / Wiener LR diffs.

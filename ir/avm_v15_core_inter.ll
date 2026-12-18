@@ -6737,6 +6737,29 @@ entry:
   ret i32 %pk
 }
 
+; Normative AV2 mv_reduce_prec (dav2d/src/env.h:351-359) for 1/16-pel MVs
+; (converts to 1/8-pel, applies exact rounding & mask, converts back to 1/16-pel)
+define internal i32 @avm_mv_reduce_prec_16(i32 %v16, i32 %mv_prec) alwaysinline {
+entry:
+  %le3 = icmp sle i32 %mv_prec, 3
+  br i1 %le3, label %do_rnd, label %ret_same
+ret_same:
+  ret i32 %v16
+do_rnd:
+  %v8   = ashr i32 %v16, 1
+  %rnd  = lshr i32 32, %mv_prec
+  %gt0  = icmp sgt i32 %v8, 0
+  %sub1 = zext i1 %gt0 to i32
+  %va   = add i32 %v8, %rnd
+  %vb   = sub i32 %va, %sub1
+  %r2   = shl i32 %rnd, 1
+  %r2m1 = sub i32 %r2, 1
+  %mask = xor i32 %r2m1, -1
+  %vm   = and i32 %vb, %mask
+  %v16o = shl i32 %vm, 1
+  ret i32 %v16o
+}
+
 ; Returns (warp_ctx & 7) | ((has_cs_ext & 1) << 8)
 define internal i32 @avm_v15_get_warp_ctx_and_ext(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi,
                                                  i1 %has_a, i32 %afl, i1 %has_l, i32 %lfl,
@@ -9755,8 +9778,10 @@ msd_x_done:
 
 msd_done:
   %dc_v  = phi i32 [ 0, %msd_chk_x ], [ %dc_s, %msd_x_done ]
-  %nmv_r = add i32 %rmv_r, %dr_v
-  %nmv_c = add i32 %rmv_c, %dc_v
+  %rmv_r_rd = call i32 @avm_mv_reduce_prec_16(i32 %rmv_r, i32 %blk_prec)
+  %rmv_c_rd = call i32 @avm_mv_reduce_prec_16(i32 %rmv_c, i32 %blk_prec)
+  %nmv_r = add i32 %rmv_r_rd, %dr_v
+  %nmv_c = add i32 %rmv_c_rd, %dc_v
   br label %mv_done
 
 mv_done:

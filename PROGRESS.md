@@ -3414,3 +3414,17 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
 - **Next**: M270 — implement `PC_WIENER` (for the remaining `1386/4096` Y diff in `kf-refresh-slot0.obu` F1) and bisect the remaining `U=55, V=154` diff in `kf-refresh-slot0.obu` F1.
+
+
+### M270 — Restore Top-Left Sub-TX `txtp` for Chroma Inter (`do_sub_txb:`)
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** `kf-refresh-slot0.obu` F1 pre-deblock V dropped `133 -> 94/1024` (`V(0,12)` `8x4` now `0/32` bit-exact vs `dav2d`), final F1 `V_diff` `154 -> 112/1024`)
+- **Files**: `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Top-Left Sub-TX `txtp` Persistence (`ir/avm_v15_core_inter.ll`)**:
+    - Saved `%AvmCoreCtx` field `67` (`txtp`) from the top-left sub-TX (`sty_mi == 0 && stx_mi == 0`) in `do_sub_txb:` into `%sub_y_hv0` and restored it into field `67` at `sub_txb_done:` before `txb_u:` runs chroma inter decoding/transforms, matching `dav2d/src/recon_tmpl.c:3873`.
+- **Verification**:
+  - `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst` (single-threaded): **100% PASS** (`ironav2.wasm` 668 KB, `libgstironav2.dylib` 1.1 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
+- **Next**: M271 — implement `PC_WIENER` (for F1 Y) and bisect remaining `U=39, V=94` pre-deblock chroma diffs in `kf-refresh-slot0.obu` F1.

@@ -8056,6 +8056,7 @@ entry:
   %wtmvp    = alloca [64 x i8], align 16
   %dq = alloca [4096 x i32], align 16
   %dq_v = alloca [1024 x i32], align 16
+  %sub_y_hv0 = alloca i32, align 4
   %stk_r = alloca [8 x i32], align 4
   %stk_c = alloca [8 x i32], align 4
   %stk1_r = alloca [8 x i32], align 4
@@ -10608,15 +10609,16 @@ do_sub_txb:
   %st_pkr  = or i32 %st_pk1, 256
   %st_ytx  = select i1 %st_rect, i32 %st_pkr, i32 %stw_sh
   %p_hv_stx = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 67
+  store i32 0, ptr %sub_y_hv0, align 4
   br label %sub_y_loop
 sub_y_loop:
   %sty_mi = phi i32 [ 0, %do_sub_txb ], [ %sty_mi_n, %sub_y_next ]
   %sty_done = icmp sge i32 %sty_mi, %bh_mi
-  br i1 %sty_done, label %txb_u, label %sub_y_chk
+  br i1 %sty_done, label %sub_txb_done, label %sub_y_chk
 sub_y_chk:
   %s_row = add i32 %mi_row, %sty_mi
   %s_roob = icmp sge i32 %s_row, %mir
-  br i1 %s_roob, label %txb_u, label %sub_x_loop
+  br i1 %s_roob, label %sub_txb_done, label %sub_x_loop
 sub_x_loop:
   %stx_mi = phi i32 [ 0, %sub_y_chk ], [ %stx_mi_n, %sub_x_next ]
   %stx_done = icmp sge i32 %stx_mi, %bw_mi
@@ -10627,6 +10629,14 @@ sub_x_chk:
   br i1 %s_coob, label %sub_y_next, label %sub_x_body
 sub_x_body:
   %sey_r = call i32 @avm_v15_decode_txb_ex(ptr %core, ptr %m, i32 0, i32 %s_row, i32 %s_col, i32 %st_ytx, ptr %dq, i32 3, ptr %p_itx)
+  %s_xy_or = or i32 %sty_mi, %stx_mi
+  %s_is_tl = icmp eq i32 %s_xy_or, 0
+  br i1 %s_is_tl, label %save_tl_hv, label %after_tl_hv
+save_tl_hv:
+  %tl_hv_v = load i32, ptr %p_hv_stx, align 4
+  store i32 %tl_hv_v, ptr %sub_y_hv0, align 4
+  br label %after_tl_hv
+after_tl_hv:
   %sey   = and i32 %sey_r, 65535
   %sey_id = lshr i32 %sey_r, 16
   %s_hy  = icmp sgt i32 %sey, 0
@@ -10680,6 +10690,10 @@ sub_x_next:
 sub_y_next:
   %sty_mi_n = add i32 %sty_mi, %sth_mi
   br label %sub_y_loop
+sub_txb_done:
+  %rest_hv = load i32, ptr %sub_y_hv0, align 4
+  store i32 %rest_hv, ptr %p_hv_stx, align 4
+  br label %txb_u
 
 do_full_txb:
   %ypk_0 = shl i32 %bw_sh, 4

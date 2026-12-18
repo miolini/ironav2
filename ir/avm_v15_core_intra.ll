@@ -268,8 +268,39 @@ declare void @avm_v15_idct2d_add_8bit(ptr, ptr, i32, i32)
 declare void @avm_v15_idct2d_wh_add_8bit(ptr, ptr, i32, i32, i32)
 declare void @avm_v15_itx2d_wh_add_8bit(ptr, ptr, i32, i32, i32, i32, i32)
 declare void @avm_v15_itx2d_add_8bit(ptr, ptr, i32, i32, i32, i32)
+declare void @avm_v15_stxfm_8bit(ptr, i32, i32, i32, i32, i32, i32, i32)
 declare void @avm_v15_idct2d_dc_add_8bit(i32, ptr, i32, i32)
 declare void @avm_v15_idct2d_rect_add_8bit(ptr, ptr, i32, i32)
+
+@avm_inv_stx_map_adst = private constant [48 x i8] [
+  i8 3, i8 1, i8 0, i8 2,
+  i8 1, i8 3, i8 0, i8 2,
+  i8 1, i8 3, i8 0, i8 2,
+  i8 1, i8 3, i8 0, i8 2,
+  i8 0, i8 2, i8 3, i8 1,
+  i8 2, i8 1, i8 0, i8 3,
+  i8 2, i8 1, i8 0, i8 3,
+  i8 1, i8 0, i8 3, i8 2,
+  i8 1, i8 0, i8 3, i8 2,
+  i8 3, i8 1, i8 0, i8 2,
+  i8 1, i8 3, i8 0, i8 2,
+  i8 1, i8 3, i8 0, i8 2
+], align 1
+
+@avm_inv_stx_map = private constant [84 x i8] [
+  i8 6, i8 1, i8 0, i8 5, i8 4, i8 3, i8 2,
+  i8 1, i8 6, i8 0, i8 4, i8 2, i8 5, i8 3,
+  i8 1, i8 6, i8 0, i8 4, i8 2, i8 5, i8 3,
+  i8 2, i8 6, i8 0, i8 5, i8 1, i8 4, i8 3,
+  i8 3, i8 4, i8 6, i8 1, i8 0, i8 2, i8 5,
+  i8 4, i8 1, i8 3, i8 6, i8 0, i8 5, i8 2,
+  i8 4, i8 1, i8 3, i8 6, i8 0, i8 5, i8 2,
+  i8 5, i8 0, i8 6, i8 2, i8 1, i8 4, i8 3,
+  i8 5, i8 0, i8 6, i8 2, i8 1, i8 4, i8 3,
+  i8 6, i8 1, i8 0, i8 5, i8 4, i8 3, i8 2,
+  i8 1, i8 6, i8 0, i8 4, i8 2, i8 5, i8 3,
+  i8 1, i8 6, i8 0, i8 4, i8 2, i8 5, i8 3
+], align 1
 
 ; ============================================================================
 ; 1. Exact AVM v15.0.0 MSAC Decoder (od_ec_dec_init / refill / normalize / symbol)
@@ -3426,19 +3457,38 @@ st_stx_only:
   store i32 %stx_t, ptr %f88_s, align 4
   br label %after_stx_cctx
 rd_stx_set:
+  %f81_ss    = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 81
+  %f81_ssv   = load i32, ptr %f81_ss, align 4
+  %ym_ss0    = lshr i32 %f81_ssv, 16
+  %ym_ss1    = and i32 %ym_ss0, 255
+  %ym_ss     = call i32 @min_i32(i32 %ym_ss1, i32 11)
   %ss_ge8    = icmp sge i32 %tmin, 1
   %ss_adst   = and i1 %ss_ge8, %is_adst
   br i1 %ss_adst, label %rd_stx_sadst, label %rd_stx_sgen
 rd_stx_sadst:
   %p_ssa     = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 86, i64 0
   %stx_sa    = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_ssa, i32 4, i32 %upd)
+  %ssa_m0    = shl i32 %ym_ss, 2
+  %ssa_mi    = add i32 %ssa_m0, %stx_sa
+  %ssa_mi64  = zext i32 %ssa_mi to i64
+  %p_msaa    = getelementptr inbounds [48 x i8], ptr @avm_inv_stx_map_adst, i64 0, i64 %ssa_mi64
+  %stx_sa8   = load i8, ptr %p_msaa, align 1
+  %stx_sam   = zext i8 %stx_sa8 to i32
   br label %st_stx_set
 rd_stx_sgen:
   %p_ssg     = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 85, i64 0
   %stx_sg    = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_ssg, i32 7, i32 %upd)
+  %ssg_m0    = mul i32 %ym_ss, 7
+  %ssg_mi    = add i32 %ssg_m0, %stx_sg
+  %ssg_mi64  = zext i32 %ssg_mi to i64
+  %p_msag    = getelementptr inbounds [84 x i8], ptr @avm_inv_stx_map, i64 0, i64 %ssg_mi64
+  %stx_sg8   = load i8, ptr %p_msag, align 1
+  %stx_sgm   = zext i8 %stx_sg8 to i32
   br label %st_stx_set
 st_stx_set:
-  %stx_setv  = phi i32 [ %stx_sa, %rd_stx_sadst ], [ %stx_sg, %rd_stx_sgen ]
+  %stx_set0  = phi i32 [ %stx_sam, %rd_stx_sadst ], [ %stx_sgm, %rd_stx_sgen ]
+  %stx_add7  = select i1 %is_adst, i32 7, i32 0
+  %stx_setv  = add i32 %stx_set0, %stx_add7
   %stx_sh    = shl i32 %stx_setv, 2
   %stx_pk    = or i32 %stx_t, %stx_sh
   store i32 %stx_pk, ptr %f88_s, align 4
@@ -3460,6 +3510,9 @@ rd_cctx:
   store i32 %cctx_v, ptr %f88_s, align 4
   br label %after_stx_cctx
 after_stx_cctx:
+  %stx_chk_v = load i32, ptr %f88_s, align 4
+  %stx_v_nz  = icmp ne i32 %stx_chk_v, 0
+  %has_stx   = and i1 %chk_stx_e, %stx_v_nz
   %is_2d    = icmp eq i32 %tx_cls, 0
   %tcq_bit  = and i32 %ite_s, 128
   %tcq_b_nz = icmp ne i32 %tcq_bit, 0
@@ -3861,7 +3914,8 @@ eob_store:
   %e_lf_s = shl i32 %e_lf_i, 24
   %e_dc_i = zext i1 %e_c0 to i32
   %e_dc_s = shl i32 %e_dc_i, 25
-  %e_pk0 = or i32 %epos, %e_lvl_s
+  %e_dq_pos = select i1 %has_stx, i32 %cm1, i32 %epos
+  %e_pk0 = or i32 %e_dq_pos, %e_lvl_s
   %e_pk1 = or i32 %e_pk0, %e_lf_s
   %e_pk  = or i32 %e_pk1, %e_dc_s
   store i32 %e_pk, ptr %nz_list, align 4
@@ -4037,7 +4091,8 @@ rev_y_store_nz:
   %ry_dc_i = zext i1 %ry_is_dc to i32
   %ry_dc_s = shl i32 %ry_dc_i, 25
   %ry_tcq_s = shl i32 %tcq_b, 26
-  %ry_pk0 = or i32 %rypos, %ry_lvl_s
+  %ry_dq_pos = select i1 %has_stx, i32 %ryc, i32 %rypos
+  %ry_pk0 = or i32 %ry_dq_pos, %ry_lvl_s
   %ry_pk1 = or i32 %ry_pk0, %ry_lf_s
   %ry_pk2 = or i32 %ry_pk1, %ry_dc_s
   %ry_pk  = or i32 %ry_pk2, %ry_tcq_s
@@ -4461,7 +4516,7 @@ sign_loop:
   %cul = phi i32 [ 0, %sign_init ], [ %cul1, %sign_latch ]
   %dc_val = phi i32 [ 0, %sign_init ], [ %dcv2, %sign_latch ]
   %sdone = icmp sge i32 %si, %nz_cnt
-  br i1 %sdone, label %upd_ent_init, label %sign_body
+  br i1 %sdone, label %sign_done, label %sign_body
 
 sign_body:
   %si64 = zext i32 %si to i64
@@ -4537,9 +4592,22 @@ sign_latch:
   %si_n = add nuw nsw i32 %si, 1
   br label %sign_loop
 
+sign_done:
+  br i1 %has_stx, label %apply_stx, label %upd_ent_init
+
+apply_stx:
+  %f81_stx  = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 81
+  %f81_stxv = load i32, ptr %f81_stx, align 4
+  %ym_stx0  = lshr i32 %f81_stxv, 16
+  %ym_stx   = and i32 %ym_stx0, 255
+  %is_int_stx = zext i1 %is_intra_s to i32
+  %is_cm_stx  = zext i1 %is_rect_tx to i32
+  call void @avm_v15_stxfm_8bit(ptr %dqcoeff, i32 %sw, i32 %sh, i32 %stx_chk_v, i32 %ym_stx, i32 %is_int_stx, i32 %eob_0, i32 %is_cm_stx)
+  br label %upd_ent_init
+
 upd_ent_init:
-  %cul_fin = phi i32 [ %cul, %sign_loop ], [ %ib_cul, %idtx_sign_loop ]
-  %dc_fin  = phi i32 [ %dc_val, %sign_loop ], [ %ib_dc, %idtx_sign_loop ]
+  %cul_fin = phi i32 [ %cul, %sign_done ], [ %cul, %apply_stx ], [ %ib_cul, %idtx_sign_loop ]
+  %dc_fin  = phi i32 [ %dc_val, %sign_done ], [ %dc_val, %apply_stx ], [ %ib_dc, %idtx_sign_loop ]
   ; Pack entropy context: (dc_sign_code << 3) | min(cul, 7)
   %cul_c = call i32 @min_i32(i32 %cul_fin, i32 7)
   %dc_neg = icmp slt i32 %dc_fin, 0

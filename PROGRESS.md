@@ -2667,3 +2667,19 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
   - `sdp0.obu` pixel check vs `dav2d --strict 1 --inloopfilters none`: **Blk 5 (`4x8`, `D45_PRED`) and Blk 6 (`4x8`) are now 100% bit-exact (`0/32` diffs, down from `maxd=24` and `6`)**; Blk 0, 1, 3, 5, 6, 7 are all `0` diffs, Blk 2 & 4 are `maxd=1` (deblock), and the first remaining Y diff is Blk 8 (`4x4`, `Post-stx[type=1,set=11]`, `maxd=19`).
 - **Next**: M230 — wire IST/STX secondary inverse transform (`Blk 8`), chroma intra `txtp`/`cctx`, `mrl`, `mhccp`, and `dip` on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` toward `1/48` PASS.
+
+
+### M230 — Normative IST / STX Secondary Inverse Transform & Square/Rect Layout Alignment
+- **Date**: 2026-12-18
+- **Status**: Complete (**Decoder-Only Verified** on `sdp0.obu` Blk 8 `stx` `14/16` exact / `maxd=1` and Blk 9–10 `0` diffs; **Live Verified** on `6/6` internal clips & `0`-crash external gate)
+- **Files**: `ir/avm_v15_recon_txfm.ll`, `ir/avm_v15_core_intra.ll`, `PROGRESS.md`
+- **Summary**:
+  - **IST / STX Inverse Transform (`ir/avm_v15_recon_txfm.ll`)**: Embedded exact `dav2d` tables (`@avm_coeff8x8_mapping_idx`, `@avm_coeff8x8_mapping`, `@avm_stx_4x4_kernel`, `@avm_stx_8x8_kernel` from `dav2d/src/stx_tables.c`) and implemented `@avm_v15_stxfm_8bit` (both `4x4` and `8x8` IST kernels with `dav2d` rounding/clamping and `is_col_major` support for row-major square vs column-major rectangular `dqcoeff`, zero-libc WASM-safe). Also updated `@avm_v15_itx2d_wh_add_8bit` to read row-major `dqcoeff` when `lw == lh` and column-major when `lw != lh`.
+  - **STX Set Mapping & `nz_list` Linear Indexing (`ir/avm_v15_core_intra.ll`)**: Added `@avm_inv_stx_map_adst` and `@avm_inv_stx_map` in `rd_stx_set` plus `+ 7 * (txtp == ADST_ADST)` (`dav2d/src/recon_tmpl.c:702-739`); stored linear scan indices into `nz_list` when `has_stx` is true (keeping `levels` 2D-indexed); and invoked `@avm_v15_stxfm_8bit` after `sign_loop` inside `@avm_v15_decode_txb_ex`.
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 511 KB, `libgstironav2.dylib` 970 KB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
+  - `sdp0.obu` pixel check vs `dav2d --strict 1 --inloopfilters none`: Blk 8 (`4x4`, `Post-stx[type=1,set=11]`) dropped from `maxd=19, 16/16` to **`maxd=1, 2/16` (deblock only)**, Blk 9 (`4x8`) dropped from `maxd=12, 32/32` to **`0/32`**, Blk 10 (`4x16`) dropped from `maxd=19, 54/64` to **`0/64`**, and overall `Y` `ndiff` dropped `3372 -> 3030` (`maxd 150 -> 94`).
+- **Next**: M231 — wire chroma intra `txtp`/`cctx`, `mrl`, `mhccp`, `dip`, and remaining `sdp0.obu` recon tools toward `1/48` PASS.

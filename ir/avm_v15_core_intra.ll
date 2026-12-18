@@ -119,7 +119,8 @@
   [11 x i16],    ; 85: stx_set_cdf [11]
   [8 x i16],     ; 86: stx_set_adst_cdf [8]
   [11 x i16],    ; 87: cctx_cdf [11]
-  i32            ; 88: last_stx_cctx
+  i32,           ; 88: last_stx_cctx
+  i32            ; 89: cur_cbs (0=normal cbs==lbs, -1=BS_INVALID no chroma, >0=1|cbx<<1|cby<<11|lbw_l<<21|lbh_l<<25)
 }
 
 ; External constant tables from ir/avm_v15_cdf_core.ll
@@ -1286,6 +1287,7 @@ entry:
   %f86 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 86
   %f87 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 87
   %f88 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 88
+  %f89 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 89
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %f82, ptr align 2 @avm_cdf_dip,          i64 36,  i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %f83, ptr align 2 @avm_cdf_dip_mode,     i64 20,  i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %f84, ptr align 2 @avm_cdf_stx,          i64 160, i1 false)
@@ -1293,6 +1295,7 @@ entry:
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %f86, ptr align 2 @avm_cdf_stx_set_adst, i64 16,  i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %f87, ptr align 2 @avm_cdf_cctx,         i64 22,  i1 false)
   store i32 0, ptr %f88, align 4
+  store i32 0, ptr %f89, align 4
   ret void
 }
 
@@ -2239,22 +2242,41 @@ upd_fm_l:
   br i1 %fm_ld, label %read_uv, label %upd_fm_l
 
 read_uv:
-  ; Exact 4:2:0 has_chroma: ((mi_row & 1) + bh_mi >= 2) && ((mi_col & 1) + bw_mi >= 2)
+  ; Check deferred sub-8x8 chroma cur_cbs (field 89): 0=normal, -1=BS_INVALID, >0=1|cbx<<1|cby<<11|lbw_l<<21|lbh_l<<25
+  %f89_m     = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 89
+  %cbs_m     = load i32, ptr %f89_m, align 4
+  %cbs_m_eq0 = icmp eq i32 %cbs_m, 0
+  %cbs_m_gt0 = icmp sgt i32 %cbs_m, 0
   %r_odd = and i32 %mi_row, 1
   %c_odd = and i32 %mi_col, 1
   %hc_r0  = add i32 %r_odd, %bh_mi
   %hc_c0  = add i32 %c_odd, %bw_mi
   %hc_rb  = icmp sge i32 %hc_r0, 2
   %hc_cb  = icmp sge i32 %hc_c0, 2
-  %need_uv = and i1 %hc_rb, %hc_cb
+  %need_uv_d = and i1 %hc_rb, %hc_cb
+  %need_uv   = select i1 %cbs_m_eq0, i1 %need_uv_d, i1 %cbs_m_gt0
   br i1 %need_uv, label %do_uv, label %chk_pal_y
 
 do_uv:
   ; Spec (dav2d/src/decode.c:2333-2425): check cfl_allowed = seq.cfl && !lossless && max(cbw4,cbh4) <= 16
-  %c_uv_c  = and i32 %mi_col, -2
-  %c_uv_r  = and i32 %mi_row, -2
-  %cbw4_u  = call i32 @llvm.smax.i32(i32 %bw_mi, i32 2)
-  %cbh4_u  = call i32 @llvm.smax.i32(i32 %bh_mi, i32 2)
+  %c_uv_c_d = and i32 %mi_col, -2
+  %c_uv_r_d = and i32 %mi_row, -2
+  %cbw4_u_d = call i32 @llvm.smax.i32(i32 %bw_mi, i32 2)
+  %cbh4_u_d = call i32 @llvm.smax.i32(i32 %bh_mi, i32 2)
+  %cbs_mc0  = lshr i32 %cbs_m, 1
+  %cbs_mc   = and i32 %cbs_mc0, 1023
+  %cbs_mr0  = lshr i32 %cbs_m, 11
+  %cbs_mr   = and i32 %cbs_mr0, 1023
+  %cbs_mw0  = lshr i32 %cbs_m, 21
+  %cbs_mwl  = and i32 %cbs_mw0, 7
+  %cbs_mh0  = lshr i32 %cbs_m, 25
+  %cbs_mhl  = and i32 %cbs_mh0, 7
+  %cbs_mw4  = shl i32 1, %cbs_mwl
+  %cbs_mh4  = shl i32 1, %cbs_mhl
+  %c_uv_c   = select i1 %cbs_m_eq0, i32 %c_uv_c_d, i32 %cbs_mc
+  %c_uv_r   = select i1 %cbs_m_eq0, i32 %c_uv_r_d, i32 %cbs_mr
+  %cbw4_u   = select i1 %cbs_m_eq0, i32 %cbw4_u_d, i32 %cbs_mw4
+  %cbh4_u   = select i1 %cbs_m_eq0, i32 %cbh4_u_d, i32 %cbs_mh4
   %f56_u   = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 56
   %cfl_en  = load i32, ptr %f56_u, align 4
   %f38_u   = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 38
@@ -4656,40 +4678,61 @@ y_sr_latch:
   br label %y_sr_loop
 
 chk_uv:
-  ; Exact 4:2:0 has_chroma: ((mi_row & 1) + bh_mi >= 2) && ((mi_col & 1) + bw_mi >= 2)
+  ; Check deferred sub-8x8 chroma cur_cbs (field 89): 0=normal, -1=BS_INVALID, >0=1|cbx<<1|cby<<11|lbw_l<<21|lbh_l<<25
+  %f89_b     = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 89
+  %cbs_b     = load i32, ptr %f89_b, align 4
+  %cbs_b_eq0 = icmp eq i32 %cbs_b, 0
+  %cbs_b_gt0 = icmp sgt i32 %cbs_b, 0
   %ro = and i32 %mi_row, 1
   %co = and i32 %mi_col, 1
   %hc_ry = add i32 %ro, %bh_mi
   %hc_cx = add i32 %co, %bw_mi
   %hc_ryb = icmp sge i32 %hc_ry, 2
   %hc_cxb = icmp sge i32 %hc_cx, 2
-  %do_uv  = and i1 %hc_ryb, %hc_cxb
+  %do_uv_d = and i1 %hc_ryb, %hc_cxb
+  %do_uv   = select i1 %cbs_b_eq0, i1 %do_uv_d, i1 %cbs_b_gt0
   br i1 %do_uv, label %dec_uv, label %exit
 
 dec_uv:
-  %cbw_sh0 = sub i32 %bw_sh, 1
-  %cbw_shn = icmp slt i32 %cbw_sh0, 0
-  %cbw_sh  = select i1 %cbw_shn, i32 0, i32 %cbw_sh0
-  %cbh_sh0 = sub i32 %bh_sh, 1
-  %cbh_shn = icmp slt i32 %cbh_sh0, 0
-  %cbh_sh  = select i1 %cbh_shn, i32 0, i32 %cbh_sh0
-  %ubw_px  = shl i32 4, %cbw_sh
-  %ubh_px  = shl i32 4, %cbh_sh
-  %u_wgth  = icmp sgt i32 %ubw_px, %ubh_px
-  %un_max  = select i1 %u_wgth, i32 %ubw_px, i32 %ubh_px
+  %cbs_bc0  = lshr i32 %cbs_b, 1
+  %cbs_bc   = and i32 %cbs_bc0, 1023
+  %cbs_br0  = lshr i32 %cbs_b, 11
+  %cbs_br   = and i32 %cbs_br0, 1023
+  %cbs_bw0  = lshr i32 %cbs_b, 21
+  %cbs_bwl  = and i32 %cbs_bw0, 7
+  %cbs_bh0  = lshr i32 %cbs_b, 25
+  %cbs_bhl  = and i32 %cbs_bh0, 7
+  %lbw_eff  = select i1 %cbs_b_eq0, i32 %bw_sh, i32 %cbs_bwl
+  %lbh_eff  = select i1 %cbs_b_eq0, i32 %bh_sh, i32 %cbs_bhl
+  %cbw_sh0  = sub i32 %lbw_eff, 1
+  %cbw_shn  = icmp slt i32 %cbw_sh0, 0
+  %cbw_sh   = select i1 %cbw_shn, i32 0, i32 %cbw_sh0
+  %cbh_sh0  = sub i32 %lbh_eff, 1
+  %cbh_shn  = icmp slt i32 %cbh_sh0, 0
+  %cbh_sh   = select i1 %cbh_shn, i32 0, i32 %cbh_sh0
+  %ubw_px   = shl i32 4, %cbw_sh
+  %ubh_px   = shl i32 4, %cbh_sh
+  %u_wgth   = icmp sgt i32 %ubw_px, %ubh_px
+  %un_max   = select i1 %u_wgth, i32 %ubw_px, i32 %ubh_px
   %is_sq_uv = icmp eq i32 %cbw_sh, %cbh_sh
   %cbw_sh4  = shl i32 %cbw_sh, 4
   %utx_r0   = or i32 %cbw_sh4, %cbh_sh
   %utx_r1   = or i32 %utx_r0, 256
   %uv_tx_idx = select i1 %is_sq_uv, i32 %cbw_sh, i32 %utx_r1
-  %uv_row = lshr i32 %mi_row, 1
-  %uv_col = lshr i32 %mi_col, 1
-  %uv_mi_r = shl i32 %uv_row, 1
-  %uv_mi_c = shl i32 %uv_col, 1
+  %uv_mi_r_d = and i32 %mi_row, -2
+  %uv_mi_c_d = and i32 %mi_col, -2
+  %uv_mi_r   = select i1 %cbs_b_eq0, i32 %uv_mi_r_d, i32 %cbs_br
+  %uv_mi_c   = select i1 %cbs_b_eq0, i32 %uv_mi_c_d, i32 %cbs_bc
+  %uv_row    = lshr i32 %uv_mi_r, 1
+  %uv_col    = lshr i32 %uv_mi_c, 1
   %uv_bw_lt2 = icmp slt i32 %bw_mi, 2
   %uv_bh_lt2 = icmp slt i32 %bh_mi, 2
-  %uv_bw_mi  = select i1 %uv_bw_lt2, i32 2, i32 %bw_mi
-  %uv_bh_mi  = select i1 %uv_bh_lt2, i32 2, i32 %bh_mi
+  %uv_bw_d   = select i1 %uv_bw_lt2, i32 2, i32 %bw_mi
+  %uv_bh_d   = select i1 %uv_bh_lt2, i32 2, i32 %bh_mi
+  %uv_bw_c   = shl i32 1, %cbs_bwl
+  %uv_bh_c   = shl i32 1, %cbs_bhl
+  %uv_bw_mi  = select i1 %cbs_b_eq0, i32 %uv_bw_d, i32 %uv_bw_c
+  %uv_bh_mi  = select i1 %cbs_b_eq0, i32 %uv_bh_d, i32 %uv_bh_c
   %upx = shl i32 %uv_col, 2
   %upy = shl i32 %uv_row, 2
   %uw  = lshr i32 %w, 1

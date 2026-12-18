@@ -2478,3 +2478,20 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
   - `lldb --batch` trace on `avm-v15.0.0-bus.64x64.l1.sdp0.obu`: MSAC ranges `32768 -> 53032 -> 37512 -> 40544 -> 35072 -> 60432 -> 43104` and `eob=18` (1-based, `dav2d 17`) match `dav2d --strict 1` bit-for-bit.
 - **Next**: M218 — continue Stage 6 bisection on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` after `tx0` (`4x8` -> `tx1` / `blk1`) to reach `1/48` PASS.
+
+
+### M218 — Deferred Sub-8×8 `cur_cbs` Chroma Propagation & 4-Child `PARTITION_H3`/`PARTITION_V3`
+- **Date**: 2026-12-17
+- **Status**: Complete (**Decoder-Only Verified** on `sdp0.obu` blocks 1–3 MSAC sync; **Live Verified** on `6/6` internal clips & `0`-crash external gate)
+- **Files**: `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`, `ir/avm_v15_enc.ll`, `ir/avm_v15_enc_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Synchronized `%AvmCoreCtx` (`89: cur_cbs`)**: Added `cur_cbs` (`0=normal`, `-1=BS_INVALID`, `>0=1|cbx<<1|cby<<11|lbw_l<<21|lbh_l<<25`) across all 4 modules and initialized it in `avm_v15_core_ctx_init`.
+  - **4-Child `H3`/`V3` & `cur_cbs` Recursion (`ir/avm_v15_core_inter.ll`)**: Fixed `do_h3` and `do_v3` in `avm_v15_decode_bt_partition_inter` from 3 children to the normative 4-child split (matching `dav2d/src/decode.c:4406-4486`) and propagated/restored `cur_cbs` across `do_horz_bin`, `do_vert_bin`, `do_h4`, `do_v4`, `do_h3`, and `do_v3` (including `BS_32x8`/`BS_8x32` middle pairs).
+  - **Deferred Chroma Intra Decoding (`ir/avm_v15_core_intra.ll`)**: Updated `avm_v15_read_intra_modes` (`read_uv`/`do_uv`) and `avm_v15_decode_block_intra` (`chk_uv`/`dec_uv`) to honor `cur_cbs` (zero-libc WASM-safe).
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 434 KB, `libgstironav2.dylib` 905 KB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **0 crashes** (`0/48 PASS`: `6` `dec_rc=1`, `13` `md5_mismatch`, `29` `sz_mismatch`).
+  - `lldb --batch` trace on `avm-v15.0.0-bus.64x64.l1.sdp0.obu`: Blk 1 `(0,0,4x16) r=60432`, Blk 2 `(0,1,8x16) r=64608`, and Blk 3 `(0,3,4x16) r=52280` match `dav2d --strict 1` bit-for-bit; next divergence isolated to `(y=0, x=4)` (`8x8` vs `dav2d` `8x4`).
+- **Next**: M219 — bisect `(y=0, x=4)` partition divergence on `avm-v15.0.0-bus.64x64.l1.sdp0.obu` vs `dav2d --strict 1` toward `1/48` PASS.

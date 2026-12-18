@@ -575,7 +575,7 @@ ret_mt:
   ret void
 }
 declare void @avm_v15_mc_8bit(ptr, i32, i32, i32, ptr, i32, i32, i32, i32, i32, i32, i32, i32)
-declare void @avm_v15_iiblend_8bit(ptr, i32, ptr, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32)
+declare void @avm_v15_iiblend_8bit(ptr, i32, ptr, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, ptr)
 declare void @avm_v15_w_mask_420_8bit(ptr, i32, ptr, ptr, i32, i32, ptr, i32, i32)
 declare void @avm_v15_mask_blend_8bit(ptr, i32, ptr, ptr, i32, i32, ptr)
 declare void @avm_v15_wedge_gen_masks(i32, i32, i32, ptr, ptr, ptr)
@@ -5084,7 +5084,7 @@ sii_lp:
   %sii_bc   = phi i32 [ %sii_sd0, %sii_bl_d ], [ %sii_bcn, %sii_lp ]
   %sii_bm   = phi i32 [ -1, %sii_bl_d ], [ %sii_bmn, %sii_lp ]
   call void @llvm.memcpy.p0.p0.i64(ptr align 16 %cp_ry0, ptr align 16 %pred_y, i64 %sii_px64, i1 false)
-  call void @avm_v15_iiblend_8bit(ptr %cp_ry0, i32 %bw, ptr %cy, i32 %ys, i32 %bx, i32 %by, i32 %bw, i32 %bh, i32 0, i32 %sii_ty0, i32 %fw, i32 %fh, i32 %sii_ntr, i32 %sii_nbl, i32 %sii_m)
+  call void @avm_v15_iiblend_8bit(ptr %cp_ry0, i32 %bw, ptr %cy, i32 %ys, i32 %bx, i32 %by, i32 %bw, i32 %bh, i32 0, i32 %sii_ty0, i32 %fw, i32 %fh, i32 %sii_ntr, i32 %sii_nbl, i32 %sii_m, i32 0, ptr null)
   %sii_sdm  = call i32 @enc_satd_rect_buf(ptr %y_src, i32 %ys, i32 %bx, i32 %by, ptr %cp_ry0, i32 %bw, i32 %bh)
   %sii_cm   = add i32 %sii_sdm, %sii_pen
   %sii_bt   = icmp slt i32 %sii_cm, %sii_bc
@@ -5099,9 +5099,9 @@ sii_pick:
   br i1 %sii_won, label %sii_apply, label %sr_ii_done
 
 sii_apply:
-  call void @avm_v15_iiblend_8bit(ptr %pred_y, i32 %bw,  ptr %cy, i32 %ys,  i32 %bx,  i32 %by,  i32 %bw,  i32 %bh,  i32 0, i32 %sii_ty0,  i32 %fw,   i32 %fh,   i32 %sii_ntr, i32 %sii_nbl, i32 %sii_bmn)
-  call void @avm_v15_iiblend_8bit(ptr %pred_u, i32 %cbw, ptr %cu, i32 %uvs, i32 %cbx, i32 %cby, i32 %cbw, i32 %cbh, i32 0, i32 %sii_ty0c, i32 %uv_w, i32 %uv_h, i32 %sii_ntr, i32 %sii_nbl, i32 %sii_bmn)
-  call void @avm_v15_iiblend_8bit(ptr %pred_v, i32 %cbw, ptr %cv, i32 %uvs, i32 %cbx, i32 %cby, i32 %cbw, i32 %cbh, i32 0, i32 %sii_ty0c, i32 %uv_w, i32 %uv_h, i32 %sii_ntr, i32 %sii_nbl, i32 %sii_bmn)
+  call void @avm_v15_iiblend_8bit(ptr %pred_y, i32 %bw,  ptr %cy, i32 %ys,  i32 %bx,  i32 %by,  i32 %bw,  i32 %bh,  i32 0, i32 %sii_ty0,  i32 %fw,   i32 %fh,   i32 %sii_ntr, i32 %sii_nbl, i32 %sii_bmn, i32 0, ptr null)
+  call void @avm_v15_iiblend_8bit(ptr %pred_u, i32 %cbw, ptr %cu, i32 %uvs, i32 %cbx, i32 %cby, i32 %cbw, i32 %cbh, i32 0, i32 %sii_ty0c, i32 %uv_w, i32 %uv_h, i32 %sii_ntr, i32 %sii_nbl, i32 %sii_bmn, i32 0, ptr null)
+  call void @avm_v15_iiblend_8bit(ptr %pred_v, i32 %cbw, ptr %cv, i32 %uvs, i32 %cbx, i32 %cby, i32 %cbw, i32 %cbh, i32 0, i32 %sii_ty0c, i32 %uv_w, i32 %uv_h, i32 %sii_ntr, i32 %sii_nbl, i32 %sii_bmn, i32 0, ptr null)
   br label %sr_ii_done
 
 sr_ii_done:

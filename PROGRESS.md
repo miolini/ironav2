@@ -3288,3 +3288,22 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
 - **Next**: M263 — bisect `kf-refresh-slot0.obu` F1 `blk#2` `(0,16)` residual/OBMC diff (`[52,44,41,42,45,45,46,49]` vs `[40,36,37,38,43,43,43,42]`) & remaining `MM_WARP_CAUSAL` / `MM_WARP_EXTEND` / Wiener LR diffs.
+
+
+### M263 — Normative `inter_ddt` (`DDT`/`FLIPDDT`), `MM_INTERINTRA` Wedge Masks & `II_DC_PRED` DC-IBP
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** `kf-refresh-slot0.obu` F1 `blk#2` `(0,16)` pre-tx `[52,46,46,46,45,43,46,52]` and post-tx `[50,43,42,42,46,48,48,51]` now match `dav2d` 100% bit-for-bit, dropping F1 `Y_diff` `3280 -> 3224/4096`)
+- **Files**: `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_cdf_core.ll`, `ir/avm_v15_recon_txfm.ll`, `ir/avm_v15_core_inter.ll`, `ir/avm_v15_enc_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **`enable_inter_ddt` (`ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_cdf_core.ll`, `ir/avm_v15_recon_txfm.ll`, `ir/avm_v15_core_inter.ll`)**:
+    - Persisted `seq_hdr->inter_ddt` in bit 29 of `%AvmV15SeqExact` field 18.
+    - Embedded exact normative 8x8 and 16x16 `DDT` and `FLIPDDT` inverse transform matrices (`@avm_v15_iddt_mat8`, `@avm_v15_iflipddt_mat8`, `@avm_v15_iddt_mat16`, `@avm_v15_iflipddt_mat16`) from `dav2d/src/itx_1d.c:137-165` into `ir/avm_v15_cdf_core.ll` and wired them into `@avm_pick_tx_mat`.
+    - Added `@avm_map_ddt_1d` in `ir/avm_v15_core_inter.ll` to remap 8/16-pt `ADST -> DDT` (4) and `FLIPADST -> FLIPDDT` (5) when `inter_ddt` is enabled (`dav2d/src/recon_tmpl.c:2958-2959`).
+  - **`MM_INTERINTRA` Wedge Mask & `II_DC_PRED` DC-IBP (`ir/avm_v15_recon_txfm.ll`, `ir/avm_v15_core_inter.ll`, `ir/avm_v15_enc_inter.ll`)**:
+    - Threaded `ii_widx` (`-1` when smooth) and `seq_hdr->ibp` into `@avm_v15_iiblend_8bit`, generating wedge masks via `@avm_v15_wedge_gen_masks` when `ii_widx >= 0` and applying `@avm_v15_dc_ibp_8bit` for `II_DC_PRED` when `ibp && max(w, h) > 4`.
+    - Updated `ir/avm_v15_enc_inter.ll` callers to pass `i32 0, ptr null`.
+- **Verification**:
+  - `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst` (single-threaded): **100% PASS** (`ironav2.wasm` 655 KB, `libgstironav2.dylib` 1.1 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, **0 crashes**.
+- **Next**: M264 — bisect remaining `kf-refresh-slot0.obu` F1 diffs (`MM_WARP_CAUSAL`, `MM_WARP_EXTEND`, `warp[1..3]` bank, deblock/CDEF/Wiener LR) and `opfl0-refinemv0.obu` F1.

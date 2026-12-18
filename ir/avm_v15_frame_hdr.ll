@@ -708,6 +708,7 @@ r_iddt:
   %_iddt = call i32 @av2_br_read_bit(ptr %br)         ; enable_inter_ddt
   br label %r_tx_tail
 r_tx_tail:
+  %seq_iddt = phi i32 [ 0, %r_tx_rest ], [ %_iddt, %r_iddt ]
   %_rtps = call i32 @av2_br_read_bit(ptr %br)         ; reduced_tx_part_set
   %_cctx = call i32 @av2_br_read_bit(ptr %br)         ; enable_cctx
   %tcq0 = call i32 @av2_br_read_bit(ptr %br)          ; enable_tcq
@@ -954,7 +955,9 @@ r_fg_ext:
   %p18_15  = or i32 %p18_14, %stip_sh
   %p18_16  = or i32 %p18_15, %sthf_sh
   %p18_17  = or i32 %p18_16, %strm_sh
-  %p18_pk  = or i32 %p18_17, %stqp_sh
+  %p18_18  = or i32 %p18_17, %stqp_sh
+  %siddt_sh = shl i32 %seq_iddt, 29
+  %p18_pk  = or i32 %p18_18, %siddt_sh
   store i32 %p18_pk, ptr %p18, align 4
   store i32 %sepuv, ptr %p19, align 4
   store i32 %aceqdc, ptr %p20, align 4

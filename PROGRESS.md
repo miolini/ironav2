@@ -2929,3 +2929,24 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, 0 crashes.
   - `avm.bus.64x64.l3.kf-refresh-slot0.obu`: frame 1 diffs reduced (`5281 -> 4932/6144`), frame 2 diffs reduced (`5838 -> 5234/6144`), and frame 1 MSAC `rng` matches `dav2d` bit-for-bit across all 35 traced symbols (`45824 -> ... -> 43696`).
 - **Next**: M244 — continue bisecting frame 1 of `kf-refresh-slot0.obu` (and `MM_WARP_DELTA` pixel reconstruction / `PC_WIENER` LR filter) and expand `--external` (`3/48` -> `48/48`).
+
+
+### M244 — `avm_read_wedge_idx` Extraction, `WARPNEWMV` `NEWMV0_MODE_MASK` Fix, `mix_inter` `4x8`/`8x4` Split, `lbs != cbs_tree` `is_inter` Skip, & Single-Ref `amvd` MSAC
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS; **Decoder-Only Verified** frame 0 of `avm.bus.64x64.l3.kf-refresh-slot0.obu` **100% bit-exact** `44563af75f6a` and frame 1 MSAC aligned bit-for-bit through **all 3 first transform blocks (`TXB #1..#3`: `57424 -> 62992 -> 55224 -> 52776`)**, the following `decode_sb` partition, and `skip_txfm` `58184 -> 50768` vs `dav2d --strict 1`)
+- **Files**: `ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Interintra Wedge & `WARPNEWMV` Neighbor Context (`ir/avm_v15_core_inter.ll`)**:
+    - Extracted `@avm_read_wedge_idx` from `mc_rd_wedge:` and wired it into `rd_ii_wedge:` and `rd_warp_ii_m:` when `interintra_wedge != 0`.
+    - Fixed `fl4` `mode_fin == 4` (`WARPNEWMV`) mapping from `2` (`NEWMV`) to `3` (`WARPMV`) so `NEWMV0_MODE_MASK` in `@avm_calc_sngl_mode_ctx` does not treat `WARPNEWMV` as `NEWMV` (aligning `TXB #1..#3` 100% with `dav2d`).
+  - **Mixed Intra/Inter `4x8`/`8x4` & `amvd` (`ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_inter.ll`)**:
+    - Added `mix_inter && (bw_l + bh_l == 1)` (`4x8`/`8x4` leaf) check to `%no_sp` in `@avm_v15_decode_bt_partition_inter` (`dav2d/src/decode.c:4095`).
+    - Added `core->89 != 0` (`lbs != cbs_tree`) `is_inter` MSAC skip in `rd_ii:` (`dav2d/src/decode.c:1858`).
+    - Added `@avm_cdf_amvd_sngl` (`amvd[4][3]`, `amvd_joint`, `amvd_index[2]`), `%AvmInterCtx` fields `122..123`, `blk_flags` bit 29 (`amvd_f`), single-ref `amvd` MSAC in `chk_interintra:`, `2 - amvd_s` `bawp_explicit` ctx, and `flex_mvres` skip when `amvd != 0`.
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 554 KB, `libgstironav2.dylib` 1.0 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, 0 crashes.
+  - `avm.bus.64x64.l3.kf-refresh-slot0.obu` frame 1: aligned bit-for-bit through `TXB #1..#3` (`57424 -> 62992 -> 55224 -> 52776`), `decode_sb` (`52776 -> 58184`), and `skip_txfm` (`58184 -> 50768`), with next divergence at `50768` (`inter_mode` `mode_ctx`: `dav2d=2` vs `ironav2_dec`).
+- **Next**: M245 — inspect why `mode_ctx` at `50768` in `kf-refresh-slot0.obu` frame 1 differs (`dav2d=2` vs `ironav2_dec`) and add `cbs_ii == -1` deferred chroma TXB gating, then expand `--external` (`3/48` -> `48/48`).

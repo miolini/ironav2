@@ -8952,19 +8952,7 @@ h3_m3:
   call void @avm_v15_decode_bt_partition_inter(ptr %ictx, ptr %pdir_cdf, ptr %m, i32 %h3_r2, i32 %mi_col, i32 %bw_l, i32 %bh3_s, i32 %w3_ch_ibt)
   br label %h3_done
 h3_done:
-  br i1 %w3_is_unmix, label %h3_uv, label %h3_exit
-h3_uv:
-  call void @avm_v15_clear_coded_rect(ptr %core, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi)
-  store i32 2, ptr %p_pm_sdp, align 4
-  store i32 0, ptr %p_cbs, align 4
-  %h3_uv_d = load i32, ptr %p_dir_bt, align 4
-  %h3_uv_dc = and i32 %h3_uv_d, -16777217
-  %h3_uv_dr = or i32 %h3_uv_dc, %saved_dir_b24
-  store i32 %h3_uv_dr, ptr %p_dir_bt, align 4
-  %h3_cpduv = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 103, i64 0
-  call void @avm_v15_decode_bt_partition_inter(ptr %ictx, ptr %h3_cpduv, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bw_l, i32 %bh_l, i32 0)
-  store i32 0, ptr %p_pm_sdp, align 4
-  br label %h3_exit
+  br i1 %w3_is_unmix, label %unmix_uv_leaf, label %h3_exit
 h3_exit:
   store i32 %saved_cbs, ptr %p_cbs, align 4
   %h3_end_d = load i32, ptr %p_dir_bt, align 4
@@ -9034,19 +9022,7 @@ v3_m3:
   call void @avm_v15_decode_bt_partition_inter(ptr %ictx, ptr %pdir_cdf, ptr %m, i32 %mi_row, i32 %v3_c2, i32 %bw3_s, i32 %bh_l, i32 %w3_ch_ibt)
   br label %v3_done
 v3_done:
-  br i1 %w3_is_unmix, label %v3_uv, label %v3_exit
-v3_uv:
-  call void @avm_v15_clear_coded_rect(ptr %core, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi)
-  store i32 2, ptr %p_pm_sdp, align 4
-  store i32 0, ptr %p_cbs, align 4
-  %v3_uv_d = load i32, ptr %p_dir_bt, align 4
-  %v3_uv_dc = and i32 %v3_uv_d, -16777217
-  %v3_uv_dr = or i32 %v3_uv_dc, %saved_dir_b24
-  store i32 %v3_uv_dr, ptr %p_dir_bt, align 4
-  %v3_cpduv = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 103, i64 0
-  call void @avm_v15_decode_bt_partition_inter(ptr %ictx, ptr %v3_cpduv, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bw_l, i32 %bh_l, i32 0)
-  store i32 0, ptr %p_pm_sdp, align 4
-  br label %v3_exit
+  br i1 %w3_is_unmix, label %unmix_uv_leaf, label %v3_exit
 v3_exit:
   store i32 %saved_cbs, ptr %p_cbs, align 4
   %v3_end_d = load i32, ptr %p_dir_bt, align 4
@@ -9089,19 +9065,7 @@ hb_c1:
   call void @avm_v15_decode_bt_partition_inter(ptr %ictx, ptr %pdir_cdf, ptr %m, i32 %r_next, i32 %mi_col, i32 %bw_l, i32 %bh_sub, i32 %hb_ch_ibt)
   br label %hb_done
 hb_done:
-  br i1 %hb_is_unmix, label %hb_uv, label %hb_exit
-hb_uv:
-  call void @avm_v15_clear_coded_rect(ptr %core, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi)
-  store i32 2, ptr %p_pm_sdp, align 4
-  store i32 0, ptr %p_cbs, align 4
-  %hb_uv_d = load i32, ptr %p_dir_bt, align 4
-  %hb_uv_dc = and i32 %hb_uv_d, -16777217
-  %hb_uv_dr = or i32 %hb_uv_dc, %saved_dir_b24
-  store i32 %hb_uv_dr, ptr %p_dir_bt, align 4
-  %hb_cpduv = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 103, i64 0
-  call void @avm_v15_decode_bt_partition_inter(ptr %ictx, ptr %hb_cpduv, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bw_l, i32 %bh_l, i32 0)
-  store i32 0, ptr %p_pm_sdp, align 4
-  br label %hb_exit
+  br i1 %hb_is_unmix, label %unmix_uv_leaf, label %hb_exit
 hb_exit:
   store i32 %saved_cbs, ptr %p_cbs, align 4
   %hb_end_d = load i32, ptr %p_dir_bt, align 4
@@ -9144,17 +9108,26 @@ vb_c1:
   call void @avm_v15_decode_bt_partition_inter(ptr %ictx, ptr %pdir_cdf, ptr %m, i32 %mi_row, i32 %c_next, i32 %bw_sub, i32 %bh_l, i32 %vb_ch_ibt)
   br label %vb_done
 vb_done:
-  br i1 %vb_is_unmix, label %vb_uv, label %vb_exit
-vb_uv:
+  br i1 %vb_is_unmix, label %unmix_uv_leaf, label %vb_exit
+unmix_uv_leaf:
   call void @avm_v15_clear_coded_rect(ptr %core, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi)
   store i32 2, ptr %p_pm_sdp, align 4
   store i32 0, ptr %p_cbs, align 4
-  %vb_uv_d = load i32, ptr %p_dir_bt, align 4
-  %vb_uv_dc = and i32 %vb_uv_d, -16777217
-  %vb_uv_dr = or i32 %vb_uv_dc, %saved_dir_b24
-  store i32 %vb_uv_dr, ptr %p_dir_bt, align 4
-  %vb_cpduv = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 103, i64 0
-  call void @avm_v15_decode_bt_partition_inter(ptr %ictx, ptr %vb_cpduv, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bw_l, i32 %bh_l, i32 0)
+  %umx_wide = icmp sgt i32 %bw_l, %bh_l
+  %umx_tall = icmp slt i32 %bw_l, %bh_l
+  %umx_rc0  = select i1 %umx_wide, i32 1, i32 0
+  %umx_rc1  = select i1 %umx_tall, i32 2, i32 %umx_rc0
+  %umx_dwb  = sub i32 %bw_l, %bh_l
+  %umx_w4   = icmp eq i32 %umx_dwb, 2
+  %umx_t4   = icmp eq i32 %umx_dwb, -2
+  %umx_rc2  = select i1 %umx_w4, i32 3, i32 %umx_rc1
+  %umx_rc   = select i1 %umx_t4, i32 4, i32 %umx_rc2
+  %umx_bmax = select i1 %umx_tall, i32 %bh_l, i32 %bw_l
+  %umx_rcsh = shl i32 %umx_rc, 8
+  %umx_pk   = or i32 %umx_bmax, %umx_rcsh
+  call void @avm_v15_decode_block_intra(ptr %core, ptr %m, i32 %mi_row, i32 %mi_col, i32 %umx_pk)
+  call void @avm_v15_mark_coded_rect(ptr %core, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi, i32 0)
+  call void @avm_mi_fill_uv_rect(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi)
   store i32 0, ptr %p_pm_sdp, align 4
   br label %vb_exit
 vb_exit:
@@ -10833,7 +10806,13 @@ dpb_rec_inf:
   store ptr %rfby, ptr %p_inf_s, align 8
   %ip_n = add nuw nsw i32 %ip_v, 1
   store i32 %ip_n, ptr %p_ip, align 4
-  call void @avm_v15_mfmv_save_frame(ptr %ictx, i32 %rff, i32 %ftype)
+  %neg_rff   = sub i32 0, %rff
+  %rff_lsb   = and i32 %rff, %neg_rff
+  %is_kf_sw0 = icmp eq i32 %ftype, 0
+  %is_kf_sw3 = icmp eq i32 %ftype, 3
+  %is_kf_sw  = or i1 %is_kf_sw0, %is_kf_sw3
+  %rff_mfmv  = select i1 %is_kf_sw, i32 %rff_lsb, i32 %rff
+  call void @avm_v15_mfmv_save_frame(ptr %ictx, i32 %rff_mfmv, i32 %ftype)
   br label %dpb_upd
 
 dpb_upd:
@@ -10841,6 +10820,7 @@ dpb_upd:
   %fbu = phi ptr [ %rfbu, %dpb_rec_inf ], [ %fbu, %dpb_next ]
   %fbv = phi ptr [ %rfbv, %dpb_rec_inf ], [ %fbv, %dpb_next ]
   %ds = phi i32 [ 0, %dpb_rec_inf ], [ %ds_n, %dpb_next ]
+  %dpb_first = phi i1 [ true, %dpb_rec_inf ], [ %dpb_first_n, %dpb_next ]
   %ds_d = icmp sge i32 %ds, 8
   br i1 %ds_d, label %ret_ok, label %dpb_chk
 
@@ -10848,7 +10828,24 @@ dpb_chk:
   %bit = shl i32 1, %ds
   %hit = and i32 %rff, %bit
   %do_cp = icmp ne i32 %hit, 0
-  br i1 %do_cp, label %dpb_cp, label %dpb_next
+  br i1 %do_cp, label %dpb_cp_or_clr, label %dpb_next
+
+dpb_cp_or_clr:
+  %not_first = xor i1 %dpb_first, true
+  %do_clr_kf = and i1 %is_kf_sw, %not_first
+  br i1 %do_clr_kf, label %dpb_clr, label %dpb_cp
+
+dpb_clr:
+  %ds64_c = zext i32 %ds to i64
+  %p_dy_c = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 7, i64 %ds64_c
+  %p_du_c = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 8, i64 %ds64_c
+  %p_dv_c = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 9, i64 %ds64_c
+  %p_dvld_c = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 12, i64 %ds64_c
+  store ptr null, ptr %p_dy_c, align 8
+  store ptr null, ptr %p_du_c, align 8
+  store ptr null, ptr %p_dv_c, align 8
+  store i32 0, ptr %p_dvld_c, align 4
+  br label %dpb_next
 
 dpb_cp:
   %ds64 = zext i32 %ds to i64
@@ -10983,6 +10980,7 @@ dpb_cp:
   br label %dpb_next
 
 dpb_next:
+  %dpb_first_n = phi i1 [ %dpb_first, %dpb_chk ], [ false, %dpb_cp ], [ false, %dpb_clr ]
   %ds_n = add i32 %ds, 1
   br label %dpb_upd
 

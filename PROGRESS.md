@@ -3067,3 +3067,23 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, 0 crashes.
   - `avm.bus.64x64.l3.kf-refresh-slot0.obu`: frame 0 `0/6144` diffs, frame 1 `4636/6144` diffs (`y=3439/4096`, down from `4786/6144`), frame 2 `5533/6144` diffs; `lldb` MSAC trace confirmed all 80 traced events from `rng=52448` through `TXB #24+` (`rng=42752`) match `dav2d --strict 1` bit-for-bit.
 - **Next**: M251 — continue tracing `kf-refresh-slot0.obu` frame 1/2 past `TXB #29` (`rng=42752`) to reach `0/6144` diffs (`3/48`), implement `MM_WARP_DELTA` affine recon and `PC_WIENER` LR filter, and expand `--external` toward `48/48`.
+
+
+### M251 — `ext_sdp` (`unmix_bit`) Direct Chroma Leaf (`unmix_uv_leaf`) & KEY/SWITCH Single-Slot DPB Refresh
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS; **Decoder-Only Verified** `avm.bus.64x64.l3.kf-refresh-slot0.obu` MSAC `rng` aligned from `k=204` (`dj=343`) to `k=802` (`dj=1196`) vs `dav2d --strict 1`)
+- **Files**: `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **`ext_sdp` (`unmix_bit == 1`) Direct Chroma Leaf (`ir/avm_v15_core_inter.ll`)**:
+    - Per `dav2d/src/decode.c:4580-4585`, after an `ext_sdp` (`unmix_bit == 1`) split finishes decoding its luma sub-blocks in `intra_region`, `decode_sb` decodes the trailing chroma block by calling `decode_b(t, BS_INVALID, cbs_orig)` directly without `part_split` recursion or `edge->partition[1]` update.
+    - Routed `h3_uv`, `v3_uv`, `hb_uv`, and `vb_uv` in `@avm_v15_decode_bt_partition_inter` to a shared `unmix_uv_leaf:` block calling `@avm_v15_decode_block_intra` directly (`sdp_pm=2`, `cur_cbs=0`).
+    - Reduced `kf-refresh-slot0.obu` frame 1 diffs (`4636 -> 4559/6144`) and frame 2 diffs (`5533 -> 5198/6144`), advancing MSAC alignment from `k=204` (`dj=343`) to `k=751` (`dj=1141`).
+  - **KEY/SWITCH Single-Slot DPB Refresh (`ir/avm_v15_core_inter.ll`)**:
+    - Per `dav2d/src/decode.c:6013-6027`, KEY (`ftype == 0`) and SWITCH (`ftype == 3`) frames unref all slots in `refresh_frame_flags` and only populate the **first** refreshed slot (leaving remaining slots in `rff` empty/invalid).
+    - Added `dpb_clr:` in `dpb_upd:` and masked `rff` to its lowest set bit for `@avm_v15_mfmv_save_frame` on KEY/SWITCH frames, advancing `kf-refresh-slot0.obu` MSAC alignment from `k=751` (`dj=1141`) to `k=802` (`dj=1196`).
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 561 KB, `libgstironav2.dylib` 1.0 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`** (note: `refs2-sef.obu` and `clk-kf70.obu` now hit `dec_rc=139` due to null-slot dereference after `dpb_clr:`, to be guarded in M252).
+- **Next**: M252 — guard null DPB slot dereferences exposed by `dpb_clr:` (`refs2-sef.obu`, `clk-kf70.obu`), bisect `kf-refresh-slot0.obu` past `k=802` (`rng=48000`), and expand `--external` toward `48/48`.

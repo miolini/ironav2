@@ -3030,3 +3030,21 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, 0 crashes.
   - `avm.bus.64x64.l3.kf-refresh-slot0.obu`: frame 0 `0/6144` diffs, frame 1 `4856/6144` diffs, frame 2 `5259/6144` diffs (down from `5634`).
 - **Next**: M249 — bisect frame 1 of `kf-refresh-slot0.obu` past `56272`, implement `MM_WARP_DELTA` affine recon and `PC_WIENER` LR filter, and expand `--external` (`3/48` -> `48/48`).
+
+
+### M249 — `amvd` Sign-Bit Decoding (`@avm_read_amvd_mag`) & `4:1`/`1:4` (`rect_i == 3, 4`) Inter Block Size Unpacking
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS; **Decoder-Only Verified** frame 0 of `avm.bus.64x64.l3.kf-refresh-slot0.obu` **100% bit-exact** `0/6144` diffs and frame 1 MSAC aligned bit-for-bit through **all first 24 transform blocks (`TXB #1..#24`: `57424 -> ... -> 54768`)** vs `dav2d --strict 1`)
+- **Files**: `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  - **`amvd` Sign-Bit Decoding (`ir/avm_v15_core_inter.ll`)**:
+    - Split `@avm_read_amvd_mag` and `@avm_read_amvd` (`@avm_read_amvd_mag` + `@avm_read_shell_mvd_signs`) so both single-ref and compound (`NEWMV_NEWMV` reads `mag(0)`, `mag(1)`, `signs(0)`, `signs(1)`) `amvd` blocks read normative bypass sign bits per `dav2d/src/decode.c:2976-2988`.
+  - **`4:1` & `1:4` Rectangular Inter Block Size Unpacking (`ir/avm_v15_core_inter.ll`)**:
+    - Fixed `@avm_v15_decode_block_inter` `bw_sh` / `bh_sh` decoding to handle `rect_i == 3` (`4:1`, `bh_sh = bsl_u - 2`) and `rect_i == 4` (`1:4`, `bw_sh = bsl_u - 2`), preventing `16x4` / `4x16` blocks from being treated as `16x16` (`r_bot` / `c_rgt` / neighbor availability / `TXB` size).
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 560 KB, `libgstironav2.dylib` 1.0 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, 0 crashes.
+  - `avm.bus.64x64.l3.kf-refresh-slot0.obu`: frame 0 `0/6144` diffs, frame 1 `4786/6144` diffs (`y_diffs=3502/4096`), frame 2 `5339/6144` diffs; frame 1 MSAC aligned bit-for-bit through `TXB #1..#24` (`54768`).
+- **Next**: M250 — bisect frame 1 of `kf-refresh-slot0.obu` past `TXB #24` (`rng=54768`), implement `MM_WARP_DELTA` affine recon and `PC_WIENER` LR filter, and expand `--external` (`3/48` -> `48/48`).

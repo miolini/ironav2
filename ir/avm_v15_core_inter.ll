@@ -3853,7 +3853,7 @@ fin:
   ret void
 }
 
-define internal void @avm_read_amvd(ptr %ictx, ptr %m, i32 %upd, ptr %out_r, ptr %out_c) {
+define internal void @avm_read_amvd_mag(ptr %ictx, ptr %m, i32 %upd, ptr %out_r, ptr %out_c) {
 entry:
   %p_jnt = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 122, i64 18
   %jnt   = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_jnt, i32 4, i32 %upd)
@@ -3898,6 +3898,13 @@ zero_x:
 done_x:
   %x_fin = phi i32 [ %vx, %rd_x ], [ 0, %zero_x ]
   store i32 %x_fin, ptr %out_c, align 4
+  ret void
+}
+
+define internal void @avm_read_amvd(ptr %ictx, ptr %m, i32 %upd, ptr %out_r, ptr %out_c) {
+entry:
+  call void @avm_read_amvd_mag(ptr %ictx, ptr %m, i32 %upd, ptr %out_r, ptr %out_c)
+  call void @avm_read_shell_mvd_signs(ptr %m, ptr %out_r, ptr %out_c)
   ret void
 }
 
@@ -5701,10 +5708,15 @@ entry:
   %bsl_u = and i32 %bsl, 255
   %rect_i = lshr i32 %bsl, 8
   %bsl_m1 = sub i32 %bsl_u, 1
+  %bsl_m2 = sub i32 %bsl_u, 2
   %is_ri1 = icmp eq i32 %rect_i, 1
   %is_ri2 = icmp eq i32 %rect_i, 2
-  %bw_sh = select i1 %is_ri2, i32 %bsl_m1, i32 %bsl_u
-  %bh_sh = select i1 %is_ri1, i32 %bsl_m1, i32 %bsl_u
+  %is_ri3 = icmp eq i32 %rect_i, 3
+  %is_ri4 = icmp eq i32 %rect_i, 4
+  %bw_sh0 = select i1 %is_ri2, i32 %bsl_m1, i32 %bsl_u
+  %bw_sh  = select i1 %is_ri4, i32 %bsl_m2, i32 %bw_sh0
+  %bh_sh0 = select i1 %is_ri1, i32 %bsl_m1, i32 %bsl_u
+  %bh_sh  = select i1 %is_ri3, i32 %bsl_m2, i32 %bh_sh0
   %bw_mi = shl i32 1, %bw_sh
   %bh_mi = shl i32 1, %bh_sh
   %bwm1 = sub i32 %bw_mi, 1
@@ -6244,8 +6256,10 @@ comp_rd_ww:
   %ww_amvd = icmp ne i32 %cp_amvd, 0
   br i1 %ww_amvd, label %comp_rd_ww_a, label %comp_rd_ww_s
 comp_rd_ww_a:
-  call void @avm_read_amvd(ptr %ictx, ptr %m, i32 %upd, ptr %mvd_r, ptr %mvd_c)
-  call void @avm_read_amvd(ptr %ictx, ptr %m, i32 %upd, ptr %mvd1_r, ptr %mvd1_c)
+  call void @avm_read_amvd_mag(ptr %ictx, ptr %m, i32 %upd, ptr %mvd_r, ptr %mvd_c)
+  call void @avm_read_amvd_mag(ptr %ictx, ptr %m, i32 %upd, ptr %mvd1_r, ptr %mvd1_c)
+  call void @avm_read_shell_mvd_signs(ptr %m, ptr %mvd_r, ptr %mvd_c)
+  call void @avm_read_shell_mvd_signs(ptr %m, ptr %mvd1_r, ptr %mvd1_c)
   br label %comp_rd_ww_m
 comp_rd_ww_s:
   call void @avm_read_shell_mvd_mag(ptr %ictx, ptr %m, i32 %prec_j, i32 %upd, ptr %mvd_r, ptr %mvd_c)

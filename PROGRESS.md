@@ -2819,3 +2819,21 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
   - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, 0 crashes; 7 additional vectors (`bus.64x64.l5.obu`, `bus.128x96.l5.qm1.obu`, `bus.176x144.l5.opfl2.obu`, `bus.64x64.l5.opfl-refine0.obu`, `bus.64x64.l5.tip-refinemv0.obu`, `bus.96x64.l5.qm1-cctx.obu`, `rot.128x128.l8.opfl-refine0.obu`) now output exact decoded frame counts (`sz_i == sz_d`).
 - **Next**: M239 — bisect frame 0 of `avm.bus.64x64.l3.kf-refresh-slot0.obu` / `avm-v15.0.0-bus.64x64.l5.obu` and `avm.testsrc.256x256.l1.lossless-sb128.obu` to expand `--external` (`3/48` -> `48/48`).
+
+
+### M239 — Normative `gdf`/`ccso` Frame Header Parsing & `tip_explicit_qp`/`tip_refine_mv` Sequence Alignment
+- **Date**: 2026-12-18
+- **Status**: Complete (**Live Verified** on `6/6` internal clips & `2/48` external PASS; **Decoder-Only Verified** exact seq/frame header & tile-offset alignment on `kf-refresh-slot0.obu` frame 0 and exact frame-count output on `bus.64x64.l5.lossless.obu` + `bus.64x64.l5.opfl0-refinemv0.obu`)
+- **Files**: `ir/avm_v15_frame_hdr.ll`, `PROGRESS.md`
+- **Summary**:
+  - **Sequence Header `tip_explicit_qp`, `tip_refine_mv`, `lrdisablemsk`, & `gdf` Packing (`ir/avm_v15_frame_hdr.ll`)**:
+    - Added `tip_explicit_qp` (`tip == 1 && lf_sub_pu != 0`) and `tip_refine_mv` (`tip != 0 && (opfl_refine || refine_mv)`) in `@avm_v15_parse_seq_hdr_exact`, eliminating the 2-bit sequence header shift on multi-frame inter sequences.
+    - Fixed `lruv_d = lry | 2` (non-separable disable bit is bit 1, matching `dav2d` `lrdisablemsk`) and packed `gdf | (gdf_unit_matches_sbsz << 1) | (_dlf << 2)` into `seq[26]`.
+  - **Frame Header `gdf` & `ccso` Parsing (`ir/avm_v15_frame_hdr.ll`)**:
+    - Implemented `gdf_sec` (between deblock and CDEF) and full `ccso_sec` (between loop restoration and modebits, supporting mono/3-plane, inter `reuse`/`sb_reuse`, `bo_only` vs edge-clf, `dav2d_ccso_quant_sz[0][3] == 0`, and unary offset VLCs) in `@avm_v15_parse_frame_hdr_ex` (zero-libc WASM-safe).
+- **Verification**:
+  - `make verify && make test` (single-threaded): **100% PASS**.
+  - `make encoder && make decoder && make wasm && rm -f build/gst/libgstironav2.dylib && make gst`: **PASS** (`ironav2.wasm` 541 KB, `libgstironav2.dylib` 1.0 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`2/48 PASS`**, 0 crashes; `kf-refresh-slot0.obu` frame 0 now aligns to exact `seq[24..33]`, `t_off = 6` (`1808` bytes), and initial MSAC `r=32768 -> 53032 -> 37512 -> 40544`; 2 additional vectors (`bus.64x64.l5.lossless.obu`, `bus.64x64.l5.opfl0-refinemv0.obu`) now match exact decoded frame count (`30720` bytes).
+- **Next**: M240 — bisect where `kf-refresh-slot0.obu` frame 0 diverges after `32x16` (`40544`) and expand `--external` (`3/48` -> `48/48`).

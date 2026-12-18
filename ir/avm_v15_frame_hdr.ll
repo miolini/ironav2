@@ -602,17 +602,36 @@ r_bvp_f:
   br i1 %has_tip, label %r_tip2, label %r_mvtraj
 r_tip2:
   %_t2 = call i32 @av2_br_read_bit(ptr %br)
+  %tip_p1 = add i32 1, %_t2
   %_thf = call i32 @av2_br_read_bit(ptr %br)
   br label %r_mvtraj
 r_mvtraj:
+  %tip_v = phi i32 [ 0, %r_bvp_f ], [ %tip_p1, %r_tip2 ]
   %_mvt = call i32 @av2_br_read_bit(ptr %br) ; mv_traj
   %_bawp = call i32 @av2_br_read_bit(ptr %br) ; bawp
   %_cwp = call i32 @av2_br_read_bit(ptr %br) ; cwp
   %_imb = call i32 @av2_br_read_bit(ptr %br) ; imp_msk_bld
   %lfs = call i32 @av2_br_read_bit(ptr %br) ; lf_sub_pu
+  %tip_is1 = icmp eq i32 %tip_v, 1
+  %lfs_nz  = icmp ne i32 %lfs, 0
+  %need_tipqp = and i1 %tip_is1, %lfs_nz
+  br i1 %need_tipqp, label %r_tipqp, label %r_intertools2
+r_tipqp:
+  %_tipqp = call i32 @av2_br_read_bit(ptr %br)
+  br label %r_intertools2
+r_intertools2:
   %opfl64 = call i64 @av2_br_read_bits(ptr %br, i32 2) ; opfl_refine (2 bits)
   %opfl = trunc i64 %opfl64 to i32
   %rmv = call i32 @av2_br_read_bit(ptr %br) ; refinemv
+  %tip_nz_tr = icmp ne i32 %tip_v, 0
+  %or_op_rmv = or i32 %opfl, %rmv
+  %or_nz_tr  = icmp ne i32 %or_op_rmv, 0
+  %need_trmv = and i1 %tip_nz_tr, %or_nz_tr
+  br i1 %need_trmv, label %r_trmv, label %r_intertools2_rest
+r_trmv:
+  %_trmv = call i32 @av2_br_read_bit(ptr %br) ; tip_refine_mv
+  br label %r_intertools2_rest
+r_intertools2_rest:
   %_bru = call i32 @av2_br_read_bit(ptr %br) ; bru
   %_amvd = call i32 @av2_br_read_bit(ptr %br) ; adaptive_mvd
   %_msd = call i32 @av2_br_read_bit(ptr %br) ; mvd_sign_derive
@@ -734,11 +753,14 @@ r_q_uvac:
   %gdf_nz = icmp ne i32 %gdf, 0
   %sb_is64 = icmp eq i32 %sbsz, 64
   %need_gdf_u = and i1 %gdf_nz, %sb_is64
-  br i1 %need_gdf_u, label %r_gdf_u, label %r_rst_chk
+  br i1 %need_gdf_u, label %r_gdf_u, label %r_rst_chk_pre
+r_rst_chk_pre:
+  br label %r_rst_chk
 r_gdf_u:
   %_gdfu = call i32 @av2_br_read_bit(ptr %br)
   br label %r_rst_chk
 r_rst_chk:
+  %gdfu_fin = phi i32 [ 1, %r_rst_chk_pre ], [ %_gdfu, %r_gdf_u ]
   %rst = call i32 @av2_br_read_bit(ptr %br)
   %has_rst = icmp ne i32 %rst, 0
   br i1 %has_rst, label %r_rstm, label %r_ccso
@@ -759,7 +781,7 @@ r_rstuv:
   br label %r_ccso
 
 r_rstuv_def:
-  %lruv_d = or i32 %lry, 1
+  %lruv_d = or i32 %lry, 2
   br label %r_ccso
 
 r_ccso:
@@ -903,7 +925,11 @@ r_fg_ext:
   store i32 %uvacdq, ptr %p23, align 4
   store i32 %cdef, ptr %p24, align 4
   store i32 %cdef_sk_f, ptr %p25, align 4
-  store i32 %gdf, ptr %p26, align 4
+  %gdfu_sh = shl i32 %gdfu_fin, 1
+  %dlf_sh  = shl i32 %_dlf, 2
+  %gdf_pk0 = or i32 %gdf, %gdfu_sh
+  %gdf_pk  = or i32 %gdf_pk0, %dlf_sh
+  store i32 %gdf_pk, ptr %p26, align 4
   store i32 %rst, ptr %p27, align 4
   store i32 %rst_my, ptr %p28, align 4
   store i32 %rst_muv, ptr %p29, align 4
@@ -964,9 +990,11 @@ entry:
   %p_tcq  = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 17
   %p_cdef = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 24
   %p_cskp = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 25
+  %p_gdf  = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 26
   %p_rst  = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 27
   %p_rmy  = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 28
   %p_rmuv = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 29
+  %p_ccso = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 30
   %p_dfp  = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 31
   %p_ohnb = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 32
   %p_rf   = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 33
@@ -997,9 +1025,16 @@ entry:
   %s_srff   = and i32 %s_srff0, 1
   %scdf = load i32, ptr %p_cdef, align 4
   %cskp = load i32, ptr %p_cskp, align 4
+  %sgdf_pk = load i32, ptr %p_gdf, align 4
+  %sgdf   = and i32 %sgdf_pk, 1
+  %sgdf_u0 = lshr i32 %sgdf_pk, 1
+  %sgdf_u = and i32 %sgdf_u0, 1
+  %sdlf0  = lshr i32 %sgdf_pk, 2
+  %sdlf   = and i32 %sdlf0, 1
   %srst = load i32, ptr %p_rst, align 4
   %rmy  = load i32, ptr %p_rmy, align 4
   %rmuv = load i32, ptr %p_rmuv, align 4
+  %sccso = load i32, ptr %p_ccso, align 4
   %dfp  = load i32, ptr %p_dfp, align 4
   %ohnb = load i32, ptr %p_ohnb, align 4
   %s_rf = load i32, ptr %p_rf, align 4
@@ -1416,21 +1451,61 @@ rd_dqu:
 done_dqu:
   %dqu = phi i32 [ 0, %done_dqy1 ], [ 0, %chk_dqu ], [ %v_dqu, %rd_dqu ]
   %has_v = icmp ne i32 %dbv, 0
-  br i1 %has_v, label %chk_dqv, label %cdef_sec
+  br i1 %has_v, label %chk_dqv, label %gdf_sec
 
 chk_dqv:
   %f_dqv = call i32 @av2_br_read_bit(ptr %br)
   %do_dqv = icmp ne i32 %f_dqv, 0
-  br i1 %do_dqv, label %rd_dqv, label %cdef_sec
+  br i1 %do_dqv, label %rd_dqv, label %gdf_sec
 
 rd_dqv:
   %v_dqv_64 = call i64 @av2_br_read_bits(ptr %br, i32 %dfp)
   %v_dqv_u = trunc i64 %v_dqv_64 to i32
   %v_dqv = sub i32 %v_dqv_u, %df_off
+  br label %gdf_sec
+
+gdf_sec:
+  %dqv = phi i32 [ 0, %done_dqu ], [ 0, %chk_dqv ], [ %v_dqv, %rd_dqv ]
+  %has_gdf_s = icmp ne i32 %sgdf, 0
+  %not_ll_gdf = icmp ne i32 %yac, 0
+  %do_gdf_s = and i1 %has_gdf_s, %not_ll_gdf
+  br i1 %do_gdf_s, label %gdf_en_chk, label %cdef_sec
+
+gdf_en_chk:
+  %red_gdf = icmp ne i32 %red, 0
+  br i1 %red_gdf, label %gdf_read, label %gdf_bit
+
+gdf_bit:
+  %gb_en = call i32 @av2_br_read_bit(ptr %br)
+  %g_on = icmp ne i32 %gb_en, 0
+  br i1 %g_on, label %gdf_read, label %cdef_sec
+
+gdf_read:
+  %g_is128 = icmp eq i32 %sbsi, 128
+  %g_not_um = icmp eq i32 %sgdf_u, 0
+  %g_sh0 = select i1 %g_is128, i32 1, i32 0
+  %g_sh = select i1 %g_not_um, i32 1, i32 %g_sh0
+  %gdf_bs = shl i32 64, %g_sh
+  %g_mxwh = call i32 @llvm.smax.i32(i32 %mw, i32 %mh)
+  %g_big = icmp sgt i32 %g_mxwh, %gdf_bs
+  %g_mtc = icmp sgt i32 %l2c_fin, 0
+  %g_mtr = icmp sgt i32 %l2r_fin, 0
+  %g_mt  = or i1 %g_mtc, %g_mtr
+  %g_dlf = icmp ne i32 %sdlf, 0
+  %g_dlft = and i1 %g_dlf, %g_mt
+  %g_extra = or i1 %g_big, %g_dlft
+  br i1 %g_extra, label %gdf_extra_b, label %gdf_qps
+
+gdf_extra_b:
+  %_g_ex = call i32 @av2_br_read_bit(ptr %br)
+  br label %gdf_qps
+
+gdf_qps:
+  %_g_qp = call i64 @av2_br_read_bits(ptr %br, i32 2)
+  %_g_sc = call i64 @av2_br_read_bits(ptr %br, i32 2)
   br label %cdef_sec
 
 cdef_sec:
-  %dqv = phi i32 [ 0, %done_dqu ], [ 0, %chk_dqv ], [ %v_dqv, %rd_dqv ]
   ; 8. CDEF -> off=42
   %has_cdef_seq = icmp ne i32 %scdf, 0
   br i1 %has_cdef_seq, label %cdef_en_chk, label %rst_sec
@@ -1513,7 +1588,7 @@ rst_chk_seq:
   %has_rst_seq = icmp ne i32 %srst, 0
   %not_ll_rst  = icmp ne i32 %yac, 0
   %do_rst_sec  = and i1 %has_rst_seq, %not_ll_rst
-  br i1 %do_rst_sec, label %rst_y, label %mode_sec
+  br i1 %do_rst_sec, label %rst_y, label %ccso_sec
 
 rst_y:
   %rmy_z = icmp eq i32 %rmy, 0
@@ -1763,15 +1838,15 @@ rst_flt_u_rd:
 rst_flt_v_chk:
   %rst_unz_v = phi i32 [ 0, %rst_flt_u_chk ], [ %rst_unz_rd, %rst_flt_u_rd ]
   %has_ff_v = icmp ne i32 %rv_ff_f, 0
-  br i1 %has_ff_v, label %rst_flt_v_rd, label %mode_sec
+  br i1 %has_ff_v, label %rst_flt_v_rd, label %ccso_sec
 
 rst_flt_v_rd:
   %p_fltv = getelementptr inbounds i8, ptr %out_lr_flt16, i64 34
   %p_fltv_use = select i1 %has_flto, ptr %p_fltv, ptr null
   %rst_vnz_rd = call i32 @avm_br_parse_ns_uv_flt(ptr %br, i1 %is_inter_fin, i32 %ref_lr_cnt, ptr %p_fltv_use)
-  br label %mode_sec
+  br label %ccso_sec
 
-mode_sec:
+ccso_sec:
   %rst_ty_f   = phi i32 [ 0, %rst_chk_seq ], [ %rst_ty, %rst_flt_v_chk ], [ %rst_ty, %rst_flt_v_rd ]
   %rst_tu_f   = phi i32 [ 0, %rst_chk_seq ], [ %rst_tu_v, %rst_flt_v_chk ], [ %rst_tu_v, %rst_flt_v_rd ]
   %rst_tv_f   = phi i32 [ 0, %rst_chk_seq ], [ %rst_tv_v, %rst_flt_v_chk ], [ %rst_tv_v, %rst_flt_v_rd ]
@@ -1783,6 +1858,134 @@ mode_sec:
   %rst_ynz_f  = phi i32 [ 0, %rst_chk_seq ], [ %rst_ynz_v, %rst_flt_v_chk ], [ %rst_ynz_v, %rst_flt_v_rd ]
   %rst_unz_f  = phi i32 [ 0, %rst_chk_seq ], [ %rst_unz_v, %rst_flt_v_chk ], [ %rst_unz_v, %rst_flt_v_rd ]
   %rst_vnz_f  = phi i32 [ 0, %rst_chk_seq ], [ 0, %rst_flt_v_chk ], [ %rst_vnz_rd, %rst_flt_v_rd ]
+
+  %has_ccso_s = icmp ne i32 %sccso, 0
+  %not_ll_cc  = icmp ne i32 %yac, 0
+  %do_ccso_s  = and i1 %has_ccso_s, %not_ll_cc
+  br i1 %do_ccso_s, label %ccso_en_chk, label %mode_sec
+
+ccso_en_chk:
+  %red_cc = icmp ne i32 %red, 0
+  br i1 %red_cc, label %ccso_planes, label %ccso_bit
+
+ccso_bit:
+  %cc_en = call i32 @av2_br_read_bit(ptr %br)
+  %cc_on = icmp ne i32 %cc_en, 0
+  br i1 %cc_on, label %ccso_planes, label %mode_sec
+
+ccso_planes:
+  %cc_mono = icmp eq i32 %lay, 1
+  %cc_np   = select i1 %cc_mono, i32 1, i32 3
+  %cc_ex_n = and i32 %ex_pack_fin, 7
+  %cc_has_ex = icmp ne i32 %cc_ex_n, 0
+  %cc_nrf  = select i1 %cc_has_ex, i32 %cc_ex_n, i32 %s_rf
+  %cc_gt2  = icmp sgt i32 %cc_nrf, 2
+  %cc_gt4  = icmp sgt i32 %cc_nrf, 4
+  %cc_gt8  = icmp sgt i32 %cc_nrf, 8
+  %cc_m1   = sub i32 %cc_nrf, 1
+  %cc_nb0  = select i1 %cc_gt2, i32 2, i32 %cc_m1
+  %cc_nb1  = select i1 %cc_gt4, i32 3, i32 %cc_nb0
+  %cc_nb   = select i1 %cc_gt8, i32 4, i32 %cc_nb1
+  %cc_nb_pos = icmp sgt i32 %cc_nb, 0
+  br label %ccso_p_loop
+
+ccso_p_loop:
+  %ccp = phi i32 [ 0, %ccso_planes ], [ %ccp_n, %ccso_p_next ]
+  %cc_done = icmp sge i32 %ccp, %cc_np
+  br i1 %cc_done, label %mode_sec, label %ccso_p_body
+
+ccso_p_body:
+  %ccp_en = call i32 @av2_br_read_bit(ptr %br)
+  %ccp_on = icmp ne i32 %ccp_en, 0
+  br i1 %ccp_on, label %ccso_p_inter_chk, label %ccso_p_next
+
+ccso_p_inter_chk:
+  br i1 %is_inter_fin, label %ccso_p_inter, label %ccso_p_hdr
+
+ccso_p_inter:
+  %cc_ru = call i32 @av2_br_read_bit(ptr %br)
+  %cc_sru = call i32 @av2_br_read_bit(ptr %br)
+  %cc_r_or = or i32 %cc_ru, %cc_sru
+  %cc_r_nz = icmp ne i32 %cc_r_or, 0
+  %cc_need_ref = and i1 %cc_r_nz, %cc_nb_pos
+  br i1 %cc_need_ref, label %ccso_p_ref, label %ccso_p_ru_chk
+
+ccso_p_ref:
+  %_cc_ref = call i64 @av2_br_read_bits(ptr %br, i32 %cc_nb)
+  br label %ccso_p_ru_chk
+
+ccso_p_ru_chk:
+  %cc_not_ru = icmp eq i32 %cc_ru, 0
+  br i1 %cc_not_ru, label %ccso_p_hdr, label %ccso_p_next
+
+ccso_p_hdr:
+  %cc_bo = call i32 @av2_br_read_bit(ptr %br)
+  %cc_si64 = call i64 @av2_br_read_bits(ptr %br, i32 2)
+  %cc_si = trunc i64 %cc_si64 to i32
+  %cc_is_bo = icmp ne i32 %cc_bo, 0
+  br i1 %cc_is_bo, label %ccso_bo_only, label %ccso_edge
+
+ccso_bo_only:
+  %cc_mbl_bo64 = call i64 @av2_br_read_bits(ptr %br, i32 3)
+  %cc_mbl_bo = trunc i64 %cc_mbl_bo64 to i32
+  br label %ccso_off_prep
+
+ccso_edge:
+  %cc_qi64 = call i64 @av2_br_read_bits(ptr %br, i32 2)
+  %cc_qi = trunc i64 %cc_qi64 to i32
+  %_cc_efs = call i64 @av2_br_read_bits(ptr %br, i32 3)
+  %cc_si0 = icmp eq i32 %cc_si, 0
+  %cc_qi3 = icmp eq i32 %cc_qi, 3
+  %cc_qzero = and i1 %cc_si0, %cc_qi3
+  br i1 %cc_qzero, label %ccso_mbl_e, label %ccso_eclf
+
+ccso_eclf:
+  %cc_eclf_b = call i32 @av2_br_read_bit(ptr %br)
+  br label %ccso_mbl_e
+
+ccso_mbl_e:
+  %cc_eclf = phi i32 [ 0, %ccso_edge ], [ %cc_eclf_b, %ccso_eclf ]
+  %cc_mbl_e64 = call i64 @av2_br_read_bits(ptr %br, i32 2)
+  %cc_mbl_e = trunc i64 %cc_mbl_e64 to i32
+  %cc_ne_e = sub i32 3, %cc_eclf
+  br label %ccso_off_prep
+
+ccso_off_prep:
+  %cc_ne  = phi i32 [ 1, %ccso_bo_only ], [ %cc_ne_e, %ccso_mbl_e ]
+  %cc_mbl = phi i32 [ %cc_mbl_bo, %ccso_bo_only ], [ %cc_mbl_e, %ccso_mbl_e ]
+  %cc_mb  = shl i32 1, %cc_mbl
+  %cc_tot_o = mul i32 %cc_ne, %cc_ne
+  %cc_tot   = mul i32 %cc_tot_o, %cc_mb
+  br label %ccso_o_loop
+
+ccso_o_loop:
+  %cco = phi i32 [ 0, %ccso_off_prep ], [ %cco_n, %ccso_o_done ]
+  %cco_d = icmp sge i32 %cco, %cc_tot
+  br i1 %cco_d, label %ccso_p_next, label %ccso_u_loop
+
+ccso_u_loop:
+  %ccu = phi i32 [ 0, %ccso_o_loop ], [ %ccu_n, %ccso_u_next ]
+  %ccu_d = icmp sge i32 %ccu, 7
+  br i1 %ccu_d, label %ccso_o_done, label %ccso_u_bit
+
+ccso_u_bit:
+  %ccu_b = call i32 @av2_br_read_bit(ptr %br)
+  %ccu_0 = icmp eq i32 %ccu_b, 0
+  br i1 %ccu_0, label %ccso_o_done, label %ccso_u_next
+
+ccso_u_next:
+  %ccu_n = add nuw nsw i32 %ccu, 1
+  br label %ccso_u_loop
+
+ccso_o_done:
+  %cco_n = add nuw nsw i32 %cco, 1
+  br label %ccso_o_loop
+
+ccso_p_next:
+  %ccp_n = add nuw nsw i32 %ccp, 1
+  br label %ccso_p_loop
+
+mode_sec:
 
   ; 10. txfm_mode (1 bit: 1->2 SWITCHABLE, 0->1 LARGEST),
   ;     if INTER: reference_mode(1) + skip_mode_flag(1 if num_same_ref_compound > 0),

@@ -3679,3 +3679,23 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (decode: 627.1 fps 320p, 383.5 fps 640p, 119.3 fps 1080p).
   - `./scripts/verify_conformance.sh --external`: **`3/48 PASS`**, **0 crashes**.
 - **Next**: M286 — implement normative `MM_WARP_CAUSAL` (`derive_warpmv` in `dav2d/src/decode.c:239-349`) to unlock `avm-v15.0.0-bus.64x64.l5.obu F4` and `avm-v15.0.0-bus.64x64.l5.opfl0-refinemv0.obu F4` (`(1102, 71, 65) -> (0, 0, 0)`).
+
+
+### M286 — Normative `MM_WARP_CAUSAL` (`@avm_find_affine_int` + `@avm_derive_warpmv`) — **`F4(0, 0, 0)` on All 7 `64x64 l5` Vectors!**
+- **Date**: 2026-12-19
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, & `3/48` external PASS, **0 crashes** across all 48 external vectors; **Decoder-Only Verified** **`F4(0, 0, 0)`** — 100.000% bit-exact Y, U, and V `6144/6144` pixels on both `avm-v15.0.0-bus.64x64.l5.opfl0-refinemv0.obu` and `avm-v15.0.0-bus.64x64.l5.obu`, plus all 5 prior `64x64 l5` vectors!)
+- **Files**: `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  1. **Origin & Warp LMV Tracking (`%AvmInterCtx` fields `142..145`, `~43 KB`, zero DPB snapshot changes)**: Added `mi_orig_r` (`[8192 x i32]`), 2-bank SB-row parity `mi_orig_ra` (`[2 x [2048 x i32]]`), 2-bank SB-row parity `warp_ra_2` (`[2 x [2048 x i8]]`), and `warp_lmv` (`[256 x [2 x i32]]` storing un-splatted 2D center MVs for `warp_pool` slots `1..255`), initialized/reset at all 4 context lifecycle sites (`avm_v15_dec_init`, tile reset, `avm_v15_clone_tile_ctx`, frame start) and populated via `@avm_mi_fill_orig` and `@avm_warp_fill_slot`.
+  2. **Normative Least-Squares Affine Solver & Neighbor Scan (`@avm_find_affine_int` + `@avm_derive_warpmv`)**: Implemented exact `dav2d/src/warpmv.c:75-181` least-squares affine solver (`resolve_divisor_64` via `@llvm.ctlz.i64` + `@avm_div_recip`, `avm_ms_diag`, `avm_ms_ndiag`, `@avm_v15_set_affine_mv2d`) and exact `dav2d/src/decode.c:239-349` causal neighbor sample collection (`@avm_wc_add_sample` with `rp->mf & 2 ? rp->lmv : rp->mv`, intra-SB vs SB-boundary top/left/top-left/top-right scan).
+  3. **Single-Ref & Compound Wiring**: Wired `mm_f == 2` (`MM_WARP_CAUSAL`) into `avm_v15_dec_inter_block`, `@avm_mi_splat_warpmv1`, `@avm_refmvs_warp_add` (returning `i32` `1`/`0`), and `@avm_prep_comp_plane_16bit`, and updated `@avm_extend_warpmv` to read `warp_ra_2`.
+  4. **Impact**:
+     - `avm-v15.0.0-bus.64x64.l5.opfl0-refinemv0.obu F4`: `(1102, 71, 65)` -> **`(0, 0, 0)`** (`6144/6144` exact!)
+     - `avm-v15.0.0-bus.64x64.l5.obu F4`: `(1102, 71, 65)` -> **`(0, 0, 0)`** (`6144/6144` exact!)
+     - All 5 prior `64x64 l5` vectors (`cross-frame-cdf-init0`, `lcr1`, `timing-info2`, `opfl-refine0`, `tip-refinemv0`): remain **`F4(0, 0, 0)`**.
+     - `avm.bus.64x64.l3.kf-refresh-slot0.obu`: remains **`EXACT` `F0(0,0,0) F1(0,0,0) F2(0,0,0)`**.
+- **Verification**:
+  - `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 705 KB, `libgstironav2.dylib` 1.2 MB, `test_avm_v15_suite` 8/8 PASS).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (decode: 1113.0 fps 320p, 885.8 fps 640p, 152.3 fps 1080p).
+  - `./scripts/verify_conformance.sh --external`: **`3/48 PASS`**, **0 crashes**.
+- **Next**: M287 — bisect the remaining `F1..F3` (`B`-frame / bidirectional) divergences on the 7 `64x64 l5` vectors (`lcr1`, `timing-info2`, `opfl-refine0`, `cross-frame-cdf-init0`, `tip-refinemv0`, `opfl0-refinemv0`, `avm-v15.0.0-bus.64x64.l5`) to flip the entire `7`-vector `l5` cluster to `EXACT` (`3/48 -> 10/48`).

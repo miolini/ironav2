@@ -13648,7 +13648,7 @@ do_intrabc:
   ; a. skip_txfm using nx[0..1] = first 2 of [BL, AR, L, A]
   %p_r0_i = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 50
   %r0_i   = load i32, ptr %p_r0_i, align 4
-  %has_a_i = and i1 %have_t_sb, true
+  %has_a_i = icmp sgt i32 %mi_row, %r0_i
   %in_b_i  = icmp slt i32 %r_bot_m1, %mir
   %in_r_i  = icmp slt i32 %c_rgt_m1, %mic
   %ok_lb_i = and i1 %have_l, %in_b_i

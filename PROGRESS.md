@@ -4028,3 +4028,18 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
   - `./scripts/verify_conformance.sh --external`: **`20/48 PASS`**, **0 crashes**, zero regressions.
 - **Next**: M304 — bisect the remaining `F16` divergence in `avm.bus.352x288.l17.{ibp0,cdf-update-mode2,cdef-on-skip-txfm0}.obu` (`20/48 -> 23/48`).
+
+
+### M304 — Cross-SB `have_top` for `skip_txfm` in `do_intrabc:` (`ir/avm_v15_core_inter.ll`)
+- **Date**: 2026-12-21
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, `20/48` external PASS, **0 crashes**, zero regressions; **`avm.bus.352x288.l17.{ibp0,cdf-update-mode2,cdef-on-skip-txfm0}.obu` `F16` Y diffs dropped further (`33708->30935`, `38593->35935`, `38602->35894`), `F08` dropped `99878->75379`, `100013->64117`, `99804->53710`, and `cdf-update-mode2` `F01/F02/F12` dropped by ~30k px**)
+- **Files**: `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  1. **Cross-SB `have_top` for `skip_txfm` in `do_intrabc:` (`ir/avm_v15_core_inter.ll`)**:
+     - Fixed `%has_a_i = icmp sgt i32 %mi_row, %r0_i` in `@avm_v15_decode_intra_or_ibc` (`do_intrabc:`), replacing `%has_a_i = and i1 %have_t_sb, true` which erroneously blocked top-row neighbor lookups across superblock boundaries when computing `skip_txfm` context `nx[0..1]` (`dav2d/src/decode.c:1819-1837, 1929-1933`).
+     - Eliminated the `skip_txfm` context mismatch at `(128, 256)` (`mi_row = 64`) in `avm.bus.352x288.l17.ibp0` `F16`.
+- **Verification**:
+  - `llvm-as` + `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 824 KB, `libgstironav2.dylib` 1.5 MB, `test_avm_v15_suite` 8/8 PASS).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`20/48 PASS`**, **0 crashes**, zero regressions.
+- **Next**: M305 — bisect the remaining `F16` divergence in `avm.bus.352x288.l17.{ibp0,cdf-update-mode2,cdef-on-skip-txfm0}.obu` (`20/48 -> 23/48`).

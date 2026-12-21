@@ -7520,7 +7520,8 @@ v_go:
   %is_sdp_if = icmp ne i32 %v_b4, 0
   %v_b32 = and i32 %plane, 32
   %v_has_spu = icmp ne i32 %v_b32, 0
-  %v_use_spu = and i1 %is_uv, %v_has_spu
+  %v_b64 = and i32 %plane, 64
+  %v_is_tip_out = icmp ne i32 %v_b64, 0
   %ss = zext i1 %is_uv to i32
   %mic_m1 = sub i32 %mic, 1
   %mir_m1 = sub i32 %mir, 1
@@ -7544,6 +7545,7 @@ vert_y_init:
 vert_x:
   %vx = phi i32 [ 0, %vert_y_init ], [ %vx_n, %vert_xl ]
   %vx_pu = phi i32 [ 0, %vert_y_init ], [ %vx_pu_next, %vert_xl ]
+  %vx_pu_s = phi i32 [ 0, %vert_y_init ], [ %vx_pu_s_next, %vert_xl ]
   %vxd = icmp sge i32 %vx, %pw
   br i1 %vxd, label %vert_yl, label %vert_blk
 
@@ -7584,10 +7586,24 @@ vert_blk:
   %vbw_px = call i32 @clamp_i32(i32 %vbw_px1, i32 4, i32 256)
   %vtx_px0 = lshr i32 %vbw_px, %vtx_sh
   %vtx_px = call i32 @clamp_i32(i32 %vtx_px0, i32 4, i32 64)
-  %vx_jump = add i32 %vx, %vtx_px
+  %v_cap0 = lshr i32 %vfl_uv32, 6
+  %v_cap1 = and i32 %v_cap0, 3
+  %v_spu_l2 = sub i32 3, %v_cap1
+  %v_cap_nz = icmp ne i32 %v_cap1, 0
+  %v_spu_on = and i1 %v_has_spu, %v_cap_nz
+  %v_spu_sh0 = sub i32 %v_spu_l2, %ss
+  %v_spu_ok_sh = icmp sge i32 %v_spu_sh0, 0
+  %v_spu_sh = call i32 @llvm.smax.i32(i32 %v_spu_sh0, i32 0)
+  %v_spu_px0 = shl i32 4, %v_spu_sh
+  %v_spu_act = and i1 %v_spu_on, %v_spu_ok_sh
+  %v_spu_px = select i1 %v_spu_act, i32 %v_spu_px0, i32 0
+  %v_step_mn = call i32 @llvm.smin.i32(i32 %vtx_px, i32 %v_spu_px)
+  %v_step = select i1 %v_spu_act, i32 %v_step_mn, i32 %vtx_px
+  %vx_jump = add i32 %vx, %v_step
   %v_is_pu = icmp sge i32 %vx, %vx_pu
   %vx_pu_end = add i32 %vx, %vbw_px
   %vx_pu_next = select i1 %v_is_pu, i32 %vx_pu_end, i32 %vx_pu
+  %vx_pu_s_next = select i1 %v_is_pu, i32 %vx, i32 %vx_pu_s
   %vx_gt0 = icmp sgt i32 %vx, 0
   br i1 %vx_gt0, label %vert_tu, label %vert_xl
 
@@ -7598,7 +7614,19 @@ vert_tu:
   %v_is_in = icmp ne i32 %v_inter, 0
   %v_csk = and i1 %v_is_sk, %v_is_in
   %v_not_sk = xor i1 %v_csk, true
-  %v_do_e = or i1 %v_not_sk, %v_is_pu
+  %v_rel_px = sub i32 %vx, %vx_pu_s_next
+  %v_tx_m1 = sub i32 %vtx_px, 1
+  %v_tx_rem = and i32 %v_rel_px, %v_tx_m1
+  %v_on_tx = icmp eq i32 %v_tx_rem, 0
+  %v_is_tx_e = and i1 %v_not_sk, %v_on_tx
+  %v_spu_m1 = sub i32 %v_spu_px, 1
+  %v_spu_rem = and i32 %v_rel_px, %v_spu_m1
+  %v_on_spu = icmp eq i32 %v_spu_rem, 0
+  %v_not_pu = xor i1 %v_is_pu, true
+  %v_spu_in0 = and i1 %v_not_pu, %v_spu_act
+  %v_is_spu_in = and i1 %v_spu_in0, %v_on_spu
+  %v_do_e0 = or i1 %v_is_pu, %v_is_tx_e
+  %v_do_e = or i1 %v_do_e0, %v_is_spu_in
   br i1 %v_do_e, label %vert_filt, label %vert_xl
 
 vert_filt:
@@ -7642,18 +7670,24 @@ vert_filt:
 
   %vts_raw = call i32 @lpf_tx_from_px(i32 %vtx_px)
   %pvts_raw = call i32 @lpf_tx_from_px(i32 %pvtx_px)
-  %v_cap0 = lshr i32 %vfl_uv32, 6
-  %v_cap1 = and i32 %v_cap0, 3
-  %v_lim0 = sub i32 2, %v_cap1
+  %v_base_cap = select i1 %is_uv, i32 2, i32 3
+  %v_lim0 = sub i32 %v_base_cap, %v_cap1
   %v_lim1 = call i32 @llvm.smax.i32(i32 %v_lim0, i32 0)
   %vts_sp = call i32 @llvm.smin.i32(i32 %vts_raw, i32 %v_lim1)
-  %vts0   = select i1 %v_use_spu, i32 %vts_sp, i32 %vts_raw
+  %vts_c1 = select i1 %v_has_spu, i32 %vts_sp, i32 %vts_raw
   %pv_cap0 = lshr i32 %pvfl_uv32, 6
   %pv_cap1 = and i32 %pv_cap0, 3
-  %pv_lim0 = sub i32 2, %pv_cap1
+  %pv_lim0 = sub i32 %v_base_cap, %pv_cap1
   %pv_lim1 = call i32 @llvm.smax.i32(i32 %pv_lim0, i32 0)
   %pvts_sp = call i32 @llvm.smin.i32(i32 %pvts_raw, i32 %pv_lim1)
-  %pvts    = select i1 %v_use_spu, i32 %pvts_sp, i32 %pvts_raw
+  %pvts_c1 = select i1 %v_has_spu, i32 %pvts_sp, i32 %pvts_raw
+  %v_uv_spu_in = and i1 %is_uv, %v_is_spu_in
+  %v_twl0 = call i32 @llvm.smin.i32(i32 %v_spu_l2, i32 %vts_raw)
+  %v_twl = select i1 %v_csk, i32 %v_spu_l2, i32 %v_twl0
+  %v_twl_m1 = sub i32 %v_twl, 1
+  %v_hspu_l2 = call i32 @llvm.smax.i32(i32 %v_twl_m1, i32 0)
+  %vts0 = select i1 %v_uv_spu_in, i32 %v_hspu_l2, i32 %vts_c1
+  %pvts = select i1 %v_uv_spu_in, i32 %v_hspu_l2, i32 %pvts_c1
   ; Clip ts near right frame boundary
   %v_lim = select i1 %is_uv, i32 8, i32 16
   %v_cl_cap = select i1 %is_uv, i32 1, i32 2
@@ -7691,11 +7725,28 @@ vert_dq_thr:
 vert_do_lpf:
   %vq_use = phi i32 [ %q_v, %vert_filt ], [ %v_qt, %vert_dq_thr ]
   %vs_use = phi i32 [ %s_v, %vert_filt ], [ %v_st, %vert_dq_thr ]
-  call void @avm_lpf_edge_4(ptr %vs_ptr, i32 1, i32 %stride, i32 %vflen, i32 %vflen, i32 %vq_use, i32 %vs_use)
+  %v_not_tx_e = xor i1 %v_is_tx_e, true
+  %v_not_tout = xor i1 %v_is_tip_out, true
+  %v_rel_m63 = and i32 %v_rel_px, 63
+  %v_rel_nz64 = icmp ne i32 %v_rel_m63, 0
+  %v_ds0 = and i1 %v_is_spu_in, %v_not_tx_e
+  %v_ds1 = and i1 %v_ds0, %v_not_tout
+  %v_ds_spu = and i1 %v_ds1, %v_rel_nz64
+  %vq_ds = lshr i32 %vq_use, 3
+  %vs_ds = lshr i32 %vs_use, 3
+  %vq_fin0 = select i1 %v_ds_spu, i32 %vq_ds, i32 %vq_use
+  %vs_fin = select i1 %v_ds_spu, i32 %vs_ds, i32 %vs_use
+  %vs_fin_z = icmp eq i32 %vs_fin, 0
+  %vq_fin = select i1 %vs_fin_z, i32 0, i32 %vq_fin0
+  %vq_fin_z = icmp eq i32 %vq_fin, 0
+  br i1 %vq_fin_z, label %vert_xl, label %vert_call_lpf
+
+vert_call_lpf:
+  call void @avm_lpf_edge_4(ptr %vs_ptr, i32 1, i32 %stride, i32 %vflen, i32 %vflen, i32 %vq_fin, i32 %vs_fin)
   br label %vert_xl
 
 vert_xl:
-  %vx_n = phi i32 [ %vx_jump, %vert_blk ], [ %vx_jump, %vert_tu ], [ %vx_jump, %vert_dq_thr ], [ %vx_jump, %vert_do_lpf ]
+  %vx_n = phi i32 [ %vx_jump, %vert_blk ], [ %vx_jump, %vert_tu ], [ %vx_jump, %vert_dq_thr ], [ %vx_jump, %vert_do_lpf ], [ %vx_jump, %vert_call_lpf ]
   br label %vert_x
 
 vert_yl:
@@ -7734,7 +7785,8 @@ h_go:
   %is_sdp_if = icmp ne i32 %h_b4, 0
   %h_b32 = and i32 %plane, 32
   %h_has_spu = icmp ne i32 %h_b32, 0
-  %h_use_spu = and i1 %is_uv, %h_has_spu
+  %h_b64 = and i32 %plane, 64
+  %h_is_tip_out = icmp ne i32 %h_b64, 0
   %ss = zext i1 %is_uv to i32
   %mic_m1 = sub i32 %mic, 1
   %mir_m1 = sub i32 %mir, 1
@@ -7756,6 +7808,7 @@ horz_x_init:
 horz_y:
   %hy = phi i32 [ 0, %horz_x_init ], [ %hy_n, %horz_yl ]
   %hy_pu = phi i32 [ 0, %horz_x_init ], [ %hy_pu_next, %horz_yl ]
+  %hy_pu_s = phi i32 [ 0, %horz_x_init ], [ %hy_pu_s_next, %horz_yl ]
   %hyd = icmp sge i32 %hy, %ph
   br i1 %hyd, label %horz_xl, label %horz_blk
 
@@ -7797,10 +7850,24 @@ horz_blk:
   %hbh_px = call i32 @clamp_i32(i32 %hbh_px1, i32 4, i32 256)
   %htx_px0 = lshr i32 %hbh_px, %htx_sh
   %htx_px = call i32 @clamp_i32(i32 %htx_px0, i32 4, i32 64)
-  %hy_jump = add i32 %hy, %htx_px
+  %h_cap0 = lshr i32 %hfl_uv32, 6
+  %h_cap1 = and i32 %h_cap0, 3
+  %h_spu_l2 = sub i32 3, %h_cap1
+  %h_cap_nz = icmp ne i32 %h_cap1, 0
+  %h_spu_on = and i1 %h_has_spu, %h_cap_nz
+  %h_spu_sh0 = sub i32 %h_spu_l2, %ss
+  %h_spu_ok_sh = icmp sge i32 %h_spu_sh0, 0
+  %h_spu_sh = call i32 @llvm.smax.i32(i32 %h_spu_sh0, i32 0)
+  %h_spu_px0 = shl i32 4, %h_spu_sh
+  %h_spu_act = and i1 %h_spu_on, %h_spu_ok_sh
+  %h_spu_px = select i1 %h_spu_act, i32 %h_spu_px0, i32 0
+  %h_step_mn = call i32 @llvm.smin.i32(i32 %htx_px, i32 %h_spu_px)
+  %h_step = select i1 %h_spu_act, i32 %h_step_mn, i32 %htx_px
+  %hy_jump = add i32 %hy, %h_step
   %h_is_pu = icmp sge i32 %hy, %hy_pu
   %hy_pu_end = add i32 %hy, %hbh_px
   %hy_pu_next = select i1 %h_is_pu, i32 %hy_pu_end, i32 %hy_pu
+  %hy_pu_s_next = select i1 %h_is_pu, i32 %hy, i32 %hy_pu_s
   %hy_gt0 = icmp sgt i32 %hy, 0
   br i1 %hy_gt0, label %horz_tu, label %horz_yl
 
@@ -7811,7 +7878,19 @@ horz_tu:
   %h_is_in = icmp ne i32 %h_inter, 0
   %h_csk = and i1 %h_is_sk, %h_is_in
   %h_not_sk = xor i1 %h_csk, true
-  %h_do_e = or i1 %h_not_sk, %h_is_pu
+  %h_rel_px = sub i32 %hy, %hy_pu_s_next
+  %h_tx_m1 = sub i32 %htx_px, 1
+  %h_tx_rem = and i32 %h_rel_px, %h_tx_m1
+  %h_on_tx = icmp eq i32 %h_tx_rem, 0
+  %h_is_tx_e = and i1 %h_not_sk, %h_on_tx
+  %h_spu_m1 = sub i32 %h_spu_px, 1
+  %h_spu_rem = and i32 %h_rel_px, %h_spu_m1
+  %h_on_spu = icmp eq i32 %h_spu_rem, 0
+  %h_not_pu = xor i1 %h_is_pu, true
+  %h_spu_in0 = and i1 %h_not_pu, %h_spu_act
+  %h_is_spu_in = and i1 %h_spu_in0, %h_on_spu
+  %h_do_e0 = or i1 %h_is_pu, %h_is_tx_e
+  %h_do_e = or i1 %h_do_e0, %h_is_spu_in
   br i1 %h_do_e, label %horz_filt, label %horz_yl
 
 horz_filt:
@@ -7855,18 +7934,24 @@ horz_filt:
 
   %hts_raw = call i32 @lpf_tx_from_px(i32 %htx_px)
   %phts_raw = call i32 @lpf_tx_from_px(i32 %phtx_px)
-  %h_cap0 = lshr i32 %hfl_uv32, 6
-  %h_cap1 = and i32 %h_cap0, 3
-  %h_lim0 = sub i32 2, %h_cap1
+  %h_base_cap = select i1 %is_uv, i32 2, i32 3
+  %h_lim0 = sub i32 %h_base_cap, %h_cap1
   %h_lim1 = call i32 @llvm.smax.i32(i32 %h_lim0, i32 0)
   %hts_sp = call i32 @llvm.smin.i32(i32 %hts_raw, i32 %h_lim1)
-  %hts0   = select i1 %h_use_spu, i32 %hts_sp, i32 %hts_raw
+  %hts_c1 = select i1 %h_has_spu, i32 %hts_sp, i32 %hts_raw
   %ph_cap0 = lshr i32 %phfl_uv32, 6
   %ph_cap1 = and i32 %ph_cap0, 3
-  %ph_lim0 = sub i32 2, %ph_cap1
+  %ph_lim0 = sub i32 %h_base_cap, %ph_cap1
   %ph_lim1 = call i32 @llvm.smax.i32(i32 %ph_lim0, i32 0)
   %phts_sp = call i32 @llvm.smin.i32(i32 %phts_raw, i32 %ph_lim1)
-  %phts    = select i1 %h_use_spu, i32 %phts_sp, i32 %phts_raw
+  %phts_c1 = select i1 %h_has_spu, i32 %phts_sp, i32 %phts_raw
+  %h_uv_spu_in = and i1 %is_uv, %h_is_spu_in
+  %h_twl0 = call i32 @llvm.smin.i32(i32 %h_spu_l2, i32 %hts_raw)
+  %h_twl = select i1 %h_csk, i32 %h_spu_l2, i32 %h_twl0
+  %h_twl_m1 = sub i32 %h_twl, 1
+  %h_vspu_l2 = call i32 @llvm.smax.i32(i32 %h_twl_m1, i32 0)
+  %hts0 = select i1 %h_uv_spu_in, i32 %h_vspu_l2, i32 %hts_c1
+  %phts = select i1 %h_uv_spu_in, i32 %h_vspu_l2, i32 %phts_c1
   %h_lim = select i1 %is_uv, i32 8, i32 16
   %h_cl_cap = select i1 %is_uv, i32 1, i32 2
   %hy_pl = add i32 %hy, %h_lim
@@ -7919,15 +8004,32 @@ horz_dq_thr:
 hrun_prep:
   %hq_use = phi i32 [ %q_h, %horz_filt ], [ %h_qt, %horz_dq_thr ]
   %hs_use = phi i32 [ %s_h, %horz_filt ], [ %h_st, %horz_dq_thr ]
+  %h_not_tx_e = xor i1 %h_is_tx_e, true
+  %h_not_tout = xor i1 %h_is_tip_out, true
+  %h_rel_m63 = and i32 %h_rel_px, 63
+  %h_rel_nz64 = icmp ne i32 %h_rel_m63, 0
+  %h_ds0 = and i1 %h_is_spu_in, %h_not_tx_e
+  %h_ds1 = and i1 %h_ds0, %h_not_tout
+  %h_ds_spu = and i1 %h_ds1, %h_rel_nz64
+  %hq_ds = lshr i32 %hq_use, 3
+  %hs_ds = lshr i32 %hs_use, 3
+  %hq_fin0 = select i1 %h_ds_spu, i32 %hq_ds, i32 %hq_use
+  %hs_fin = select i1 %h_ds_spu, i32 %hs_ds, i32 %hs_use
+  %hs_fin_z = icmp eq i32 %hs_fin, 0
+  %hq_fin = select i1 %hs_fin_z, i32 0, i32 %hq_fin0
+  %hq_fin_z = icmp eq i32 %hq_fin, 0
+  br i1 %hq_fin_z, label %horz_yl, label %horz_call_lpf
+
+horz_call_lpf:
   %h_off0 = mul i32 %hy, %stride
   %h_off  = add i32 %h_off0, %hx
   %h_off64 = sext i32 %h_off to i64
   %hs_ptr = getelementptr inbounds i8, ptr %buf, i64 %h_off64
-  call void @avm_lpf_edge_4(ptr %hs_ptr, i32 %stride, i32 1, i32 %hfn, i32 %hfp, i32 %hq_use, i32 %hs_use)
+  call void @avm_lpf_edge_4(ptr %hs_ptr, i32 %stride, i32 1, i32 %hfn, i32 %hfp, i32 %hq_fin, i32 %hs_fin)
   br label %horz_yl
 
 horz_yl:
-  %hy_n = phi i32 [ %hy_jump, %horz_blk ], [ %hy_jump, %horz_tu ], [ %hy_jump, %horz_dq_thr ], [ %hy_jump, %hrun_prep ]
+  %hy_n = phi i32 [ %hy_jump, %horz_blk ], [ %hy_jump, %horz_tu ], [ %hy_jump, %horz_dq_thr ], [ %hy_jump, %hrun_prep ], [ %hy_jump, %horz_call_lpf ]
   br label %horz_y
 
 horz_xl:

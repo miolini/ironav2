@@ -3882,3 +3882,22 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (decode: 995.6 fps 320p, 633.7/958.7/756.3 fps 640p, 177.1/158.2 fps 1080p).
   - `./scripts/verify_conformance.sh --external`: **`16/48 PASS`**, **0 crashes**, zero regressions; `avm.bus.176x144.l5.opfl2.obu` now `2/5` exact (`F0` & `F4` `0/0/0`, `F2:(48/0/0)`, `F1:(5633/792/512)`, `F3:(5967/791/493)`).
 - **Next**: M296 — bisect remaining `F2:(48/0/0)` and `F1`/`F3` on `avm.bus.176x144.l5.opfl2.obu` and next divergence in Coded Frame 3 `SB(16,0)` on `avm.bus.352x288.l17.{cdef-on-skip-txfm0,cdf-update-mode2,ibp0}.obu`.
+
+
+### M296 — Normative Sub-PU Deblocking (Luma & Chroma) + `big_inter:` `TIP_FRAME_AS_REF` & Compound/OPFL/RMV Support (`avm.bus.176x144.l5.opfl2.obu` 5/5 100% Bit-Exact -> `17/48` External PASS!)
+- **Date**: 2026-12-20
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, & **`17/48` external PASS**, **0 crashes**, zero regressions; **`avm.bus.176x144.l5.opfl2.obu` is now 5/5 frames 100% bit-exact (`0/0/0` on F0..F4) vs `dav2d --strict 1`**)
+- **Files**: `ir/avm_v15_recon_txfm.ll`, `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  1. **Normative Sub-PU Deblocking for Both Luma & Chroma (`ir/avm_v15_recon_txfm.ll`, `ir/avm_v15_core_inter.ll`)**:
+     - Threaded `spu_db` (`bit 32`) and `is_tip_out_db` (`bit 64`) into `@avm_v15_deblock_plane_8bit` for Y, U, and V in `ir/avm_v15_core_inter.ll`, and removed the chroma-only restriction in `@avm_v15_deblock_vert_band` and `@avm_v15_deblock_horz_band` (`ir/avm_v15_recon_txfm.ll`).
+     - Added exact PU-relative sub-PU stepping (`min(tx_px, spu_px)`), inner sub-PU edge detection (`is_spu_in`), filter-length capping (`base_cap - cap1` and chroma `h_subpu_l2`/`v_subpu_l2` = `max(min(subpu_l2, tx) - 1, 0)`), and `apply_sub_pu` threshold down-shifting (`q_thr >> 3`, `side_thr >> 3`, zeroing `q_thr` if `side_thr == 0` when `is_spu_in && !is_tx_e && !is_tip_out && (rel_px & 63) != 0`), matching `dav2d/src/lf_mask.c:183-329` and `dav2d/src/deblock_tmpl.c:248-254,395-415`.
+     - Eliminated the 48-pixel 8px vertical-edge deblocking diff on `avm.bus.176x144.l5.opfl2.obu` Frame 2 (`0/0/0`).
+  2. **`big_inter:` (`bsl >= 5`) Support for `TIP_FRAME_AS_REF` & Compound/OPFL/RMV (`ir/avm_v15_core_inter.ll`)**:
+     - Added `@avm_inter_load_clipped` and wired full-block pre-prediction in `big_inter:` for `TIP_FRAME_AS_REF` (`ref_f_fin == 7` via `@avm_v15_tip_block_pred_8bit`) and compound `OPFL` / `refine_mv` (`@avm_v15_opfl_pred_8bit`, `@avm_v15_refine_mv_pred_8bit`), plus standard compound `64x64` Y / UV blending (`@avm_v15_w_mask_420_8bit` / `@avm_v15_wtd_avg_prep_8bit`) and `mt_b_ok` compound guard.
+     - Fixed the `64x128` `TIP_FRAME_AS_REF` blocks in `avm.bus.176x144.l5.opfl2.obu` Frames 1 and 3 (`0/0/0` across all 5 frames).
+- **Verification**:
+  - `llvm-as` + `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 790 KB, `libgstironav2.dylib` 1.2 MB, `test_avm_v15_suite` 8/8 PASS).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (decode: 1765.6 fps 320p, 486.9/476.4/614.7 fps 640p, 179.7/103.4 fps 1080p).
+  - `./scripts/verify_conformance.sh --external`: **`17/48 PASS`** (`avm.bus.176x144.l5.opfl2.obu` **PASS**, 5/5 frames `0/0/0` MD5 `f890a8cc8bdf`), **0 crashes**, zero regressions.
+- **Next**: M297 — advance `avm.bus.352x288.l17.{cdef-on-skip-txfm0,cdf-update-mode2,ibp0}.obu` Coded Frame 3 and remaining external conformance clusters (`17/48 -> 48/48`).

@@ -4043,3 +4043,23 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
   - `./scripts/verify_conformance.sh --external`: **`20/48 PASS`**, **0 crashes**, zero regressions.
 - **Next**: M305 — bisect the remaining `F16` divergence in `avm.bus.352x288.l17.{ibp0,cdf-update-mode2,cdef-on-skip-txfm0}.obu` (`20/48 -> 23/48`).
+
+
+### M305 — Warp Pool Cursor Preservation, Double-Buffered `warp_ra_2`, Unified SB Seeding & Non-Adjacent Left `adj` (`ir/avm_v15_core_inter.ll`)
+- **Date**: 2026-12-21
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, `20/48` external PASS, **0 crashes**, zero regressions; **`avm.bus.352x288.l17.{ibp0,cdf-update-mode2,cdef-on-skip-txfm0}.obu` `F16` is now 100% bit-exact (`0/0/0` Y/U/V diffs, down from `30935/35935/35894` Y px)**, `cdf-update-mode2.obu` achieved **`Y=0` across all 17 frames** with only tiny chroma diffs `U=0..64, V=0..73`, and `ibp0.obu` `F08` dropped `75379 -> 70192`)
+- **Files**: `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  1. **Preserve `pool_next` (`ictx->137[687]`) across SB rows (`ir/avm_v15_core_inter.ll`)**:
+     - Changed `sb_row_init:` `memset` length on `%p_wbk_sbr` from `688` to `687` bytes in both tiled and single-tile decode loops so `sby > 0` warp blocks no longer reset `pool_next` to `0` and overwrite `warp_pool`/`warp_lmv` slots still referenced by above-SB neighbors in `warp_ra_2`.
+  2. **Read double-buffered `warp_ra_2` (`ictx->144`) in `@avm_get_corner_mv` and `@avm_add_warp_nb`**:
+     - Replaced single-buffered `ictx->140` (`warp_ra`) reads in `ld_ra:` with parity-indexed `ictx->144` (`[2 x [2048 x i8]]`, `ny_par = (ny >> (4 + sbidx)) & 1`), matching `@avm_warp_fill_slot` and `dav2d/src/refmvs.c:2088-2092`.
+  3. **Unified `@avm_refmvs_bank_reset_sb` seeding (`dav2d/src/refmvs.c:1368-1406`)**:
+     - Replaced the two separate seeding loops with a single 4-hit loop over even columns (`x_ev = x & -2`) using `IS_KEY_OR_INTRA` (`(ft & 1) == 0`) and `tip.frame_mode != 2` early-exit guards, `bw = bw1 == 0 ? 64 : bw1` (supporting `BS_256x256`), `r0 = -1` for IntraBC, exact `avm_mi_ref1_read`/`avm_mi_cwp_read`/`avm_mi_mv1_ptr` for compound blocks, un-splatted `warp_lmv` (`ictx->145`) for warp blocks, and double-buffered `ictx->144` for `avm_refmvs_warp_add`.
+  4. **Non-adjacent left `adj` comparison in `@avm_setup_ref_mv_list`**:
+     - Fixed `%lt3_b1` and `%lt3_t1` to compare against `%adj_v_na` instead of hardcoded `3` (`dav2d/src/refmvs.c:868-906`).
+- **Verification**:
+  - `llvm-as` + `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 825 KB, `libgstironav2.dylib` 1.5 MB, `test_avm_v15_suite` 8/8 PASS).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`20/48 PASS`**, **0 crashes**, zero regressions.
+- **Next**: M306 — bisect remaining `cdf-update-mode2` chroma diffs (`U=0..64, V=0..73`) and `ibp0`/`cdef-on-skip-txfm0` `F08`/`F04` diffs (`20/48 -> 23/48`).

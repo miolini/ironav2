@@ -7522,6 +7522,8 @@ v_go:
   %v_has_spu = icmp ne i32 %v_b32, 0
   %v_b64 = and i32 %plane, 64
   %v_is_tip_out = icmp ne i32 %v_b64, 0
+  %v_b_uvg = and i32 %plane, 148
+  %v_has_uvg = icmp ne i32 %v_b_uvg, 0
   %ss = zext i1 %is_uv to i32
   %mic_m1 = sub i32 %mic, 1
   %mir_m1 = sub i32 %mir, 1
@@ -7537,7 +7539,8 @@ vert_y:
 vert_y_init:
   %vmr0 = shl i32 %vy, %ss
   %vmr1 = ashr i32 %vmr0, 2
-  %vmr  = call i32 @clamp_i32(i32 %vmr1, i32 0, i32 %mir_m1)
+  %vmr2 = or i32 %vmr1, %ss
+  %vmr  = call i32 @clamp_i32(i32 %vmr2, i32 0, i32 %mir_m1)
   %vmi_i0 = mul i32 %vmr, %mic
   %v_off0 = mul i32 %vy, %stride
   br label %vert_x
@@ -7571,8 +7574,7 @@ vert_blk:
   %vfl_u_bhn = icmp ne i32 %vfl_u_bh, 0
   %vfl_u_nz = and i1 %vfl_u_bwn, %vfl_u_bhn
   %vfl_y_lo = and i32 %vfl_y, 65535
-  %vfl_u_i1 = or i1 %is_sdp_kf, %is_sdp_if
-  %vfl_u_s  = and i1 %vfl_u_i1, %vfl_u_nz
+  %vfl_u_s  = and i1 %v_has_uvg, %vfl_u_nz
   %vfl_use_u = and i1 %is_uv, %vfl_u_s
   %vfl_uv_m = or i32 %vfl_uv, %vfl_y_lo
   %vfl = select i1 %vfl_use_u, i32 %vfl_uv_m, i32 %vfl_y
@@ -7586,8 +7588,11 @@ vert_blk:
   %vbw_px = call i32 @clamp_i32(i32 %vbw_px1, i32 4, i32 256)
   %vtx_px0 = lshr i32 %vbw_px, %vtx_sh
   %vtx_px = call i32 @clamp_i32(i32 %vtx_px0, i32 4, i32 64)
-  %v_cap0 = lshr i32 %vfl_uv32, 6
-  %v_cap1 = and i32 %v_cap0, 3
+  %v_cap_y0 = lshr i32 %vfl_uv32, 6
+  %v_cap_y  = and i32 %v_cap_y0, 3
+  %v_cap_u0 = lshr i32 %vfl_uv32, 14
+  %v_cap_u  = and i32 %v_cap_u0, 3
+  %v_cap1   = select i1 %vfl_use_u, i32 %v_cap_u, i32 %v_cap_y
   %v_spu_l2 = sub i32 3, %v_cap1
   %v_cap_nz = icmp ne i32 %v_cap1, 0
   %v_spu_on = and i1 %v_has_spu, %v_cap_nz
@@ -7599,11 +7604,12 @@ vert_blk:
   %v_spu_px = select i1 %v_spu_act, i32 %v_spu_px0, i32 0
   %v_step_mn = call i32 @llvm.smin.i32(i32 %vtx_px, i32 %v_spu_px)
   %v_step = select i1 %v_spu_act, i32 %v_step_mn, i32 %vtx_px
-  %vx_jump = add i32 %vx, %v_step
   %v_is_pu = icmp sge i32 %vx, %vx_pu
   %vx_pu_end = add i32 %vx, %vbw_px
   %vx_pu_next = select i1 %v_is_pu, i32 %vx_pu_end, i32 %vx_pu
   %vx_pu_s_next = select i1 %v_is_pu, i32 %vx, i32 %vx_pu_s
+  %vx_jump_raw = add i32 %vx, %v_step
+  %vx_jump = call i32 @llvm.smin.i32(i32 %vx_jump_raw, i32 %vx_pu_next)
   %vx_gt0 = icmp sgt i32 %vx, 0
   br i1 %vx_gt0, label %vert_tu, label %vert_xl
 
@@ -7653,8 +7659,7 @@ vert_filt:
   %pvfl_u_bhn = icmp ne i32 %pvfl_u_bh, 0
   %pvfl_u_nz = and i1 %pvfl_u_bwn, %pvfl_u_bhn
   %pvfl_y_lo = and i32 %pvfl_y, 65535
-  %pvfl_u_i1 = or i1 %is_sdp_kf, %is_sdp_if
-  %pvfl_u_s  = and i1 %pvfl_u_i1, %pvfl_u_nz
+  %pvfl_u_s  = and i1 %v_has_uvg, %pvfl_u_nz
   %pvfl_use_u = and i1 %is_uv, %pvfl_u_s
   %pvfl_uv_m = or i32 %pvfl_uv, %pvfl_y_lo
   %pvfl = select i1 %pvfl_use_u, i32 %pvfl_uv_m, i32 %pvfl_y
@@ -7675,8 +7680,11 @@ vert_filt:
   %v_lim1 = call i32 @llvm.smax.i32(i32 %v_lim0, i32 0)
   %vts_sp = call i32 @llvm.smin.i32(i32 %vts_raw, i32 %v_lim1)
   %vts_c1 = select i1 %v_has_spu, i32 %vts_sp, i32 %vts_raw
-  %pv_cap0 = lshr i32 %pvfl_uv32, 6
-  %pv_cap1 = and i32 %pv_cap0, 3
+  %pv_cap_y0 = lshr i32 %pvfl_uv32, 6
+  %pv_cap_y  = and i32 %pv_cap_y0, 3
+  %pv_cap_u0 = lshr i32 %pvfl_uv32, 14
+  %pv_cap_u  = and i32 %pv_cap_u0, 3
+  %pv_cap1   = select i1 %pvfl_use_u, i32 %pv_cap_u, i32 %pv_cap_y
   %pv_lim0 = sub i32 %v_base_cap, %pv_cap1
   %pv_lim1 = call i32 @llvm.smax.i32(i32 %pv_lim0, i32 0)
   %pvts_sp = call i32 @llvm.smin.i32(i32 %pvts_raw, i32 %pv_lim1)
@@ -7787,6 +7795,8 @@ h_go:
   %h_has_spu = icmp ne i32 %h_b32, 0
   %h_b64 = and i32 %plane, 64
   %h_is_tip_out = icmp ne i32 %h_b64, 0
+  %h_b_uvg = and i32 %plane, 148
+  %h_has_uvg = icmp ne i32 %h_b_uvg, 0
   %ss = zext i1 %is_uv to i32
   %mic_m1 = sub i32 %mic, 1
   %mir_m1 = sub i32 %mir, 1
@@ -7835,8 +7845,7 @@ horz_blk:
   %hfl_u_bhn = icmp ne i32 %hfl_u_bh, 0
   %hfl_u_nz = and i1 %hfl_u_bwn, %hfl_u_bhn
   %hfl_y_lo = and i32 %hfl_y, 65535
-  %hfl_u_i1 = or i1 %is_sdp_kf, %is_sdp_if
-  %hfl_u_s  = and i1 %hfl_u_i1, %hfl_u_nz
+  %hfl_u_s  = and i1 %h_has_uvg, %hfl_u_nz
   %hfl_use_u = and i1 %is_uv, %hfl_u_s
   %hfl_uv_m = or i32 %hfl_uv, %hfl_y_lo
   %hfl = select i1 %hfl_use_u, i32 %hfl_uv_m, i32 %hfl_y
@@ -7850,8 +7859,11 @@ horz_blk:
   %hbh_px = call i32 @clamp_i32(i32 %hbh_px1, i32 4, i32 256)
   %htx_px0 = lshr i32 %hbh_px, %htx_sh
   %htx_px = call i32 @clamp_i32(i32 %htx_px0, i32 4, i32 64)
-  %h_cap0 = lshr i32 %hfl_uv32, 6
-  %h_cap1 = and i32 %h_cap0, 3
+  %h_cap_y0 = lshr i32 %hfl_uv32, 6
+  %h_cap_y  = and i32 %h_cap_y0, 3
+  %h_cap_u0 = lshr i32 %hfl_uv32, 14
+  %h_cap_u  = and i32 %h_cap_u0, 3
+  %h_cap1   = select i1 %hfl_use_u, i32 %h_cap_u, i32 %h_cap_y
   %h_spu_l2 = sub i32 3, %h_cap1
   %h_cap_nz = icmp ne i32 %h_cap1, 0
   %h_spu_on = and i1 %h_has_spu, %h_cap_nz
@@ -7863,11 +7875,12 @@ horz_blk:
   %h_spu_px = select i1 %h_spu_act, i32 %h_spu_px0, i32 0
   %h_step_mn = call i32 @llvm.smin.i32(i32 %htx_px, i32 %h_spu_px)
   %h_step = select i1 %h_spu_act, i32 %h_step_mn, i32 %htx_px
-  %hy_jump = add i32 %hy, %h_step
   %h_is_pu = icmp sge i32 %hy, %hy_pu
   %hy_pu_end = add i32 %hy, %hbh_px
   %hy_pu_next = select i1 %h_is_pu, i32 %hy_pu_end, i32 %hy_pu
   %hy_pu_s_next = select i1 %h_is_pu, i32 %hy, i32 %hy_pu_s
+  %hy_jump_raw = add i32 %hy, %h_step
+  %hy_jump = call i32 @llvm.smin.i32(i32 %hy_jump_raw, i32 %hy_pu_next)
   %hy_gt0 = icmp sgt i32 %hy, 0
   br i1 %hy_gt0, label %horz_tu, label %horz_yl
 
@@ -7917,8 +7930,7 @@ horz_filt:
   %phfl_u_bhn = icmp ne i32 %phfl_u_bh, 0
   %phfl_u_nz = and i1 %phfl_u_bwn, %phfl_u_bhn
   %phfl_y_lo = and i32 %phfl_y, 65535
-  %phfl_u_i1 = or i1 %is_sdp_kf, %is_sdp_if
-  %phfl_u_s  = and i1 %phfl_u_i1, %phfl_u_nz
+  %phfl_u_s  = and i1 %h_has_uvg, %phfl_u_nz
   %phfl_use_u = and i1 %is_uv, %phfl_u_s
   %phfl_uv_m = or i32 %phfl_uv, %phfl_y_lo
   %phfl = select i1 %phfl_use_u, i32 %phfl_uv_m, i32 %phfl_y
@@ -7939,8 +7951,11 @@ horz_filt:
   %h_lim1 = call i32 @llvm.smax.i32(i32 %h_lim0, i32 0)
   %hts_sp = call i32 @llvm.smin.i32(i32 %hts_raw, i32 %h_lim1)
   %hts_c1 = select i1 %h_has_spu, i32 %hts_sp, i32 %hts_raw
-  %ph_cap0 = lshr i32 %phfl_uv32, 6
-  %ph_cap1 = and i32 %ph_cap0, 3
+  %ph_cap_y0 = lshr i32 %phfl_uv32, 6
+  %ph_cap_y  = and i32 %ph_cap_y0, 3
+  %ph_cap_u0 = lshr i32 %phfl_uv32, 14
+  %ph_cap_u  = and i32 %ph_cap_u0, 3
+  %ph_cap1   = select i1 %phfl_use_u, i32 %ph_cap_u, i32 %ph_cap_y
   %ph_lim0 = sub i32 %h_base_cap, %ph_cap1
   %ph_lim1 = call i32 @llvm.smax.i32(i32 %ph_lim0, i32 0)
   %phts_sp = call i32 @llvm.smin.i32(i32 %phts_raw, i32 %ph_lim1)

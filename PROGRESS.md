@@ -4063,3 +4063,27 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
   - `./scripts/verify_conformance.sh --external`: **`20/48 PASS`**, **0 crashes**, zero regressions.
 - **Next**: M306 — bisect remaining `cdf-update-mode2` chroma diffs (`U=0..64, V=0..73`) and `ibp0`/`cdef-on-skip-txfm0` `F08`/`F04` diffs (`20/48 -> 23/48`).
+
+
+### M306 — Compound MVD Sign Derivation, Sub-8x8 Chroma DBF & `uv_spu_cap` Isolation (`ir/avm_v15_core_inter.ll`, `ir/avm_v15_recon_txfm.ll`)
+- **Date**: 2026-12-21
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, **`23/48` external PASS**, **0 crashes**, zero regressions; **ALL THREE `avm.bus.352x288.l17.{cdf-update-mode2,ibp0,cdef-on-skip-txfm0}.obu` vectors now 100% bit-exact across all 17 frames (2,585,088 bytes) vs `dav2d --strict 1`!**)
+- **Files**: `ir/avm_v15_core_inter.ll`, `ir/avm_v15_recon_txfm.ll`, `PROGRESS.md`
+- **Summary**:
+  1. **Compound & Single-Ref MVD Sign Derivation + `JOINT_NEWMV` Precision (`ir/avm_v15_core_inter.ll`)**:
+     - Implemented normative `mvd_sign_derive` (`dav2d/src/decode.c:2958-2991`) in `comp_rd_jnt_s:` (`JOINT_NEWMV` / `OPFL_JOINT_NEWMV`) and `comp_rd_ww_s:` (`NEWMV_NEWMV` / `OPFL_NEWMV_NEWMV`), checking all 7 normative guards (`mvd_sign_derive`, `drl0 == 0`, `nnzc >= 3*(end-start)-2`, `!allow_screen_content_tools`, `frame_hdr->mv_precision != 3`, `b->mv_prec < 5`, `motion_mode == MM_TRANSLATION`).
+     - Added the missing `!allow_screen_content_tools` (`(ictx->160 & 256) == 0`) guard in single-ref `do_shell_mvd_go:`.
+     - Fixed `JOINT_NEWMV` projected reference precision in `comp_rd_jnt_m:` so only the coded ref reduces precision while the projected ref keeps precision `6` (`dav2d/src/decode.c:2996-2997, 1444-1446`).
+  2. **Complete Sub-8x8 Chroma `uv_base` Population & `uv_spu_cap` Separation (`ir/avm_v15_core_inter.ll`)**:
+     - Added `i32 %uv_spu_cap` as 6th argument to `@avm_mi_fill_uv_rect`, packing chroma `uv_spu_cap` into bits `14..15` while preserving luma `spu_cap` in bits `6..7`.
+     - Moved `@avm_mi_fill_uv_rect` out of single-path `small_single_uv_s8:` to `small_txb_go:` (covering single-ref, warp, compound, OPFL, and refine_mv sub-8x8 chroma blocks with `%spu_cap_f`), and added sub-8x8 chroma `uv_base` fills to `ibc_mc_uv:` and `normal_uv_chk:` (`normal_iii:` + `normal_key:`).
+     - Set `has_uv_base` bit `128` on decoder chroma deblocking calls (`run_db_st:`) so `uv_base` is active for both `sdp=0` and `sdp=1` without colliding with the encoder's `rmv_grid` at `mig + 14*tot`.
+     - Added missing `@avm_v15_reset_cdf_arr` count resets for `%p_cpeuv` (`ictx->105`) and `%p_cp4uv` (`ictx->106`) in `update_dpb_rst_cdf:`.
+  3. **Chroma Vertical Deblocking Row Index, `plane & 148` Gate & PU Overshoot Clamp (`ir/avm_v15_recon_txfm.ll`)**:
+     - Fixed `@avm_v15_deblock_vert_band` (`vert_y_init:`) to include `or i32 %vmr1, %ss` so chroma vertical deblocking reads the bottom-right luma MI row (`2*vy4 + 1`).
+     - Gated `uv_base` on `(plane & 148) != 0` (`4 | 16 | 128`), read chroma `uv_spu_cap` from bits `14..15` when `vfl_use_u`/`hfl_use_u` is true, and clamped `%vx_jump` to `%vx_pu_next` and `%hy_jump` to `%hy_pu_next` so mixed sub-PU steps never overshoot a PU boundary.
+- **Verification**:
+  - `llvm-as` + `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 827 KB, `libgstironav2.dylib` 1.5 MB, `test_avm_v15_suite` 8/8 PASS).
+  - `BENCH_BIN=./build/bin/ironav2_enc scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `scripts/verify_conformance.sh --external`: **`23/48 PASS`** (+3: `avm.bus.352x288.l17.{cdef-on-skip-txfm0,cdf-update-mode2,ibp0}.obu`), **0 crashes**, zero regressions.
+- **Next**: M307 — tackle remaining Phase 1 external conformance clusters (`23/48 -> 48/48`), starting with `avm.bus.72x200.l3.edge-split.obu` (multi-class `NS_WIENER` + temporal ref inheritance) and Palette Mode (`testsrc.176x144.l3.{cdef-on-skip-txfm0,ref-frame-mvs0}.obu`).

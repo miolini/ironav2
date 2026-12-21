@@ -1098,6 +1098,20 @@ entry:
 define i32 @avm_v15_parse_frame_hdr_v2(ptr %br, ptr %seq, i32 %obu_type, ptr %fh,
                                        i32 %ref_cnt_pk, ptr %out_lr_flt16, ptr %gmv_out, ptr %out_ccso) {
 entry:
+  %rc = call i32 @avm_v15_parse_frame_hdr_v3(ptr %br, ptr %seq, i32 %obu_type, ptr %fh,
+                                            i32 %ref_cnt_pk, ptr %out_lr_flt16, ptr %gmv_out, ptr %out_ccso, ptr null)
+  ret i32 %rc
+}
+
+define i32 @avm_v15_parse_frame_hdr_v3(ptr %br, ptr %seq, i32 %obu_type, ptr %fh,
+                                       i32 %ref_cnt_pk, ptr %out_lr_flt16, ptr %gmv_out, ptr %out_ccso, ptr %out_cdef_str) {
+entry:
+  %has_cdef_str = icmp ne ptr %out_cdef_str, null
+  br i1 %has_cdef_str, label %clr_cdef_str, label %chk_ccso_clr
+clr_cdef_str:
+  call void @llvm.memset.p0.i64(ptr align 1 %out_cdef_str, i8 0, i64 16, i1 false)
+  br label %chk_ccso_clr
+chk_ccso_clr:
   %has_ccso_out = icmp ne ptr %out_ccso, null
   br i1 %has_ccso_out, label %clr_ccso_out, label %entry_cont
 clr_ccso_out:
@@ -1779,6 +1793,8 @@ tip_finish_fh:
   store i32 %shimp_v, ptr %tf34, align 4
   store i32 0, ptr %tf35, align 4
   store i32 0, ptr %tf36, align 4
+  %tf39 = getelementptr inbounds i32, ptr %fh, i64 39
+  store i32 0, ptr %tf39, align 4
   ret i32 0
 
 t_done_quant:
@@ -2031,6 +2047,14 @@ cdef_loop:
   %ys_32 = trunc i64 %ys_64 to i32
   %ci_z = icmp eq i32 %ci, 0
   %y_s0_n = select i1 %ci_z, i32 %ys_32, i32 %y_s0_acc
+  br i1 %has_cdef_str, label %cdef_st_y, label %cdef_chk_uv
+cdef_st_y:
+  %ci64_y = zext i32 %ci to i64
+  %p_csy = getelementptr inbounds i8, ptr %out_cdef_str, i64 %ci64_y
+  %ys_8 = trunc i32 %ys_32 to i8
+  store i8 %ys_8, ptr %p_csy, align 1
+  br label %cdef_chk_uv
+cdef_chk_uv:
   br i1 %not_mono, label %cdef_uv, label %cdef_next
 
 cdef_uv:
@@ -2040,10 +2064,17 @@ cdef_uv:
   %uvs_64 = call i64 @av2_br_read_bits(ptr %br, i32 %uv_bits)
   %uvs_32 = trunc i64 %uvs_64 to i32
   %u_s0_c = select i1 %ci_z, i32 %uvs_32, i32 %u_s0_acc
+  br i1 %has_cdef_str, label %cdef_st_uv, label %cdef_next
+cdef_st_uv:
+  %ci_u = add i32 %ci, 8
+  %ci64_u = zext i32 %ci_u to i64
+  %p_csu = getelementptr inbounds i8, ptr %out_cdef_str, i64 %ci64_u
+  %uvs_8 = trunc i32 %uvs_32 to i8
+  store i8 %uvs_8, ptr %p_csu, align 1
   br label %cdef_next
 
 cdef_next:
-  %u_s0_n = phi i32 [ %u_s0_acc, %cdef_loop ], [ %u_s0_c, %cdef_uv ]
+  %u_s0_n = phi i32 [ %u_s0_acc, %cdef_chk_uv ], [ %u_s0_c, %cdef_uv ], [ %u_s0_c, %cdef_st_uv ]
   %cin = add i32 %ci, 1
   %c_cont = icmp slt i32 %cin, %cdef_nstr
   br i1 %c_cont, label %cdef_loop, label %rst_sec
@@ -2361,11 +2392,12 @@ ccso_planes:
   %cc_np   = select i1 %cc_mono, i32 1, i32 3
   %cc_ex_n = and i32 %ex_pack_fin, 7
   %cc_has_ex = icmp ne i32 %cc_ex_n, 0
-  %cc_nrf  = select i1 %cc_has_ex, i32 %cc_ex_n, i32 %s_rf
+  %cc_nrf  = select i1 %cc_has_ex, i32 %cc_ex_n, i32 %imp_nr
   %cc_gt2  = icmp sgt i32 %cc_nrf, 2
   %cc_gt4  = icmp sgt i32 %cc_nrf, 4
   %cc_gt8  = icmp sgt i32 %cc_nrf, 8
-  %cc_m1   = sub i32 %cc_nrf, 1
+  %cc_m1_0 = sub i32 %cc_nrf, 1
+  %cc_m1   = call i32 @llvm.smax.i32(i32 %cc_m1_0, i32 0)
   %cc_nb0  = select i1 %cc_gt2, i32 2, i32 %cc_m1
   %cc_nb1  = select i1 %cc_gt4, i32 3, i32 %cc_nb0
   %cc_nb   = select i1 %cc_gt8, i32 4, i32 %cc_nb1
@@ -2885,6 +2917,8 @@ post_th_pos:
   store i32 %cc_pk_fin, ptr %f35, align 4
   %f36 = getelementptr inbounds i32, ptr %fh, i64 36
   store i32 %gdf_pk_fin, ptr %f36, align 4
+  %f39_sp = getelementptr inbounds i32, ptr %fh, i64 39
+  store i32 %db_sub_pu_f, ptr %f39_sp, align 4
   ret i32 0
 }
 

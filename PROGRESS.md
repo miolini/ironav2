@@ -3723,3 +3723,26 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (decode: 917.4 fps 320p, 420.6 fps 640p, 76.1 fps 1080p).
   - `./scripts/verify_conformance.sh --external`: **`10/48 PASS`**.
 - **Next**: M288 — fix remaining quick-win external conformance bugs (`avm.bus.64x64.l5.cdef0.obu`, `avm.bus.64x64.l5.max-pb-aspect-ratio2.obu`, `avm.bus.64x72.l2.deblock-uv-bottom.obu`, `avm.bus.232x128.l3.deblock-y-right.obu`, `avm.bus.72x200.l3.edge-split.obu`, `avm.testsrc.176x144.l80.clk-kf70.obu`).
+
+
+### M288 — `cdef0`, `max-pb-aspect-ratio2`, & `deblock-y-right` (`13/48` External Conformance PASS!)
+- **Date**: 2026-12-20
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, & **`13/48` external PASS**, **0 crashes**; +3 new external AV2 vectors bit-exact vs `dav2d --strict 1`!)
+- **Files**: `ir/avm_v15_cdf_core.ll`, `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_recon_txfm.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  1. **`cdef0` & `max-pb-aspect-ratio2` (`ir/avm_v15_cdf_core.ll`, `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_recon_txfm.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`)**:
+     - Added normative `@avm_cdf_cdef_idx0`, `@avm_cdf_cdef_idx`, `@avm_v15_parse_frame_hdr_v3` (CDEF strength parsing + CCSO `imp_nr` fix + `fh[39]` `db_sub_pu`), `@avm_v15_cdef_band_ex_8bit` / `@avm_v15_cdef_frame_ex_8bit`, `@avm_v15_decode_sb_ctrl` (`cdef_idx`, `sb_skip`), and DPB CDEF CDF save/restore/blend.
+     - Fixed `sub8x8` chroma MC warp-MV overwrite via `%AvmInterCtx` field `159` (`[256 x i32]` `sub8_mv` ring buffer) so `@avm_v15_sub8x8_mc_uv_8bit` reads un-splatted MVs instead of warp-splatted `mi_grid`.
+     - Fixed `max_pb_aspect_ratio_log2` binary-tree partition dispatch and `avm_v15_decode_bt_partition_inter` frame-edge partitioning (`!have_h || !have_v` forced `PARTITION_H`/`PARTITION_V`/`PARTITION_NONE` per `dav2d/src/decode.c:4098-4123`), plus `64x64` SDP `PARTITION_NONE` chroma inference.
+     - Fixed `@avm_v15_itx2d_wh_add_8bit` (`64x64` 2x2 upsampling), STX wide-angle remap, 2D `hi_to_low_tx` scan-index `< 10` fix, `128x128` deferred chroma recon + CfL, GDF inter `%nrf_gd`, CCSO `ru_lp` ordering, and `tip_recon_frame` `mi_grid`/`tip_bq` fixes.
+  2. **`deblock-y-right` & `sub_pu` (`ir/avm_v15_recon_txfm.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`)**:
+     - Fixed SDP=1 keyframe shared-block chroma deblocking (`%vfl_u_nz` / `%hfl_u_nz` gating) so uncoded `uv_base == 0` is not misread as `4x4` chroma blocks, and gated `sub_pu` chroma deblock filter-length capping on `plane` bit 5 (`32`) so inter `rmv_grid` fallback (`mig + 14*tot`) never aliases `subpu_cap`.
+     - Wired `cfl_ds_filter_index` into `@avm_v15_cfl_mh_pred_8bit` (`%mh_dir` bits `2..3`) and implemented exact `VSTRIP (1)` and `GAUSS (2)` filters in all three `cfl_mh_gen_y_420` loops (`gy_top`, `gy_left`, `gy_blk`).
+     - Added `@avm_tip_copy_2d` edge clipping in `@avm_v15_tip_block_pred_8bit` (256B stack temp buffer when `yw_cl < step || yh_cl < step`) and bounded `rmv_grid` writes (`rg_nx`, `rg_ny`) to prevent right/bottom-edge wrap-around on `TIP_FRAME_AS_OUTPUT`.
+  3. **Impact**:
+     - **3 new external vectors PASS**: `avm.bus.64x64.l5.cdef0.obu` (5/5 frames `0/0/0`), `avm.bus.64x64.l5.max-pb-aspect-ratio2.obu` (5/5 frames `0/0/0`), `avm.bus.232x128.l3.deblock-y-right.obu` (3/3 frames `0/0/0`) (`10/48 -> 13/48`).
+- **Verification**:
+  - `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 774 KB, `libgstironav2.dylib` 1.2 MB, `test_avm_v15_suite` 8/8 PASS).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (decode: 921.3 fps 320p, 573.0/582.2/532.5 fps 640p, 94.0/97.9 fps 1080p).
+  - `./scripts/verify_conformance.sh --external`: **`13/48 PASS`**, **0 crashes**, zero regressions.
+- **Next**: M289 — bisect remaining non-`DQ/QM/SEG/Lossless` quick wins (`deblock-uv-bottom`, `edge-split`, `opfl-refine0`, `clk-kf70`) and start `DQ` / `QM+LR` / `SEG` / `Lossless` clusters.

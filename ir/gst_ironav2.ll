@@ -848,8 +848,8 @@ entry:
   br i1 %is_init, label %call_avm, label %init_avm
 
 init_avm:
-  ; Allocate AvmInterCtx (512 KB), AvmCoreCtx (400 KB), mi_grid (4K max: 1024*540*16 = 8.9 MB), DPB (8 x 4K 4:2:0)
-  %ictx = call ptr @calloc(i64 1, i64 524288)
+  ; Allocate AvmInterCtx (1 MB), AvmCoreCtx (400 KB), mi_grid (4K max: 1024*540*16 = 8.9 MB), DPB (8 x 4K 4:2:0)
+  %ictx = call ptr @calloc(i64 1, i64 1048576)
   %core = call ptr @calloc(i64 1, i64 400000)
   %mig  = call ptr @calloc(i64 1, i64 9000000)
   %dpb  = call ptr @calloc(i64 1, i64 99532800) ; 8 * (3840*2160*3/2)

@@ -97,7 +97,7 @@ no_ref:
 
 alloc_dec:
   %fref = phi ptr [ %f_ref, %open_ref ], [ null, %no_ref ]
-  %ictx = call ptr @malloc(i64 200000)
+  %ictx = call ptr @malloc(i64 1048576)
   %core = call ptr @malloc(i64 400000)
   %mir64 = lshr i64 %h64, 2
   %mic64 = lshr i64 %w64, 2

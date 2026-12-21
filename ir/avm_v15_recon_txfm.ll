@@ -12857,6 +12857,7 @@ done:
 }
 
 ; Helper: apply one stripe [ys, ye) honoring per-unit unit_on[64x64] map (or null = all ON)
+; If bit 10 (1024) of %unit_sz_log2 is set, %filter16 is a per-unit [4096 x 16B] table indexed by %uidx.
 define internal void @ns_wiener_apply_stripe_units(ptr %cdef_y, ptr %lpf_y, ptr %dst_y,
                                                    i32 %stride, i32 %w, i32 %h,
                                                    i32 %ys, i32 %ye, i32 %row_y,
@@ -12873,7 +12874,10 @@ all_on:
   ret void
 
 chk_units:
-  %usz   = shl i32 1, %unit_sz_log2
+  %pu_bit = and i32 %unit_sz_log2, 1024
+  %pu_y   = icmp ne i32 %pu_bit, 0
+  %usz_l2 = and i32 %unit_sz_log2, 15
+  %usz    = shl i32 1, %usz_l2
   %husz  = lshr i32 %usz, 1
   %umsk  = sub i32 %usz, 1
   %unmsk = xor i32 %umsk, -1
@@ -12915,7 +12919,26 @@ col_b:
   br i1 %is_on, label %col_flt, label %col_cpy
 
 col_flt:
-  call void @avm_v15_ns_wiener_stripe_y_8bit(ptr %cdef_y, ptr %lpf_y, ptr %dst_y, i32 %stride, i32 %w, i32 %h, i32 %ys, i32 %ye, i32 %top_mode, i32 %bot_mode, ptr %filter16, i32 %n_taps, i32 %cx, i32 %cx_n)
+  br i1 %pu_y, label %col_flt_pu, label %col_flt_run
+col_flt_pu:
+  %u_foff = shl nuw nsw i64 %uidx64, 4
+  %flt_pu = getelementptr inbounds i8, ptr %filter16, i64 %u_foff
+  br label %pu_nt
+pu_nt:
+  %pti = phi i32 [ 16, %col_flt_pu ], [ %ptim1, %pu_nt_b ]
+  %pgt6 = icmp sgt i32 %pti, 6
+  br i1 %pgt6, label %pu_nt_b, label %col_flt_run
+pu_nt_b:
+  %ptim1 = sub i32 %pti, 1
+  %pti64 = zext i32 %ptim1 to i64
+  %ppf = getelementptr inbounds i8, ptr %flt_pu, i64 %pti64
+  %pfv = load i8, ptr %ppf, align 1
+  %pnz = icmp ne i8 %pfv, 0
+  br i1 %pnz, label %col_flt_run, label %pu_nt
+col_flt_run:
+  %flt_use = phi ptr [ %filter16, %col_flt ], [ %flt_pu, %pu_nt ], [ %flt_pu, %pu_nt_b ]
+  %nt_use  = phi i32 [ %n_taps, %col_flt ], [ 6, %pu_nt ], [ %pti, %pu_nt_b ]
+  call void @avm_v15_ns_wiener_stripe_y_8bit(ptr %cdef_y, ptr %lpf_y, ptr %dst_y, i32 %stride, i32 %w, i32 %h, i32 %ys, i32 %ye, i32 %top_mode, i32 %bot_mode, ptr %flt_use, i32 %nt_use, i32 %cx, i32 %cx_n)
   br label %col_next
 
 col_cpy:
@@ -12985,8 +13008,9 @@ define void @avm_v15_ns_wiener_band_y_8bit(ptr %cdef_y, ptr %lpf_y, ptr %dst_y,
                                            ptr %tile_rows_sb, i32 %n_tile_rows,
                                            i32 %sb_r0, i32 %sb_r1) {
 entry:
-  ; Count active taps (6 if filter[6..15] == 0, else 16)
-  br label %chk_nt
+  %pu_y_b = and i32 %unit_sz_log2, 1024
+  %is_pu_y = icmp ne i32 %pu_y_b, 0
+  br i1 %is_pu_y, label %nt_done, label %chk_nt
 chk_nt:
   %ti = phi i32 [ 16, %entry ], [ %tim1, %chk_nt_b ]
   %gt6 = icmp sgt i32 %ti, 6
@@ -12999,7 +13023,7 @@ chk_nt_b:
   %nz = icmp ne i8 %fv, 0
   br i1 %nz, label %nt_done, label %chk_nt
 nt_done:
-  %n_taps = phi i32 [ 6, %chk_nt ], [ %ti, %chk_nt_b ]
+  %n_taps = phi i32 [ 16, %entry ], [ 6, %chk_nt ], [ %ti, %chk_nt_b ]
 
   %h63 = add i32 %h, 63
   %sb64h = lshr i32 %h63, 6
@@ -16275,7 +16299,10 @@ define internal void @ns_wiener_apply_stripe_units_uv(ptr %cdef_uv, ptr %lpf_uv,
                                                       ptr %unit_on, i32 %unit_sz_log2,
                                                       i32 %tile_cys, i32 %tile_cye) {
 entry:
-  %usz = shl i32 1, %unit_sz_log2
+  %pu_uv_b = and i32 %unit_sz_log2, 1024
+  %pu_uv   = icmp ne i32 %pu_uv_b, 0
+  %usz_l2  = and i32 %unit_sz_log2, 15
+  %usz     = shl i32 1, %usz_l2
   %half = lshr i32 %usz, 1
   %umask = sub i32 %usz, 1
   %numask = xor i32 %umask, -1
@@ -16321,7 +16348,32 @@ ld_uo:
   br i1 %is_on, label %do_flt, label %do_cpy
 
 do_flt:
-  call void @ns_wiener_uv_stripe_8bit(ptr %cdef_uv, ptr %lpf_uv, ptr %dst_uv, ptr %cdef_y, ptr %lpf_y, i32 %uv_st, i32 %y_st, i32 %uv_w, i32 %uv_h, i32 %cx, i32 %cxn, i32 %cy0, i32 %cy1, i32 %tm, i32 %bm, ptr %flt18, i32 %has_luma)
+  br i1 %pu_uv, label %do_flt_pu, label %do_flt_run
+do_flt_pu:
+  %uidx_u64 = zext i32 %uidx to i64
+  %u_foff   = mul nuw nsw i64 %uidx_u64, 18
+  %flt_pu   = getelementptr inbounds i8, ptr %flt18, i64 %u_foff
+  br label %pu_lt
+pu_lt:
+  %pli = phi i32 [ 6, %do_flt_pu ], [ %plin, %pu_lt_b ]
+  %plt18 = icmp slt i32 %pli, 18
+  br i1 %plt18, label %pu_lt_b, label %pu_lt_done
+pu_lt_b:
+  %pli64 = zext i32 %pli to i64
+  %pplf  = getelementptr inbounds i8, ptr %flt_pu, i64 %pli64
+  %plfv  = load i8, ptr %pplf, align 1
+  %plnz  = icmp ne i8 %plfv, 0
+  %plin  = add nuw nsw i32 %pli, 1
+  br i1 %plnz, label %pu_lt_done, label %pu_lt
+pu_lt_done:
+  %hl_u     = phi i32 [ 0, %pu_lt ], [ 1, %pu_lt_b ]
+  %ds_bits  = and i32 %has_luma, 768
+  %hl_ds_u  = or i32 %hl_u, %ds_bits
+  br label %do_flt_run
+do_flt_run:
+  %flt_use = phi ptr [ %flt18, %do_flt ], [ %flt_pu, %pu_lt_done ]
+  %hl_use  = phi i32 [ %has_luma, %do_flt ], [ %hl_ds_u, %pu_lt_done ]
+  call void @ns_wiener_uv_stripe_8bit(ptr %cdef_uv, ptr %lpf_uv, ptr %dst_uv, ptr %cdef_y, ptr %lpf_y, i32 %uv_st, i32 %y_st, i32 %uv_w, i32 %uv_h, i32 %cx, i32 %cxn, i32 %cy0, i32 %cy1, i32 %tm, i32 %bm, ptr %flt_use, i32 %hl_use)
   br label %x_next
 
 do_cpy:
@@ -16357,8 +16409,10 @@ define void @avm_v15_ns_wiener_band_uv_8bit(ptr %cdef_uv, ptr %lpf_uv, ptr %dst_
                                             ptr %tile_rows_sb, i32 %n_tile_rows,
                                             i32 %sb_r0, i32 %sb_r1) {
 entry:
-  ; Check if any luma-to-chroma tap [6..17] is non-zero
-  br label %chk_lt
+  ; Check if per-unit (bit 10) or global luma-to-chroma tap [6..17] non-zero
+  %pu_bit_uv = and i32 %unit_sz_uv_log2, 1024
+  %is_pu_uv  = icmp ne i32 %pu_bit_uv, 0
+  br i1 %is_pu_uv, label %lt_done, label %chk_lt
 chk_lt:
   %li = phi i32 [ 6, %entry ], [ %lin, %chk_lt_b ]
   %lt18 = icmp slt i32 %li, 18
@@ -16371,10 +16425,11 @@ chk_lt_b:
   %lin  = add nuw nsw i32 %li, 1
   br i1 %lnz, label %lt_done, label %chk_lt
 lt_done:
-  %has_luma = phi i32 [ 0, %chk_lt ], [ 1, %chk_lt_b ]
+  %has_luma = phi i32 [ 0, %entry ], [ 0, %chk_lt ], [ 1, %chk_lt_b ]
   %ds_flt0 = lshr i32 %unit_sz_uv_log2, 8
   %ds_flt  = and i32 %ds_flt0, 3
-  %usz_l2_c = and i32 %unit_sz_uv_log2, 15
+  %usz_l2_0 = and i32 %unit_sz_uv_log2, 15
+  %usz_l2_c = or i32 %usz_l2_0, %pu_bit_uv
   %ds_sh8  = shl i32 %ds_flt, 8
   %has_luma_ds = or i32 %has_luma, %ds_sh8
 

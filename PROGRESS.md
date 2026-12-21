@@ -3922,3 +3922,26 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (decode: 2244.4 fps 320p, 608.4/790.4/676.5 fps 640p, 164.6/184.6 fps 1080p).
   - `./scripts/verify_conformance.sh --external`: **`18/48 PASS`** (`avm.bus.96x64.l5.qm1-cctx.obu` **PASS**, MD5 `0e8030cc6454`), **0 crashes**, zero regressions.
 - **Next**: M298 — finish `avm.bus.128x96.l5.qm1.obu` and `avm.bus.64x64.l17.qm1.obu` (`-> 20/48`) and advance `352x288` Coded Frame 3.
+
+
+### M298 — Per-Unit `NS_WIENER` Filter Storage, SB-Boundary `get_warp_ctx` (`a_sb_mm_cache`), & Same-Ref Compound `use_tmvp` (`avm.bus.128x96.l5.qm1.obu` 5/5 100% Bit-Exact -> `19/48` External PASS!)
+- **Date**: 2026-12-20
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, & **`19/48` external PASS**, **0 crashes**, zero regressions; **`avm.bus.128x96.l5.qm1.obu` is now 5/5 frames 100% bit-exact (`92160` bytes, MD5 `d616284ea7e781699c1260474ca4a41a`) vs `dav2d --strict 1`**, and **`avm.bus.64x64.l17.qm1.obu` jumped from 2/17 -> 7/17 frames 100% bit-exact (F0..F4, F8, F16)**)
+- **Files**: `ir/avm_v15_core_inter.ll`, `ir/avm_v15_recon_txfm.ll`, `ir/ironav2_dec_cli.ll`, `ir/gst_ironav2.ll`, `ir/wasm_webcodec.ll`, `ir/avm_v15_mt.ll`, `ir/bench_avm_v15_codec.ll`, `ir/test_avm_v15_enc.ll`, `ir/test_avm_v15_gop.ll`, `ir/test_avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  1. **Per-Unit `NS_WIENER` Filter Storage (`ir/avm_v15_core_inter.ll`, `ir/avm_v15_recon_txfm.ll`)**:
+     - Added `%AvmInterCtx` field `165` (`[212992 x i8]`: `4096*16` Y + `4096*18` U + `4096*18` V) and bumped all hardcoded `ictx` allocations across CLI, GStreamer, WASM, MT, benchmarks, and tests to `1048576` (1 MB).
+     - Wired `@avm_dec_sb_restoration` to store per-unit Y/U/V Wiener filters indexed by `uidx` rather than overwriting a single shared buffer, and added bit 10 (`1024`) per-unit filter lookup (with per-unit `n_taps` and `has_luma` computation) in `@avm_v15_ns_wiener_band_{y,uv}_8bit` and `@ns_wiener_apply_stripe_units{,_uv}`.
+     - Fixed `avm.bus.128x96.l5.qm1.obu` Frame 0 (`0/634/208 -> 0/0/0`).
+  2. **Normative `is_sb_boundary` `get_warp_ctx` + `a_sb_mm_cache` (`ir/avm_v15_core_inter.ll`)**:
+     - Added `%AvmInterCtx` field `166` (`[2048 x i8]` `a_sb_mm_cache`) snapshotting above-SB-row `motion_mode` per SB row in `@avm_v15_dec_tile_range` (`dav2d/src/decode.c:4937`, AVM #1091).
+     - Updated `@avm_v15_get_warp_ctx_and_ext` for `is_sb_boundary` (`bx4 & ~1` / `(bx4 + bw4 - 2) & ~1`, `icmp ult` bounds check, `bw_mi >= 4` gate on above-right `wctx`, while keeping `has_cs_ext` ungated per `dav2d/src/env.h:186-204` and `decode.c:3291-3298`).
+     - Fixed MSAC sync & pixel output on `avm.bus.128x96.l5.qm1.obu` F1..F4 (`5/5` frames `0/0/0`).
+  3. **Normative Same-Ref Compound `use_tmvp` Gate (`ir/avm_v15_core_inter.ll`)**:
+     - Gated `@avm_add_tmvp_comp` in `@avm_setup_comp_ref_mv_list_cwp` on `(ref0 != ref1) || (scwp != null)` (`skip_mode`) matching `dav2d/src/refmvs.c:758-759`.
+     - Fixed `avm.bus.64x64.l17.qm1.obu` F1..F4 & F8 (`7/17` frames `0/0/0`).
+- **Verification**:
+  - `llvm-as` + `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 823 KB, `libgstironav2.dylib` 1.5 MB, `test_avm_v15_suite` 8/8 PASS).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`19/48 PASS`** (`avm.bus.128x96.l5.qm1.obu` **PASS**, MD5 `d616284ea7e781699c1260474ca4a41a`), **0 crashes**, zero regressions.
+- **Next**: M299 — finish `avm.bus.64x64.l17.qm1.obu` Coded F7 (`poc=6`, -> `20/48`) and advance `avm.bus.352x288.l17.{ibp0,cdf-update-mode2,cdef-on-skip-txfm0}.obu` Coded F3 (`SB(16,0)`).

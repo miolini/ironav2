@@ -551,7 +551,7 @@ parse_args:
   %l5_ws    = alloca [5 x ptr], align 8
   %l5_obu_b  = call ptr @malloc(i64 2097152)
   %l5_fctx_b = call ptr @malloc(i64 1024)
-  %l5_ictx_b = call ptr @malloc(i64 524288)
+  %l5_ictx_b = call ptr @malloc(i64 1048576)
   %l5_tmv_b  = call ptr @malloc(i64 524288)
   %l5_cdf_b  = call ptr @malloc(i64 24576)
   %l5_p0 = getelementptr inbounds [5 x ptr], ptr %l5_ws, i64 0, i64 0
@@ -1029,7 +1029,7 @@ enc_done:
   %_co = call i32 @fclose(ptr %fo)
 
   ; 2. DECODE PASS (timed)
-  %ictx = call ptr @malloc(i64 524288)
+  %ictx = call ptr @malloc(i64 1048576)
   %core = call ptr @malloc(i64 40960)
   %wp7  = add i32 %w, 7
   %mic0 = lshr i32 %wp7, 3

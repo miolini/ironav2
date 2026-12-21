@@ -171,7 +171,7 @@ entry:
   %dec_v = call ptr @malloc(i64 4096)
   %obu   = call ptr @malloc(i64 262144)
 
-  %ictx  = call ptr @malloc(i64 524288)
+  %ictx  = call ptr @malloc(i64 1048576)
   %core  = call ptr @malloc(i64 40960)
   %mig   = call ptr @malloc(i64 16384)
   %dpb   = call ptr @malloc(i64 262144)

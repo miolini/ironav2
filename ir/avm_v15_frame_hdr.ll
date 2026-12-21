@@ -715,7 +715,8 @@ r_idtx_i:
   br label %r_tx_rest
 r_tx_rest:
   %idtx_i = phi i32 [ 1, %r_tx_grp ], [ %_idtxi, %r_idtx_i ]
-  %_ist2 = call i64 @av2_br_read_bits(ptr %br, i32 2) ; enable_ist, enable_inter_ist
+  %_ist_i = call i32 @av2_br_read_bit(ptr %br)       ; enable_ist (intra) -> seq[18] bit 10
+  %_ist_n = call i32 @av2_br_read_bit(ptr %br)       ; enable_inter_ist   -> seq[18] bit 11
   %_cdct = call i32 @av2_br_read_bit(ptr %br)         ; enable_chroma_dctonly
   br i1 %nred, label %r_iddt, label %r_tx_tail
 r_iddt:
@@ -946,8 +947,9 @@ r_fg_ext:
   %p18 = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 18
   %idtx_sh = shl i32 %idtx_i, 8
   %fsc_sh  = shl i32 %fsc, 9
-  %ist_32  = trunc i64 %_ist2 to i32
-  %ist_sh  = shl i32 %ist_32, 10
+  %ist_i_sh = shl i32 %_ist_i, 10
+  %ist_n_sh = shl i32 %_ist_n, 11
+  %ist_sh   = or i32 %ist_i_sh, %ist_n_sh
   %cctx_sh = shl i32 %_cctx, 12
   %ph_sh   = shl i32 %ph_seq, 13
   %cdct_en = xor i32 %_cdct, 1

@@ -3766,3 +3766,24 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (decode: 1416.3 fps 320p, 484.4/565.8/665.3 fps 640p, 70.8/96.4 fps 1080p).
   - `./scripts/verify_conformance.sh --external`: **`13/48 PASS`**, **0 crashes**, zero regressions.
 - **Next**: M290 — bisect `avm.gradients.232x128.l3.q160.obu` (`F0` remaining `SB0 (64,0)` / `SB1` diff) and `avm.rot.128x128.l8.opfl-refine0.obu` (`OBU#0` diff) to flip both to `EXACT`, then tackle `DQ` / `QM+LR` / `SEG` / `Lossless` clusters.
+
+
+### M290 — `enable_ist`/`enable_inter_ist` Bit-Order Fix, `use_intrabc` Pre-`decode_sb_ctrl` Ordering, & `1:8` Scan Tables (`32x4`/`4x32`)
+- **Date**: 2026-12-20
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, & `13/48` external PASS, **0 crashes**, zero regressions; `avm.rot.128x128.l8.opfl-refine0.obu` `OBU#0` + `OBU#1` now 100% entropy-synced and pixel diffs reduced from `4619/6134/22515` down to `214..287` pixels/frame; `avm.bus.176x144.l5.opfl2.obu` `OBU#0` synced through 88 blocks; `avm.gradients.232x128.l3.q160.obu` `OBU#0` 100% entropy-synced up to first `use_intrabc=1` block)
+- **Files**: `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_intra.ll`, `PROGRESS.md`
+- **Summary**:
+  1. **Normative `enable_ist` / `enable_inter_ist` Bit-Order Fix (`ir/avm_v15_frame_hdr.ll`)**:
+     - Replaced the 2-bit `av2_br_read_bits(br, 2)` read in `@avm_v15_parse_seq_hdr_exact` (which swapped MSB `enable_ist` and LSB `enable_inter_ist` into `seq[18]` bits `11` and `10`) with two sequential 1-bit `av2_br_read_bit` reads (`enable_ist` at bit `10`, `enable_inter_ist` at bit `11`).
+     - Fixes `ist=1, interist=0` across all 18 affected external vectors (`rot.128x128` `OBU#1` `(8,0,32x16)` now exits at exact `dav2d` MSAC range `r=45696`).
+  2. **Normative `use_intrabc` Ordering Before `decode_sb_ctrl` (`ir/avm_v15_core_intra.ll`)**:
+     - Moved `use_intrabc` MSAC bool decode out of `@avm_v15_read_intra_modes` (`rim_y_start:`) to the top of `db_dq:` in `@avm_v15_decode_block_intra` (and `@avm_v15_decode_block_intra_mt`), strictly **before** `@avm_v15_decode_sb_ctrl` (`delta_q` / `cdef_idx` / `gdf`) per `dav2d/src/decode.c:1909-1918`.
+  3. **`1:8` Scan Tables & Clamped `sel_rect_scan` (`ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_intra.ll`)**:
+     - Added exact normative `@avm_v15_scan_4x32` and `@avm_v15_scan_32x4` (128 elements each, `dav2d/src/scan.c:57-62, 184-217`).
+     - Rewrote `sel_rect_scan:` in `@avm_v15_decode_txb_ex` to dispatch on clamped `%slw`/`%slh` (`min(lw, 3)`/`min(lh, 3)`), fixing `32x4`/`4x32`/`64x4`/`4x64` (`1:8`/`1:16`) and `64x8`/`8x64` (`lw=4, lh=1` -> `32x8` scan instead of `32x32_col`).
+- **Verification**:
+  - `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 776 KB, `libgstironav2.dylib` 1.2 MB, `test_avm_v15_suite` 8/8 PASS).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (decode: 1692.4 fps 320p, 723.7/617.4/785.1 fps 640p, 113.3/133.9 fps 1080p).
+  - `./scripts/verify_conformance.sh --external`: **`13/48 PASS`**, **0 crashes**, zero regressions.
+  - Per-frame pixel diffs: `rot.128x128` `[220, 229, 262, 233, 287, 250, 250, 214]`, `opfl2` `[24790, 25224, 24505, 24925, 23644]`.
+- **Next**: M291 — bisect remaining ~220-px/frame diff on `rot.128x128` + `opfl2` `(14,0,32x4)` / `(15,0,32x4)`, and implement full IntraBC block prediction (`gradients`, `cdef-on-skip-txfm0`, `ref-frame-mvs0`, etc.).

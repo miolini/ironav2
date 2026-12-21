@@ -240,6 +240,8 @@
 @avm_v15_scan_16x4      = external constant [64 x i16]
 @avm_v15_scan_8x32      = external constant [256 x i16]
 @avm_v15_scan_32x8      = external constant [256 x i16]
+@avm_v15_scan_4x32      = external constant [128 x i16]
+@avm_v15_scan_32x4      = external constant [128 x i16]
 
 ; Exact AVM v15.0.0 av2_prob_inc_tbl[15][16] (from avm_dsp/entcode.c)
 @avm_prob_inc_tbl = private constant [240 x i16] [
@@ -2418,26 +2420,6 @@ sdp_uv_modes:
   br label %do_uv
 
 rim_y_start:
-  %f75_ibc  = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 75
-  %ite_ibc  = load i32, ptr %f75_ibc, align 4
-  %ibc_b18  = and i32 %ite_ibc, 262144
-  %has_ibc  = icmp ne i32 %ibc_b18, 0
-  %ibc_b17  = and i32 %ite_ibc, 131072
-  %is_if_ib = icmp ne i32 %ibc_b17, 0
-  %pm_nz_ib = icmp ne i32 %pm_rim, 0
-  %in_ireg  = and i1 %is_if_ib, %pm_nz_ib
-  %not_ireg = xor i1 %in_ireg, true
-  %min_b4_i = call i32 @llvm.smin.i32(i32 %bw_mi, i32 %bh_mi)
-  %lt16_ibc = icmp slt i32 %min_b4_i, 16
-  %do_ibc0  = and i1 %has_ibc, %not_ireg
-  %do_ibc   = and i1 %do_ibc0, %lt16_ibc
-  br i1 %do_ibc, label %rim_rd_ibc, label %rim_after_ibc
-rim_rd_ibc:
-  %p_ibc_c0 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 122, i64 0
-  %_ibc_sym = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_ibc_c0, i32 2, i32 %upd)
-  br label %rim_after_ibc
-rim_after_ibc:
-
   ; Neighbor joint modes: above_right (mi_col + bw_mi - 1), bottom_left ((mi_row + bw_mi - 1) & 15)
   ; Exact AVM v15: if mi_col + bw_mi - 1 >= mic -> above_right_mbmi is NULL (0);
   ;                if mi_row + bw_mi - 1 >= mir -> bottom_left_mbmi is NULL (0)!
@@ -4341,22 +4323,27 @@ sel_sq_scan:
   br label %scan_ready
 
 sel_rect_scan:
-  %rs_diff = sub i32 %tctx, %tmin
+  %sl_gt   = icmp sgt i32 %slw, %slh
+  %sl_max  = select i1 %sl_gt, i32 %slw, i32 %slh
+  %sl_min  = select i1 %sl_gt, i32 %slh, i32 %slw
+  %rs_diff = sub i32 %sl_max, %sl_min
+  %rs_is0  = icmp eq i32 %rs_diff, 0
   %rs_is14 = icmp eq i32 %rs_diff, 2
-  %rs_c1 = icmp eq i32 %tctx, 1
-  %rs_c2 = icmp eq i32 %tctx, 2
-  %rs_c3 = icmp eq i32 %tctx, 3
-  %rs_1  = select i1 %lw_gt_lh, ptr @avm_v15_scan_8x4,   ptr @avm_v15_scan_4x8
-  %rs_2  = select i1 %lw_gt_lh, ptr @avm_v15_scan_16x8,  ptr @avm_v15_scan_8x16
-  %rs_3  = select i1 %lw_gt_lh, ptr @avm_v15_scan_32x16, ptr @avm_v15_scan_16x32
-  %rs_a  = select i1 %rs_c3, ptr %rs_3, ptr @avm_v15_scan_32x32_col
-  %rs_b  = select i1 %rs_c2, ptr %rs_2, ptr %rs_a
+  %rs_is18 = icmp eq i32 %rs_diff, 3
+  %rs_c1 = icmp eq i32 %sl_max, 1
+  %rs_c2 = icmp eq i32 %sl_max, 2
+  %rs_1  = select i1 %sl_gt, ptr @avm_v15_scan_8x4,   ptr @avm_v15_scan_4x8
+  %rs_2  = select i1 %sl_gt, ptr @avm_v15_scan_16x8,  ptr @avm_v15_scan_8x16
+  %rs_3  = select i1 %sl_gt, ptr @avm_v15_scan_32x16, ptr @avm_v15_scan_16x32
+  %rs_b  = select i1 %rs_c2, ptr %rs_2, ptr %rs_3
   %rs_12 = select i1 %rs_c1, ptr %rs_1, ptr %rs_b
-  %r4_2  = select i1 %lw_gt_lh, ptr @avm_v15_scan_16x4, ptr @avm_v15_scan_4x16
-  %r4_3  = select i1 %lw_gt_lh, ptr @avm_v15_scan_32x8, ptr @avm_v15_scan_8x32
-  %r4_a  = select i1 %rs_c3, ptr %r4_3, ptr %rs_3
-  %r4_14 = select i1 %rs_c2, ptr %r4_2, ptr %r4_a
-  %scan_rc = select i1 %rs_is14, ptr %r4_14, ptr %rs_12
+  %r4_2  = select i1 %sl_gt, ptr @avm_v15_scan_16x4, ptr @avm_v15_scan_4x16
+  %r4_3  = select i1 %sl_gt, ptr @avm_v15_scan_32x8, ptr @avm_v15_scan_8x32
+  %r4_14 = select i1 %rs_c2, ptr %r4_2, ptr %r4_3
+  %r8_18 = select i1 %sl_gt, ptr @avm_v15_scan_32x4, ptr @avm_v15_scan_4x32
+  %sc_r0 = select i1 %rs_is14, ptr %r4_14, ptr %rs_12
+  %sc_r1 = select i1 %rs_is18, ptr %r8_18, ptr %sc_r0
+  %scan_rc = select i1 %rs_is0, ptr @avm_v15_scan_32x32_col, ptr %sc_r1
   br label %scan_ready
 
 scan_ready:
@@ -6453,6 +6440,27 @@ db_dq:
   %cd_hl = select i1 %cd_r5, i32 %cd_bm3c, i32 %cd_h1
   %cd_bw = shl i32 1, %cd_wl
   %cd_bh = shl i32 1, %cd_hl
+  %f75_db_ibc  = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 75
+  %ite_db_ibc  = load i32, ptr %f75_db_ibc, align 4
+  %ibc_db_b18  = and i32 %ite_db_ibc, 262144
+  %has_db_ibc  = icmp ne i32 %ibc_db_b18, 0
+  %ibc_db_b17  = and i32 %ite_db_ibc, 131072
+  %is_if_db    = icmp ne i32 %ibc_db_b17, 0
+  %pm_nz_db    = icmp ne i32 %pm_db, 0
+  %in_ireg_db  = and i1 %is_if_db, %pm_nz_db
+  %not_ireg_db = xor i1 %in_ireg_db, true
+  %min_bw_bh   = call i32 @llvm.smin.i32(i32 %cd_bw, i32 %cd_bh)
+  %lt16_db_ibc = icmp slt i32 %min_bw_bh, 16
+  %do_db_ibc0  = and i1 %has_db_ibc, %not_ireg_db
+  %do_db_ibc   = and i1 %do_db_ibc0, %lt16_db_ibc
+  br i1 %do_db_ibc, label %db_ibc_rd, label %db_ibc_done
+db_ibc_rd:
+  %f39_db_ibc  = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 39
+  %upd_db_ibc  = load i32, ptr %f39_db_ibc, align 4
+  %p_db_ibc_c0 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 122, i64 0
+  %_db_ibc_sym = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_db_ibc_c0, i32 2, i32 %upd_db_ibc)
+  br label %db_ibc_done
+db_ibc_done:
   call void @avm_v15_decode_sb_ctrl(ptr %ctx, ptr %m, i32 %mi_row, i32 %mi_col, i32 %cd_bw, i32 %cd_bh, i32 0, i32 0)
   br label %db_modes
 
@@ -7326,6 +7334,20 @@ done:
 define void @avm_v15_decode_block_intra_mt(ptr %ctx, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bsl, ptr %pool) {
 entry:
   %dq = alloca [4096 x i32], align 16
+  %f75_mt_ibc  = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 75
+  %ite_mt_ibc  = load i32, ptr %f75_mt_ibc, align 4
+  %ibc_mt_b18  = and i32 %ite_mt_ibc, 262144
+  %has_mt_ibc  = icmp ne i32 %ibc_mt_b18, 0
+  %lt4_mt_ibc  = icmp slt i32 %bsl, 4
+  %do_mt_ibc   = and i1 %has_mt_ibc, %lt4_mt_ibc
+  br i1 %do_mt_ibc, label %mt_ibc_rd, label %mt_ibc_done
+mt_ibc_rd:
+  %f39_mt_ibc  = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 39
+  %upd_mt_ibc  = load i32, ptr %f39_mt_ibc, align 4
+  %p_mt_ibc_c0 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 122, i64 0
+  %_mt_ibc_sym = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_mt_ibc_c0, i32 2, i32 %upd_mt_ibc)
+  br label %mt_ibc_done
+mt_ibc_done:
   call void @avm_v15_decode_sb_ctrl(ptr %ctx, ptr %m, i32 %mi_row, i32 %mi_col, i32 1, i32 1, i32 0, i32 0)
   %modes = call i32 @avm_v15_read_intra_modes(ptr %ctx, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bsl)
   %y_mode  = and i32 %modes, 255

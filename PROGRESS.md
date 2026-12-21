@@ -3699,3 +3699,27 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (decode: 1113.0 fps 320p, 885.8 fps 640p, 152.3 fps 1080p).
   - `./scripts/verify_conformance.sh --external`: **`3/48 PASS`**, **0 crashes**.
 - **Next**: M287 — bisect the remaining `F1..F3` (`B`-frame / bidirectional) divergences on the 7 `64x64 l5` vectors (`lcr1`, `timing-info2`, `opfl-refine0`, `cross-frame-cdf-init0`, `tip-refinemv0`, `opfl0-refinemv0`, `avm-v15.0.0-bus.64x64.l5`) to flip the entire `7`-vector `l5` cluster to `EXACT` (`3/48 -> 10/48`).
+
+
+### M287 — Full `64x64 l5` Bidirectional Cluster (`10/48` External Conformance PASS!)
+- **Date**: 2026-12-20
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, & **`10/48` external PASS**, **0 crashes** in `ironav2_enc`; all 7 `64x64 l5` external AV2 vectors now 100% bit-exact vs `dav2d --strict 1`!)
+- **Files**: `ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_inter.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_enc_inter.ll`, `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_recon_txfm.ll`, `ir/ironav2_dec_cli.ll`, `PROGRESS.md`
+- **Summary**:
+  1. **Normative Decoder Fixes (`ir/avm_v15_core_inter.ll`, `ir/avm_v15_recon_txfm.ll`)**:
+     - Fixed `OBU_TIP` (`is_tip_ot`) `dpb_qindex` in `dpb_rec_inf` / `dpb_cp` to `(dpb_qindex[tr_s0] + dpb_qindex[tr_s1] + 1) >> 1` per `dav2d/src/obu.c:1436-1441`.
+     - Added `ref[1]` neighbor checks (`a_r1`, `ar_r1`, `l_r1`, `lb_r1`) to `@avm_v15_get_warp_ctx_and_ext` per `dav2d/src/env.h:183`, and replaced `ref1` stubs in `@avm_get_warp_nb_mv` and `@avm_wc_add_sample` with `@avm_mi_ref1_read`.
+     - Fixed `@avm_inter_reset_cdf_counts` `nmvc` (`shell_lower[0..6]`, `shell_upper[0..6]`) variable-`nsyms` counter resets via 14 exact individual `@avm_v15_reset_cdf_arr` calls (preventing `PARA` corruption).
+     - Fixed `@avm_mv_reduce_prec_16` to operate directly in 1/8-pel per `dav2d/src/env.h:351-359`.
+     - Fixed `sad8x8` accumulator phi `%s8sx -> %s8sn` in `@avm_v15_tip_block_pred_8bit`.
+     - Zeroed newly added `%AvmInterCtx` fields `148, 153, 154, 155, 156` in `@avm_v15_dec_init`.
+  2. **Encoder Signature & Context Parity (`ir/avm_v15_enc_inter.ll`)**:
+     - Aligned all 7 extended function declarations and 20 call sites (`avm_calc_compref_ctx`, `avm_calc_filter_ctx`, `avm_calc_sngl_mode_ctx`, `avm_setup_comp_ref_mv_list`, `avm_calc_comp_type_ctx`, `avm_mi_fill_cwp`, `avm_setup_comp_ref_mv_list_cwp`) to 0 cross-module mismatches.
+     - Zeroed full 524,288-byte `%ictx` in `@enc_pf_tile_worker` (fixing `avm_add_tmvp_sngl` SIGSEGV) and initialized `seq_hdr[16]` to `261031680` (`0x0F8F0700`) in `@avm_v15_enc_set_tmv_buf` and `@enc_pf_tile_worker` to match `@avm_v15_write_seq_hdr_obu` (`reduced_ref_frame_mvs_mode = 1`).
+  3. **Impact**:
+     - **7 new external vectors PASS**: `avm-v15.0.0-bus.64x64.l5.obu`, `avm-v15.0.0-bus.64x64.l5.opfl0-refinemv0.obu`, `avm.bus.64x64.l5.cross-frame-cdf-init0.obu`, `avm.bus.64x64.l5.lcr1.obu`, `avm.bus.64x64.l5.opfl-refine0.obu`, `avm.bus.64x64.l5.timing-info2.obu`, `avm.bus.64x64.l5.tip-refinemv0.obu` (`3/48 -> 10/48`).
+- **Verification**:
+  - `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 761 KB, `libgstironav2.dylib` 1.2 MB).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (decode: 917.4 fps 320p, 420.6 fps 640p, 76.1 fps 1080p).
+  - `./scripts/verify_conformance.sh --external`: **`10/48 PASS`**.
+- **Next**: M288 — fix remaining quick-win external conformance bugs (`avm.bus.64x64.l5.cdef0.obu`, `avm.bus.64x64.l5.max-pb-aspect-ratio2.obu`, `avm.bus.64x72.l2.deblock-uv-bottom.obu`, `avm.bus.232x128.l3.deblock-y-right.obu`, `avm.bus.72x200.l3.edge-split.obu`, `avm.testsrc.176x144.l80.clk-kf70.obu`).

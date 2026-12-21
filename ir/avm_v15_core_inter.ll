@@ -15541,9 +15541,14 @@ chk_ii_go:
   br i1 %ii_ok, label %rd_interintra, label %after_interintra
 
 rd_interintra:
-  ; size_group_lookup[bs]: min(3, min(bw_sh, bh_sh)) for 1:1/2:1/4:1 blocks
+  ; size_group_lookup[bs]: min(3, min(bw_sh, bh_sh) + (max-min >= 3 ? 1 : 0))
   %ii_minsh = call i32 @llvm.smin.i32(i32 %bw_sh, i32 %bh_sh)
-  %ii_sg    = call i32 @llvm.smin.i32(i32 %ii_minsh, i32 3)
+  %ii_maxsh = call i32 @llvm.smax.i32(i32 %bw_sh, i32 %bh_sh)
+  %ii_dsh   = sub i32 %ii_maxsh, %ii_minsh
+  %ii_r8    = icmp sge i32 %ii_dsh, 3
+  %ii_add   = zext i1 %ii_r8 to i32
+  %ii_sg0   = add i32 %ii_minsh, %ii_add
+  %ii_sg    = call i32 @llvm.smin.i32(i32 %ii_sg0, i32 3)
   %ii_co    = mul i32 %ii_sg, 6
   %ii_co64  = zext i32 %ii_co to i64
   %p_ii_c   = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 83, i64 %ii_co64
@@ -16011,7 +16016,12 @@ chk_warp_ii:
 
 rd_warp_ii:
   %wii_msh  = call i32 @llvm.smin.i32(i32 %bw_sh, i32 %bh_sh)
-  %wii_sg   = call i32 @llvm.smin.i32(i32 %wii_msh, i32 3)
+  %wii_xsh  = call i32 @llvm.smax.i32(i32 %bw_sh, i32 %bh_sh)
+  %wii_dsh  = sub i32 %wii_xsh, %wii_msh
+  %wii_r8   = icmp sge i32 %wii_dsh, 3
+  %wii_add  = zext i1 %wii_r8 to i32
+  %wii_sg0  = add i32 %wii_msh, %wii_add
+  %wii_sg   = call i32 @llvm.smin.i32(i32 %wii_sg0, i32 3)
   %wii_sgm1 = sub i32 %wii_sg, 1
   %wii_co   = mul i32 %wii_sgm1, 6
   %wii_co2  = add i32 %wii_co, 186

@@ -3945,3 +3945,18 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
   - `./scripts/verify_conformance.sh --external`: **`19/48 PASS`** (`avm.bus.128x96.l5.qm1.obu` **PASS**, MD5 `d616284ea7e781699c1260474ca4a41a`), **0 crashes**, zero regressions.
 - **Next**: M299 — finish `avm.bus.64x64.l17.qm1.obu` Coded F7 (`poc=6`, -> `20/48`) and advance `avm.bus.352x288.l17.{ibp0,cdf-update-mode2,cdef-on-skip-txfm0}.obu` Coded F3 (`SB(16,0)`).
+
+
+### M299 — Normative `size_group_lookup` for 8:1 / 1:8 Blocks (`BS_4x32`, `BS_32x4`, `BS_8x64`, `BS_64x8`) in `MM_INTERINTRA` & `warp_interintra` (`avm.bus.64x64.l17.qm1.obu` 7/17 -> 10/17 Bit-Exact!)
+- **Date**: 2026-12-20
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, `19/48` external PASS, **0 crashes**, zero regressions; **`avm.bus.64x64.l17.qm1.obu` improved from 7/17 -> 10/17 frames 100% bit-exact (`0/0/0` on F0..F8 and F16) vs `dav2d --strict 1`**)
+- **Files**: `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  1. **Normative `size_group_lookup` for 8:1 / 1:8 Blocks (`ir/avm_v15_core_inter.ll`)**:
+     - Fixed `rd_interintra:` (`MM_INTERINTRA`) and `rd_warp_ii:` (`warp_interintra`) to compute `min(3, min(bw_sh, bh_sh) + ((max(bw_sh, bh_sh) - min(bw_sh, bh_sh)) >= 3 ? 1 : 0))` matching `dav2d/src/decode.c:1510-1540` (`[BS_4x32] = 1`, `[BS_32x4] = 1`, `[BS_8x64] = 2`, `[BS_64x8] = 2`).
+     - Eliminated MSAC desync on `avm.bus.64x64.l17.qm1.obu` Coded Frame 7 (`poc=6`, block `(8, 16)` `4x32`), making Display Frames `F0..F8` and `F16` (`10/17`) 100% bit-exact (`0/0/0`).
+- **Verification**:
+  - `llvm-as` + `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst`: **100% PASS** (`test_avm_v15_suite` 8/8 PASS).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`19/48 PASS`**, **0 crashes**, zero regressions.
+- **Next**: M300 — isolate remaining `64x64.qm1` F9..F15 (`-> 20/48`) and advance `352x288.ibp0` Coded F2/F3.

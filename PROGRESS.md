@@ -4013,3 +4013,18 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - Direct `avm.bus.64x64.l17.qm1.obu` decode vs `dav2d --strict 1 --threads 1`: `104448` bytes (`17/17` frames), zero `dav2d` stderr errors/warnings, identical MD5 `f255f758d83f98a39a4c4b0ddd91ee8b`.
   - `./scripts/verify_conformance.sh --external`: **`20/48 PASS`**, **0 crashes**, zero regressions.
 - **Next**: M303 — diagnose & fix `avm.bus.352x288.l17.{ibp0,cdf-update-mode2,cdef-on-skip-txfm0}.obu` (`20/48 -> 23/48`).
+
+
+### M303 — Clear `ictx->119` (`mvprec`/`motion_mode`/`amvd`) in `normal_key:` for Inter-Frame Unmix SDP Intra Subtrees
+- **Date**: 2026-12-21
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, `20/48` external PASS, **0 crashes**, zero regressions; **`avm.bus.352x288.l17.{ibp0,cdf-update-mode2,cdef-on-skip-txfm0}.obu` `F16` Y diffs cut ~46–53%: `71594 -> 33708`, `71219 -> 38593`, `71482 -> 38602`**)
+- **Files**: `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  1. **Normative `ictx->119` Edge Context Clear in `normal_key:` (`ir/avm_v15_core_inter.ll`)**:
+     - Added `call void @avm_v15_set_motion_ctx_119(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi, i8 0)` in `@avm_v15_decode_intra_or_ibc` (`normal_key:`), matching `normal_iii:` and `dav2d/src/decode.c:2516-2519, 2608-2612`.
+     - Eliminated stale `mvprec=1` leakage from inter blocks into downstream `WARPNEWMV` / `NEWMV` blocks (e.g., `(96, 96)` in `352x288.l17.ibp0` `F16`) when an inter-frame SDP unmix intra subtree (`vb_is_unmix` -> `leaf_intra_go:`) sits at the left/above neighbor boundary.
+- **Verification**:
+  - `llvm-as` + `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 824 KB, `libgstironav2.dylib` 1.5 MB, `test_avm_v15_suite` 8/8 PASS).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`20/48 PASS`**, **0 crashes**, zero regressions.
+- **Next**: M304 — bisect the remaining `F16` divergence in `avm.bus.352x288.l17.{ibp0,cdf-update-mode2,cdef-on-skip-txfm0}.obu` (`20/48 -> 23/48`).

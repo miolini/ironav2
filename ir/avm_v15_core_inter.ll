@@ -13632,6 +13632,7 @@ intra_rmvb_upd:
 
 normal_key:
   call void @avm_v15_decode_block_intra(ptr %core, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bsl)
+  call void @avm_v15_set_motion_ctx_119(ptr %ictx, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi, i8 0)
   call void @avm_v15_mark_coded_rect(ptr %core, i32 %mi_row, i32 %mi_col, i32 %bw_mi, i32 %bh_mi, i32 0)
   %txfl_k = call i32 @avm_v15_get_last_tx_fl(ptr %core)
   %mif_k  = or i32 252, %txfl_k

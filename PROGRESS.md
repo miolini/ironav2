@@ -3787,3 +3787,18 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `./scripts/verify_conformance.sh --external`: **`13/48 PASS`**, **0 crashes**, zero regressions.
   - Per-frame pixel diffs: `rot.128x128` `[220, 229, 262, 233, 287, 250, 250, 214]`, `opfl2` `[24790, 25224, 24505, 24925, 23644]`.
 - **Next**: M291 — bisect remaining ~220-px/frame diff on `rot.128x128` + `opfl2` `(14,0,32x4)` / `(15,0,32x4)`, and implement full IntraBC block prediction (`gradients`, `cdef-on-skip-txfm0`, `ref-frame-mvs0`, etc.).
+
+
+### M291 — Normative `is_sm_flag` Separation for Directional Intra Edge Filter (`14/48` External Conformance, `avm.rot.128x128.l8.opfl-refine0.obu` PASS!)
+- **Date**: 2026-12-20
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, & **`14/48` external PASS**, **0 crashes**, zero regressions; **`avm.rot.128x128.l8.opfl-refine0.obu` 8/8 frames 100% bit-exact vs `dav2d --strict 1`**!)
+- **Files**: `ir/avm_v15_recon_txfm.ll`, `PROGRESS.md`
+- **Summary**:
+  1. **Normative `is_sm_flag` Separation (`ir/avm_v15_recon_txfm.ll`)**:
+     - Per `dav2d/src/recon_tmpl.c:2851-2861` (luma) and `4176-4184` (chroma), `ANGLE_SMOOTH_TOP_EDGE_FLAG` and `ANGLE_SMOOTH_LEFT_EDGE_FLAG` remain separated whenever `seq_hdr->ibp && tx != TX_4X4 && !mrl_idx`, **before** clearing `apply_ibp` on odd angles (`y_angle & 1`) or non-DC chroma modes.
+     - Updated `after_tlf:` in `@avm_v15_dir_pred_wh_8bit` to gate `%sm_t` / `%sm_l` separation on `seq_ibp && !(bw==4 && bh==4) && mrl_idx==0` instead of `%ibp_b`, eliminating the ±1 edge-filter discrepancy at `OBU#0 (20,2)` (`D203_PRED` / `Z3_PRED`, `angle=206`, `sm_top=1`, `sm_left=0`) and flipping all 8 frames of `avm.rot.128x128.l8.opfl-refine0.obu` to `PASS`.
+- **Verification**:
+  - `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 776 KB, `libgstironav2.dylib` 1.2 MB, `test_avm_v15_suite` 8/8 PASS).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (decode: 1475.6 fps 320p, 637.1/732.7/684.8 fps 640p, 117.4/96.5 fps 1080p).
+  - `./scripts/verify_conformance.sh --external`: **`14/48 PASS`** (`avm.rot.128x128.l8.opfl-refine0.obu` `19754c23daef` PASS), **0 crashes**, zero regressions.
+- **Next**: M292 — implement full IntraBC block prediction (`use_intrabc == 1` BV MV prediction, BVP DRL, & block copy) to unblock `avm.gradients.232x128.l3.q160.obu`, `avm.bus.176x144.l5.opfl2.obu`, `avm.testsrc.176x144.l3.ref-frame-mvs0.obu`, `avm.testsrc.176x144.l3.cdef-on-skip-txfm0.obu`, etc.

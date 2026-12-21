@@ -5676,9 +5676,15 @@ calc_tlf:
 
 after_tlf:
   %tl = phi i32 [ %tl_in, %chk_tlf ], [ %tl_filt, %calc_tlf ]
-  %sm_or = or i32 %sm_top, %sm_left
-  %sm_t = select i1 %ibp_b, i32 %sm_top, i32 %sm_or
-  %sm_l = select i1 %ibp_b, i32 %sm_left, i32 %sm_or
+  %sm_w4  = icmp eq i32 %bw, 4
+  %sm_h4  = icmp eq i32 %bh, 4
+  %sm_4x4 = and i1 %sm_w4, %sm_h4
+  %sm_n44 = xor i1 %sm_4x4, true
+  %sm_s0  = and i1 %sibp_nz, %sm_n44
+  %sm_sep = and i1 %sm_s0, %mrl_z_tlf
+  %sm_or  = or i32 %sm_top, %sm_left
+  %sm_t   = select i1 %sm_sep, i32 %sm_top, i32 %sm_or
+  %sm_l   = select i1 %sm_sep, i32 %sm_left, i32 %sm_or
   br i1 %lt_90, label %do_z1, label %chk_z2
 
 do_z1:

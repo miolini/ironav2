@@ -3846,3 +3846,22 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (decode: 1337.3 fps 320p, 547.2/585.5/213.6 fps 640p, 158.2/148.2 fps 1080p).
   - `./scripts/verify_conformance.sh --external`: **`16/48 PASS`** (`avm.bus.64x72.l2.deblock-uv-bottom.obu` `11e60e879d59` PASS), **0 crashes**, zero regressions.
 - **Next**: M294 — bisect F1 divergence on `avm.bus.352x288.l17.{cdef-on-skip-txfm0,cdf-update-mode2,ibp0}.obu` + chroma F0 diff on `avm.bus.176x144.l5.opfl2.obu`.
+
+
+
+### M294 — MH-CfL Clipped Block Bounds & IntraBC `get_intra_ctx` Exclusion (`avm.bus.176x144.l5.opfl2.obu` F0 100% Bit-Exact!)
+- **Date**: 2026-12-20
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, & **`16/48` external PASS**, **0 crashes**, zero regressions; **`avm.bus.176x144.l5.opfl2.obu` Frame 0 is now 100% bit-exact (`0/0/0`) vs `dav2d --strict 1`**, down from `F0:(0/611/679)`)
+- **Files**: `ir/avm_v15_recon_txfm.ll`, `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  1. **Normative MH-CfL Clipped Block Bounds (`ir/avm_v15_recon_txfm.ll` `@avm_v15_cfl_mh_pred_8bit`)**:
+     - Replaced unclipped `%cw` / `%ch` with frame-clipped `%xlim` / `%ylim` (`ctw4 * 4` / `cth4 * 4`) when computing `refw`, `refh`, and the `needed_top`/`needed_left` lower bounds (`imax(needed_top, ctw4*4 + n_left_cols)` / `imax(needed_left, cth4*4 + n_top_rows)`, matching `dav2d/src/recon_tmpl.c:3322-3345`), while preserving `%cw` / `%ch` in the `need_first` check (`needed_top > ctw` / `needed_left > cth`).
+     - Eliminated all 611 U and 679 V pixel diffs on right-edge partial blocks of `avm.bus.176x144.l5.opfl2.obu` Frame 0 (`0/0/0` bit-exact).
+  2. **Normative `get_intra_ctx` IntraBC Neighbor Exclusion (`ir/avm_v15_core_inter.ll` `@avm_v15_decode_block_inter`)**:
+     - Updated `rd_ii` / `rd_ii_sym` to check `(fl & 32769) == 0` (`intra && !intrabc`, matching `dav2d/src/env.h:77-79`) instead of `(fl & 1) == 0`, so IntraBC neighbors (`bit15 == 1`) contribute `0` rather than `1` to `get_intra_ctx`.
+     - Fixed the Coded Frame 3 `SB64(0,0)` `(12,6)` `is_inter` CDF context mismatch (`ii_ctx=3 -> 1`, `cdf[0]=3842 -> 18387`) on `avm.bus.352x288.l17.{cdef-on-skip-txfm0,cdf-update-mode2,ibp0}.obu`.
+- **Verification**:
+  - `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 784 KB, `libgstironav2.dylib` 1.2 MB, `test_avm_v15_suite` 8/8 PASS).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (decode: 1906.1 fps 320p, 578.0/737.8/693.8 fps 640p, 121.5/102.1 fps 1080p).
+  - `./scripts/verify_conformance.sh --external`: **`16/48 PASS`**, **0 crashes**, zero regressions; `avm.bus.176x144.l5.opfl2.obu` now `1/5` exact (F0 `0/0/0`, F1..F4 remaining).
+- **Next**: M295 — diagnose remaining F1..F4 (`opfl2`) divergence on `avm.bus.176x144.l5.opfl2.obu` and next divergence after `(12,6)` in Coded Frame 3 on `avm.bus.352x288.l17.{cdef-on-skip-txfm0,cdf-update-mode2,ibp0}.obu`.

@@ -22390,14 +22390,14 @@ entry:
   %not_hl = xor i32 %has_l, 1
   %not_ht = xor i32 %has_t, 1
 
-  %rw0   = add i32 %cw, %n_tr_px
+  %rw0   = add i32 %xlim, %n_tr_px
   %rw1   = add i32 %rw0, %has_l
   %rw2   = sub i32 %rw1, 1
   %rw3   = sub i32 %rw2, %not_hl
   %rw4   = call i32 @llvm.smin.i32(i32 %rw3, i32 62)
   %refw  = select i1 %ht_b, i32 %rw4, i32 0
 
-  %rh0   = add i32 %ch, %n_bl_px
+  %rh0   = add i32 %ylim, %n_bl_px
   %rh1   = add i32 %rh0, %has_t
   %rh2   = sub i32 %rh1, 1
   %rh3   = sub i32 %rh2, %not_ht
@@ -22422,7 +22422,7 @@ adj_nt:
   %no_hl = xor i1 %hl_b, true
   %nf_tb = and i1 %nf_t0, %no_hl
   %nf_ti = zext i1 %nf_tb to i32
-  %cw_nl = add i32 %cw, %n_left_cols
+  %cw_nl = add i32 %xlim, %n_left_cols
   %nt_m0 = call i32 @llvm.smax.i32(i32 %nt_d0, i32 %cw_nl)
   %nt_d1 = add i32 %nf_ti, %nt_m0
   br label %adj_done
@@ -22435,7 +22435,7 @@ adj_nl:
   %no_ht = xor i1 %ht_b, true
   %nf_lb = and i1 %nf_l0, %no_ht
   %nf_li = zext i1 %nf_lb to i32
-  %ch_nt = add i32 %ch, %n_top_rows
+  %ch_nt = add i32 %ylim, %n_top_rows
   %nl_m0 = call i32 @llvm.smax.i32(i32 %nl_d0, i32 %ch_nt)
   %nl_d1 = add i32 %nf_li, %nl_m0
   br label %adj_done

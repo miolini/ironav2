@@ -14158,14 +14158,20 @@ sm_ref_done:
 rd_ii:
   %n0_is_i = and i32 %n0_fl, 1
   %n1_is_i = and i32 %n1_fl, 1
+  ; Normative AV2 get_intra_ctx (dav2d env.h:77-79): intra && !intrabc
+  ; Normal intra has (fl & 32769) == 0; IntraBC has bit15=1 (32768); Inter has bit0=1.
+  %n0_ni_m = and i32 %n0_fl, 32769
+  %n1_ni_m = and i32 %n1_fl, 32769
   %p_cbs_ii = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 89
   %cbs_ii   = load i32, ptr %p_cbs_ii, align 4
   %cbs_nz   = icmp ne i32 %cbs_ii, 0
   br i1 %cbs_nz, label %do_inter, label %rd_ii_sym
 
 rd_ii_sym:
-  %n0_intra = xor i32 %n0_is_i, 1
-  %n1_intra = xor i32 %n1_is_i, 1
+  %n0_in_b  = icmp eq i32 %n0_ni_m, 0
+  %n1_in_b  = icmp eq i32 %n1_ni_m, 0
+  %n0_intra = zext i1 %n0_in_b to i32
+  %n1_intra = zext i1 %n1_in_b to i32
   %both_av = and i1 %has_n0, %has_n1
   %both_in = and i32 %n0_intra, %n1_intra
   %any_in = or i32 %n0_intra, %n1_intra

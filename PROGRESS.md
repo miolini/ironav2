@@ -3824,3 +3824,25 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (decode: 1601.0 fps 320p, 491.4/580.7/397.5 fps 640p, 136.1/115.1 fps 1080p).
   - `./scripts/verify_conformance.sh --external`: **`15/48 PASS`** (`avm.gradients.232x128.l3.q160.obu` `fd1d66c19ec5` PASS), **0 crashes**, zero regressions.
 - **Next**: M293 — bisect remaining `r=14..17, c=33..37` diff on `avm.bus.176x144.l5.opfl2.obu` F0, then tackle multi-class `NS_WIENER` + PC-Wiener 64-filter dictionary (`edge-split`, `deblock-uv-bottom`).
+
+
+### M293 — Complete AV2 F164 UV-SDP 64x64 Inference, `px_tr`/`px_bl` Capping, IntraBC `inter_ddt` Gating, & MRL Top-SB Row (`16/48` External Conformance, `avm.bus.64x72.l2.deblock-uv-bottom.obu` PASS + 352x288 F0 100% Bit-Exact!)
+- **Date**: 2026-12-20
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, & **`16/48` external PASS**, **0 crashes**, zero regressions; **`avm.bus.64x72.l2.deblock-uv-bottom.obu` 2/2 frames 100% bit-exact vs `dav2d --strict 1`**! All three 17-frame `352x288` vectors — `cdef-on-skip-txfm0`, `cdf-update-mode2`, `ibp0` — are now **100% bit-exact (`0/0/0`) on Frame 0**, and `avm.bus.176x144.l5.opfl2.obu` F0 has **0 luma diffs** (`F0:(0/611/679)`))
+- **Files**: `ir/avm_v15_core_inter.ll`, `ir/avm_v15_core_intra.ll`, `PROGRESS.md`
+- **Summary**:
+  1. **Complete AV2 F164 UV-SDP 64x64 Partition Inference & Recursive `dir_ptr` Tracking (`ir/avm_v15_core_inter.ll`)**:
+     - Implemented full `*dir_ptr` bit packing in `@avm_v15_decode_bt_partition_inter` (`dir | (bp << 8) | ((child_dir & 0xff) << 16)` plus bit 24 `ext_sdp` recursion limit), saving/restoring outer `p_dir_s` across `run_sdp_64`.
+     - Added the second F164 inference branch (`(*dir_ptr & 0x30003) == 0x10002 || 0x20001`: parent Y-64x64 split one way and all direct children split perpendicular -> infer `bp` and `dir` for UV-64x64 without MSAC reads) and masked `saved_dir_bt & 3` in F157 `st_sdp_cfl`.
+  2. **Non-Square `px_tr`/`px_bl` Reference Capping & `TX_PARTITION_H5`/`V5` Edge Masking (`ir/avm_v15_core_intra.ll`)**:
+     - Capped `n_tr` by `tw_px` in `@calc_px_top_right` and `n_bl` by `th_px` in `@calc_px_bottom_left` (matching `dav2d/src/recon_tmpl.c:2804,2827`) plus tile left-boundary guarding (`mi_col <= core->107`) in `in_left_sb:`.
+     - Forced `n_tr = n_bl = 0` for non-first sub-TX blocks (`sr > 0 || sc > 0`) of `TX_PARTITION_H5`/`V5` and passed `%ubw_px`/`%ubh_px` for chroma intra refs.
+  3. **IntraBC `inter_ddt` Gating (`ir/avm_v15_core_inter.ll`)**:
+     - Added `%allow_ddt` parameter to `@avm_inter_itx2d_wh_add_8bit` and `@avm_inter_decode_txb_yuv`, passing `0` for IntraBC (`b->intra == 1`, per `dav2d/src/recon_tmpl.c:2958,4252`) and `1` for true Inter blocks.
+  4. **MRL Top-SB Boundary Reference Row (`ir/avm_v15_core_intra.ll`)**:
+     - Added `%at_sb_top` parameter to `@build_intra_refs_wh_mrl` and `@avm_v15_intra_pred_luma_mrl` so blocks on the top superblock row (`(mi_row & sb_mask) == 0`) read `py - 1` (`top_stride = 0`, matching `dav2d` `top_sb_edge`) for both top and negative left-corner extension samples.
+- **Verification**:
+  - `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 784 KB, `libgstironav2.dylib` 1.2 MB, `test_avm_v15_suite` 8/8 PASS).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (decode: 1337.3 fps 320p, 547.2/585.5/213.6 fps 640p, 158.2/148.2 fps 1080p).
+  - `./scripts/verify_conformance.sh --external`: **`16/48 PASS`** (`avm.bus.64x72.l2.deblock-uv-bottom.obu` `11e60e879d59` PASS), **0 crashes**, zero regressions.
+- **Next**: M294 — bisect F1 divergence on `avm.bus.352x288.l17.{cdef-on-skip-txfm0,cdf-update-mode2,ibp0}.obu` + chroma F0 diff on `avm.bus.176x144.l5.opfl2.obu`.

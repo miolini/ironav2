@@ -2397,6 +2397,8 @@ entry:
   br i1 %is_uv_sdp_rim, label %sdp_uv_modes, label %rim_y_start
 
 sdp_uv_modes:
+  %f81_su_clr = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 81
+  store i32 0, ptr %f81_su_clr, align 4
   %su_r0  = and i32 %mi_row, 15
   %su_c0  = and i32 %mi_col, 15
   %su_r16 = shl i32 %su_r0, 4
@@ -6440,27 +6442,6 @@ db_dq:
   %cd_hl = select i1 %cd_r5, i32 %cd_bm3c, i32 %cd_h1
   %cd_bw = shl i32 1, %cd_wl
   %cd_bh = shl i32 1, %cd_hl
-  %f75_db_ibc  = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 75
-  %ite_db_ibc  = load i32, ptr %f75_db_ibc, align 4
-  %ibc_db_b18  = and i32 %ite_db_ibc, 262144
-  %has_db_ibc  = icmp ne i32 %ibc_db_b18, 0
-  %ibc_db_b17  = and i32 %ite_db_ibc, 131072
-  %is_if_db    = icmp ne i32 %ibc_db_b17, 0
-  %pm_nz_db    = icmp ne i32 %pm_db, 0
-  %in_ireg_db  = and i1 %is_if_db, %pm_nz_db
-  %not_ireg_db = xor i1 %in_ireg_db, true
-  %min_bw_bh   = call i32 @llvm.smin.i32(i32 %cd_bw, i32 %cd_bh)
-  %lt16_db_ibc = icmp slt i32 %min_bw_bh, 16
-  %do_db_ibc0  = and i1 %has_db_ibc, %not_ireg_db
-  %do_db_ibc   = and i1 %do_db_ibc0, %lt16_db_ibc
-  br i1 %do_db_ibc, label %db_ibc_rd, label %db_ibc_done
-db_ibc_rd:
-  %f39_db_ibc  = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 39
-  %upd_db_ibc  = load i32, ptr %f39_db_ibc, align 4
-  %p_db_ibc_c0 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 122, i64 0
-  %_db_ibc_sym = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_db_ibc_c0, i32 2, i32 %upd_db_ibc)
-  br label %db_ibc_done
-db_ibc_done:
   call void @avm_v15_decode_sb_ctrl(ptr %ctx, ptr %m, i32 %mi_row, i32 %mi_col, i32 %cd_bw, i32 %cd_bh, i32 0, i32 0)
   br label %db_modes
 
@@ -7334,20 +7315,6 @@ done:
 define void @avm_v15_decode_block_intra_mt(ptr %ctx, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bsl, ptr %pool) {
 entry:
   %dq = alloca [4096 x i32], align 16
-  %f75_mt_ibc  = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 75
-  %ite_mt_ibc  = load i32, ptr %f75_mt_ibc, align 4
-  %ibc_mt_b18  = and i32 %ite_mt_ibc, 262144
-  %has_mt_ibc  = icmp ne i32 %ibc_mt_b18, 0
-  %lt4_mt_ibc  = icmp slt i32 %bsl, 4
-  %do_mt_ibc   = and i1 %has_mt_ibc, %lt4_mt_ibc
-  br i1 %do_mt_ibc, label %mt_ibc_rd, label %mt_ibc_done
-mt_ibc_rd:
-  %f39_mt_ibc  = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 39
-  %upd_mt_ibc  = load i32, ptr %f39_mt_ibc, align 4
-  %p_mt_ibc_c0 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 122, i64 0
-  %_mt_ibc_sym = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_mt_ibc_c0, i32 2, i32 %upd_mt_ibc)
-  br label %mt_ibc_done
-mt_ibc_done:
   call void @avm_v15_decode_sb_ctrl(ptr %ctx, ptr %m, i32 %mi_row, i32 %mi_col, i32 1, i32 1, i32 0, i32 0)
   %modes = call i32 @avm_v15_read_intra_modes(ptr %ctx, ptr %m, i32 %mi_row, i32 %mi_col, i32 %bsl)
   %y_mode  = and i32 %modes, 255

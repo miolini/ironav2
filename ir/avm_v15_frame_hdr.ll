@@ -1712,10 +1712,12 @@ r_ibc_done:
   %bvp_drl_f  = phi i32 [ 0, %r_ibc ], [ %s_bvp_drl, %r_ibc_bvp_chk ], [ %bvp_drl_rd, %r_ibc_bvp ]
   %ibc_pk_g   = shl i32 %glob_ibc_f, 1
   %ibc_pk_l   = shl i32 %loc_ibc_f, 2
+  %ibc_pk_fm  = shl i32 %fimv_v, 3
   %ibc_pk_b   = shl i32 %bvp_drl_f, 4
   %ibc_pk0    = or i32 %allow_ibc, %ibc_pk_g
   %ibc_pk1    = or i32 %ibc_pk0, %ibc_pk_l
-  %ibc_pk_fin = or i32 %ibc_pk1, %ibc_pk_b
+  %ibc_pk2    = or i32 %ibc_pk1, %ibc_pk_fm
+  %ibc_pk_fin = or i32 %ibc_pk2, %ibc_pk_b
   br i1 %is_inter_fin, label %r_inter_drl_chk, label %ibc_done
 
 r_inter_drl_chk:

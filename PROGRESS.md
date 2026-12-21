@@ -3802,3 +3802,25 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (decode: 1475.6 fps 320p, 637.1/732.7/684.8 fps 640p, 117.4/96.5 fps 1080p).
   - `./scripts/verify_conformance.sh --external`: **`14/48 PASS`** (`avm.rot.128x128.l8.opfl-refine0.obu` `19754c23daef` PASS), **0 crashes**, zero regressions.
 - **Next**: M292 — implement full IntraBC block prediction (`use_intrabc == 1` BV MV prediction, BVP DRL, & block copy) to unblock `avm.gradients.232x128.l3.q160.obu`, `avm.bus.176x144.l5.opfl2.obu`, `avm.testsrc.176x144.l3.ref-frame-mvs0.obu`, `avm.testsrc.176x144.l3.cdef-on-skip-txfm0.obu`, etc.
+
+
+### M292 — Full AV2 IntraBC (`use_intrabc == 1`), `big_inter` Warp, SB-Row Bank Reset, & Ext-Partition/UV-SDP Fixes (`15/48` External Conformance, `avm.gradients.232x128.l3.q160.obu` PASS!)
+- **Date**: 2026-12-20
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, & **`15/48` external PASS**, **0 crashes**, zero regressions; **`avm.gradients.232x128.l3.q160.obu` 3/3 frames 100% bit-exact vs `dav2d --strict 1`**! `avm.bus.176x144.l5.opfl2.obu` F0 Y/U/V diffs reduced from `14508/4296/4223` down to `5220/686/842` with SB0+SB1 MSAC synced)
+- **Files**: `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  1. **Full AV2 IntraBC (`use_intrabc == 1`) (`ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`)**:
+     - Packed `force_integer_mv` into bit 3 of `fh[7]` and wired `ibc_cfg` (`allow_intrabc | allow_global_intrabc | allow_local_intrabc | force_integer_mv | max_bvp_drl_bits | allow_screen_content_tools | seq_bawp`).
+     - Added exact Q15 `@avm_cdf_intrabc_ext` (`intrabc_mode`, `intrabc_precision`, `morph_pred[3]`) and extended `%AvmInterCtx` with `ibc_cfg`, `intrabc_ext_cdf`, `dmv_cdf`, and `dpb_ibc_cdf[8][784]` (reset, tile clone, DPB save/restore/blend).
+     - Implemented `@avm_read_shell_mvd_dmv` (`ts->cdf.dmv`), IntraBC `ref_frame == -1` BVP/DRL candidate derivation & 4 IntraBC defaults in `@avm_setup_ref_mv_list`, and unified `@avm_v15_decode_intra_or_ibc` (handling `use_intrabc`, `skip_txfm` with `have_top_in_sb`, `decode_sb_ctrl`, `intrabc_mode`/`drl_idx`/`intrabc_precision`/`dmv`/`morph_pred`, `tx_part`, BVP resolution + `fix_int_mv_precision`, bilinear MC + optional BAWP, `@avm_inter_decode_txb_yuv`, `@avm_v15_mark_coded_rect`, `@avm_v15_clear_ibc_edge_ctx` with `luma_dir_map = 0xff`, and `refmvs_bank_add`).
+  2. **128x128 / 256x256 Single-Ref Warp Affine in `big_inter:` (`ir/avm_v15_core_inter.ll`)**:
+     - Wired global/local `@avm_v15_warp_affine_block` for Y, U, V in `big_inter:` (`bsl >= 5`, fixing `avm.gradients.232x128.l3.q160.obu` F1/F2 `128x128` warped inter blocks).
+  3. **SB-Row `refmv_bank` & `warp_bank` Reset + Ext-Partition & UV-SDP Fixes (`ir/avm_v15_core_inter.ll`, `ir/avm_v15_core_intra.ll`)**:
+     - Reset `refmv_bank` (`ictx->136`) and `warp_bank` (`ictx->137`) at `sb_row_init:` in both `@avm_v15_dec_tile_range` and `@avm_v15_dec_frame` (`dav2d/src/refmvs.c:1160-1163`).
+     - Fixed `has_hv3`/`has_hv4ab` in `eval_ext_cond:` (`cbs != lbs`, `maj_l >= 3 && min_l >= 2`, and `BS_32x8`/`BS_8x32` boundary checks per `dav2d/src/decode.c:4203-4221`).
+     - Cleared stale `core->81` (`last_fsc_mrl`) on `sdp_uv_modes:` entry before UV-SDP `upd_cfl_ctx:` and chroma TXB decoding.
+- **Verification**:
+  - `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 784 KB, `libgstironav2.dylib` 1.2 MB, `test_avm_v15_suite` 8/8 PASS).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (decode: 1601.0 fps 320p, 491.4/580.7/397.5 fps 640p, 136.1/115.1 fps 1080p).
+  - `./scripts/verify_conformance.sh --external`: **`15/48 PASS`** (`avm.gradients.232x128.l3.q160.obu` `fd1d66c19ec5` PASS), **0 crashes**, zero regressions.
+- **Next**: M293 — bisect remaining `r=14..17, c=33..37` diff on `avm.bus.176x144.l5.opfl2.obu` F0, then tackle multi-class `NS_WIENER` + PC-Wiener 64-filter dictionary (`edge-split`, `deblock-uv-bottom`).

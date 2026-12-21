@@ -4032,3 +4032,18 @@
   i16 17596, i16 0, i16 0, i16 1, i16 2, i16 4,
   i16 28265, i16 0, i16 0, i16 2, i16 3, i16 4
 ], align 2
+
+; AV2 IntraBC mode/precision/morph_pred CDFs (dav2d/src/cdf.c:636-643)
+@avm_cdf_intrabc_ext = constant [30 x i16] [
+  ; [0..5] intrabc_mode: CDF1(29993), PARA(2, 1, 1)
+  i16  2775, i16 0, i16 0, i16 2, i16 2, i16 3,
+  ; [6..11] intrabc_precision: CDF1(19778), PARA(1, 1, 1)
+  i16 12990, i16 0, i16 0, i16 1, i16 2, i16 3,
+  ; [12..29] morph_pred[3]:
+  ;   ctx 0: CDF1(31715), PARA(0, 1, 2)
+  i16  1053, i16 0, i16 0, i16 0, i16 2, i16 4,
+  ;   ctx 1: CDF1(19667), PARA(2, 2, 1)
+  i16 13101, i16 0, i16 0, i16 2, i16 3, i16 3,
+  ;   ctx 2: CDF1(10555), PARA(3, 3, 1)
+  i16 22213, i16 0, i16 0, i16 3, i16 4, i16 3
+], align 2

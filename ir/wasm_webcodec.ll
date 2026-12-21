@@ -32,6 +32,7 @@
 declare i32 @av2_mp4_demux(ptr, i64, ptr)
 declare i32 @av2_mp4_get_samples(ptr, ptr, ptr, ptr, i32)
 declare void @avm_v15_dec_init(ptr, ptr, ptr, ptr, i64, i64)
+declare void @avm_v15_dec_set_pool_slot(ptr, i32, ptr, ptr, ptr)
 declare i32 @avm_v15_dec_frame(ptr, ptr, i64, ptr, ptr, ptr, i32, i32, ptr, ptr)
 
 declare i32 @llvm.wasm.memory.size.i32(i32)
@@ -660,7 +661,7 @@ alloc_dec:
   %uv_sz32 = mul i32 %uv_w, %uv_h
   %uv2 = shl i32 %uv_sz32, 1
   %frm_sz = add i32 %y_sz32, %uv2
-  %dpb_sz = shl i32 %frm_sz, 3
+  %dpb_sz = mul i32 %frm_sz, 12
   %dpb  = call ptr @ironav2_wasm_alloc(i32 %dpb_sz)
 
   %ok1 = icmp ne ptr %ictx, null
@@ -676,6 +677,20 @@ init_dec:
   %y_sz64  = zext i32 %y_sz32 to i64
   %uv_sz64 = zext i32 %uv_sz32 to i64
   call void @avm_v15_dec_init(ptr %ictx, ptr %core, ptr %mig, ptr %dpb, i64 %y_sz64, i64 %uv_sz64)
+  %frm_sz64 = zext i32 %frm_sz to i64
+  br label %reg_wasm_extra
+reg_wasm_extra:
+  %ws = phi i32 [ 8, %init_dec ], [ %ws_n, %reg_wasm_extra ]
+  %ws64 = zext i32 %ws to i64
+  %woff = mul i64 %frm_sz64, %ws64
+  %wy = getelementptr inbounds i8, ptr %dpb, i64 %woff
+  %wu = getelementptr inbounds i8, ptr %wy, i64 %y_sz64
+  %wv = getelementptr inbounds i8, ptr %wu, i64 %uv_sz64
+  call void @avm_v15_dec_set_pool_slot(ptr %ictx, i32 %ws, ptr %wy, ptr %wu, ptr %wv)
+  %ws_n = add nuw nsw i32 %ws, 1
+  %ws_d = icmp sge i32 %ws_n, 12
+  br i1 %ws_d, label %reg_wasm_done, label %reg_wasm_extra
+reg_wasm_done:
 
   store ptr %mp4_buf, ptr @wasm_av2_mp4_buf, align 4
   store ptr %offs,    ptr @wasm_av2_offs, align 4

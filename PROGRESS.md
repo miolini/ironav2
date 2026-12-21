@@ -3960,3 +3960,21 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
   - `./scripts/verify_conformance.sh --external`: **`19/48 PASS`**, **0 crashes**, zero regressions.
 - **Next**: M300 — isolate remaining `64x64.qm1` F9..F15 (`-> 20/48`) and advance `352x288.ibp0` Coded F2/F3.
+
+
+### M300 — Compound `avm_refmvs_warp_add` Return Check & 13-Slot DPB Scratch Pool Allocation (`avm.bus.64x64.l17.qm1.obu` 10/17 -> 14/17 Bit-Exact!)
+- **Date**: 2026-12-21
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, `19/48` external PASS, **0 crashes**, zero regressions; **`avm.bus.64x64.l17.qm1.obu` improved from 10/17 -> 14/17 frames 100% bit-exact (`0/0/0` on F0..F12 and F16) vs `dav2d --strict 1`**)
+- **Files**: `ir/avm_v15_core_inter.ll`, `ir/ironav2_dec_cli.ll`, `ir/avm_v15_mt.ll`, `ir/gst_ironav2.ll`, `ir/wasm_webcodec.ll`, `PROGRESS.md`
+- **Summary**:
+  1. **Compound `avm_refmvs_warp_add` Return Check (`ir/avm_v15_core_inter.ll`)**:
+     - Fixed `do_wadd0:` (`%wadd0_nz = icmp ne i32 %wadd0_rc, 0` -> `icmp eq i32 %wadd0_rc, 0`): `@avm_refmvs_warp_add` returns `1` on success and `0` on failure (`hits >= 64` or invalid ref), so the inverted check was blocking `do_wadd1` whenever `warpmv[0]` succeeded on a compound warp block.
+     - Restored `ref 1` warp bank insertion for compound `MM_WARP_CAUSAL` blocks (e.g., `(16, 24)` in `64x64.qm1` `poc=12`), eliminating `max_abs = 69..83` diffs on downstream `MM_WARP_DELTA` blocks `(16,40)`, `(32,32)`, `(32,48)`.
+  2. **13-Slot DPB Scratch Pool Registration (`ir/ironav2_dec_cli.ll`, `ir/avm_v15_mt.ll`, `ir/gst_ironav2.ll`, `ir/wasm_webcodec.ll`)**:
+     - Registered extra pool slots `8..12` (`8..11` in `wasm_webcodec.ll`) via `@avm_v15_dec_set_pool_slot` (and bumped DPB allocations in `avm_v15_mt.ll`, `gst_ironav2.ll`, `wasm_webcodec.ll`) so `avm_dpb_find_scratch_idx3` never falls back to slot `0` when 8 DPB slots are live alongside `lpf_buf`, `pre_lr_y`/`pre_ccso_y`, and `lr_dst`/`cdef_scratch`.
+     - Eliminated `PC_WIENER` overwriting `pre_lr_y` before `GDF` (`gdf_prep`), making `avm.bus.64x64.l17.qm1.obu` F9, F10, F11, and F12 all 100% bit-exact (`0/0/0`, `14/17` exact frames; only F13..F15 remain).
+- **Verification**:
+  - `llvm-as` + `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 823 KB, `libgstironav2.dylib` 1.5 MB, `test_avm_v15_suite` 8/8 PASS).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`19/48 PASS`**, **0 crashes**, zero regressions (`avm.bus.64x64.l17.qm1.obu` `14/17` exact, leaving F13..F15).
+- **Next**: M301 — diagnose & fix remaining `avm.bus.64x64.l17.qm1.obu` `F13..F15` (`-> 20/48`) and advance `352x288.ibp0` Coded F2.

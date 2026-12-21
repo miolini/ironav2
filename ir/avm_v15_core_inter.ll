@@ -16416,7 +16416,7 @@ do_warp_store:
   br i1 %wd_sh_ok, label %do_wadd0, label %chk_wadd1_pre
 do_wadd0:
   %wadd0_rc = call i32 @avm_refmvs_warp_add(ptr %ictx, ptr %wd_wmat, i32 %ref_f_fin)
-  %wadd0_nz = icmp ne i32 %wadd0_rc, 0
+  %wadd0_nz = icmp eq i32 %wadd0_rc, 0
   br label %chk_wadd1_pre
 chk_wadd1_pre:
   %wadd0_done = phi i1 [ false, %do_warp_store ], [ %wadd0_nz, %do_wadd0 ]

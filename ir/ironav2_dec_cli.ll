@@ -26,6 +26,7 @@ declare void @av2_br_init(ptr, ptr, i64)
 declare i32 @av2_spec_read_obu_hdr(ptr, ptr, ptr, ptr)
 declare i32 @avm_v15_parse_seq_hdr_exact(ptr, ptr)
 declare void @avm_v15_dec_init(ptr, ptr, ptr, ptr, i64, i64)
+declare void @avm_v15_dec_set_pool_slot(ptr, i32, ptr, ptr, ptr)
 declare void @avm_v15_dec_set_tmv_buf(ptr, ptr, i64)
 declare void @avm_v15_dec_set_traj_buf(ptr, ptr, ptr, ptr)
 declare void @avm_v15_dec_set_mt_pool(ptr, ptr)
@@ -284,6 +285,19 @@ init_dec:
   call void @llvm.memset.p0.i64(ptr align 1 %tmp,  i8 0, i64 13369344, i1 false)
 
   call void @avm_v15_dec_init(ptr %ictx, ptr %core, ptr %mig, ptr %dpb, i64 8912896, i64 2228224)
+  br label %reg_extra_slots
+reg_extra_slots:
+  %ps_i = phi i32 [ 8, %init_dec ], [ %ps_in, %reg_extra_slots ]
+  %ps_i64 = zext i32 %ps_i to i64
+  %ps_off = mul i64 %ps_i64, 13369344
+  %ps_py = getelementptr inbounds i8, ptr %dpb, i64 %ps_off
+  %ps_pu = getelementptr inbounds i8, ptr %ps_py, i64 8912896
+  %ps_pv = getelementptr inbounds i8, ptr %ps_pu, i64 2228224
+  call void @avm_v15_dec_set_pool_slot(ptr %ictx, i32 %ps_i, ptr %ps_py, ptr %ps_pu, ptr %ps_pv)
+  %ps_in = add nuw nsw i32 %ps_i, 1
+  %ps_done = icmp sge i32 %ps_in, 13
+  br i1 %ps_done, label %after_extra_slots, label %reg_extra_slots
+after_extra_slots:
   call void @avm_v15_dec_set_tmv_buf(ptr %ictx, ptr %dtmv, i64 524288)
   call void @avm_v15_dec_set_traj_buf(ptr %ictx, ptr %dtraj, ptr %dmap, ptr %drmv)
   %has_th = icmp sge i32 %argc, 4

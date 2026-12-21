@@ -1942,21 +1942,12 @@ entry:
   %mig_cnt = select i1 %alloc_async, i64 4, i64 1
   %mig_tot = mul i64 %mig_sz, %mig_cnt
   %mig  = call ptr @malloc(i64 %mig_tot)
-  %dpb_cnt = select i1 %alloc_async, i64 13, i64 9
-  %dpb_sz = mul i64 %frm_sz, %dpb_cnt
+  %dpb_sz = mul i64 %frm_sz, 13
   %dpb  = call ptr @malloc(i64 %dpb_sz)
   call void @avm_v15_dec_init(ptr %ictx, ptr %core, ptr %mig, ptr %dpb, i64 %y_sz, i64 %uv_sz)
-  %off8 = mul i64 %frm_sz, 8
-  %y8 = getelementptr inbounds i8, ptr %dpb, i64 %off8
-  %u8 = getelementptr inbounds i8, ptr %y8, i64 %y_sz
-  %v8 = getelementptr inbounds i8, ptr %u8, i64 %uv_sz
-  call void @avm_v15_dec_set_pool_slot(ptr %ictx, i32 8, ptr %y8, ptr %u8, ptr %v8)
-
-  br i1 %alloc_async, label %mk_pool, label %no_pool
-mk_pool:
   br label %reg_extra
 reg_extra:
-  %es = phi i32 [ 9, %mk_pool ], [ %es_n, %reg_extra ]
+  %es = phi i32 [ 8, %entry ], [ %es_n, %reg_extra ]
   %es64 = zext i32 %es to i64
   %eoff = mul i64 %frm_sz, %es64
   %ey = getelementptr inbounds i8, ptr %dpb, i64 %eoff
@@ -1965,7 +1956,11 @@ reg_extra:
   call void @avm_v15_dec_set_pool_slot(ptr %ictx, i32 %es, ptr %ey, ptr %eu, ptr %ev)
   %es_n = add nuw nsw i32 %es, 1
   %es_d = icmp sge i32 %es_n, 13
-  br i1 %es_d, label %mk_pool_go, label %reg_extra
+  br i1 %es_d, label %reg_extra_done, label %reg_extra
+reg_extra_done:
+  br i1 %alloc_async, label %mk_pool, label %no_pool
+mk_pool:
+  br label %mk_pool_go
 mk_pool_go:
   br i1 %has_pre0, label %use_pre_p, label %mk_own_p
 use_pre_p:

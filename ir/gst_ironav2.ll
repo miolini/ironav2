@@ -222,6 +222,7 @@ declare i64 @av2_mp4_mux(ptr, ptr, i32, i32, i32, i32, ptr, i32, ptr, i64)
 
 ; IronAV2 Pure LLVM IR + MLIR Codec Entrypoints
 declare void @avm_v15_dec_init(ptr, ptr, ptr, ptr, i64, i64)
+declare void @avm_v15_dec_set_pool_slot(ptr, i32, ptr, ptr, ptr)
 declare void @avm_v15_dec_set_mt_pool(ptr, ptr)
 declare ptr @avm_mt_pool_create(i32)
 declare void @avm_mt_pool_destroy(ptr)
@@ -848,11 +849,11 @@ entry:
   br i1 %is_init, label %call_avm, label %init_avm
 
 init_avm:
-  ; Allocate AvmInterCtx (1 MB), AvmCoreCtx (400 KB), mi_grid (4K max: 1024*540*16 = 8.9 MB), DPB (8 x 4K 4:2:0)
+  ; Allocate AvmInterCtx (1 MB), AvmCoreCtx (400 KB), mi_grid (4K max: 1024*540*16 = 8.9 MB), DPB (13 x 4K 4:2:0)
   %ictx = call ptr @calloc(i64 1, i64 1048576)
   %core = call ptr @calloc(i64 1, i64 400000)
   %mig  = call ptr @calloc(i64 1, i64 9000000)
-  %dpb  = call ptr @calloc(i64 1, i64 99532800) ; 8 * (3840*2160*3/2)
+  %dpb  = call ptr @calloc(i64 1, i64 161740800) ; 13 * (3840*2160*3/2)
   %p5 = getelementptr inbounds %IronAv2GstDecState, ptr %st, i32 0, i32 5
   %p6 = getelementptr inbounds %IronAv2GstDecState, ptr %st, i32 0, i32 6
   %p7 = getelementptr inbounds %IronAv2GstDecState, ptr %st, i32 0, i32 7
@@ -862,6 +863,19 @@ init_avm:
   store ptr %mig,  ptr %p7, align 8
   store ptr %dpb,  ptr %p8, align 8
   call void @avm_v15_dec_init(ptr %ictx, ptr %core, ptr %mig, ptr %dpb, i64 8294400, i64 2073600)
+  br label %reg_gst_extra
+reg_gst_extra:
+  %gs = phi i32 [ 8, %init_avm ], [ %gs_n, %reg_gst_extra ]
+  %gs64 = zext i32 %gs to i64
+  %goff = mul i64 %gs64, 12441600
+  %gy = getelementptr inbounds i8, ptr %dpb, i64 %goff
+  %gu = getelementptr inbounds i8, ptr %gy, i64 8294400
+  %gv = getelementptr inbounds i8, ptr %gu, i64 2073600
+  call void @avm_v15_dec_set_pool_slot(ptr %ictx, i32 %gs, ptr %gy, ptr %gu, ptr %gv)
+  %gs_n = add nuw nsw i32 %gs, 1
+  %gs_d = icmp sge i32 %gs_n, 13
+  br i1 %gs_d, label %reg_gst_done, label %reg_gst_extra
+reg_gst_done:
   %p_dthr1 = getelementptr inbounds %IronAv2GstDecCfg, ptr %st, i32 0, i32 0, i64 0
   %d_thr1 = load i32, ptr %p_dthr1, align 4
   %use_mt_d = icmp sgt i32 %d_thr1, 1

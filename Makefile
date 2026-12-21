@@ -169,7 +169,7 @@ targets: dirs $(MLIR_KERNEL_LLS)
 	@LLVM_BIN=$(LLVM_BIN) bash scripts/build_targets.sh
 
 # Build standalone WebAssembly (wasm32 + simd128) WebCodecs decoder from 100% pure LLVM IR + MLIR
-WASM_IR_SRCS := ir/bitstream.ll ir/obu.ll ir/av2_spec_obu.ll ir/mp4_av2.ll ir/avm_v15_frame_hdr.ll ir/avm_v15_cdf_core.ll ir/avm_v15_gdf_tables.ll ir/avm_v15_wiener_tables.ll ir/avm_v15_ccso_gdf.ll ir/avm_v15_mc_i8mm_stub.ll ir/metal_gpu_stub.ll ir/avm_v15_recon_txfm.ll ir/avm_v15_core_intra.ll ir/avm_v15_core_inter.ll ir/cdf_tables.ll ir/msac.ll ir/txb_msac.ll ir/frame_codec.ll ir/wasm_webcodec.ll
+WASM_IR_SRCS := ir/bitstream.ll ir/obu.ll ir/av2_spec_obu.ll ir/mp4_av2.ll ir/avm_v15_frame_hdr.ll ir/avm_v15_cdf_core.ll ir/avm_v15_gdf_tables.ll ir/avm_v15_wiener_tables.ll ir/avm_v15_qm_tables.ll ir/avm_v15_ccso_gdf.ll ir/avm_v15_mc_i8mm_stub.ll ir/metal_gpu_stub.ll ir/avm_v15_recon_txfm.ll ir/avm_v15_core_intra.ll ir/avm_v15_core_inter.ll ir/cdf_tables.ll ir/msac.ll ir/txb_msac.ll ir/frame_codec.ll ir/wasm_webcodec.ll
 WASM_MLIR_SRCS := mlir/transforms.mlir mlir/quant.mlir mlir/intra_pred.mlir mlir/inter_pred.mlir mlir/loop_filter.mlir
 WASM_IR_BCS := $(patsubst ir/%.ll, $(IR_GEN_DIR)/wasm_ir_%.bc, $(WASM_IR_SRCS))
 WASM_MLIR_BCS := $(patsubst mlir/%.mlir, $(IR_GEN_DIR)/wasm_mlir_%.bc, $(WASM_MLIR_SRCS))

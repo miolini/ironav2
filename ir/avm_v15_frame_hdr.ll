@@ -1915,6 +1915,76 @@ t_done_quant:
   ; 6. segmentation(1), qm(1), delta_q(1 if yac != 0) -> off=16, 17, 18
   %seg_en = call i32 @av2_br_read_bit(ptr %br)
   %qm_en = call i32 @av2_br_read_bit(ptr %br)
+  %qm_on = icmp ne i32 %qm_en, 0
+  br i1 %qm_on, label %r_qm_init, label %qm_done
+
+r_qm_init:
+  %p_sep_uv_q = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 19
+  %sep_uv_q = load i32, ptr %p_sep_uv_q, align 4
+  %sep_uv_qb = icmp ne i32 %sep_uv_q, 0
+  %qm_seg_b = icmp ne i32 %seg_en, 0
+  br i1 %qm_seg_b, label %r_qm_num, label %r_qm_lp_init
+
+r_qm_num:
+  %qmn64 = call i64 @av2_br_read_bits(ptr %br, i32 2)
+  %qmn32 = trunc i64 %qmn64 to i32
+  %qmn_p1 = add i32 %qmn32, 1
+  br label %r_qm_lp_init
+
+r_qm_lp_init:
+  %qm_num = phi i32 [ 1, %r_qm_init ], [ %qmn_p1, %r_qm_num ]
+  %qm_not_mono = icmp ne i32 %lay, 1
+  br label %r_qm_lp
+
+r_qm_lp:
+  %qi = phi i32 [ 0, %r_qm_lp_init ], [ %qi_n, %r_qm_next ]
+  %qy0_acc = phi i32 [ 15, %r_qm_lp_init ], [ %qy0_next, %r_qm_next ]
+  %qu0_acc = phi i32 [ 15, %r_qm_lp_init ], [ %qu0_next, %r_qm_next ]
+  %qv0_acc = phi i32 [ 15, %r_qm_lp_init ], [ %qv0_next, %r_qm_next ]
+  %qdone = icmp sge i32 %qi, %qm_num
+  br i1 %qdone, label %r_qm_pack, label %r_qm_body
+
+r_qm_body:
+  %qy64 = call i64 @av2_br_read_bits(ptr %br, i32 4)
+  %qy_i = trunc i64 %qy64 to i32
+  br i1 %qm_not_mono, label %r_qm_uv, label %r_qm_next
+
+r_qm_uv:
+  %qm_same = call i32 @av2_br_read_bit(ptr %br)
+  %qm_same_b = icmp ne i32 %qm_same, 0
+  br i1 %qm_same_b, label %r_qm_next, label %r_qm_uv_sep
+
+r_qm_uv_sep:
+  %qu64 = call i64 @av2_br_read_bits(ptr %br, i32 4)
+  %qu_i = trunc i64 %qu64 to i32
+  br i1 %sep_uv_qb, label %r_qm_v, label %r_qm_next
+
+r_qm_v:
+  %qv64 = call i64 @av2_br_read_bits(ptr %br, i32 4)
+  %qv_i = trunc i64 %qv64 to i32
+  br label %r_qm_next
+
+r_qm_next:
+  %qu_cur = phi i32 [ 15, %r_qm_body ], [ %qy_i, %r_qm_uv ], [ %qu_i, %r_qm_uv_sep ], [ %qu_i, %r_qm_v ]
+  %qv_cur = phi i32 [ 15, %r_qm_body ], [ %qy_i, %r_qm_uv ], [ %qu_i, %r_qm_uv_sep ], [ %qv_i, %r_qm_v ]
+  %qi_is0 = icmp eq i32 %qi, 0
+  %qy0_next = select i1 %qi_is0, i32 %qy_i, i32 %qy0_acc
+  %qu0_next = select i1 %qi_is0, i32 %qu_cur, i32 %qu0_acc
+  %qv0_next = select i1 %qi_is0, i32 %qv_cur, i32 %qv0_acc
+  %qi_n = add nuw nsw i32 %qi, 1
+  br label %r_qm_lp
+
+r_qm_pack:
+  %qy0_s = shl i32 %qy0_acc, 4
+  %qu0_s = shl i32 %qu0_acc, 8
+  %qv0_s = shl i32 %qv0_acc, 12
+  %qmp0 = or i32 1, %qy0_s
+  %qmp1 = or i32 %qmp0, %qu0_s
+  %qm_pk_v = or i32 %qmp1, %qv0_s
+  br label %qm_done
+
+qm_done:
+  %qm_pk = phi i32 [ 0, %t_done_quant ], [ %qm_pk_v, %r_qm_pack ]
   %yac_nz = icmp ne i32 %yac, 0
   br i1 %yac_nz, label %r_dq, label %dq_done
 
@@ -1931,7 +2001,7 @@ r_dqres:
   br label %dq_done
 
 dq_done:
-  %dq_present = phi i32 [ 0, %t_done_quant ], [ 0, %r_dq ], [ %dq_pk1, %r_dqres ]
+  %dq_present = phi i32 [ 0, %qm_done ], [ 0, %r_dq ], [ %dq_pk1, %r_dqres ]
 
   ; 6b. tcq & parity_hiding (for !all_lossless: dav2d/src/obu.c:1682-1685)
   %n_all_ll = icmp ne i32 %yac, 0
@@ -2950,7 +3020,7 @@ post_th_pos:
   store i32 %f10_pk, ptr %f10, align 4
   store i32 %yac, ptr %f12, align 4
   store i32 %seg_en, ptr %f13, align 4
-  store i32 %qm_en, ptr %f14, align 4
+  store i32 %qm_pk, ptr %f14, align 4
   store i32 %dq_present, ptr %f15, align 4
   store i32 %fh_tcq_pk, ptr %f16, align 4
   store i32 %dby0, ptr %f17, align 4

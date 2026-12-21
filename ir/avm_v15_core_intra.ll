@@ -153,7 +153,8 @@
   [72 x i16],    ; 119: cdef_idx_cdf [6][8] stride 12
   i32,           ; 120: cdef_cfg (en[0] | n_str[1..4] | on_skiptx[5])
   ptr,           ; 121: cdef_map (1 byte per 16x16 unit)
-  [18 x i16]     ; 122: intrabc_cdf (3 x 6 i16 = 36 bytes)
+  [18 x i16],    ; 122: intrabc_cdf (3 x 6 i16 = 36 bytes)
+  i32            ; 123: qm_packed (bit0=en, bits4..7=qm_y, bits8..11=qm_u, bits12..15=qm_v)
 }
 
 ; External constant tables from ir/avm_v15_cdf_core.ll
@@ -311,6 +312,7 @@ declare void @avm_v15_itx2d_wh_add_8bit(ptr, ptr, i32, i32, i32, i32, i32)
 declare void @avm_v15_itx2d_add_8bit(ptr, ptr, i32, i32, i32, i32)
 declare void @avm_v15_stxfm_8bit(ptr, i32, i32, i32, i32, i32, i32, i32)
 declare void @avm_v15_cctx_8bit(ptr, ptr, i32, i32)
+declare i32 @avm_v15_qm_weight(i32, i32, i32, i32, i32, i32)
 declare void @avm_v15_idct2d_dc_add_8bit(i32, ptr, i32, i32)
 declare void @avm_v15_idct2d_rect_add_8bit(ptr, ptr, i32, i32)
 
@@ -1458,6 +1460,8 @@ entry:
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %f122, ptr align 2 @avm_cdf_intrabc, i64 36, i1 false)
   store i32 0, ptr %f120, align 4
   store ptr null, ptr %f121, align 8
+  %f123 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 123
+  store i32 0, ptr %f123, align 4
   ret void
 }
 
@@ -5371,6 +5375,7 @@ hv_next:
 ; --- Signs, High-Range Golomb/Rice, and Dequantization (compact nz_list 0..nz_cnt-1!) ---
 sign_init:
   %nz_cnt = phi i32 [ 1, %eob_store ], [ %nz_y, %rev_y_loop ], [ %nz_u, %rev_uv_loop ], [ 1, %hv_eob_st ], [ %nz_hv, %hv_loop ]
+  %scan_s = phi ptr [ %scan, %eob_store ], [ %scan, %rev_y_loop ], [ %scan, %rev_uv_loop ], [ null, %hv_eob_st ], [ null, %hv_loop ]
   ; tx_scale = max(0, td_ctx - 2): 0 for <=16, 1 for 32x16/16x32/32x32, 2 for 64x32/32x64/64x64
   %sc_gt2 = icmp sge i32 %td_ctx, 3
   %sc_gt3 = icmp eq i32 %td_ctx, 4
@@ -5381,6 +5386,24 @@ sign_init:
   %dq_sh   = add i32 %dq_sh_0, %tcq_en
   %is_y0 = icmp eq i32 %plane, 0
   %max_br_lf = select i1 %is_uv, i32 5, i32 8
+  %f123_qm = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 123
+  %qm_pk_v = load i32, ptr %f123_qm, align 4
+  %qm_en_0 = and i32 %qm_pk_v, 1
+  %qm_en_b = icmp ne i32 %qm_en_0, 0
+  %qm_pl1  = icmp eq i32 %plane, 1
+  %qm_sh0  = select i1 %qm_pl1, i32 8, i32 12
+  %qm_sh   = select i1 %is_y0, i32 4, i32 %qm_sh0
+  %qm_l0   = lshr i32 %qm_pk_v, %qm_sh
+  %qm_lvl  = and i32 %qm_l0, 15
+  %qm_l_ok = icmp ult i32 %qm_lvl, 15
+  %qm_nid  = icmp eq i32 %is_idtx, 0
+  %qm_2d   = icmp eq i32 %tx_cls, 0
+  %qm_nll  = icmp sgt i32 %qstep_y, 4
+  %qm_a0   = and i1 %qm_en_b, %qm_l_ok
+  %qm_a1   = and i1 %qm_nid, %qm_2d
+  %qm_a2   = and i1 %qm_a0, %qm_a1
+  %qm_active = and i1 %qm_a2, %qm_nll
+  %sh_m1   = sub i32 %sh, 1
   br label %sign_loop
 
 sign_loop:
@@ -5441,10 +5464,42 @@ do_hr:
 do_deq:
   %lvl_f = phi i32 [ %sl0, %chk_hr ], [ %sl1, %do_hr ]
   %ha_f  = phi i32 [ %hr_avg, %chk_hr ], [ %ha1, %do_hr ]
-  ; Dequantize: dq = ((((lvl_f << tcq_en) - s_tcq) * qstep & 0xffffff) + 4) >> dq_sh; if (sgn) dq = -dq;
+  br i1 %qm_active, label %do_deq_qm, label %do_deq_apply
+
+do_deq_qm:
+  br i1 %is_dc_s, label %do_deq_qm_w, label %do_deq_qm_ac
+
+do_deq_qm_ac:
+  br i1 %has_stx, label %do_deq_qm_stx, label %do_deq_qm_rc
+
+do_deq_qm_stx:
+  %spos64_q = sext i32 %spos to i64
+  %pscan_q  = getelementptr inbounds i16, ptr %scan_s, i64 %spos64_q
+  %qrc16    = load i16, ptr %pscan_q, align 2
+  %qrc_stx  = zext i16 %qrc16 to i32
+  br label %do_deq_qm_rc
+
+do_deq_qm_rc:
+  %qm_rc  = phi i32 [ %spos, %do_deq_qm_ac ], [ %qrc_stx, %do_deq_qm_stx ]
+  %qm_x_ac = lshr i32 %qm_rc, %bwl
+  %qm_y_ac = and i32 %qm_rc, %sh_m1
+  br label %do_deq_qm_w
+
+do_deq_qm_w:
+  %qm_x = phi i32 [ 0, %do_deq_qm ], [ %qm_x_ac, %do_deq_qm_rc ]
+  %qm_y = phi i32 [ 0, %do_deq_qm ], [ %qm_y_ac, %do_deq_qm_rc ]
+  %qm_w = call i32 @avm_v15_qm_weight(i32 %qm_lvl, i32 %ss, i32 %sw, i32 %sh, i32 %qm_x, i32 %qm_y)
+  %qs_qm0 = mul i32 %qstep, %qm_w
+  %qs_qm1 = add i32 %qs_qm0, 16
+  %qs_qm  = lshr i32 %qs_qm1, 5
+  br label %do_deq_apply
+
+do_deq_apply:
+  %qstep_eff = phi i32 [ %qstep, %do_deq ], [ %qs_qm, %do_deq_qm_w ]
+  ; Dequantize: dq = ((((lvl_f << tcq_en) - s_tcq) * qstep_eff & 0xffffff) + 4) >> dq_sh; if (sgn) dq = -dq;
   %lvl_sh = shl i32 %lvl_f, %tcq_en
   %lvl_q  = sub i32 %lvl_sh, %s_tcq
-  %dq0 = mul i32 %lvl_q, %qstep
+  %dq0 = mul i32 %lvl_q, %qstep_eff
   %dqm = and i32 %dq0, 16777215
   %dqr = add i32 %dqm, 4
   %dq1 = lshr i32 %dqr, %dq_sh
@@ -7583,6 +7638,9 @@ parse_kf:
   %p_f15_kf = getelementptr inbounds i32, ptr %fh, i64 15
   %f15_kf_v = load i32, ptr %p_f15_kf, align 4
   call void @avm_v15_set_delta_q(ptr %ctx, i32 %f15_kf_v, i32 %q)
+  %p_f14_kf = getelementptr inbounds i32, ptr %fh, i64 14
+  %f14_kf_v = load i32, ptr %p_f14_kf, align 4
+  call void @avm_v15_set_qm(ptr %ctx, i32 %f14_kf_v)
   %p_s16_kf = getelementptr inbounds %AvmV15SeqExact, ptr %seq, i32 0, i32 16
   %s16_kf_v = load i32, ptr %p_s16_kf, align 4
   %cfl_kf0  = lshr i32 %s16_kf_v, 20
@@ -7847,6 +7905,13 @@ define void @avm_v15_set_intra_tools_ext(ptr %ctx, i32 %flags) {
 entry:
   %f75 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 75
   store i32 %flags, ptr %f75, align 4
+  ret void
+}
+
+define void @avm_v15_set_qm(ptr %ctx, i32 %qm_pk) {
+entry:
+  %f123 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 123
+  store i32 %qm_pk, ptr %f123, align 4
   ret void
 }
 

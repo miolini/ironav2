@@ -15816,7 +15816,7 @@ in_s:
 ; Fast helper: downsample one 4:2:0 luma row for chroma cols [cx0-2 .. cx1+1] into dst_buf[0 .. cw+3] (offset +2 = cx0)
 define internal void @ns_wiener_uv_luma_row(ptr %dst_buf, ptr %cdef_y, ptr %lpf_y, i64 %yst64,
                                             i32 %uv_w, i32 %cx0, i32 %cx1,
-                                            i32 %cy0, i32 %cy1, i32 %tm, i32 %bm, i32 %ry) {
+                                            i32 %cy0, i32 %cy1, i32 %tm, i32 %bm, i32 %ry, i32 %ds_flt) {
 entry:
   %lt0 = icmp slt i32 %ry, %cy0
   br i1 %lt0, label %top_b, label %chk_bot
@@ -15910,7 +15910,13 @@ lp:
   %s0   = add i32 %i00, %i01
   %s1   = add i32 %i10, %i11
   %s2   = add i32 %s0, %s1
-  %avg  = lshr i32 %s2, 2
+  %avg0 = lshr i32 %s2, 2
+  %s_ds1 = add i32 %i00, %i10
+  %avg1 = lshr i32 %s_ds1, 1
+  %is_ds1 = icmp eq i32 %ds_flt, 1
+  %is_ds2 = icmp eq i32 %ds_flt, 2
+  %avg_a = select i1 %is_ds1, i32 %avg1, i32 %avg0
+  %avg  = select i1 %is_ds2, i32 %i00, i32 %avg_a
   %avg8 = trunc i32 %avg to i8
   %pd   = getelementptr inbounds i8, ptr %dst_buf, i64 %bi
   store i8 %avg8, ptr %pd, align 1
@@ -15964,7 +15970,6 @@ entry:
   %f7 = sext i8 %f7_8 to i32
   %f8 = sext i8 %f8_8 to i32
   %f9 = sext i8 %f9_8 to i32
-  %do_luma = icmp ne i32 %has_luma, 0
   ; Check if taps 10..17 are all zero (fast 4-tap luma path vs full 12-tap luma path)
   %p_f10 = getelementptr inbounds i8, ptr %flt18, i64 10
   %p_f11 = getelementptr inbounds i8, ptr %flt18, i64 11
@@ -15998,6 +16003,9 @@ entry:
   %f15 = sext i8 %v15 to i32
   %f16 = sext i8 %v16 to i32
   %f17 = sext i8 %v17 to i32
+  %has_luma_b = and i32 %has_luma, 1
+  %do_luma = icmp ne i32 %has_luma_b, 0
+  %ds_flt_s = lshr i32 %has_luma, 8
   ; Pre-seed rolling luma rows 0..3 for cy0-2, cy0-1, cy0, cy0+1 if do_luma!
   %lb0 = getelementptr inbounds [5 x [40 x i8]], ptr %lbuf, i64 0, i64 0, i64 0
   %lb1 = getelementptr inbounds [5 x [40 x i8]], ptr %lbuf, i64 0, i64 1, i64 0
@@ -16009,10 +16017,10 @@ pre_luma:
   %cy0_m2 = sub i32 %cy0, 2
   %cy0_m1 = sub i32 %cy0, 1
   %cy0_p1 = add i32 %cy0, 1
-  call void @ns_wiener_uv_luma_row(ptr %lb0, ptr %cdef_y, ptr %lpf_y, i64 %yst64, i32 %uv_w, i32 %cx0, i32 %cx1, i32 %cy0, i32 %cy1, i32 %tm, i32 %bm, i32 %cy0_m2)
-  call void @ns_wiener_uv_luma_row(ptr %lb1, ptr %cdef_y, ptr %lpf_y, i64 %yst64, i32 %uv_w, i32 %cx0, i32 %cx1, i32 %cy0, i32 %cy1, i32 %tm, i32 %bm, i32 %cy0_m1)
-  call void @ns_wiener_uv_luma_row(ptr %lb2, ptr %cdef_y, ptr %lpf_y, i64 %yst64, i32 %uv_w, i32 %cx0, i32 %cx1, i32 %cy0, i32 %cy1, i32 %tm, i32 %bm, i32 %cy0)
-  call void @ns_wiener_uv_luma_row(ptr %lb3, ptr %cdef_y, ptr %lpf_y, i64 %yst64, i32 %uv_w, i32 %cx0, i32 %cx1, i32 %cy0, i32 %cy1, i32 %tm, i32 %bm, i32 %cy0_p1)
+  call void @ns_wiener_uv_luma_row(ptr %lb0, ptr %cdef_y, ptr %lpf_y, i64 %yst64, i32 %uv_w, i32 %cx0, i32 %cx1, i32 %cy0, i32 %cy1, i32 %tm, i32 %bm, i32 %cy0_m2, i32 %ds_flt_s)
+  call void @ns_wiener_uv_luma_row(ptr %lb1, ptr %cdef_y, ptr %lpf_y, i64 %yst64, i32 %uv_w, i32 %cx0, i32 %cx1, i32 %cy0, i32 %cy1, i32 %tm, i32 %bm, i32 %cy0_m1, i32 %ds_flt_s)
+  call void @ns_wiener_uv_luma_row(ptr %lb2, ptr %cdef_y, ptr %lpf_y, i64 %yst64, i32 %uv_w, i32 %cx0, i32 %cx1, i32 %cy0, i32 %cy1, i32 %tm, i32 %bm, i32 %cy0, i32 %ds_flt_s)
+  call void @ns_wiener_uv_luma_row(ptr %lb3, ptr %cdef_y, ptr %lpf_y, i64 %yst64, i32 %uv_w, i32 %cx0, i32 %cx1, i32 %cy0, i32 %cy1, i32 %tm, i32 %bm, i32 %cy0_p1, i32 %ds_flt_s)
   br label %yl
 
 yl:
@@ -16057,7 +16065,7 @@ yb:
   br i1 %do_luma, label %fill_lp2, label %xl
 
 fill_lp2:
-  call void @ns_wiener_uv_luma_row(ptr %lp2, ptr %cdef_y, ptr %lpf_y, i64 %yst64, i32 %uv_w, i32 %cx0, i32 %cx1, i32 %cy0, i32 %cy1, i32 %tm, i32 %bm, i32 %cyp2)
+  call void @ns_wiener_uv_luma_row(ptr %lp2, ptr %cdef_y, ptr %lpf_y, i64 %yst64, i32 %uv_w, i32 %cx0, i32 %cx1, i32 %cy0, i32 %cy1, i32 %tm, i32 %bm, i32 %cyp2, i32 %ds_flt_s)
   br label %xl
 
 xl:
@@ -16364,6 +16372,11 @@ chk_lt_b:
   br i1 %lnz, label %lt_done, label %chk_lt
 lt_done:
   %has_luma = phi i32 [ 0, %chk_lt ], [ 1, %chk_lt_b ]
+  %ds_flt0 = lshr i32 %unit_sz_uv_log2, 8
+  %ds_flt  = and i32 %ds_flt0, 3
+  %usz_l2_c = and i32 %unit_sz_uv_log2, 15
+  %ds_sh8  = shl i32 %ds_flt, 8
+  %has_luma_ds = or i32 %has_luma, %ds_sh8
 
   %h31    = add i32 %uv_h, 31
   %sb64h  = lshr i32 %h31, 5
@@ -16456,7 +16469,7 @@ emit_cap:
   %pty_s = shl i32 %pts0, 5
   %pty_e0 = shl i32 %pts1, 5
   %pty_e = call i32 @llvm.smin.i32(i32 %pty_e0, i32 %uv_h)
-  call void @ns_wiener_apply_stripe_units_uv(ptr %cdef_uv, ptr %lpf_uv, ptr %dst_uv, ptr %cdef_y, ptr %lpf_y, i32 %uv_st, i32 %y_st, i32 %uv_w, i32 %uv_h, i32 %ys0, i32 %by_px, i32 %ys0, i32 1, i32 2, ptr %flt18, i32 %has_luma, ptr %unit_on, i32 %unit_sz_uv_log2, i32 %pty_s, i32 %pty_e)
+  call void @ns_wiener_apply_stripe_units_uv(ptr %cdef_uv, ptr %lpf_uv, ptr %dst_uv, ptr %cdef_y, ptr %lpf_y, i32 %uv_st, i32 %y_st, i32 %uv_w, i32 %uv_h, i32 %ys0, i32 %by_px, i32 %ys0, i32 1, i32 2, ptr %flt18, i32 %has_luma_ds, ptr %unit_on, i32 %usz_l2_c, i32 %pty_s, i32 %pty_e)
   br label %emit_body
 
 emit_body:
@@ -16472,13 +16485,13 @@ emit_body:
 
 body_single:
   %bm_s = select i1 %not_last, i32 1, i32 0
-  call void @ns_wiener_apply_stripe_units_uv(ptr %cdef_uv, ptr %lpf_uv, ptr %dst_uv, ptr %cdef_y, ptr %lpf_y, i32 %uv_st, i32 %y_st, i32 %uv_w, i32 %uv_h, i32 %ys_b, i32 %row_h, i32 %by_px, i32 %tm_fin, i32 %bm_s, ptr %flt18, i32 %has_luma, ptr %unit_on, i32 %unit_sz_uv_log2, i32 %tile_ys, i32 %tile_ye)
+  call void @ns_wiener_apply_stripe_units_uv(ptr %cdef_uv, ptr %lpf_uv, ptr %dst_uv, ptr %cdef_y, ptr %lpf_y, i32 %uv_st, i32 %y_st, i32 %uv_w, i32 %uv_h, i32 %ys_b, i32 %row_h, i32 %by_px, i32 %tm_fin, i32 %bm_s, ptr %flt18, i32 %has_luma_ds, ptr %unit_on, i32 %usz_l2_c, i32 %tile_ys, i32 %tile_ye)
   br label %sb_next
 
 body_split:
   %ymid = add i32 %ys_b, %max_sh
-  call void @ns_wiener_apply_stripe_units_uv(ptr %cdef_uv, ptr %lpf_uv, ptr %dst_uv, ptr %cdef_y, ptr %lpf_y, i32 %uv_st, i32 %y_st, i32 %uv_w, i32 %uv_h, i32 %ys_b, i32 %ymid, i32 %by_px, i32 %tm_fin, i32 1, ptr %flt18, i32 %has_luma, ptr %unit_on, i32 %unit_sz_uv_log2, i32 %tile_ys, i32 %tile_ye)
-  call void @ns_wiener_apply_stripe_units_uv(ptr %cdef_uv, ptr %lpf_uv, ptr %dst_uv, ptr %cdef_y, ptr %lpf_y, i32 %uv_st, i32 %y_st, i32 %uv_w, i32 %uv_h, i32 %ymid, i32 %row_h, i32 %by_px, i32 1, i32 0, ptr %flt18, i32 %has_luma, ptr %unit_on, i32 %unit_sz_uv_log2, i32 %tile_ys, i32 %tile_ye)
+  call void @ns_wiener_apply_stripe_units_uv(ptr %cdef_uv, ptr %lpf_uv, ptr %dst_uv, ptr %cdef_y, ptr %lpf_y, i32 %uv_st, i32 %y_st, i32 %uv_w, i32 %uv_h, i32 %ys_b, i32 %ymid, i32 %by_px, i32 %tm_fin, i32 1, ptr %flt18, i32 %has_luma_ds, ptr %unit_on, i32 %usz_l2_c, i32 %tile_ys, i32 %tile_ye)
+  call void @ns_wiener_apply_stripe_units_uv(ptr %cdef_uv, ptr %lpf_uv, ptr %dst_uv, ptr %cdef_y, ptr %lpf_y, i32 %uv_st, i32 %y_st, i32 %uv_w, i32 %uv_h, i32 %ymid, i32 %row_h, i32 %by_px, i32 1, i32 0, ptr %flt18, i32 %has_luma_ds, ptr %unit_on, i32 %usz_l2_c, i32 %tile_ys, i32 %tile_ye)
   br label %sb_next
 
 sb_next:

@@ -3901,3 +3901,24 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (decode: 1765.6 fps 320p, 486.9/476.4/614.7 fps 640p, 179.7/103.4 fps 1080p).
   - `./scripts/verify_conformance.sh --external`: **`17/48 PASS`** (`avm.bus.176x144.l5.opfl2.obu` **PASS**, 5/5 frames `0/0/0` MD5 `f890a8cc8bdf`), **0 crashes**, zero regressions.
 - **Next**: M297 — advance `avm.bus.352x288.l17.{cdef-on-skip-txfm0,cdf-update-mode2,ibp0}.obu` Coded Frame 3 and remaining external conformance clusters (`17/48 -> 48/48`).
+
+
+### M297 — Normative AV2 Quantization Matrices (`OBU_QM`) & Chroma `NS_WIENER` `cfl_ds_filter` (`avm.bus.96x64.l5.qm1-cctx.obu` 5/5 100% Bit-Exact -> `18/48` External PASS!)
+- **Date**: 2026-12-20
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, & **`18/48` external PASS**, **0 crashes**, zero regressions; **`avm.bus.96x64.l5.qm1-cctx.obu` is now 5/5 frames 100% bit-exact (`0/0/0`) vs `dav2d --strict 1`**, and `avm.bus.64x64.l17.qm1.obu` F0 is `0/0/0`)
+- **Files**: `ir/avm_v15_qm_tables.ll` (new), `Makefile`, `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`, `ir/avm_v15_recon_txfm.ll`, `PROGRESS.md`
+- **Summary**:
+  1. **Normative AV2 Quantization Matrix Tables & Lookup (`ir/avm_v15_qm_tables.ll`, `Makefile`)**:
+     - Added zero-libc, WASM-safe `ir/avm_v15_qm_tables.ll` embedding exact `qm_tbl_32x16` (15,360 bytes) and `qm_tbl_32x32_t` (15,840 bytes) from AV2 / `dav2d/src/quantizer.c`, and implemented `@avm_v15_qm_weight(qm_lvl, is_uv, sw, sh, x, y)` for all square and rectangular transform sizes (`4x4..64x64`).
+     - Added `ir/avm_v15_qm_tables.ll` to `WASM_IR_SRCS` in `Makefile`.
+  2. **Normative Frame Header QM Parsing & TXB Dequantization (`ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`)**:
+     - Parsed `qm_y`, `qm_u`, `qm_v` (`0..qm_num-1`, respecting `seg_enabled`, `layout`, and `separate_uv_delta_q`) in `@avm_v15_parse_fh_ex`, packed into `fh[14]`, and wired into `%AvmCoreCtx` field `123` via `@avm_v15_set_qm`.
+     - Applied `(qstep * qm_weight + 16) >> 5` in `@avm_v15_decode_txb_ex` when `qm_enabled && qm_lvl < 15 && !is_idtx && tx_cls == 0 && qstep_y > 4` (using `scan[spos]` when `has_stx`, `(0,0)` for DC).
+  3. **Chroma `NS_WIENER` `cfl_ds_filter` (`0, 1, 2`) Support (`ir/avm_v15_core_inter.ll`, `ir/avm_v15_recon_txfm.ll`)**:
+     - Threaded `cflds_lr` (`(core->75 >> 12) & 3`) into `@avm_v15_ns_wiener_frame_uv_8bit` / `@avm_v15_ns_wiener_band_uv_8bit` / `@ns_wiener_uv_luma_row` to select `2x2` avg (`0`), `1x2` vertical avg (`1`), or top-left sample (`2`) matching `dav2d/src/looprestoration_tmpl.c:168-185`.
+     - Fixed all 5 frames of `avm.bus.96x64.l5.qm1-cctx.obu` (`0/0/0`).
+- **Verification**:
+  - `llvm-as` + `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 822 KB, `libgstironav2.dylib` 1.5 MB, `test_avm_v15_suite` 8/8 PASS).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (decode: 2244.4 fps 320p, 608.4/790.4/676.5 fps 640p, 164.6/184.6 fps 1080p).
+  - `./scripts/verify_conformance.sh --external`: **`18/48 PASS`** (`avm.bus.96x64.l5.qm1-cctx.obu` **PASS**, MD5 `0e8030cc6454`), **0 crashes**, zero regressions.
+- **Next**: M298 — finish `avm.bus.128x96.l5.qm1.obu` and `avm.bus.64x64.l17.qm1.obu` (`-> 20/48`) and advance `352x288` Coded Frame 3.

@@ -33,7 +33,7 @@
   ptr, ptr, i32,
   [54 x i16], [154 x i16], [12 x i16], ptr,
   [24 x i16], [72 x i16], i32, ptr,
-  [18 x i16]
+  [18 x i16], i32
 }
 
 ; %AvmInterCtx layout (~10 KB, caller-allocated or static in WASM):
@@ -374,6 +374,7 @@ declare void @avm_v15_reset_core_cdf_counts(ptr)
 declare void @avm_v15_set_sct(ptr, i32)
 declare void @avm_v15_set_sb_mask(ptr, i32)
 declare void @avm_v15_set_delta_q(ptr, i32, i32)
+declare void @avm_v15_set_qm(ptr, i32)
 declare void @avm_v15_reset_tile_q(ptr)
 declare void @avm_v15_decode_delta_q(ptr, ptr, i32, i32, i32)
 declare void @avm_v15_decode_sb_ctrl(ptr, ptr, i32, i32, i32, i32, i32, i32)
@@ -20398,6 +20399,9 @@ dims_ok:
   %p_f15_dq = getelementptr inbounds i32, ptr %fh, i64 15
   %f15_dq_v = load i32, ptr %p_f15_dq, align 4
   call void @avm_v15_set_delta_q(ptr %core, i32 %f15_dq_v, i32 %base_q)
+  %p_f14_qm = getelementptr inbounds i32, ptr %fh, i64 14
+  %f14_qm_v = load i32, ptr %p_f14_qm, align 4
+  call void @avm_v15_set_qm(ptr %core, i32 %f14_qm_v)
   %p_s16_cfl = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 35, i64 16
   %s16_cfl_v = load i32, ptr %p_s16_cfl, align 4
   %seq_cfl0  = lshr i32 %s16_cfl_v, 20
@@ -21323,6 +21327,9 @@ seq_t_rst:
   %p_f15_dq2 = getelementptr inbounds i32, ptr %fh, i64 15
   %f15_dq_v2 = load i32, ptr %p_f15_dq2, align 4
   call void @avm_v15_set_delta_q(ptr %core, i32 %f15_dq_v2, i32 %base_q)
+  %p_f14_qm2 = getelementptr inbounds i32, ptr %fh, i64 14
+  %f14_qm_v2 = load i32, ptr %p_f14_qm2, align 4
+  call void @avm_v15_set_qm(ptr %core, i32 %f14_qm_v2)
   call void @avm_v15_set_cfl(ptr %core, i32 %seq_cfl_f)
   call void @avm_v15_set_red_txtp(ptr %core, i32 %f30_tx_r)
   call void @avm_v15_set_uv_dq(ptr %core, i32 %seq_uvdq)
@@ -21801,6 +21808,12 @@ run_lr_prep:
   %p_mt_lu  = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 44
   %mt_lu    = load ptr, ptr %p_mt_lu, align 8
   %has_mt_lu = icmp ne ptr %mt_lu, null
+  %p_f75_lr = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 75
+  %f75_lr   = load i32, ptr %p_f75_lr, align 4
+  %cflds_l0 = lshr i32 %f75_lr, 12
+  %cflds_lr = and i32 %cflds_l0, 3
+  %cflds_s8 = shl i32 %cflds_lr, 8
+  %lr_uuv_ds = or i32 %lr_uuv_v, %cflds_s8
   br i1 %do_lr_u, label %run_lr_u, label %chk_lr_v
 run_lr_u:
   %lr_fltu = getelementptr inbounds [64 x i8], ptr %lr_flt16, i64 0, i64 16
@@ -21809,10 +21822,10 @@ run_lr_u:
 run_lr_u_mt:
   %p_lufn = getelementptr inbounds ptr, ptr %mt_lu, i64 14
   %lufn   = load ptr, ptr %p_lufn, align 8
-  call void %lufn(ptr %mt_lu, ptr %u_out, ptr %lpf_u_use, ptr %lr_dstu, ptr %y_out, ptr %lpf_y_use, i32 %uv_stride, i32 %y_stride, i32 %lr_uvw, i32 %uvh_pad_d, ptr %lr_fltu, ptr %lr_unu, i32 %lr_uuv_v, ptr %lr_tptr, i32 %lr_n_tiles)
+  call void %lufn(ptr %mt_lu, ptr %u_out, ptr %lpf_u_use, ptr %lr_dstu, ptr %y_out, ptr %lpf_y_use, i32 %uv_stride, i32 %y_stride, i32 %lr_uvw, i32 %uvh_pad_d, ptr %lr_fltu, ptr %lr_unu, i32 %lr_uuv_ds, ptr %lr_tptr, i32 %lr_n_tiles)
   br label %chk_lr_v
 run_lr_u_st:
-  call void @avm_v15_ns_wiener_frame_uv_8bit(ptr %u_out, ptr %lpf_u_use, ptr %lr_dstu, ptr %y_out, ptr %lpf_y_use, i32 %uv_stride, i32 %y_stride, i32 %lr_uvw, i32 %uvh_pad_d, ptr %lr_fltu, ptr %lr_unu, i32 %lr_uuv_v, ptr %lr_tptr, i32 %lr_n_tiles)
+  call void @avm_v15_ns_wiener_frame_uv_8bit(ptr %u_out, ptr %lpf_u_use, ptr %lr_dstu, ptr %y_out, ptr %lpf_y_use, i32 %uv_stride, i32 %y_stride, i32 %lr_uvw, i32 %uvh_pad_d, ptr %lr_fltu, ptr %lr_unu, i32 %lr_uuv_ds, ptr %lr_tptr, i32 %lr_n_tiles)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %u_out, ptr align 1 %lr_dstu, i64 %lr_uvb64, i1 false)
   br label %chk_lr_v
 chk_lr_v:
@@ -21824,10 +21837,10 @@ run_lr_v:
 run_lr_v_mt:
   %p_lvfn = getelementptr inbounds ptr, ptr %mt_lu, i64 14
   %lvfn   = load ptr, ptr %p_lvfn, align 8
-  call void %lvfn(ptr %mt_lu, ptr %v_out, ptr %lpf_v_use, ptr %lr_dstv, ptr %y_out, ptr %lpf_y_use, i32 %uv_stride, i32 %y_stride, i32 %lr_uvw, i32 %uvh_pad_d, ptr %lr_fltv, ptr %lr_unv, i32 %lr_uuv_v, ptr %lr_tptr, i32 %lr_n_tiles)
+  call void %lvfn(ptr %mt_lu, ptr %v_out, ptr %lpf_v_use, ptr %lr_dstv, ptr %y_out, ptr %lpf_y_use, i32 %uv_stride, i32 %y_stride, i32 %lr_uvw, i32 %uvh_pad_d, ptr %lr_fltv, ptr %lr_unv, i32 %lr_uuv_ds, ptr %lr_tptr, i32 %lr_n_tiles)
   br label %chk_lr_y
 run_lr_v_st:
-  call void @avm_v15_ns_wiener_frame_uv_8bit(ptr %v_out, ptr %lpf_v_use, ptr %lr_dstv, ptr %y_out, ptr %lpf_y_use, i32 %uv_stride, i32 %y_stride, i32 %lr_uvw, i32 %uvh_pad_d, ptr %lr_fltv, ptr %lr_unv, i32 %lr_uuv_v, ptr %lr_tptr, i32 %lr_n_tiles)
+  call void @avm_v15_ns_wiener_frame_uv_8bit(ptr %v_out, ptr %lpf_v_use, ptr %lr_dstv, ptr %y_out, ptr %lpf_y_use, i32 %uv_stride, i32 %y_stride, i32 %lr_uvw, i32 %uvh_pad_d, ptr %lr_fltv, ptr %lr_unv, i32 %lr_uuv_ds, ptr %lr_tptr, i32 %lr_n_tiles)
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v_out, ptr align 1 %lr_dstv, i64 %lr_uvb64, i1 false)
   br label %chk_lr_y
 chk_lr_y:

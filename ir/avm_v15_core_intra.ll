@@ -152,7 +152,8 @@
   [24 x i16],    ; 118: cdef_idx0_cdf [4][2]
   [72 x i16],    ; 119: cdef_idx_cdf [6][8] stride 12
   i32,           ; 120: cdef_cfg (en[0] | n_str[1..4] | on_skiptx[5])
-  ptr            ; 121: cdef_map (1 byte per 16x16 unit)
+  ptr,           ; 121: cdef_map (1 byte per 16x16 unit)
+  [18 x i16]     ; 122: intrabc_cdf (3 x 6 i16 = 36 bytes)
 }
 
 ; External constant tables from ir/avm_v15_cdf_core.ll
@@ -167,6 +168,7 @@
 @avm_cdf_gdf              = external constant [6 x i16]
 @avm_cdf_cdef_idx0        = external constant [24 x i16]
 @avm_cdf_cdef_idx         = external constant [72 x i16]
+@avm_cdf_intrabc          = external constant [18 x i16]
 @avm_cdf_mrl_index        = external constant [24 x i16]
 @avm_cdf_multi_mrl        = external constant [18 x i16]
 @avm_cdf_dip              = external constant [18 x i16]
@@ -1448,8 +1450,10 @@ entry:
   %f119 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 119
   %f120 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 120
   %f121 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 121
+  %f122 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 122
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %f118, ptr align 2 @avm_cdf_cdef_idx0, i64 48, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %f119, ptr align 2 @avm_cdf_cdef_idx, i64 144, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %f122, ptr align 2 @avm_cdf_intrabc, i64 36, i1 false)
   store i32 0, ptr %f120, align 4
   store ptr null, ptr %f121, align 8
   ret void
@@ -2414,6 +2418,25 @@ sdp_uv_modes:
   br label %do_uv
 
 rim_y_start:
+  %f75_ibc  = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 75
+  %ite_ibc  = load i32, ptr %f75_ibc, align 4
+  %ibc_b18  = and i32 %ite_ibc, 262144
+  %has_ibc  = icmp ne i32 %ibc_b18, 0
+  %ibc_b17  = and i32 %ite_ibc, 131072
+  %is_if_ib = icmp ne i32 %ibc_b17, 0
+  %pm_nz_ib = icmp ne i32 %pm_rim, 0
+  %in_ireg  = and i1 %is_if_ib, %pm_nz_ib
+  %not_ireg = xor i1 %in_ireg, true
+  %min_b4_i = call i32 @llvm.smin.i32(i32 %bw_mi, i32 %bh_mi)
+  %lt16_ibc = icmp slt i32 %min_b4_i, 16
+  %do_ibc0  = and i1 %has_ibc, %not_ireg
+  %do_ibc   = and i1 %do_ibc0, %lt16_ibc
+  br i1 %do_ibc, label %rim_rd_ibc, label %rim_after_ibc
+rim_rd_ibc:
+  %p_ibc_c0 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 122, i64 0
+  %_ibc_sym = call i32 @avm_v15_msac_read_symbol(ptr %m, ptr %p_ibc_c0, i32 2, i32 %upd)
+  br label %rim_after_ibc
+rim_after_ibc:
 
   ; Neighbor joint modes: above_right (mi_col + bw_mi - 1), bottom_left ((mi_row + bw_mi - 1) & 15)
   ; Exact AVM v15: if mi_col + bw_mi - 1 >= mic -> above_right_mbmi is NULL (0);
@@ -7779,6 +7802,8 @@ entry:
   call void @avm_v15_reset_cdf_arr(ptr %f119_4, i32 1, i32 6)
   %f119_5 = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 119, i64 60
   call void @avm_v15_reset_cdf_arr(ptr %f119_5, i32 1, i32 7)
+  %f122_r = getelementptr inbounds %AvmCoreCtx, ptr %ctx, i32 0, i32 122, i64 0
+  call void @avm_v15_reset_cdf_arr(ptr %f122_r, i32 3, i32 2)
   ret void
 }
 

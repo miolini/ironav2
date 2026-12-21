@@ -3746,3 +3746,23 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (decode: 921.3 fps 320p, 573.0/582.2/532.5 fps 640p, 94.0/97.9 fps 1080p).
   - `./scripts/verify_conformance.sh --external`: **`13/48 PASS`**, **0 crashes**, zero regressions.
 - **Next**: M289 — bisect remaining non-`DQ/QM/SEG/Lossless` quick wins (`deblock-uv-bottom`, `edge-split`, `opfl-refine0`, `clk-kf70`) and start `DQ` / `QM+LR` / `SEG` / `Lossless` clusters.
+
+
+### M289 — Per-Frame `max_drl_bits`, `post-ibc` Header, & `use_intrabc` Tile Bool (`13/48` External Conformance, Zero Regressions)
+- **Date**: 2026-12-20
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, & `13/48` external PASS, **0 crashes**; unblocked `post-ibc` header + `use_intrabc` MSAC bool across 15 external `IBC` vectors, reducing `avm.gradients.232x128.l3.q160.obu F0` Y diffs `29597 -> 17207` and `avm.rot.128x128.l8.opfl-refine0.obu F0` Y diffs `15035 -> 13709`)
+- **Files**: `ir/avm_v15_cdf_core.ll`, `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  1. **Sequence & Frame Header (`ir/avm_v15_frame_hdr.ll`)**:
+     - Parsed and packed `allow_frame_max_drl_bits`, `def_max_bvp_drl_bits`, and `allow_max_bvp_drl_bits` into `seq[16]` (bits `5`, `6..7`, `11`).
+     - Added `@av2_br_read_ref_uniform` (`dav2d/src/getbits.h:57-63`).
+     - Implemented full `post-ibc` parsing in `r_ibc:` (`allow_global_intrabc`, `allow_local_intrabc`, `max_bvp_drl_bits`, packed into `fh[7]`) and per-frame `max_drl_bits` parsing in `r_inter_drl_chk:` (stored into `fh[37]`).
+  2. **IntraBC Tile MSAC Bool & CDF Persistence (`ir/avm_v15_cdf_core.ll`, `ir/avm_v15_core_intra.ll`, `ir/avm_v15_core_inter.ll`)**:
+     - Added `@avm_cdf_intrabc` (`[18 x i16]` `[3][2]` CDF, `dav2d/src/cdf.c:462-466`), `%AvmCoreCtx` field `122`, init copy, and `@avm_v15_core_reset_cdf_counts` reset.
+     - Wired `use_intrabc` MSAC bool decode in `@avm_v15_read_intra_modes` (`rim_y_start:`) gated on `allow_intrabc && !intra_region && min(bw4, bh4) < 16`.
+     - Wired `fh[37]` -> `ictx[21]` (`max_drl_bits`), `core[75]` bits `17..18` (`is_inter_frame`, `allow_intrabc`), and DPB save/restore/blend (`dpb_cdef_cdf` expanded to `[8 x [228 x i8]]`).
+- **Verification**:
+  - `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 776 KB, `libgstironav2.dylib` 1.2 MB, `test_avm_v15_suite` 8/8 PASS).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (decode: 1416.3 fps 320p, 484.4/565.8/665.3 fps 640p, 70.8/96.4 fps 1080p).
+  - `./scripts/verify_conformance.sh --external`: **`13/48 PASS`**, **0 crashes**, zero regressions.
+- **Next**: M290 — bisect `avm.gradients.232x128.l3.q160.obu` (`F0` remaining `SB0 (64,0)` / `SB1` diff) and `avm.rot.128x128.l8.opfl-refine0.obu` (`OBU#0` diff) to flip both to `EXACT`, then tackle `DQ` / `QM+LR` / `SEG` / `Lossless` clusters.

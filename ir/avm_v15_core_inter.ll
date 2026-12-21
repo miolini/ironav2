@@ -32,7 +32,8 @@
   [6 x i16], [24 x i16], [36 x i16], i32, i32, [192 x i8], [6 x i16], i32,
   ptr, ptr, i32,
   [54 x i16], [154 x i16], [12 x i16], ptr,
-  [24 x i16], [72 x i16], i32, ptr
+  [24 x i16], [72 x i16], i32, ptr,
+  [18 x i16]
 }
 
 ; %AvmInterCtx layout (~10 KB, caller-allocated or static in WASM):
@@ -159,7 +160,7 @@
   i32,               ; 155: mv_traj_active (1 iff seq_mv_traj && tip_fm != 2 && rp_traj != null && rp_map != null)
   ptr,               ; 156: rmv_buf (caller-owned 8 * iw8 * ih8 bytes; null -> fallback mig+14*tot)
   [4096 x i8],       ; 157: cur_cdef_map (64x64-px CDEF strength index map, -1 = uncoded/skip)
-  [8 x [192 x i8]],  ; 158: dpb_cdef_cdf (48B core->118 cdef_idx0_cdf + 144B core->119 cdef_idx_cdf)
+  [8 x [228 x i8]],  ; 158: dpb_cdef_cdf (48B core->118 cdef_idx0_cdf + 144B core->119 cdef_idx_cdf + 36B core->122 intrabc_cdf)
   [256 x i32]        ; 159: sub8_mv (16x16 MI ring buffer of un-splatted mv[0] for sub8x8 chroma MC)
 }
 
@@ -18934,7 +18935,11 @@ dims_ok:
   %ohb = load i32, ptr %p_s32, align 4
   %rfs = load i32, ptr %p_s33, align 4
   %mdrl0 = lshr i32 %s16_v, 12
-  %mdrl  = and i32 %mdrl0, 7
+  %mdrl_s = and i32 %mdrl0, 7
+  %p_f37_md = getelementptr inbounds i32, ptr %fh, i64 37
+  %f37_md_v = load i32, ptr %p_f37_md, align 4
+  %f37_md_ok = icmp sgt i32 %f37_md_v, 0
+  %mdrl  = select i1 %f37_md_ok, i32 %f37_md_v, i32 %mdrl_s
 
   %fw7_m = add i32 %fw, 7
   %mic0_m = lshr i32 %fw7_m, 3
@@ -19125,7 +19130,16 @@ dims_ok:
   %ite_pk6   = or i32 %ite_pk5, %ite_ibp
   %ite_pk7   = or i32 %ite_pk6, %ite_ief
   %ite_pk8   = or i32 %ite_pk7, %ite_cnd
-  %ite_pk    = or i32 %ite_pk8, %ite_cfd
+  %ite_pk9   = or i32 %ite_pk8, %ite_cfd
+  %is_if_ite = icmp ne i32 %ftype, 0
+  %ite_if_s  = select i1 %is_if_ite, i32 131072, i32 0
+  %p_fh7_ibc = getelementptr inbounds i32, ptr %fh, i64 7
+  %fh7_ibc_v = load i32, ptr %p_fh7_ibc, align 4
+  %fh7_ibc_b = and i32 %fh7_ibc_v, 1
+  %fh7_ibc_n = icmp ne i32 %fh7_ibc_b, 0
+  %ite_ibc_s = select i1 %fh7_ibc_n, i32 262144, i32 0
+  %ite_pk10  = or i32 %ite_pk9, %ite_if_s
+  %ite_pk    = or i32 %ite_pk10, %ite_ibc_s
   call void @avm_v15_set_intra_tools_ext(ptr %core, i32 %ite_pk)
   %p_f35_cc = getelementptr inbounds i32, ptr %fh, i64 35
   %f35_cc   = load i32, ptr %p_f35_cc, align 4
@@ -19372,10 +19386,13 @@ restore_cdfs:
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dr_gd, ptr align 2 %p_sr_gd, i64 12, i1 false)
   %p_sr_cd0 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 158, i64 %psl64, i64 0
   %p_sr_cd1 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 158, i64 %psl64, i64 48
+  %p_sr_ibc = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 158, i64 %psl64, i64 192
   %p_dr_cd0 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 118, i64 0
   %p_dr_cd1 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 119, i64 0
+  %p_dr_ibc = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 122, i64 0
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dr_cd0, ptr align 2 %p_sr_cd0, i64 48, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dr_cd1, ptr align 2 %p_sr_cd1, i64 144, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dr_ibc, ptr align 2 %p_sr_ibc, i64 36, i1 false)
   %p_scp0 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 58, i64 %psl64, i64 0
   %p_scp1 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 58, i64 %psl64, i64 174
   %p_dcp0 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 52, i64 0
@@ -19558,8 +19575,10 @@ blend_cdfs:
   call void @avm_blend_cdf_7_1(ptr %p_dr_gd, ptr %p_br_gd, i32 6)
   %p_br_cd0 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 158, i64 %ssl64, i64 0
   %p_br_cd1 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 158, i64 %ssl64, i64 48
+  %p_br_ibc = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 158, i64 %ssl64, i64 192
   call void @avm_blend_cdf_7_1(ptr %p_dr_cd0, ptr %p_br_cd0, i32 24)
   call void @avm_blend_cdf_7_1(ptr %p_dr_cd1, ptr %p_br_cd1, i32 72)
+  call void @avm_blend_cdf_7_1(ptr %p_dr_ibc, ptr %p_br_ibc, i32 18)
   %p_bcp0 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 58, i64 %ssl64, i64 0
   %p_bcp1 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 58, i64 %ssl64, i64 174
   call void @avm_blend_cdf_7_1(ptr %p_dcp0, ptr %p_bcp0, i32 87)
@@ -20746,10 +20765,13 @@ dpb_cp:
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dc_gd, ptr align 2 %p_sc_gd, i64 12, i1 false)
   %p_dc_cd0 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 158, i64 %ds64, i64 0
   %p_dc_cd1 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 158, i64 %ds64, i64 48
+  %p_dc_ibc = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 158, i64 %ds64, i64 192
   %p_sc_cd0 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 118, i64 0
   %p_sc_cd1 = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 119, i64 0
+  %p_sc_ibc = getelementptr inbounds %AvmCoreCtx, ptr %core, i32 0, i32 122, i64 0
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dc_cd0, ptr align 2 %p_sc_cd0, i64 48, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dc_cd1, ptr align 2 %p_sc_cd1, i64 144, i1 false)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %p_dc_ibc, ptr align 2 %p_sc_ibc, i64 36, i1 false)
   %p_dc_cp = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 131, i64 %ds64, i64 0
   %p_sc_cp = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 130, i64 0, i64 0
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %p_dc_cp, ptr align 1 %p_sc_cp, i64 240, i1 false)

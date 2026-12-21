@@ -3865,3 +3865,20 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (decode: 1906.1 fps 320p, 578.0/737.8/693.8 fps 640p, 121.5/102.1 fps 1080p).
   - `./scripts/verify_conformance.sh --external`: **`16/48 PASS`**, **0 crashes**, zero regressions; `avm.bus.176x144.l5.opfl2.obu` now `1/5` exact (F0 `0/0/0`, F1..F4 remaining).
 - **Next**: M295 — diagnose remaining F1..F4 (`opfl2`) divergence on `avm.bus.176x144.l5.opfl2.obu` and next divergence after `(12,6)` in Coded Frame 3 on `avm.bus.352x288.l17.{cdef-on-skip-txfm0,cdf-update-mode2,ibp0}.obu`.
+
+
+### M295 — `HORZ_3`/`VERT_3` Unmixed UV Double-Decode Fix & Full Normative `MM_WARP_EXTEND` DRL Origin Selection (`avm.bus.176x144.l5.opfl2.obu` F0 & F4 100% Bit-Exact, F2 Down to 48 Pixels!)
+- **Date**: 2026-12-20
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, & **`16/48` external PASS**, **0 crashes**, zero regressions; **`avm.bus.176x144.l5.opfl2.obu` now 2/5 frames 100% bit-exact (`F0` and `F4` at `0/0/0`), `F2` reduced from `7233/790/864` down to `48/0/0`, and `F1`/`F3` cut nearly in half**)
+- **Files**: `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  1. **`HORZ_3` / `VERT_3` Unmixed (`ext_sdp`) UV Double-Decode Fix (`ir/avm_v15_core_inter.ll` `@avm_v15_decode_bt_partition_inter`)**:
+     - Forced `h3_cbs3 = -1` when `h3_is_unmix` is true in `do_h3:` and `v3_cbs3 = -1` when `v3_is_unmix` is true in `do_v3:`, matching `do_horz_bin`/`do_vert_bin` so the last luma leaf of an unmixed 3-way partition does not decode UV inline before `unmix_uv_leaf` decodes UV.
+  2. **Normative `MM_WARP_EXTEND` DRL Spatial Origin `(x_off, y_off)` & Compound Fallback (`ir/avm_v15_core_inter.ll`)**:
+     - Added field `164` (`[8 x i32] stk_xyoff`) to `%AvmInterCtx`, populated it in `@avm_scan_mv_pos` for direct spatial matches (`spc` / `tip-spc` only, preserving first-seen offset on dedup and swapping on `drlr_swap:` in `@avm_setup_ref_mv_list`), and threaded `%drl_f` to `@avm_extend_warpmv`.
+     - Implemented the primary `mvstack[drl_idx]` `(x_off == -1 || y_off == -1)` non-`TIP_FRAME` check in `@avm_extend_warpmv`, added compound `ref[1]` matching via `@avm_wx_ref_match` across `bml`/`rmt`/`tml`/`lmt`, and selected `mv[1]` in `src_trans:` when `r->ref.ref[0] != ref_frame`.
+- **Verification**:
+  - `llvm-as` + `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 784 KB, `libgstironav2.dylib` 1.2 MB, `test_avm_v15_suite` 8/8 PASS).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1` (decode: 995.6 fps 320p, 633.7/958.7/756.3 fps 640p, 177.1/158.2 fps 1080p).
+  - `./scripts/verify_conformance.sh --external`: **`16/48 PASS`**, **0 crashes**, zero regressions; `avm.bus.176x144.l5.opfl2.obu` now `2/5` exact (`F0` & `F4` `0/0/0`, `F2:(48/0/0)`, `F1:(5633/792/512)`, `F3:(5967/791/493)`).
+- **Next**: M296 — bisect remaining `F2:(48/0/0)` and `F1`/`F3` on `avm.bus.176x144.l5.opfl2.obu` and next divergence in Coded Frame 3 `SB(16,0)` on `avm.bus.352x288.l17.{cdef-on-skip-txfm0,cdf-update-mode2,ibp0}.obu`.

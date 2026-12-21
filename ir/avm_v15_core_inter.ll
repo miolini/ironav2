@@ -4692,15 +4692,19 @@ entry:
   %ntot = load i32, ptr %p_nt, align 4
   %p_cq = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 37
   %cur_q = load i32, ptr %p_cq, align 4
+  %p_ohb = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 20
+  %oh_bits = load i32, ptr %p_ohb, align 4
   br label %loop
 loop:
   %i = phi i32 [ 0, %entry ], [ %i_n, %next ]
   %p_i = phi i32 [ 7, %entry ], [ %p_i_n, %next ]
   %p_qd = phi i32 [ 2147483647, %entry ], [ %p_qd_n, %next ]
   %p_td = phi i32 [ 2147483647, %entry ], [ %p_td_n, %next ]
+  %p_oh = phi i32 [ -1, %entry ], [ %p_oh_n, %next ]
   %s_i = phi i32 [ 7, %entry ], [ %s_i_n, %next ]
   %s_qd = phi i32 [ 2147483647, %entry ], [ %s_qd_n, %next ]
   %s_td = phi i32 [ 2147483647, %entry ], [ %s_td_n, %next ]
+  %s_oh = phi i32 [ -1, %entry ], [ %s_oh_n, %next ]
   %done = icmp sge i32 %i, %ntot
   br i1 %done, label %exit, label %body
 body:
@@ -4715,6 +4719,8 @@ body:
 chk_q:
   %p_rq = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 11, i64 %sl64
   %rq = load i32, ptr %p_rq, align 4
+  %p_roh = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 10, i64 %sl64
+  %ref_oh = load i32, ptr %p_roh, align 4
   %dq0 = sub i32 %rq, %cur_q
   %qd = call i32 @llvm.abs.i32(i32 %dq0, i1 false)
   %p_rd = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 14, i64 %i64
@@ -4724,7 +4730,12 @@ chk_q:
   %lt_pq = icmp slt i32 %qd, %p_qd
   %eq_pq = icmp eq i32 %qd, %p_qd
   %lt_pt = icmp slt i32 %td, %p_td
-  %tie_p = and i1 %eq_pq, %lt_pt
+  %eq_pt = icmp eq i32 %td, %p_td
+  %pd_p  = call i32 @avm_rel_dist(i32 %ref_oh, i32 %p_oh, i32 %oh_bits)
+  %gt_pp = icmp sgt i32 %pd_p, 0
+  %t2_p  = and i1 %eq_pt, %gt_pp
+  %t_p   = or i1 %lt_pt, %t2_p
+  %tie_p = and i1 %eq_pq, %t_p
   %bet_p = or i1 %lt_pq, %tie_p
   br i1 %bet_p, label %upd_p, label %chk_s
 upd_p:
@@ -4733,11 +4744,17 @@ chk_s:
   %lt_sq = icmp slt i32 %qd, %s_qd
   %eq_sq = icmp eq i32 %qd, %s_qd
   %lt_st = icmp slt i32 %td, %s_td
-  %tie_s = and i1 %eq_sq, %lt_st
+  %eq_st = icmp eq i32 %td, %s_td
+  %pd_s  = call i32 @avm_rel_dist(i32 %ref_oh, i32 %s_oh, i32 %oh_bits)
+  %gt_ps = icmp sgt i32 %pd_s, 0
+  %t2_s  = and i1 %eq_st, %gt_ps
+  %t_s   = or i1 %lt_st, %t2_s
+  %tie_s = and i1 %eq_sq, %t_s
   %bet_s = or i1 %lt_sq, %tie_s
   %si_c = select i1 %bet_s, i32 %i, i32 %s_i
   %sq_c = select i1 %bet_s, i32 %qd, i32 %s_qd
   %st_c = select i1 %bet_s, i32 %td, i32 %s_td
+  %so_c = select i1 %bet_s, i32 %ref_oh, i32 %s_oh
   br label %next
 skip:
   br label %next
@@ -4745,9 +4762,11 @@ next:
   %p_i_n = phi i32 [ %i, %upd_p ], [ %p_i, %chk_s ], [ %p_i, %skip ]
   %p_qd_n = phi i32 [ %qd, %upd_p ], [ %p_qd, %chk_s ], [ %p_qd, %skip ]
   %p_td_n = phi i32 [ %td, %upd_p ], [ %p_td, %chk_s ], [ %p_td, %skip ]
+  %p_oh_n = phi i32 [ %ref_oh, %upd_p ], [ %p_oh, %chk_s ], [ %p_oh, %skip ]
   %s_i_n = phi i32 [ %p_i, %upd_p ], [ %si_c, %chk_s ], [ %s_i, %skip ]
   %s_qd_n = phi i32 [ %p_qd, %upd_p ], [ %sq_c, %chk_s ], [ %s_qd, %skip ]
   %s_td_n = phi i32 [ %p_td, %upd_p ], [ %st_c, %chk_s ], [ %s_td, %skip ]
+  %s_oh_n = phi i32 [ %p_oh, %upd_p ], [ %so_c, %chk_s ], [ %s_oh, %skip ]
   %i_n = add i32 %i, 1
   br label %loop
 exit:
@@ -20754,11 +20773,44 @@ ccso_ru_nx:
   %crpn = add nuw nsw i32 %crp, 1
   br label %ccso_ru_lp
 ccso_ru_done:
+  br i1 %is_tip_ot, label %tip_pre_q, label %choose_pri_ref
+tip_pre_q:
+  %tpq_r0p = alloca i32, align 4
+  %tpq_r1p = alloca i32, align 4
+  %tpq_bp  = alloca i32, align 4
+  call void @avm_find_tip_ref_frames(ptr %ictx, ptr %tpq_r0p, ptr %tpq_r1p, ptr %tpq_bp)
+  %tpq_r0  = load i32, ptr %tpq_r0p, align 4
+  %tpq_r1  = load i32, ptr %tpq_r1p, align 4
+  %tpq_r0c = call i32 @llvm.umin.i32(i32 %tpq_r0, i32 6)
+  %tpq_r1c = call i32 @llvm.umin.i32(i32 %tpq_r1, i32 6)
+  %tpq_r0_64 = zext i32 %tpq_r0c to i64
+  %tpq_r1_64 = zext i32 %tpq_r1c to i64
+  %p_tpqs0 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 13, i64 %tpq_r0_64
+  %p_tpqs1 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 13, i64 %tpq_r1_64
+  %tpq_s0  = load i32, ptr %p_tpqs0, align 4
+  %tpq_s1  = load i32, ptr %p_tpqs1, align 4
+  %tpq_s0c = call i32 @llvm.umin.i32(i32 %tpq_s0, i32 7)
+  %tpq_s1c = call i32 @llvm.umin.i32(i32 %tpq_s1, i32 7)
+  %tpq_s0_64 = zext i32 %tpq_s0c to i64
+  %tpq_s1_64 = zext i32 %tpq_s1c to i64
+  %p_tpqq0 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 11, i64 %tpq_s0_64
+  %p_tpqq1 = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 11, i64 %tpq_s1_64
+  %tpq_q0  = load i32, ptr %p_tpqq0, align 4
+  %tpq_q1  = load i32, ptr %p_tpqq1, align 4
+  %tpq_sum = add i32 %tpq_q0, %tpq_q1
+  %tpq_add = add i32 %tpq_sum, 1
+  %tpq_avg = ashr i32 %tpq_add, 1
+  %p_tpq_dst = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 37
+  store i32 %tpq_avg, ptr %p_tpq_dst, align 4
+  br label %choose_pri_ref
+choose_pri_ref:
   %ps_pair = call i32 @avm_choose_primary_ref(ptr %ictx)
   %der_prf = and i32 %ps_pair, 255
   %der_srf = lshr i32 %ps_pair, 8
-  %has_sp = icmp ne i32 %sig_prf, 0
-  %prf_use = select i1 %has_sp, i32 %prf_hdr, i32 %der_prf
+  %has_sp  = icmp ne i32 %sig_prf, 0
+  %der_ok  = icmp ne i32 %der_prf, 7
+  %use_sp  = and i1 %has_sp, %der_ok
+  %prf_use = select i1 %use_sp, i32 %prf_hdr, i32 %der_prf
   %srf_eq = icmp eq i32 %der_srf, %prf_use
   %srf_use = select i1 %srf_eq, i32 %der_prf, i32 %der_srf
   %prf_ok = icmp ne i32 %prf_use, 7
@@ -22038,12 +22090,16 @@ gdf_p_call:
 
   ; Reset CDF symbol counters & copy decoded frame ONCE into a free DPB pool buffer, sharing pointers across all rff slots
 update_dpb:
+  br i1 %is_tip_ot, label %update_dpb_rff, label %update_dpb_rst_cdf
+update_dpb_rst_cdf:
   call void @avm_v15_reset_core_cdf_counts(ptr %core)
   call void @avm_inter_reset_cdf_counts(ptr %ictx)
   call void @avm_v15_reset_cdf_arr(ptr %p_cpd, i32 44, i32 2)
   call void @avm_v15_reset_cdf_arr(ptr %p_cpduv, i32 44, i32 2)
   call void @avm_v15_reset_cdf_arr(ptr %p_cpe, i32 28, i32 2)
   call void @avm_v15_reset_cdf_arr(ptr %p_cp4, i32 28, i32 2)
+  br label %update_dpb_rff
+update_dpb_rff:
   %has_rff = icmp ne i32 %rff, 0
   br i1 %has_rff, label %dpb_prep, label %ret_ok
 

@@ -3978,3 +3978,21 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
   - `./scripts/verify_conformance.sh --external`: **`19/48 PASS`**, **0 crashes**, zero regressions (`avm.bus.64x64.l17.qm1.obu` `14/17` exact, leaving F13..F15).
 - **Next**: M301 — diagnose & fix remaining `avm.bus.64x64.l17.qm1.obu` `F13..F15` (`-> 20/48`) and advance `352x288.ibp0` Coded F2.
+
+
+### M301 — Normative `TIP_FRAME_AS_OUTPUT` `cur_q`/CDF-Save & `derive_pri_sec_ref` POC Tie-Breaker (`64x64.qm1` F13..F15 MSAC-Synced, Diffs Reduced 97%: `4029 -> 93` px!)
+- **Date**: 2026-12-21
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, `19/48` external PASS, **0 crashes**, zero regressions; **`avm.bus.64x64.l17.qm1.obu` F13..F15 are now MSAC-synced, dropping pixel diffs by ~97% (`F13: 3988->181`, `F14: 4029->93`, `F15: 3945->97`)**)
+- **Files**: `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  1. **Normative `derive_pri_sec_ref` POC Tie-Breaker (`ir/avm_v15_core_inter.ll`)**:
+     - Added the `td == cand_td && avm_rel_dist(ref_oh, cand_oh, oh_bits) > 0` tie-breaker in `@avm_choose_primary_ref` (and forced `prf_use = 7` when `der_prf == 7` even if `sig_prf != 0`) matching `dav2d/src/obu.c:969-993`.
+  2. **`TIP_FRAME_AS_OUTPUT` `cur_q` Precomputation & CDF Count Preservation (`ir/avm_v15_core_inter.ll`)**:
+     - Computed `TIP_FRAME_AS_OUTPUT` `cur_q = (q0 + q1 + 1) >> 1` (`ictx->37`) before `@avm_choose_primary_ref` (matching `dav2d/src/obu.c:1436-1462`).
+     - Skipped `@avm_v15_reset_core_cdf_counts` / `@avm_inter_reset_cdf_counts` / `@avm_v15_reset_cdf_arr` at `update_dpb:` when `%is_tip_ot` is true, matching `dav2d/src/decode.c:6029-6033`.
+     - Eliminated the `F14` MSAC desync, reducing `avm.bus.64x64.l17.qm1.obu` `F13..F15` diffs from `~4000` Y pixels to `181 / 93 / 97` Y pixels (`U/V <= 5` pixels).
+- **Verification**:
+  - `llvm-as` + `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 824 KB, `libgstironav2.dylib` 1.5 MB, `test_avm_v15_suite` 8/8 PASS).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `./scripts/verify_conformance.sh --external`: **`19/48 PASS`**, **0 crashes**, zero regressions (`avm.bus.64x64.l17.qm1.obu` `14/17` exact, `F13: 181/2/5`, `F14: 93/1/1`, `F15: 97/3/0`).
+- **Next**: M302 — pinpoint the remaining ~93-pixel diff in `avm.bus.64x64.l17.qm1.obu` `F14` (`14/17 -> 17/17`, `-> 20/48`) and advance `352x288.ibp0`.

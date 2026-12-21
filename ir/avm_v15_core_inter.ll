@@ -19909,25 +19909,42 @@ blk_init:
   %fl2 = or i32 %fl1, %fl_b4
   %fl3 = or i32 %fl2, 96
   %flags_pk = or i32 %fl3, %fl_if
-  call void @avm_v15_tip_block_pred_8bit(ptr %r0y, ptr %r1y, i32 %ys, i32 %fw, i32 %fh_p, ptr %r0u, ptr %r1u, ptr %r0v, ptr %r1v, i32 %uvs, ptr %yo, i32 %ys, ptr %uo, ptr %vo, i32 %uvs, i32 0, i32 0, i32 %bw_tot, i32 %bh_tot, i32 %gmv_y, i32 %gmv_x, ptr %rp, ptr null, i32 %iw8, i32 %sf0, i32 %sf1, i32 %cwp_u, i32 %flags_pk, i32 %rd0, i32 %rd1)
+  %p_tmig      = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 31
+  %tmig        = load ptr, ptr %p_tmig, align 8
+  %t_fhp7      = add i32 %fh_p, 7
+  %t_fmir0     = lshr i32 %t_fhp7, 3
+  %t_fmir      = shl i32 %t_fmir0, 1
+  %t_mic64     = zext i32 %mic to i64
+  %t_fmir64    = zext i32 %t_fmir to i64
+  %t_mitot     = mul i64 %t_mic64, %t_fmir64
+  %t_rmvo      = mul i64 %t_mitot, 14
+  %t_rmig      = getelementptr inbounds i8, ptr %tmig, i64 %t_rmvo
+  %p_trmv_ext  = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 156
+  %t_rmv_ext   = load ptr, ptr %p_trmv_ext, align 8
+  %t_use_re    = icmp ne ptr %t_rmv_ext, null
+  %tip_rmvg    = select i1 %t_use_re, ptr %t_rmv_ext, ptr %t_rmig
+  call void @avm_v15_tip_block_pred_8bit(ptr %r0y, ptr %r1y, i32 %ys, i32 %fw, i32 %fh_p, ptr %r0u, ptr %r1u, ptr %r0v, ptr %r1v, i32 %uvs, ptr %yo, i32 %ys, ptr %uo, ptr %vo, i32 %uvs, i32 0, i32 0, i32 %bw_tot, i32 %bh_tot, i32 %gmv_y, i32 %gmv_x, ptr %rp, ptr %tip_rmvg, i32 %iw8, i32 %sf0, i32 %sf1, i32 %cwp_u, i32 %flags_pk, i32 %rd0, i32 %rd1)
   %tip_apf0 = lshr i32 %fh16, 8
   %tip_apf1 = and i32 %tip_apf0, 1
   %tip_apf  = icmp ne i32 %tip_apf1, 0
-  br i1 %tip_apf, label %tip_fill_mi, label %tip_ret_q
+  br label %tip_fill_mi
 
 tip_fill_mi:
   %tip_spu0 = lshr i32 %fh16, 10
   %tip_spu1 = and i32 %tip_spu0, 1
   %tip_spu  = icmp ne i32 %tip_spu1, 0
+  %tip_spu_eff = and i1 %tip_apf, %tip_spu
   %tip_sub_spu = select i1 %opfl_fl_b, i32 2, i32 4
-  %tip_sub_mi  = select i1 %tip_spu, i32 %tip_sub_spu, i32 %sb_mi
-  %tip_fl_v    = select i1 %tip_spu, i32 1, i32 3
+  %tip_sub_mi  = select i1 %tip_spu_eff, i32 %tip_sub_spu, i32 %sb_mi
+  %tip_fl_base = select i1 %tip_spu_eff, i32 1, i32 3
+  %tip_r0_sh   = shl i32 %r0, 2
+  %tip_ref_bits = select i1 %is_bi, i32 28, i32 %tip_r0_sh
+  %tip_fl_rmv  = or i32 %tip_fl_base, 16384
+  %tip_fl_v    = or i32 %tip_fl_rmv, %tip_ref_bits
   %tip_bw_s    = shl i32 %tip_sub_mi, 16
   %tip_bh_s    = shl i32 %tip_sub_mi, 24
   %tip_mi_0    = or i32 %tip_fl_v, %tip_bw_s
   %tip_mi_v    = or i32 %tip_mi_0, %tip_bh_s
-  %p_tmig      = getelementptr inbounds %AvmInterCtx, ptr %ictx, i32 0, i32 31
-  %tmig        = load ptr, ptr %p_tmig, align 8
   %tmi_tot     = mul i32 %mir, %mic
   br label %tip_mi_lp
 

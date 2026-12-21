@@ -3996,3 +3996,20 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
   - `./scripts/verify_conformance.sh --external`: **`19/48 PASS`**, **0 crashes**, zero regressions (`avm.bus.64x64.l17.qm1.obu` `14/17` exact, `F13: 181/2/5`, `F14: 93/1/1`, `F15: 97/3/0`).
 - **Next**: M302 — pinpoint the remaining ~93-pixel diff in `avm.bus.64x64.l17.qm1.obu` `F14` (`14/17 -> 17/17`, `-> 20/48`) and advance `352x288.ibp0`.
+
+
+### M302 — `TIP_FRAME_AS_OUTPUT` Temporal MV Saving (`avm.bus.64x64.l17.qm1.obu` 17/17 Bit-Exact, External Conformance `20/48 PASS`!)
+- **Date**: 2026-12-21
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, **`20/48` external PASS**, **0 crashes**, zero regressions; **`avm.bus.64x64.l17.qm1.obu` improved from `14/17 -> 17/17` frames 100% bit-exact (`104448 B`, MD5 `f255f758d83f98a39a4c4b0ddd91ee8b`) vs `dav2d --strict 1`**)
+- **Files**: `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  1. **`TIP_FRAME_AS_OUTPUT` `rmv_grid` & `mi_grid` Temporal MV Saving (`ir/avm_v15_core_inter.ll`)**:
+     - Updated `@avm_v15_tip_recon_frame` to pass the frame's `rmv_grid` buffer (instead of `null`) to `@avm_v15_tip_block_pred_8bit`, matching coded `TIP_FRAME` blocks (`dav2d/src/recon_tmpl.c:2334,2348`).
+     - Made `mi_grid` flag population unconditional (even when `tip.apply_filter == 0`), setting `has_rmv` (`16384`) and `ref0 = 7` (compound TIP) or `ref0 = r0` (single-ref TIP) so `@avm_v15_mfmv_save_frame` exports `TIP_FRAME_AS_OUTPUT` temporal MVs to `dpb_tmv`.
+     - Eliminated the two missing `rp_proj` cells in `F14` (and its dependent `TIP_FRAME_AS_OUTPUT` frames `F13`, `F15`), making all 17 frames of `avm.bus.64x64.l17.qm1.obu` 100% bit-exact vs `dav2d --strict 1`.
+- **Verification**:
+  - `llvm-as` + `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 824 KB, `libgstironav2.dylib` 1.5 MB, `test_avm_v15_suite` 8/8 PASS).
+  - `BENCH_BIN=./build/bin/ironav2_enc ./scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - Direct `avm.bus.64x64.l17.qm1.obu` decode vs `dav2d --strict 1 --threads 1`: `104448` bytes (`17/17` frames), zero `dav2d` stderr errors/warnings, identical MD5 `f255f758d83f98a39a4c4b0ddd91ee8b`.
+  - `./scripts/verify_conformance.sh --external`: **`20/48 PASS`**, **0 crashes**, zero regressions.
+- **Next**: M303 — diagnose & fix `avm.bus.352x288.l17.{ibp0,cdf-update-mode2,cdef-on-skip-txfm0}.obu` (`20/48 -> 23/48`).

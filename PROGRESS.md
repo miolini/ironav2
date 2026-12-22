@@ -4108,3 +4108,17 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `scripts/verify_conformance.sh --external`: **23/48 PASS**, 0 crashes, 0 regressions.
 - **Next**: M308 — multilayer sequence & frame header parsing (`avm.bus.176x144.l16.layers-t1m2-{kf4,sef}.obu`, `23/48 -> 25/48`).
 
+### M308a — Normative Multilayer Sequence/Frame Header & Intra `refresh_frame_flags` (`ir/avm_v15_frame_hdr.ll`)
+- **Date**: 2026-12-21
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, `23/48` external PASS, **0 crashes**, zero regressions; unblocked `avm.bus.176x144.l16.layers-t1m2-{kf4,sef}.obu` from `dec_rc=1` to full 16-frame decode (`608,256` bytes))
+- **Files**: `ir/avm_v15_frame_hdr.ll`, `PROGRESS.md`
+- **Summary**:
+  1. **Normative `max_mlayer_cnt` Bit Width (`ir/avm_v15_frame_hdr.ll`)**: Fixed `r_ml_cnt:` to read `ulog2(max_mlayer_id) + 1` bits (`32 - ctlz(ml32)`) instead of `ctlz(ml32 + 1)`, matching `dav2d/src/obu.c:271`.
+  2. **Layer Dependency Descriptors & `has_mlayer` Packing (`ir/avm_v15_frame_hdr.ll`)**: Added `mlayer_dependency_present`, `tlayer_dependency_present`, and `multi_tlayer_dependency_map_present` parsing before `r_sb_sz:` (`dav2d/src/obu.c:341-360`), and packed `has_mlayer = (ml_fin > 0)` into bit `1` of `seq[18]`.
+  3. **Normative Intra `refresh_frame_flags` (`ir/avm_v15_frame_hdr.ll`)**: Added `r_intra_rff:` for non-inter frames (`OBU_CLOSED_LOOP_KF` with `max_mlayer_id > 0`, `OBU_OPEN_LOOP_KF`, and `INTRA_ONLY` per `dav2d/src/obu.c:1261-1280`) feeding into `rff_fin`.
+- **Verification**:
+  - `llvm-as` + `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 846 KB, `libgstironav2.dylib` 1.5 MB, `test_avm_v15_suite` 8/8 PASS).
+  - `BENCH_BIN=./build/bin/ironav2_enc scripts/verify_conformance.sh --quick`: **6/6 PASS**.
+  - `scripts/verify_conformance.sh --external`: **23/48 PASS**, 0 crashes, 0 regressions; `layers-t1m2-{kf4,sef}.obu` now decode all 16 frames (`len dav=608256 iron=608256`).
+- **Next**: M308b — resolve remaining pixel diffs in `layers-t1m2-{kf4,sef}.obu` and `edge-split.obu` (`23/48 -> 26/48`).
+

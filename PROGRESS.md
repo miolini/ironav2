@@ -4087,3 +4087,24 @@ Tracking the implementation of the **IronAV2** AV2 video codec in 100% pure LLVM
   - `BENCH_BIN=./build/bin/ironav2_enc scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
   - `scripts/verify_conformance.sh --external`: **`23/48 PASS`** (+3: `avm.bus.352x288.l17.{cdef-on-skip-txfm0,cdf-update-mode2,ibp0}.obu`), **0 crashes**, zero regressions.
 - **Next**: M307 — tackle remaining Phase 1 external conformance clusters (`23/48 -> 48/48`), starting with `avm.bus.72x200.l3.edge-split.obu` (multi-class `NS_WIENER` + temporal ref inheritance) and Palette Mode (`testsrc.176x144.l3.{cdef-on-skip-txfm0,ref-frame-mvs0}.obu`).
+
+
+### M307 — Normative Multi-Class `NS_WIENER`, Temporal Ref Inheritance & `no_pc_wiener=0` Pretrained Dictionary (`ir/avm_v15_wiener_tables.ll`, `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_ccso_gdf.ll`, `ir/avm_v15_core_inter.ll`)
+- **Date**: 2026-12-21
+- **Status**: Complete (**Live Verified** on `6/6` internal clips, `8/8` `test_avm_v15_suite`, `23/48` external PASS, **0 crashes**, zero regressions; `avm.bus.72x200.l3.edge-split.obu` F0 frame header + `Post-restoration` MSAC state now match `dav2d --strict 1` bit-for-bit (`size=3938, r=32768 -> r=56416`), and `F0_Y` rows `0..59` dropped to 0 pixel diffs)
+- **Files**: `ir/avm_v15_wiener_tables.ll`, `ir/avm_v15_frame_hdr.ll`, `ir/avm_v15_ccso_gdf.ll`, `ir/avm_v15_core_inter.ll`, `PROGRESS.md`
+- **Summary**:
+  1. **Normative `NS_WIENER` Tables (`ir/avm_v15_wiener_tables.ll`)**:
+     - Embedded `@avm_wiener_ns_filters` (`[1024 x i8]`, `dav2d_wiener_ns_filters[64][16]`), `@avm_wiener_lut_to_class` (`[4096 x i8]`, `lut_to_class[4096]`), and `@avm_wiener_user_sub_classify` (`[7168 x i8]`, `user_sub_classify[4][7][256]`) as zero-libc WASM-safe pure LLVM IR constants.
+  2. **Full Normative `NS_WIENER` Frame Header Parser (`ir/avm_v15_frame_hdr.ll`)**:
+     - Added `@avm_fh_build_refidx` (reading `%gmv_out` `0x54495000` DPB order-hint/qindex bank before `gmv_sec` overwrites it), `@avm_br_parse_ns_plane_filters` (`dav2d/src/obu.c:1866-1991`), and `@avm_v15_parse_frame_hdr_v4` supporting `num_classes > 1` (`1..16`), `temporal == 1` DPB filter inheritance (with U<->V chroma fallback), `no_pc_wiener == 0` 64-entry dictionary + `avm_ns_shuffled_index`, and DPB ref filter collection (`ref_filters[47][18]`).
+  3. **Multi-Class `NS_WIENER` 8-Bit Luma Filter (`ir/avm_v15_ccso_gdf.ll`)**:
+     - Added `@avm_v15_ns_wiener_multi_frame_y_8bit`, reusing `@pc_wiener_setup_qval`, `@pc_wiener_apply_stripe_units`, and `@pc_wiener_apply_col_64` (extended with `%is_user_ns` 16-tap `avm_ns_wiener_cfg_y` filtering and 1 KB stack `user_class_lut` for WASM safety).
+  4. **DPB Filter Bank & Dispatch Wiring (`ir/avm_v15_core_inter.ll`)**:
+     - Added `%AvmInterCtx` field `167` (`[8 x [320 x i8]]` `dpb_lr_bank`), 320-byte `%lr_state`, `dpb_qindex` packing, multi-class `NS_WIENER` dispatch in `run_lr_ns_path:` and `run_lr_sw_ns:`, `lr_noskip` gating for multi-class `NS_WIENER`, and DPB save/clear in `dpb_cp:`/`dpb_clr:`.
+- **Verification**:
+  - `llvm-as` + `rm -f build/gst/libgstironav2.dylib && make verify && make test && make encoder && make decoder && make wasm && make gst`: **100% PASS** (`ironav2.wasm` 844 KB, `libgstironav2.dylib` 1.5 MB, `test_avm_v15_suite` 8/8 PASS).
+  - `BENCH_BIN=./build/bin/ironav2_enc scripts/verify_conformance.sh --quick`: **6/6 PASS** triple bit-exact vs `dav2d --strict 1`.
+  - `scripts/verify_conformance.sh --external`: **23/48 PASS**, 0 crashes, 0 regressions.
+- **Next**: M308 — multilayer sequence & frame header parsing (`avm.bus.176x144.l16.layers-t1m2-{kf4,sef}.obu`, `23/48 -> 25/48`).
+
